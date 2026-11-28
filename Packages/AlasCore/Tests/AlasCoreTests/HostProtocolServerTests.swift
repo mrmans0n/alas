@@ -2618,7 +2618,7 @@ struct HostProtocolServerTests {
         (.browser, .delegation, false),
         (.alasInstance, .full, false),
     ])
-    func anAppHostServesDraftReviewsAndPullRequestStatusToTheUsersOwnClients(
+    func anAppHostServesReviewsAndPullRequestsToTheUsersOwnClients(
         kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool
     ) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment())
@@ -2654,6 +2654,15 @@ struct HostProtocolServerTests {
         }
         let refused = HostResponse.failure(error: .invalidRequest(reason: "This host does not serve git actions."))
         #expect((status != refused) == served)
+
+        // Past the gate, an unknown pull request review is not found.
+        await connection.receive(HostClientMessage(id: 3, request: .readProviderReview(worktree: ref, sessionID: "none", withDiff: false)))
+        guard case .response(3, let provider) = client.messages.last else {
+            Issue.record("no provider review response")
+            return
+        }
+        #expect(provider == (served ? .failure(error: .notFound(what: "review none"))
+                : .failure(error: .invalidRequest(reason: "This host does not serve pull request reviews."))))
     }
 
     /// The phone lists where a review can go and sends it through the app's

@@ -493,7 +493,7 @@ public final class HostProtocolConnection {
             try await host.reviews.mutate(mutation, sessionID: sessionID, in: try reviewWorktree(ref), caller: caller)
         case .readProviderReview(let ref, let sessionID, let withDiff):
             return .providerReview(review: try await host.reviews.providerReview(
-                sessionID, in: try providerReviewWorktree(ref, servesPhone: true), withDiff: withDiff
+                sessionID, in: try providerReviewWorktree(ref, servesUserClients: true), withDiff: withDiff
             ))
         case .openProviderReview(let ref, let number):
             return .review(review: try await host.reviews.openProviderReview(
@@ -501,11 +501,11 @@ public final class HostProtocolConnection {
             ))
         case .mutateReviewThread(let ref, let sessionID, let threadID, let kind, let body):
             return .reviewThreadMutated(result: try await host.reviews.mutateThread(
-                threadID, kind: kind, body: body, sessionID: sessionID, in: try providerReviewWorktree(ref, servesPhone: true), caller: caller
+                threadID, kind: kind, body: body, sessionID: sessionID, in: try providerReviewWorktree(ref, servesUserClients: true), caller: caller
             ))
         case .publishReview(let ref, let sessionID, let publish):
             return .reviewPublished(result: try await host.reviews.publish(
-                publish, sessionID: sessionID, in: try providerReviewWorktree(ref, servesPhone: true), caller: caller
+                publish, sessionID: sessionID, in: try providerReviewWorktree(ref, servesUserClients: true), caller: caller
             ))
         case .reviewAgentTargets(let ref, let sessionID):
             let (seam, listed) = try reviewAgentWorktree(ref, sessionID: sessionID)
@@ -752,9 +752,11 @@ public final class HostProtocolConnection {
     }
 
     /// A visible worktree, on a host that serves pull request reviews. An app
-    /// host still serves the user's own phone what `servesPhone` marks.
-    private func providerReviewWorktree(_ ref: WorktreeRef, servesPhone: Bool = false) throws -> Worktree {
-        guard host.servedCapabilities.contains(HostProtocolCapability.reviewsProviderV1) || (servesPhone && callerIsPhone) else {
+    /// host still serves the user's own phone or full-scope browser what
+    /// `servesUserClients` marks.
+    private func providerReviewWorktree(_ ref: WorktreeRef, servesUserClients: Bool = false) throws -> Worktree {
+        guard host.servedCapabilities.contains(HostProtocolCapability.reviewsProviderV1)
+            || (servesUserClients && (callerIsPhone || callerIsUserClient)) else {
             throw HostError.invalidRequest(reason: "This host does not serve pull request reviews.")
         }
         return try visibleWorktree(ref)

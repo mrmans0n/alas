@@ -31,6 +31,7 @@ extension RemoteServerMessage {
                                                            HostProtocolCapability.shepherdsPhoneV1, HostProtocolCapability.attentionPhoneV1,
                                                            HostProtocolCapability.reviewsPhoneV1, HostProtocolCapability.reviewsProviderPhoneV1,
                                                            HostProtocolCapability.reviewsBrowserV1, HostProtocolCapability.reviewStatusBrowserV1,
+                                                           HostProtocolCapability.reviewsProviderBrowserV1,
                                                            HostProtocolCapability.workspacesPhoneV1,
                                                            PeerToolTerminalCapability.v1, PeerSubagentCapability.v1]
                 + identity.hostCapabilities,
