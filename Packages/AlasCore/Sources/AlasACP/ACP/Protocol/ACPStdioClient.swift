@@ -320,6 +320,8 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
         if let id = head.id, head.method == nil {
             stateLock.lock()
             let cont = pending.removeValue(forKey: id)?.continuation
+            // Frames are handled in order, so this counts exactly the updates before the response.
+            let updatesYieldedBefore = _yieldedUpdateCount
             stateLock.unlock()
             guard let cont else { return }
             if let env = try? JSONDecoder().decode(JSONRPCErrorEnvelope.self, from: data),
@@ -329,10 +331,9 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
             }
             if let raw = Self.extractResultBytes(from: data) {
                 acknowledgeAfterDispatch = false
-                cont.resume(returning: ACPResponse(
-                    body: raw,
-                    durableConsumptionAcknowledgement: onConsumed
-                ))
+                var response = ACPResponse(body: raw, durableConsumptionAcknowledgement: onConsumed)
+                response.updatesYieldedBefore = updatesYieldedBefore
+                cont.resume(returning: response)
             } else {
                 cont.resume(throwing: ACPClientError.decoding("no result/error in response"))
             }

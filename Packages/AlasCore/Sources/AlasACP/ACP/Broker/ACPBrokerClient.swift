@@ -196,6 +196,9 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     private var pendingInboundCursors: [JSONRPCID: ACPBrokerEventCursor] = [:]
     private var pendingOutboundRequestIds: Set<JSONRPCID> = []
     private var operationCompletionCursors: [ACPBrokerOperationKey: ACPBrokerEventCursor] = [:]
+    /// `_yieldedUpdateCount` when an operation's completion was first dispatched,
+    /// which places its response among the updates (see `ACPResponse.updatesYieldedBefore`).
+    private var operationCompletionUpdateCounts: [ACPBrokerOperationKey: Int] = [:]
     private var preRegisteredOperationKeyRefCounts: [ACPBrokerOperationKey: Int] = [:]
     private var preRegisteredOperationCompletions:
         [ACPBrokerOperationKey: (outcome: ACPBrokerRPCOutcome, cursor: ACPBrokerEventCursor)] = [:]
@@ -705,7 +708,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
             }
             clearPendingOutboundRequest(id: result.requestId.jsonRPCID)
             let cursor = currentOperationCompletionCursor(for: operationKey)
-            return ACPResponse(
+            var response = ACPResponse(
                 body: try (result.result ?? .null).data,
                 durableConsumptionAcknowledgement: { [weak self] in
                     if let cursor {
@@ -713,6 +716,8 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
                     }
                 }
             )
+            response.updatesYieldedBefore = stateLock.withLock { operationCompletionUpdateCounts[operationKey] }
+            return response
         }
     }
 
@@ -1075,6 +1080,9 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         case .operationCompleted(let operationKey, let outcome):
             inFlightPromptOperationKeys.remove(operationKey)
             operationCompletionCursors[operationKey] = max(operationCompletionCursors[operationKey] ?? event.cursor, event.cursor)
+            if operationCompletionUpdateCounts[operationKey] == nil {
+                operationCompletionUpdateCounts[operationKey] = _yieldedUpdateCount
+            }
             if let error = outcome.error, ACPCodexHookReviewError.classify(error) != nil {
                 if preRegisteredOperationKeyRefCounts[operationKey] != nil {
                     reviewRejectionsAwaitingSnapshot[operationKey] = max(reviewRejectionsAwaitingSnapshot[operationKey] ?? event.cursor, event.cursor)
