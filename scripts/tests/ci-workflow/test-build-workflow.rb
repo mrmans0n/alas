@@ -73,26 +73,54 @@ raise "workers must queue only after the builder finishes" unless workers["needs
 raise "shard failures must not cancel sibling diagnostics" unless workers.dig("strategy", "fail-fast") == false
 raise "three balanced test workers are required" unless workers.dig("strategy", "matrix", "shard") == [1, 2, 3]
 builder_steps = swift_job.fetch("steps")
-core_resolve = builder_steps.find { |step| step["name"] == "Resolve AlasCore dependencies" }
+all_steps = jobs.values.flat_map { |job| job.fetch("steps", []) }
+
+# Work that needs nothing from the app build runs beside it, never before it.
+off_critical_path = %w[alas-core-tests ios-and-harnesses]
+off_critical_path.each do |name|
+  job = jobs.fetch(name) { raise "missing #{name} job" }
+  raise "#{name} must not wait for another job: it would lengthen the critical path" if job.key?("needs")
+  raise "#{name} must run on the Xcode runner" unless job["runs-on"] == "xcode-27"
+  raise "#{name} must bound its own runtime" unless job.fetch("timeout-minutes", 0).between?(1, 60)
+  raise "#{name} must not prompt for git credentials" unless
+    job.dig("env", "GIT_TERMINAL_PROMPT") == "0" && job.dig("env", "GIT_ASKPASS") == "/usr/bin/true"
+end
+raise "build-test must not wait for jobs that do not feed its build" if swift_job.key?("needs")
+
+core_steps = jobs.fetch("alas-core-tests").fetch("steps")
+core_git = core_steps.find { |step| step["name"] == "Configure git for tests" }&.fetch("run", "").to_s
+[
+  'git config --global user.email "ci@alas.invalid"',
+  'git config --global credential.helper ""',
+  "git config --global maintenance.auto false",
+  "git config --global gc.auto 0"
+].each do |line|
+  raise "AlasCore git tests need `#{line}`" unless core_git.lines.map(&:strip).include?(line)
+end
+core_resolve = core_steps.find { |step| step["name"] == "Resolve AlasCore dependencies" }
 raise "AlasCore dependency resolution must use the bounded acquisition retry helper" unless
   core_resolve&.fetch("run", "") ==
     "scripts/retry-ci-acquisition.sh swift package resolve --package-path Packages/AlasCore --disable-automatic-resolution --skip-update"
-core_test = builder_steps.find { |step| step["name"] == "Test AlasCore" }
+core_test = core_steps.find { |step| step["name"] == "Test AlasCore" }
 raise "AlasCore tests must run once, under the stall watchdog, without implicit dependency resolution" unless
   core_test&.fetch("id", "") == "alas-core-tests" &&
   core_test&.fetch("run", "") ==
     "scripts/run-with-stall-watchdog.sh 600 --buffer-output --log-file \"$RUNNER_TEMP/alas-core-tests.log\" swift test --package-path Packages/AlasCore --disable-automatic-resolution --skip-update" &&
-  builder_steps.count { |step| step.fetch("run", "").include?("swift test --package-path Packages/AlasCore") } == 1
-core_log_upload = builder_steps.find { |step| step["name"] == "Upload AlasCore failure log" }
+  jobs.reject { |name, _| name == "alas-host-linux" }.values.flat_map { |job| job.fetch("steps", []) }
+    .count { |step| step.fetch("run", "").include?("swift test --package-path Packages/AlasCore") } == 1 &&
+  core_steps.index(core_resolve) < core_steps.index(core_test)
+core_log_upload = core_steps.find { |step| step["name"] == "Upload AlasCore failure log" }
 raise "AlasCore failures must retain their complete buffered log" unless
   core_log_upload&.fetch("if", "") == "${{ failure() && steps.alas-core-tests.outcome == 'failure' }}" &&
   core_log_upload&.fetch("uses", "") == "actions/upload-artifact@v7" &&
   core_log_upload&.dig("with", "name") == "alas-core-test-log-${{ github.run_attempt }}" &&
   core_log_upload&.dig("with", "path") == "${{ runner.temp }}/alas-core-tests.log" &&
   core_log_upload&.dig("with", "if-no-files-found") == "error"
-raise "build-test must exercise the stall watchdog output harness" unless builder_steps.any? do |step|
-  step["name"] == "Test stall watchdog harness" && step["run"] == "bash scripts/tests/stall-watchdog/run.sh"
-end
+harness_steps = jobs.fetch("ios-and-harnesses").fetch("steps")
+ios_build = harness_steps.find { |step| step["name"] == "Build the iOS app" }
+raise "CI must build the iOS app once" unless
+  ios_build&.fetch("run", "")&.include?("xcodebuild -project AlasMobile.xcodeproj -scheme AlasMobile") &&
+  all_steps.count { |step| step.fetch("run", "").include?("AlasMobile.xcodeproj") } == 1
 raise "test plan must assign three shards" unless builder_steps.any? do |step|
   step["run"] == "python3 scripts/ci_swift_tests.py plan --shard-count 3"
 end
@@ -230,10 +258,13 @@ raise "coverage reconciliation and upstream-result checks must remain fatal" unl
   end
 end
 raise "run timing inspection requires read-only Actions access" unless audit.dig("permissions", "actions") == "read"
-raise "audit must run even if any Swift lane fails" unless audit["if"] == "always()" && audit["needs"].sort == ["build-test", "swift-tests"]
-raise "audit must propagate infrastructure failures too" unless audit.fetch("steps").any? do |step|
-  step["if"] == "always()" && step.dig("env", "SHARD_RESULT") == "${{ needs.swift-tests.result }}"
-end
+gated_jobs = ["build-test", "swift-tests", *off_critical_path].sort
+raise "audit must run even if any Swift lane fails" unless audit["if"] == "always()" && audit["needs"].sort == gated_jobs
+# main has no required checks, so the audit is the gate: every gated job's result must fail it.
+gated_results = audit_require.fetch("env", {}).select { |_, value| value.match?(/\A\$\{\{ needs\.[\w-]+\.result \}\}\z/) }
+raise "audit must fail when any gated job does not succeed" unless
+  gated_results.values.map { |value| value[/needs\.([\w-]+)\.result/, 1] }.sort == gated_jobs &&
+  gated_results.keys.all? { |variable| audit_require.fetch("run").lines.map(&:strip).include?("test \"$#{variable}\" = success") }
 
 expected_runners = {
   "ci-workflow-contract" => "ubuntu-26.04",
@@ -282,10 +313,13 @@ remote_steps = jobs.fetch("remote-web-tests").fetch("steps").map { |step| step["
   raise "remote-web-tests must run #{command}" unless remote_steps.include?(command)
 end
 
-raise "shell harnesses must share the build runner" if jobs.key?("shell-harness-tests")
-shell_steps = builder_steps.map { |step| step["run"] }
+# The harnesses share one runner with the iOS build to limit macOS runner occupancy.
+raise "shell harnesses must not take a runner of their own" if jobs.key?("shell-harness-tests")
+shell_steps = harness_steps.map { |step| step["run"] }
 [
+  "bash scripts/tests/swift-test-inventory/run.sh",
   "bash scripts/tests/ci-acquisition-retry/run.sh",
+  "bash scripts/tests/stall-watchdog/run.sh",
   "bash scripts/tests/build-zmx/run.sh",
   "bash scripts/tests/build-fff/run.sh",
   "bash scripts/tests/build-treesitter-pack/run.sh",
@@ -297,8 +331,10 @@ shell_steps = builder_steps.map { |step| step["run"] }
   "bash scripts/tests/verify-release-architecture/run.sh",
   "bash scripts/tests/serve-sim-native-release/run.sh"
 ].each do |command|
-  raise "builder must run #{command}" unless shell_steps.include?(command)
+  raise "ios-and-harnesses must run #{command}" unless shell_steps.include?(command)
 end
+raise "a harness failure must not hide the others" unless
+  harness_steps.select { |step| step.fetch("run", "").start_with?("bash scripts/tests/") }.all? { |step| step["if"] == "${{ !cancelled() }}" }
 
 # JavaScriptCore's watchdog never fires under the hardened runtime with the JIT on, so this entitlement
 # would silently remove the time limit on plugins. See docs/plugins/concepts.md.
