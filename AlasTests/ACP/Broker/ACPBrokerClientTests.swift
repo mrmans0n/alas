@@ -1028,6 +1028,27 @@ struct ACPBrokerClientTests {
         }
     }
 
+    /// A concurrent replay that skips a claimed cursor and records the next
+    /// completion reads the update count at that instant
+    /// (`ACPResponse.updatesYieldedBefore`), so the claimed notification's
+    /// updates must be in it before they are delivered.
+    @Test func updatesAreCountedWhenTheirCursorIsClaimed() async throws {
+        let service = MockBrokerService()
+        let cursor = ACPBrokerEventCursor(rawValue: 6)
+        await service.enqueueAttach(events: [sessionUpdateEvent(cursor: cursor, text: "chunk")])
+        let client = ClientBox()
+        let countAtClaim = ClientBox()
+        client.client = makeClient(service: service, onEventDispatchedForTesting: { claimed in
+            guard claimed == cursor else { return }
+            countAtClaim.count = client.client?.yieldedUpdateCount
+        })
+
+        try await client.client?.start()
+        _ = try await nextUpdate(from: try #require(client.client).incomingUpdates)
+
+        #expect(countAtClaim.count == 1)
+    }
+
     // Regression (issue #1388): `dispatch()` used to mark an event's cursor
     // as dispatched and drop `stateLock` *before* the per-method handler
     // re-acquired it to protect that cursor from premature acknowledgement.
@@ -2284,6 +2305,20 @@ private final class SyncBooleanRecorder: @unchecked Sendable {
 /// Holds the durable acknowledgement of an already-delivered event so a
 /// dispatch seam can fire it from inside a later dispatch, on whatever
 /// thread that dispatch happens to run on.
+private final class ClientBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _client: ACPBrokerClient?
+    private var _count: Int?
+    var client: ACPBrokerClient? {
+        get { lock.withLock { _client } }
+        set { lock.withLock { _client = newValue } }
+    }
+    var count: Int? {
+        get { lock.withLock { _count } }
+        set { lock.withLock { _count = newValue } }
+    }
+}
+
 private final class PendingAcknowledgementBox: @unchecked Sendable {
     private let lock = NSLock()
     private var acknowledgement: ACPDurableConsumptionAcknowledgement?

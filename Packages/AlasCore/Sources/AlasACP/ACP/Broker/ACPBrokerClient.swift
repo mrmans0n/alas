@@ -1032,7 +1032,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     /// Adapter notifications whose dispatch can hand a
     /// `durableConsumptionAcknowledgement` to a consumer, i.e. the ones whose
     /// cursor has to be protected from premature acknowledgement. Keep in
-    /// sync with `dispatchAdapterNotification(method:params:cursor:)`: a
+    /// sync with `dispatchAdapterNotification(method:params:cursor:sessionUpdates:)`: a
     /// durable method missing here loses its durability guarantee, while a
     /// non-durable method listed here would never be released and would
     /// block every later ack forever.
@@ -1062,6 +1062,13 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     /// `releaseUnconsumedDurableCursor`) by the handlers that turn out to
     /// have nothing to deliver.
     private func dispatch(_ event: ACPBrokerEvent, pendingRequestIds: Set<String>? = nil) {
+        // Decoded before the lock so that the updates are counted in the same
+        // critical section that claims the cursor (see below).
+        let sessionUpdates: [ACPSessionUpdateParams]? = if case .adapterNotification(let method, let params) = event.kind {
+            Self.sessionUpdates(method: method, params: params)
+        } else {
+            nil
+        }
         stateLock.lock()
         guard !isTerminated else {
             stateLock.unlock()
@@ -1072,6 +1079,11 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
             return
         }
         dispatchedEventCursors.insert(event.cursor)
+        // Counted as the cursor is claimed: a concurrent replay that skips
+        // this cursor and records a later completion must count these updates
+        // before it (`ACPResponse.updatesYieldedBefore`), even while this call
+        // has yet to yield them.
+        _yieldedUpdateCount += sessionUpdates?.count ?? 0
         switch event.kind {
         case .adapterNotification(let method, _):
             if Self.durableAdapterNotificationMethods.contains(method) {
@@ -1132,7 +1144,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
 
         switch event.kind {
         case .adapterNotification(let method, let params):
-            dispatchAdapterNotification(method: method, params: params, cursor: event.cursor)
+            dispatchAdapterNotification(method: method, params: params, cursor: event.cursor, sessionUpdates: sessionUpdates)
         case .pendingRequest(let request):
             if let pendingRequestIds, !pendingRequestIds.contains(request.requestId) {
                 return
@@ -1161,54 +1173,42 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         flushDeferredOrderedAcks()
     }
 
+    /// The session updates a notification carries: `session/update`, and an
+    /// OpenCode child update normalized to the standard shapes. Nil for other
+    /// methods; empty when the payload carries none.
+    private static func sessionUpdates(method: String, params: ACPBrokerJSONValue) -> [ACPSessionUpdateParams]? {
+        switch method {
+        case "session/update":
+            return (try? JSONDecoder().decode(ACPSessionUpdateFrame.self, from: params.data))?.updates ?? []
+        case ACPOpenCodeChildUpdate.method:
+            return (try? params.data).map { ACPOpenCodeChildUpdate.normalize(params: $0) } ?? []
+        default:
+            return nil
+        }
+    }
+
+    /// `sessionUpdates` are the notification's updates as `dispatch(_:)`
+    /// decoded and counted them.
     private func dispatchAdapterNotification(
         method: String,
         params: ACPBrokerJSONValue,
-        cursor: ACPBrokerEventCursor
+        cursor: ACPBrokerEventCursor,
+        sessionUpdates: [ACPSessionUpdateParams]?
     ) {
         switch method {
-        case "session/update":
+        case "session/update", ACPOpenCodeChildUpdate.method:
             // See `ACPSessionUpdateFrame`: the revised subagent form can fan
-            // one frame out into several updates; the last one acks the cursor.
-            guard let frame = try? JSONDecoder().decode(ACPSessionUpdateFrame.self, from: params.data),
-                  !frame.updates.isEmpty else {
+            // one frame out into several updates, and an OpenCode child update
+            // normalizes to several; the last one acks the cursor.
+            guard let updates = sessionUpdates, !updates.isEmpty else {
                 releaseUnconsumedDurableCursor(cursor)
                 return
             }
-            stateLock.lock()
-            _yieldedUpdateCount += frame.updates.count
-            stateLock.unlock()
             let ack: ACPDurableConsumptionAcknowledgement = { [weak self] in
                 self?.ackDurableEvent(cursor: cursor)
             }
-            for (offset, decoded) in frame.updates.enumerated() {
-                let isLast = offset == frame.updates.count - 1
-                updatesCont.yield(.init(
-                    sessionId: decoded.sessionId,
-                    update: decoded.update,
-                    durableConsumptionAcknowledgement: isLast ? ack : nil
-                ))
-            }
-        case ACPOpenCodeChildUpdate.method:
-            // Normalized into the standard shapes so downstream routing only
-            // knows one wire format; the cursor is acked by the last of them.
-            guard let payload = try? params.data else {
-                releaseUnconsumedDurableCursor(cursor)
-                return
-            }
-            let normalized = ACPOpenCodeChildUpdate.normalize(params: payload)
-            guard !normalized.isEmpty else {
-                releaseUnconsumedDurableCursor(cursor)
-                return
-            }
-            stateLock.lock()
-            _yieldedUpdateCount += normalized.count
-            stateLock.unlock()
-            let ack: ACPDurableConsumptionAcknowledgement = { [weak self] in
-                self?.ackDurableEvent(cursor: cursor)
-            }
-            for (offset, update) in normalized.enumerated() {
-                let isLast = offset == normalized.count - 1
+            for (offset, update) in updates.enumerated() {
+                let isLast = offset == updates.count - 1
                 updatesCont.yield(.init(
                     sessionId: update.sessionId,
                     update: update.update,
