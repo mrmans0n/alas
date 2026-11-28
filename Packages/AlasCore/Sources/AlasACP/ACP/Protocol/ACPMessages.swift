@@ -282,6 +282,10 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
     public let asyncTasks: Bool
     /// Asks our Claude adapter fork to serve `_alas/context_usage`.
     public let contextUsage: Bool
+    /// Asks for a command's output as it runs (`terminal_info`, then
+    /// `terminal_output_delta` chunks). Without it Claude sends a foreground
+    /// command's output once, when it ends. Codex sends chunks either way.
+    public let terminalOutputDelta: Bool
     /// Opts a managed Codex launch into process-bound hook review.
     public let codexHooks: ACPCodexHooksDeclaration?
     /// Asks our Claude and Codex adapter forks for the client-neutral session index.
@@ -321,6 +325,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         goal: EmptyObject = .init(),
         asyncTasks: Bool = false,
         contextUsage: Bool = false,
+        terminalOutputDelta: Bool = false,
         sessionIndex: ACPSessionIndexDeclaration = .init(),
         codexHooks: ACPCodexHooksDeclaration? = nil,
         forkPoint: ACPForkPointDeclaration = .init(),
@@ -342,6 +347,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         self.goal = goal
         self.asyncTasks = asyncTasks
         self.contextUsage = contextUsage
+        self.terminalOutputDelta = terminalOutputDelta
         self.sessionIndex = sessionIndex
         self.codexHooks = codexHooks
         self.forkPoint = forkPoint
@@ -367,6 +373,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         case openCodeChildSessionUpdates = "opencode/child-session-updates"
         case goal
         case asyncTasks = "async-tasks"
+        case terminalOutputDelta = "terminal_output_delta"
     }
 
     public init(from decoder: Decoder) throws {
@@ -378,6 +385,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         goal = try c.decodeIfPresent(EmptyObject.self, forKey: .goal) ?? .init()
         asyncTasks = try c.decodeIfPresent(Bool.self, forKey: .asyncTasks) ?? false
         contextUsage = try c.decodeIfPresent(Bool.self, forKey: .contextUsage) ?? false
+        terminalOutputDelta = try c.decodeIfPresent(Bool.self, forKey: .terminalOutputDelta) ?? false
         codexHooks = try? c.decodeIfPresent(ACPCodexHooksDeclaration.self, forKey: .codexHooks)
         sessionIndex = (try? c.decodeIfPresent(ACPSessionIndexDeclaration.self, forKey: .sessionIndex)) ?? .init()
         forkPoint = (try? c.decodeIfPresent(ACPForkPointDeclaration.self, forKey: .forkPoint)) ?? .init()

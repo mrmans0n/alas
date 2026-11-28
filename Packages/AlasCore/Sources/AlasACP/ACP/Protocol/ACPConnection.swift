@@ -376,6 +376,7 @@ public final class ACPConnection: @unchecked Sendable {
             openCodeChildSessionUpdates: true,
             asyncTasks: true,
             contextUsage: true,
+            terminalOutputDelta: true,
             codexHooks: codexHooksReviewEnabled ? .init() : nil,
             forkPoint: .init(),
             diffPatch: .init(),
