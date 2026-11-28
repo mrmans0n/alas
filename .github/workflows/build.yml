@@ -59,7 +59,7 @@ jobs:
     runs-on: xcode-27
     # Build once; test runners queue only after products and the plan are published.
     # Cold Xcode 27.2 jobs can spend 73 minutes preparing native tools and packages.
-    timeout-minutes: 160
+    timeout-minutes: 145
     # "Re-run failed jobs" skips a successful builder, so later attempts must
     # download the products and plan from the attempt that published them.
     outputs:
@@ -133,40 +133,6 @@ jobs:
       - name: Check formatting
         run: swiftformat Alas AlasTests Mobile Packages --lint --reporter github-actions-log
 
-      - name: Resolve AlasCore dependencies
-        # Resolve from Package.resolved before tests; only acquisition failures retry.
-        run: >-
-          scripts/retry-ci-acquisition.sh swift package resolve
-          --package-path Packages/AlasCore --disable-automatic-resolution --skip-update
-
-      - name: Test AlasCore
-        id: alas-core-tests
-        # Hostless: no app, Ghostty, MLX, or submodules. Fails fast before
-        # the app build starts. A run silent for 10 minutes is hung: the
-        # watchdog prints its stacks and fails it. Buffer the verbose Swift
-        # Testing stream so GitHub's log transport cannot backpressure it.
-        run: >-
-          scripts/run-with-stall-watchdog.sh 600 --buffer-output
-          --log-file "$RUNNER_TEMP/alas-core-tests.log"
-          swift test --package-path Packages/AlasCore --disable-automatic-resolution --skip-update
-
-      - name: Upload AlasCore failure log
-        if: ${{ failure() && steps.alas-core-tests.outcome == 'failure' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: alas-core-test-log-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/alas-core-tests.log
-          if-no-files-found: error
-
-      - name: Set up Node for the push relay
-        # The test glob needs Node 22+; the runner image's default may be older.
-        uses: actions/setup-node@v7
-        with:
-          node-version: 26
-
-      - name: Test the push relay
-        run: node --test 'relay/test/*.test.js'
-
       - name: Compute prebuilt tools cache key inputs
         # Same pin-file pattern as .ghostty-pin: the fingerprint inputs the
         # build scripts consult but hashFiles can't reach (submodule HEADs,
@@ -225,73 +191,6 @@ jobs:
           key: tools-xcode27.2-${{ runner.os }}-arm64-${{ hashFiles('.tools-pin') }}
           restore-keys: |
             tools-xcode27.2-${{ runner.os }}-arm64-
-
-      - name: Build the iOS app
-        # Also compiles AlasRemoteKit for iOS: an iOS-breaking change in the
-        # shared module fails fast.
-        run: |
-          cd Mobile
-          xcodegen
-          xcodebuild -project AlasMobile.xcodeproj -scheme AlasMobile -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet build
-
-      - name: Test Swift test inventory harness
-        run: bash scripts/tests/swift-test-inventory/run.sh
-
-      - name: Test build-ghostty.sh harness
-        run: bash scripts/tests/build-ghostty/run.sh
-
-      - name: Test build-alas-helper.sh harness
-        run: bash scripts/tests/build-alas-helper/run.sh
-
-      - name: Test build-alas-cli.sh harness
-        run: bash scripts/tests/build-alas-cli/run.sh
-
-      # These runners exercise Apple-target selection, lipo/install-name
-      # behavior, resource signing, and Xcode DerivedData metadata.
-      - name: Test build-zmx harness
-        run: bash scripts/tests/build-zmx/run.sh
-
-      - name: Test CI acquisition retry harness
-        run: bash scripts/tests/ci-acquisition-retry/run.sh
-
-      - name: Test stall watchdog harness
-        run: bash scripts/tests/stall-watchdog/run.sh
-
-      - name: Test build-fff harness
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/build-fff/run.sh
-
-      - name: Test build-treesitter-pack harness
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/build-treesitter-pack/run.sh
-
-      - name: Test embed-ghostty-resources harness
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/embed-ghostty-resources/run.sh
-
-      - name: Test Xcode state harness
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/xcode-state/run.sh
-
-      - name: Test Alas build harness
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/alas-build/run.sh
-
-      - name: Test worktree create hook
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/worktree-create/run.sh
-
-      - name: Test release project preparation
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/prepare-release-project/run.sh
-
-      - name: Test release architecture verifier
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/verify-release-architecture/run.sh
-
-      - name: Test serve-sim-native release assembly
-        if: ${{ !cancelled() }}
-        run: bash scripts/tests/serve-sim-native-release/run.sh
 
       - name: Compute Ghostty cache key inputs
         # Use the script's authoritative fingerprint so the Actions key tracks
@@ -588,6 +487,197 @@ jobs:
           path: .build/xcode/CompilationCache.noindex
           key: ${{ steps.compilation-cache.outputs.cache-primary-key }}
 
+  # AlasCore, the iOS app, and the script harnesses need nothing from the app
+  # build, so they run beside build-test instead of before it. A failure here no
+  # longer stops the app build early; the coverage audit still fails the run.
+  alas-core-tests:
+    name: AlasCore tests
+    runs-on: xcode-27
+    # A cold resolve and build plus the hostless test run (about 10 minutes).
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      GIT_TERMINAL_PROMPT: "0"
+      GIT_ASKPASS: "/usr/bin/true"
+      SSH_ASKPASS: "/usr/bin/true"
+      GIT_PAGER: "cat"
+    steps:
+      - name: Select Xcode for system developer tools
+        run: sudo xcode-select --switch "$DEVELOPER_DIR"
+
+      # No submodules: AlasCore needs none and the harnesses build fake ones.
+      - uses: actions/checkout@v7.0.1
+
+      - name: Configure git for tests
+        # AlasCore's git tests commit to ephemeral repositories and copy
+        # template repositories; see build-test's identical step.
+        run: |
+          git config --global user.email "ci@alas.invalid"
+          git config --global user.name "Alas CI"
+          git config --global init.defaultBranch main
+          git config --global advice.detachedHead false
+          git config --global --unset-all credential.helper || true
+          git config --global credential.helper ""
+          git config --global maintenance.auto false
+          git config --global gc.auto 0
+          git config --global receive.autogc false
+
+      - name: Resolve AlasCore dependencies
+        # Resolve from Package.resolved before tests; only acquisition failures retry.
+        run: >-
+          scripts/retry-ci-acquisition.sh swift package resolve
+          --package-path Packages/AlasCore --disable-automatic-resolution --skip-update
+
+      - name: Test AlasCore
+        id: alas-core-tests
+        # Hostless: no app, Ghostty, MLX, or submodules. A run silent for
+        # 10 minutes is hung: the
+        # watchdog prints its stacks and fails it. Buffer the verbose Swift
+        # Testing stream so GitHub's log transport cannot backpressure it.
+        run: >-
+          scripts/run-with-stall-watchdog.sh 600 --buffer-output
+          --log-file "$RUNNER_TEMP/alas-core-tests.log"
+          swift test --package-path Packages/AlasCore --disable-automatic-resolution --skip-update
+
+      - name: Upload AlasCore failure log
+        if: ${{ failure() && steps.alas-core-tests.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: alas-core-test-log-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/alas-core-tests.log
+          if-no-files-found: error
+
+  ios-and-harnesses:
+    name: iOS build and script harnesses
+    runs-on: xcode-27
+    # Harnesses take a few minutes; a cold tree-sitter pack and iOS build
+    # take most of the rest.
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      GIT_TERMINAL_PROMPT: "0"
+      GIT_ASKPASS: "/usr/bin/true"
+      SSH_ASKPASS: "/usr/bin/true"
+      GIT_PAGER: "cat"
+    steps:
+      - name: Select Xcode for system developer tools
+        run: sudo xcode-select --switch "$DEVELOPER_DIR"
+
+      # No submodules: AlasCore needs none and the harnesses build fake ones.
+      - uses: actions/checkout@v7.0.1
+
+      - name: Configure git for harnesses
+        # The harnesses commit to throwaway repositories.
+        run: |
+          git config --global user.email "ci@alas.invalid"
+          git config --global user.name "Alas CI"
+          git config --global init.defaultBranch main
+          git config --global advice.detachedHead false
+          git config --global --unset-all credential.helper || true
+          git config --global credential.helper ""
+
+      - name: Set up Node for the push relay
+        # The test glob needs Node 22+; the runner image's default may be older.
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Test the push relay
+        run: node --test 'relay/test/*.test.js'
+
+      - name: Test Swift test inventory harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/swift-test-inventory/run.sh
+
+      - name: Test build-ghostty.sh harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-ghostty/run.sh
+
+      - name: Test build-alas-helper.sh harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-alas-helper/run.sh
+
+      - name: Test build-alas-cli.sh harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-alas-cli/run.sh
+
+      # These runners exercise Apple-target selection, lipo/install-name
+      # behavior, resource signing, and Xcode DerivedData metadata.
+      - name: Test build-zmx harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-zmx/run.sh
+
+      - name: Test CI acquisition retry harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/ci-acquisition-retry/run.sh
+
+      - name: Test stall watchdog harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/stall-watchdog/run.sh
+
+      - name: Test build-fff harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-fff/run.sh
+
+      - name: Test build-treesitter-pack harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/build-treesitter-pack/run.sh
+
+      - name: Test embed-ghostty-resources harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/embed-ghostty-resources/run.sh
+
+      - name: Test Xcode state harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/xcode-state/run.sh
+
+      - name: Test Alas build harness
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/alas-build/run.sh
+
+      - name: Test worktree create hook
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/worktree-create/run.sh
+
+      - name: Test release project preparation
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/prepare-release-project/run.sh
+
+      - name: Test release architecture verifier
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/verify-release-architecture/run.sh
+
+      - name: Test serve-sim-native release assembly
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/serve-sim-native-release/run.sh
+
+      - name: Install xcodegen
+        if: ${{ !cancelled() }}
+        run: brew install xcodegen
+
+      - name: Cache the iOS tree-sitter pack
+        # build-treesitter-pack.sh revalidates the restored archive against
+        # its own fingerprint, so the key only has to be a good hint.
+        if: ${{ !cancelled() }}
+        uses: actions/cache@v6
+        with:
+          path: |
+            .build/treesitter-pack/iphonesimulator-arm64/install
+            .build/treesitter-pack/iphonesimulator-arm64/fingerprint
+            .build/treesitter-pack/include
+          key: treesitter-ios-xcode27.2-${{ runner.os }}-arm64-${{ hashFiles('ThirdParty/treesitter-pack/**', 'scripts/build-treesitter-pack.sh') }}
+          restore-keys: |
+            treesitter-ios-xcode27.2-${{ runner.os }}-arm64-
+
+      - name: Build the iOS app
+        # Also compiles AlasRemoteKit for iOS, so an iOS-breaking change in
+        # the shared module fails here.
+        if: ${{ !cancelled() }}
+        run: |
+          cd Mobile
+          xcodegen
+          xcodebuild -project AlasMobile.xcodeproj -scheme AlasMobile -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO -disableAutomaticPackageResolution -skipPackagePluginValidation -quiet build
+
   swift-tests:
     name: Swift tests (shard ${{ matrix.shard }})
     # Reserve macOS runners only when compiled products are ready.
@@ -727,7 +817,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    needs: [build-test, swift-tests]
+    needs: [build-test, swift-tests, alas-core-tests, ios-and-harnesses]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -755,9 +845,13 @@ jobs:
         env:
           BUILD_RESULT: ${{ needs.build-test.result }}
           SHARD_RESULT: ${{ needs.swift-tests.result }}
+          ALAS_CORE_RESULT: ${{ needs.alas-core-tests.result }}
+          IOS_AND_HARNESSES_RESULT: ${{ needs.ios-and-harnesses.result }}
         run: |
           test "$BUILD_RESULT" = success
           test "$SHARD_RESULT" = success
+          test "$ALAS_CORE_RESULT" = success
+          test "$IOS_AND_HARNESSES_RESULT" = success
 
       - name: Upload Swift coverage summary
         if: always()

@@ -40,7 +40,10 @@ time launching test hosts than running tests. See
 The build runner publishes compiled products and the test plan, then finishes.
 Three dependent test runners balance all ten ordinary batches and the subprocess
 invocations by measured duration. Subprocess invocations still contain at most
-three suites. The macOS shell harnesses run on the builder. Each invocation
+three suites. AlasCore tests, the iOS app build, and the macOS shell harnesses
+need nothing from the app build, so they run on two runners beside the builder
+(`alas-core-tests` and `ios-and-harnesses`) rather than delaying it; the
+coverage audit fails the run when either fails. Each invocation
 has a wall-clock deadline, including startup and teardown: 480 seconds ordinary,
 120 seconds subprocess. The explicit `slow-subprocess` policy allows 360 seconds
 for measured longer-running suites: the checkpoint fault-injection suite passed

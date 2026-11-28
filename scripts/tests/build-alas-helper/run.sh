@@ -68,7 +68,16 @@ printf '#!/bin/sh\n' > "\${target_dir}/\${target}/release/alas-helper"
 chmod +x "\${target_dir}/\${target}/release/alas-helper"
 EOF
 
+# The fake cargo never runs the musl linker wrappers, so Zig is only read for
+# its version and hash. A stub keeps the harness off the runner's Zig install.
+cat > "${sandbox}/zig" <<'EOF'
+#!/usr/bin/env bash
+echo "0.17.0-stub"
+EOF
+export ALAS_ZIG_BIN="${sandbox}/zig"
+
 chmod +x \
+    "${sandbox}/zig" \
     "${sandbox}/rustup" \
     "${sandbox}/cargo" \
     "${sandbox}/toolchain/bin/rustc" \
