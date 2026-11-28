@@ -1310,6 +1310,8 @@ const DIFF_CSS = `:host, pre {
 
 async function renderDiff(path, stage, hunks, truncated, metadataNote) {
   if (!isActiveDiff(path, stage)) return;
+  // A redraw of the same diff (a reconnect, or the file changing) keeps the comment being written.
+  const keptDraft = diffContext && diffContext.path === path && diffContext.stage === stage ? reviewDraft : null;
   clearDiff();
   const container = $("diff-rows");
   const notice = RemoteChangesView.truncationNotice(truncated, "diff");
@@ -1327,6 +1329,7 @@ async function renderDiff(path, stage, hunks, truncated, metadataNote) {
     diffContext = { path, stage, hunks };
     // Only working-tree diffs: the local-changes review the comments go to takes no branch changes.
     const commentable = !!stage && !!reviewTarget();
+    if (commentable) reviewDraft = replacedDraft(keptDraft);
     diffView = new FileDiff({
       theme: "pierre-dark", themeType: "dark", disableFileHeader: true, overflow: "scroll", hunkSeparators: "line-info-basic",
       unsafeCSS: DIFF_CSS,
@@ -1500,11 +1503,22 @@ function showDiffAnnotations() {
   diffView.rerender();   // setLineAnnotations only stages them
 }
 
+// The kept draft moved to where its quoted lines are now, or dropped once they're gone.
+function replacedDraft(draft) {
+  if (!draft || !diffContext) return null;
+  const { path, stage, hunks } = diffContext;
+  const comment = { state: "active", fileID: { namespace: stage, path }, anchor: { line: draft.anchor } };
+  const placed = RemoteChangesView.commentAnnotations(hunks, [comment], stage, path)[0].metadata.placed;
+  if (!placed) return null;
+  draft.anchor = { ...draft.anchor, ...placed };
+  return draft;
+}
+
 function startComment(range) {
   if (!diffContext || reviewDraft) return;
   const anchor = RemoteChangesView.commentAnchor(diffContext.hunks, range);
   if (!anchor) return;
-  reviewDraft = { anchor, error: "" };
+  reviewDraft = { anchor, body: "", error: "", saving: false };
   showDiffAnnotations();
 }
 
@@ -1525,27 +1539,30 @@ function renderCommentComposer(draft) {
   const input = document.createElement("textarea");
   input.rows = 3;
   input.placeholder = "Comment on " + RemoteChangesView.commentLines({ anchor: { line: draft.anchor } }, draft.anchor).toLowerCase() + "…";
+  // The text lives in the draft, so a redraw of the diff doesn't lose it.
+  input.value = draft.body;
+  input.oninput = () => { draft.body = input.value; };
+  input.readOnly = draft.saving;   // what's sent is what stays: no edits the save would then drop
   const error = el("p", "sheet-error" + (draft.error ? "" : " hidden"), draft.error);
   const cancel = el("button", "review-btn", "Cancel");
   const submit = el("button", "review-btn is-primary", "Comment");
   cancel.type = submit.type = "button";
   cancel.onclick = closeCommentDraft;
+  submit.disabled = draft.saving;
   submit.onclick = async () => {
-    const body = input.value.trim();
-    if (!body || !diffContext) return;
-    submit.disabled = true;
-    input.readOnly = true;   // what's sent is what stays: no edits the save would then drop
+    const body = draft.body.trim();
+    if (!body || !diffContext || draft.saving) return;
+    draft.saving = submit.disabled = input.readOnly = true;
     const { path, stage } = diffContext;
     const failure = await changeReview({ add: {
       fileID: { namespace: stage, path }, path,
       anchor: { line: draft.anchor }, body
     } });
+    draft.saving = false;
     if (reviewDraft !== draft) return;
     if (failure) {
-      submit.disabled = false;
-      input.readOnly = false;
-      error.textContent = draft.error = failure;
-      error.classList.remove("hidden");
+      draft.error = failure;
+      showDiffAnnotations();   // redraws the composer from the draft, which may not be this one any more
       return;
     }
     closeCommentDraft();
