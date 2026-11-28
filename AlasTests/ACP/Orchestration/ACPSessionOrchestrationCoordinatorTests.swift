@@ -1602,15 +1602,21 @@ struct ACPSessionOrchestrationCoordinatorTests {
 
     /// A child stopped while it is still starting, by its parent's stop or by
     /// `session_interrupt` (the path a paired Mac's stop takes too): its first
-    /// prompt is dropped, or cancelled if it already went out, and the child
-    /// still comes up for `session_send`.
+    /// prompt is dropped, or cancelled if it already went out, before the
+    /// child reads as ready, and the child still comes up for `session_send`.
     @Test(arguments: [false, true])
     func stoppingAChildWhileItStartsStopsTheFirstPrompt(viaSessionInterrupt: Bool) async throws {
+        let initialPrompt = "prompt:Review the parser."
+        let followUp = "prompt:Carry on with the lexer."
         let admission = GenerationGate()
         let promptGate = GenerationGate()
         let client = makeSelectionClient()
-        client.scriptAsync(method: "session/prompt") { _ in
-            await promptGate.wait()
+        client.scriptAsync(method: "session/prompt") { request in
+            // Only the first prompt is held, so it can be in flight when the stop lands.
+            let blocks = (request.params as? ACPSessionPromptParams)?.prompt ?? []
+            if blocks.contains(where: { if case .text(let text) = $0 { text.hasSuffix("Review the parser.") } else { false } }) {
+                await promptGate.wait()
+            }
             return Data(#"{"stopReason":"cancelled"}"#.utf8)
         }
         let fixture = try makeModelSelectionFixture(client: client, admitChild: { _, _ in
@@ -1619,10 +1625,25 @@ struct ACPSessionOrchestrationCoordinatorTests {
         })
         defer { fixture.manager.shutdownBackgroundTasks() }
         let persistence = fixture.persistence
+        let initialID = ACPSessionOrchestrationPolicy.initialPromptMessageId(childSessionId: "child")
         func isReady() async -> Bool { (try? await persistence.delegation(childSessionId: "child"))??.phase == .ready }
         func cancelled() -> Bool { client.sent.contains { $0.method == "session/cancel" } }
-        func prompted() -> Bool { childRequests(client).contains("prompt:Review the parser.") }
-        func queueEmpty() -> Bool { fixture.manager.liveSession(for: "child")?.queue.isEmpty == true }
+        func prompts() -> [String] { childRequests(client).filter { $0.hasPrefix("prompt:") } }
+        func initialQueued() -> Bool {
+            fixture.manager.liveSession(for: "child")?.queue.contains {
+                $0.delegatedSource?.deliveries.contains { $0.messageId == initialID } == true
+            } == true
+        }
+        // Every lease read is the manager about to act on the child. Once it
+        // reads as ready, the parent may `session_send`, so the stop must
+        // already be applied: a queue clear after that drops the message.
+        var stopPendingWhileReady = false
+        fixture.manager.beforeLeaseReadForTesting = {
+            guard await isReady() else { return }
+            if prompts().contains(initialPrompt) ? !cancelled() : initialQueued() {
+                stopPendingWhileReady = true
+            }
+        }
 
         _ = await fixture.coordinator.create(
             origin: .init(sessionId: "parent", projectId: "project", worktreeId: "worktree"),
@@ -1636,16 +1657,19 @@ struct ACPSessionOrchestrationCoordinatorTests {
             await fixture.coordinator.interruptChildren(of: "parent")
         }
         await admission.release()
-        // `.ready` is written just before the start applies the stop, so a
-        // prompt already out is only settled once its cancel is sent.
         try await waitUntil {
             if cancelled() { return true }
-            return await isReady() && !prompted()
+            return await isReady()
         }
         await promptGate.release()
-        try await waitUntil { await isReady() && queueEmpty() }
+        try await waitUntil { await isReady() }
+        _ = await fixture.coordinator.send(
+            origin: .init(sessionId: "parent", projectId: "project", worktreeId: "worktree"),
+            request: .init(targetSessionId: "child", prompt: "Carry on with the lexer."))
+        try await waitUntil { prompts().contains(followUp) }
 
-        #expect(!prompted() || cancelled())
+        #expect(!stopPendingWhileReady)
+        #expect(prompts() == [followUp] || (prompts() == [initialPrompt, followUp] && cancelled()))
     }
 
     /// Auto-run comes from the peer's request, not this Mac's default.

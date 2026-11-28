@@ -2717,17 +2717,21 @@ public final class ACPSessionOrchestrationCoordinator {
             ) else { return }
         }
         try? await environment.persistence.clearPendingInitialPrompt(childSessionId: childID, updatedAt: environment.now())
-        let markedReady = (try? await environment.persistence.updatePhase(
-            childSessionId: childID, phase: .ready, failureMessage: nil, updatedAt: environment.now()
-        )) != nil
         // Stopped while starting: the first prompt is dropped, or its turn
-        // cancelled if it already went out. Checked after the last await
-        // before the hold is released, so a stop up to here is seen. The
-        // child stays open.
+        // cancelled if it already went out. Applied before `.ready` is
+        // written: from then on the parent can `session_send`, and clearing
+        // the queue after that would drop its message. The child stays open.
         if stoppedWhileStarting.remove(childID) != nil {
             await manager.queueClear(for: childID)
             _ = await manager.interrupt(for: childID)
         }
+        let markedReady = (try? await environment.persistence.updatePhase(
+            childSessionId: childID, phase: .ready, failureMessage: nil, updatedAt: environment.now()
+        )) != nil
+        // A stop that read the child as starting during the awaits above
+        // found it attached and live, so it already cleared the queue (the
+        // held one too) and cancelled the turn itself.
+        stoppedWhileStarting.remove(childID)
         // Unless `.ready` is durable, the child stays held: other instances
         // and the next launch still treat it as starting and reapply the
         // selection.
