@@ -60,7 +60,8 @@ public struct ACPInitializeOutcome: Equatable, Sendable {
     public let supportsSteering: Bool
     public let supportsAsyncTasks: Bool
     public let supportsContextBreakdown: Bool
-    /// The adapter settles foreground turns at their result (`_meta.settleAtResult`).
+    /// The adapter ends a foreground turn at its result while background
+    /// children keep running (see `ACPSubagentTurnPolicy`).
     public let settlesAtResult: Bool
     /// The adapter advertised `_meta.systemPrompt.append` (codex-acp).
     public let supportsSystemPromptAppend: Bool
@@ -375,7 +376,6 @@ public final class ACPConnection: @unchecked Sendable {
             openCodeChildSessionUpdates: true,
             asyncTasks: true,
             contextUsage: true,
-            settleAtResult: true,
             codexHooks: codexHooksReviewEnabled ? .init() : nil,
             forkPoint: .init(),
             diffPatch: .init(),
@@ -432,7 +432,7 @@ public final class ACPConnection: @unchecked Sendable {
             supportsSteering: result.supportsSteering,
             supportsAsyncTasks: result.meta?.asyncTasks?.supportsStop == true,
             supportsContextBreakdown: result.supportsContextBreakdown,
-            settlesAtResult: result.supportsSettleAtResult,
+            settlesAtResult: ACPSubagentTurnPolicy.endsTurnsAtResult(agentInfo: result.agentInfo),
             supportsSystemPromptAppend: result.supportsSystemPromptAppend,
             systemPromptAppendMaxBytes: result.systemPromptAppendMaxBytes,
             sessionIndex: result.meta?.sessionIndex?.support,
