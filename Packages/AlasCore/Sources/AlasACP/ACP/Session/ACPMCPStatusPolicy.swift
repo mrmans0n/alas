@@ -1,6 +1,16 @@
 import Foundation
 import AlasModel
 
+/// What keeps the built-in "alas" MCP server out of the attached agent.
+public enum BuiltInMCPPolicyBlock: Equatable, Sendable {
+    /// A managed MCP allowlist (Codex requirements), which allows servers by
+    /// name and by URL or command. `source` names where it comes from.
+    case allowlist(source: String)
+    /// Claude Code's managed `disableSideloadFlags`: MCP servers only from
+    /// sources an administrator approved, so no name or transport gets past it.
+    case sideloadDisabled
+}
+
 /// Warning state for the built-in "alas" MCP server on the current attach.
 /// Drives the status control's warning treatment and whether the
 /// "switch to HTTP transport" action is offered.
@@ -17,9 +27,8 @@ public enum BuiltInMCPWarning: Equatable, Sendable {
     /// support, so offering the switch would loop back to stdio.
     case httpUnsupported
     /// The agent's managed policy disables the server before it can start,
-    /// so neither a transport switch nor a reconnect alone helps. Carries
-    /// where the policy comes from.
-    case blockedByAgentPolicy(source: String)
+    /// so neither a transport switch nor a reconnect alone helps.
+    case blockedByAgentPolicy(BuiltInMCPPolicyBlock)
 }
 
 /// Presentation-only state for the MCP attachment status control. The
@@ -68,7 +77,7 @@ public struct ACPMCPStatusState: Equatable, Sendable {
         preambleSent: Bool = false,
         externalStatus: ACPMCPExternalStatus? = nil,
         builtInRegistration: MCPServerRegistration = .unknown,
-        builtInPolicyBlock: String? = nil,
+        builtInPolicyBlock: BuiltInMCPPolicyBlock? = nil,
         adapterSupportsHTTP: Bool = true
     ) {
         guard let summary,
@@ -83,7 +92,7 @@ public struct ACPMCPStatusState: Equatable, Sendable {
         if builtInRegistration != .notRegistered {
             builtInWarning = .none
         } else if let builtInPolicyBlock {
-            builtInWarning = .blockedByAgentPolicy(source: builtInPolicyBlock)
+            builtInWarning = .blockedByAgentPolicy(builtInPolicyBlock)
         } else if attachedBuiltInTransport == .http {
             // Already on HTTP and still not registered — the switch cannot help.
             builtInWarning = .alreadyHTTP

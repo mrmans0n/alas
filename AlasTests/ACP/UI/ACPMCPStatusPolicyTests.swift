@@ -328,7 +328,7 @@ struct ACPMCPStatusPolicyTests {
     }
 
     @Test("a policy block replaces the transport advice only while the server is not registered", arguments: [
-        (MCPServerRegistration.notRegistered, BuiltInMCPWarning.blockedByAgentPolicy(source: "managed requirements")),
+        (MCPServerRegistration.notRegistered, BuiltInMCPWarning.blockedByAgentPolicy(.allowlist(source: "managed requirements"))),
         (.registered, .none),
         (.unknown, .none),
     ])
@@ -336,7 +336,7 @@ struct ACPMCPStatusPolicyTests {
         let state = ACPMCPStatusState(
             summary: builtInSummary(transport: .stdio), currentServers: [],
             builtInRegistration: registration,
-            builtInPolicyBlock: "managed requirements",
+            builtInPolicyBlock: .allowlist(source: "managed requirements"),
             adapterSupportsHTTP: true)
         #expect(state?.builtInWarning == expected)
         #expect(state?.showsSwitchToHTTPAction == false)
