@@ -1,0 +1,14 @@
+{
+  "version": "0.24.11",
+  "headline": {
+    "title": "Faster Device Debugging",
+    "body": "Read Android 16 emulator screens faster, then crop and send annotated iOS or Android captures straight to an agent chat.",
+    "media": "media/0.24.11-device-debugging.png",
+    "action": "openComputerUseSettings",
+    "actionLabel": "Open Computer Use"
+  },
+  "also": [
+    { "title": "Delegate to Any Agent" },
+    { "title": "Project VM Bases" }
+  ]
+}
