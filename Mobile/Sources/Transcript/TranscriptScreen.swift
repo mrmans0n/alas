@@ -4,7 +4,6 @@ import SwiftUI
 /// One session's live transcript.
 struct TranscriptScreen: View {
     @Environment(SessionRegistry.self) private var registry
-    @Environment(\.horizontalSizeClass) private var sizeClass
     let hostID: UUID
     let sessionId: String
     @State private var held: (session: TranscriptSession, token: ListenerToken)?
@@ -217,9 +216,7 @@ struct TranscriptScreen: View {
             .navigationTitle(session.summary?.title ?? "Session")
             .navigationSubtitle(subtitle(session))
             .navigationBarTitleDisplayMode(.inline)
-            // On the iPhone a conversation gets the whole screen, as in Messages; the composer takes the
-            // tab bar's place. Where the session sits beside its list (iPad), the tabs stay.
-            .toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+            .sessionTabBar()
             .toolbarTitleMenu {
                 if !session.hasEnded {
                     Button("Rename…", systemImage: "pencil") {
@@ -473,4 +470,19 @@ private struct EndedBar: View {
         .padding(.vertical, 12)
         .background(.bar)
     }
+}
+
+/// On the iPhone a conversation gets the whole screen, as in Messages; the composer takes the tab bar's
+/// place. Where the session sits beside its list (iPad), the tabs stay. Each page pushed from a session
+/// applies it too: a pushed page shows the tab bar again unless it says otherwise.
+private struct SessionTabBar: ViewModifier {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    func body(content: Content) -> some View {
+        content.toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+    }
+}
+
+extension View {
+    func sessionTabBar() -> some View { modifier(SessionTabBar()) }
 }

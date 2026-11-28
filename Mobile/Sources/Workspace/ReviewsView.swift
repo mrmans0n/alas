@@ -41,6 +41,7 @@ struct ReviewsView: View {
         }
         .navigationTitle("Reviews")
         .navigationBarTitleDisplayMode(.inline)
+        .sessionTabBar()
         .background(Color(.systemBackground))
         // Runs again on coming back from a review, whose counts may have changed.
         .task { await load() }
@@ -111,6 +112,7 @@ private struct ReviewDetailView: View {
         }
         .navigationTitle(summary.title)
         .navigationBarTitleDisplayMode(.inline)
+        .sessionTabBar()
         .background(Color(.systemBackground))
         .task { await load() }
         .toolbar {

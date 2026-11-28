@@ -567,6 +567,7 @@ struct CommitFilesView: View {
         .navigationTitle(workspace.commit?.commit.shortSha ?? "Commit")
         .navigationSubtitle(workspace.commit?.commit.author ?? "")
         .navigationBarTitleDisplayMode(.inline)
+        .sessionTabBar()
         .background(Color(.systemBackground))
         .commitReviewDestination(workspace)
     }

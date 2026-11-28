@@ -5,7 +5,6 @@ import SwiftUI
 struct ReviewScreen: View {
     let workspace: SessionWorkspace
     @State private var document: ReviewDocument
-    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var actionBarHeight: CGFloat = 0
 
     init(workspace: SessionWorkspace, source: ReviewSource, focus: ReviewEntryID?) {
@@ -29,9 +28,7 @@ struct ReviewScreen: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .background(Color(.systemBackground))
-            // As in the session it opens from: on the iPhone the action bar takes the tab bar's place. Set here
-            // because a pull request's review pushes from the Reviews list, past the session's own setting.
-            .toolbar(sizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+            .sessionTabBar()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     let wraps = ReviewPreferences.shared.wrapsLines
