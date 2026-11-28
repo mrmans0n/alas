@@ -2618,10 +2618,13 @@ struct HostProtocolServerTests {
         (.browser, .delegation, false),
         (.alasInstance, .full, false),
     ])
-    func anAppHostServesDraftReviewsToTheUsersOwnClients(kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool) async throws {
+    func anAppHostServesDraftReviewsAndPullRequestStatusToTheUsersOwnClients(
+        kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool
+    ) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment())
         defer { fixture.tearDown() }
         let (_, ref) = try await fixture.mainWorktree()
+        fixture.core.reviewStatusRefresh = { _ in }
         let server = HostProtocolServer(host: fixture.host)
         server.delegationPairing = RemotePairingService(store: MemoryDeviceStore(devices: [RemoteDevice(
             id: "d1", name: "d1", tokenHash: "d1", createdAt: .distantPast, lastSeenAt: nil, kind: kind, scope: scope
@@ -2643,6 +2646,14 @@ struct HostProtocolServerTests {
         } else {
             #expect(result == .failure(error: .invalidRequest(reason: "This host does not serve reviews.")))
         }
+
+        await connection.receive(HostClientMessage(id: 2, request: .reviewStatus(worktree: ref)))
+        guard case .response(2, let status) = client.messages.last else {
+            Issue.record("no status response")
+            return
+        }
+        let refused = HostResponse.failure(error: .invalidRequest(reason: "This host does not serve git actions."))
+        #expect((status != refused) == served)
     }
 
     /// The phone lists where a review can go and sends it through the app's
