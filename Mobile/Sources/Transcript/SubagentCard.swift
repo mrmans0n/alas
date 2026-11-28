@@ -137,6 +137,7 @@ struct SubagentScreen: View {
             .navigationTitle(SubagentStatus.name(subagent))
             .navigationSubtitle(SubagentStatus.label(state))
             .navigationBarTitleDisplayMode(.inline)
+            .sessionTabBar()
             // Restarts when the child finishes, for one last read of its final rows, and stops in the
             // background. A read that could not go out (host offline) is retried until a reply lands.
             // The parent row's state restarts it too, so a child that resumes is read again.

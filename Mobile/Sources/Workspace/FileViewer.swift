@@ -98,6 +98,7 @@ struct FileViewer: View {
             }
         }
         .background(Color(.systemBackground))
+        .sessionTabBar()
         .navigationDestination(isPresented: $showHistory) { FileHistoryView(workspace: workspace, path: path) }
         .alert("Couldn't open that", isPresented: Binding { linkError != nil } set: { if !$0 { linkError = nil } }) {
             Button("OK", role: .cancel) {}
@@ -143,6 +144,7 @@ private struct FileHistoryView: View {
         }
         .navigationTitle("History")
         .navigationBarTitleDisplayMode(.inline)
+        .sessionTabBar()
         .task {
             switch await workspace.fileHistory(path) {
             case .success(let found): history = .loaded(found)
