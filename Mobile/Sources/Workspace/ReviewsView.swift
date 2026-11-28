@@ -300,7 +300,7 @@ private struct ReviewDetailView: View {
         }
         var moved: [String: ClosedRange<Int>] = [:]
         for (path, comments) in Dictionary(grouping: quoting, by: \.path) {
-            guard let text = await workspace.peekFile(path) else { continue }
+            guard let text = await workspace.peekRepositoryFile(path) else { continue }
             moved.merge(ReviewCommentPlacement.moved(comments.map(ReviewPlaceable.init), inFile: text)) { $1 }
         }
         return moved
