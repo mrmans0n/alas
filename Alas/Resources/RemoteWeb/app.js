@@ -955,6 +955,7 @@ function openSession(id) {
   changesState = { comparisonRef: null, metricsAvailable: true, files: [], staged: [], unstaged: [], commits: [], truncated: false, loaded: false };
   reviewState = { sessionId: id, comments: [], sent: {}, readError: "" };
   reviewSending = null;
+  renderReviewBar();   // now, not on the next change list: that may never come, and its buttons act on this session
   fileTreeTruncatedPaths = new Set();
   detailStack = [];
   resetChangesAndFilesDOM();
