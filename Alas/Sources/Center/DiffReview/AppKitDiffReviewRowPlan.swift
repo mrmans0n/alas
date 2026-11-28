@@ -836,7 +836,10 @@ enum AppKitDiffReviewRowPlanBuilder {
                     }
                 }
                 for comment in segment.draftComments {
-                    appendDraft(comment, contextRows: segment.rows, input: input, rows: &rows, fallbacks: &fallbacks)
+                    appendDraft(
+                        comment, contextRows: segment.rows, movedLines: context.draftPlacement.movedLines[comment.id],
+                        input: input, rows: &rows, fallbacks: &fallbacks
+                    )
                 }
                 if segment.showsComposer {
                     appendComposer(scopeID: segment.id, input: input, rows: &rows, contextRows: segment.rows)
@@ -956,6 +959,7 @@ enum AppKitDiffReviewRowPlanBuilder {
     private static func appendDraft(
         _ comment: ReviewDraftComment,
         contextRows: [DiffDisplayRow]?,
+        movedLines: ClosedRange<Int>? = nil,
         input: AppKitDiffReviewRowInput,
         rows: inout [AppKitDiffRowSpec],
         fallbacks: inout [String: String]
@@ -963,7 +967,8 @@ enum AppKitDiffReviewRowPlanBuilder {
         let target = DiffReviewDraftCommentTargetID.targetID(commentID: comment.id, fileID: input.file.id)
         let id = AppKitDiffReviewRowID.draftComment(target)
         append(
-            &rows, id: id, input: input, signature: accessorySignature(comment, contextRows: contextRows), height: 112,
+            &rows, id: id, input: input, signature: accessorySignature([comment.hashValue, movedLines.hashValue], contextRows: contextRows),
+            height: 112,
             retention: input.state.activeDraftCommentEditorID == comment.id ? .pinned : .recyclable,
             draftAvailability: input.state.actionRelay.draftCommentAvailability(for: comment),
             draftAgentTargets: (input.draftCommentActions ?? input.state.actionRelay.draftCommentActionsForRow)
@@ -972,7 +977,7 @@ enum AppKitDiffReviewRowPlanBuilder {
             draftCommentEditing: input.state.draftCommentEditors[comment.id]?.isEditing ?? false,
             contextRowCount: contextRows?.count
         ) {
-            AnyView(AppKitDiffReviewDraftCommentRowBody(comment: comment, input: input, rows: contextRows))
+            AnyView(AppKitDiffReviewDraftCommentRowBody(comment: comment, input: input, rows: contextRows, movedLines: movedLines))
         }
         fallbacks[id] = id
     }
@@ -1747,6 +1752,7 @@ struct AppKitDiffReviewDraftCommentRowBody: View {
     let comment: ReviewDraftComment
     let input: AppKitDiffReviewRowInput
     var rows: [DiffDisplayRow]? = nil
+    var movedLines: ClosedRange<Int>? = nil
 
     @ViewBuilder
     var body: some View {
@@ -1771,6 +1777,7 @@ struct AppKitDiffReviewDraftCommentRowBody: View {
             comment: comment, file: input.file.summary,
             isFocused: comment.id == input.focusedDraftCommentID,
             markerNumber: markerNumber,
+            movedLines: movedLines,
             actions: input.draftCommentActions ?? input.state.actionRelay.draftCommentActionsForRow,
             reviewFeedbackTarget: input.reviewFeedbackTarget ?? .init(
                 title: input.file.summary.path, repositoryPath: nil,

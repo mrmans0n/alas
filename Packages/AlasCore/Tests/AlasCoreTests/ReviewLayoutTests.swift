@@ -182,6 +182,19 @@ struct ReviewLayoutTests {
         #expect(ReviewCommentPlacement.place([item], in: Self.movedHunks) == [ReviewPlacedComment(id: "a", row: row, movedTo: movedTo)])
     }
 
+    /// The Reviews list, which has no diff, reads where a comment's code is in the file on disk.
+    @Test(arguments: [
+        ("new", 2, "let b = 2", 4...4),
+        ("new", 1, "let a = 1", nil),
+        ("old", 2, "let b = 2", nil),
+        ("new", 2, "let gone = 0", nil),
+    ] as [(String, Int, String, ClosedRange<Int>?)])
+    func commentsFollowTheirCodeInTheFile(side: String, line: Int, quote: String, movedTo: ClosedRange<Int>?) {
+        let file = "let a = 1\n// added\n// added\nlet b = 2\n"
+        let comment = ReviewPlaceable(id: "a", side: side, line: line, endLine: nil, selectedText: quote)
+        #expect(ReviewCommentPlacement.moved([comment], inFile: file)["a"] == movedTo)
+    }
+
     @Test
     func commentRowsKeepInputOrderAndOutdatedOnesGoToTheTop() {
         let items = [

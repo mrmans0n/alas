@@ -85,7 +85,34 @@ public struct ReviewQuotedLines: Sendable {
     }
 }
 
+extension ReviewPlaceable {
+    public init(_ comment: RemoteReviewComment) {
+        guard case .line(let side, let start, let end, let quoted) = comment.anchor else {
+            self.init(id: comment.id, side: nil, line: nil, endLine: nil)
+            return
+        }
+        self.init(id: comment.id, side: side, line: start, endLine: end, selectedText: quoted)
+    }
+}
+
 public enum ReviewCommentPlacement {
+    /// Where each new-side comment that quotes its code reads now in `text`, the file as it is on disk,
+    /// by comment id; only comments whose code has moved.
+    public static func moved(_ comments: [ReviewPlaceable], inFile text: String) -> [String: ClosedRange<Int>] {
+        var lines = ReviewQuotedLines()
+        for (i, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            lines.append(number: i + 1, text: String(line))
+        }
+        var moved: [String: ClosedRange<Int>] = [:]
+        for comment in comments {
+            guard comment.side == "new", let start = comment.line,
+                  case .moved(let range) = lines.locate(start: start, end: comment.endLine ?? start, quoted: comment.selectedText)
+            else { continue }
+            moved[comment.id] = range
+        }
+        return moved
+    }
+
     /// Row index (into `ReviewLayout.rows(for:folded:false)`) after which each comment goes, in input order;
     /// nil = top of file, shown as Outdated. A comment that quotes its lines follows them
     /// (`ReviewQuotedLines.locate`).

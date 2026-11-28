@@ -690,6 +690,8 @@ struct ReviewDraftCommentCard: View {
     let file: DiffReviewFileSummary
     let isFocused: Bool
     var markerNumber: Int? = nil
+    /// Where a quoted comment shows when its code has moved since it was written.
+    var movedLines: ClosedRange<Int>? = nil
     let actions: ReviewDraftCommentActions
     let reviewFeedbackTarget: ReviewFeedbackTarget
     let onSelect: (ReviewDraftComment) -> Void
@@ -1091,7 +1093,7 @@ struct ReviewDraftCommentCard: View {
         case .image(let side, let x, let y):
             return String(format: "%@ image at %.1f%%, %.1f%%", side.rawValue, x * 100, y * 100)
         case .line(_, let startLine, let endLine, _):
-            let range = min(startLine, endLine ?? startLine)...max(startLine, endLine ?? startLine)
+            let range = movedLines ?? min(startLine, endLine ?? startLine)...max(startLine, endLine ?? startLine)
             if range.lowerBound == range.upperBound {
                 return "line \(range.lowerBound)"
             }
