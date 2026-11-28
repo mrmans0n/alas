@@ -1485,8 +1485,9 @@ async function refreshPullRequest() {
   if (generation !== prReadGeneration || sessionId !== currentSession || !result.reviewStatus) return;
   const snapshot = result.reviewStatus.snapshot;
   prState.pr = (snapshot && snapshot.reviewRequest) || null;
+  prState.remote = (snapshot && snapshot.remote) || null;
   renderPullRequestCard();
-  if (prState.pr && prState.pr.number !== prReview.number) refreshPullRequestReview();
+  if (prState.pr && pullRequestKey() !== prReview.key) refreshPullRequestReview();
   else renderPullRequestReview();
 }
 
@@ -1565,8 +1566,14 @@ function renderPullRequestCard() {
 let prReview = emptyPullRequestReview();
 let prReviewGeneration = 0;
 
+// The card's pull request by its repository and number: which review the threads below it are of.
+function pullRequestKey() {
+  const { pr, remote } = prState;
+  return pr ? JSON.stringify([remote && remote.kind, remote && remote.host, remote && remote.owner, remote && remote.repository, pr.number]) : null;
+}
+
 function emptyPullRequestReview() {
-  return { number: null, sessionId: null, missing: false, data: null, draftCount: 0, error: "", notice: "", loading: false,
+  return { key: null, number: null, sessionId: null, missing: false, data: null, draftCount: 0, error: "", notice: "", loading: false,
     replies: {}, acting: {}, threadErrors: {}, submit: null, focus: null };
 }
 
@@ -1588,7 +1595,7 @@ async function refreshPullRequestReview() {
   const worktree = pullRequestReviewWorktree();
   const pr = prState.pr;
   if (!worktree || !pr) return renderPullRequestReview();
-  if (prReview.number !== pr.number) prReview = { ...emptyPullRequestReview(), number: pr.number };
+  if (prReview.key !== pullRequestKey()) prReview = { ...emptyPullRequestReview(), number: pr.number, key: pullRequestKey() };
   const mine = prReview;
   const generation = ++prReviewGeneration;
   const stale = () => generation !== prReviewGeneration || prReview !== mine;
@@ -1601,7 +1608,7 @@ async function refreshPullRequestReview() {
     Object.assign(mine, { loading: false, error: unreadable(listed) });
     return renderPullRequestReview();
   }
-  const reviewId = RemoteChangesView.pullRequestReviewID(reviews, pr.number);
+  const reviewId = RemoteChangesView.pullRequestReviewID(reviews, prState.remote, pr.number);
   if (!reviewId) {
     Object.assign(mine, { loading: false, error: "", sessionId: null, missing: true, data: null });
     return renderPullRequestReview();
@@ -1693,7 +1700,7 @@ function renderPullRequestReview() {
   box.innerHTML = "";
   const mine = prReview;
   const pr = prState.pr;
-  const shown = !!pr && !!pullRequestReviewWorktree() && mine.number === pr.number;
+  const shown = !!pr && !!pullRequestReviewWorktree() && mine.key === pullRequestKey();
   box.classList.toggle("hidden", !shown);
   if (!shown) return;
   const data = mine.data;

@@ -314,13 +314,19 @@ function shepherdActions(shepherd) {
   return shepherd.resumable ? ["resume", "stop"] : ["stop"];
 }
 
-// The draft session id of the worktree's newest review of pull request `number` (HostReviewSummary list), if any.
-function pullRequestReviewID(reviews, number) {
+// The draft session id of the worktree's newest review of pull request `number` on `remote` (the
+// CodeHostRemote reviewStatus read it from), if any. A fork checkout can review the same number on
+// another remote, so provider, host and repository must match too.
+function pullRequestReviewID(reviews, remote, number) {
+  if (!remote || !remote.kind || !remote.host || !remote.owner || !remote.repository) return null;
+  const slug = (remote.owner + "/" + remote.repository).split("/").filter(Boolean).join("/").toLowerCase();
   const target = summary => summary && summary.record && summary.record.target;
   const matches = (reviews || []).filter(summary => {
     const t = target(summary);
     const request = t && t.kind === "review-request" && t.payload && t.payload.reviewRequest;
-    return !!request && request.number === number && typeof t.draftSessionID === "string";
+    return !!request && request.number === number && typeof t.draftSessionID === "string"
+      && request.provider === remote.kind && String(request.host).toLowerCase() === remote.host.toLowerCase()
+      && String(request.repositorySlug).toLowerCase() === slug;
   });
   matches.sort((a, b) => String(b.record.updatedAt).localeCompare(String(a.record.updatedAt)));
   return matches.length ? target(matches[0]).draftSessionID : null;

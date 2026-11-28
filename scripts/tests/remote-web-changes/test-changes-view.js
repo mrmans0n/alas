@@ -289,10 +289,14 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
 }
 
 {
-  const review = (number, updatedAt, kind = "review-request") => ({ record: { updatedAt, target: {
-    kind, draftSessionID: kind + number + updatedAt, payload: { reviewRequest: { number } } } } });
-  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01"), review(7, "2026-02-01"), review(8, "2026-03-01")], 7), "review-request72026-02-01");
-  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01", "branch")], 7), null);
+  const review = (number, updatedAt, kind = "review-request", repositorySlug = "me/app") => ({ record: { updatedAt, target: {
+    kind, draftSessionID: kind + number + updatedAt, payload: { reviewRequest: { provider: "github", host: "github.com", repositorySlug, number } } } } });
+  const origin = { kind: "github", host: "GitHub.com", owner: "Me", repository: "app" };
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01"), review(7, "2026-02-01"), review(8, "2026-03-01")], origin, 7), "review-request72026-02-01");
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01", "branch")], origin, 7), null);
+  // The same number on a fork's upstream is another pull request; without a remote, none is.
+  assert.equal(view.pullRequestReviewID([review(7, "2026-03-01", "review-request", "upstream/app"), review(7, "2026-01-01")], origin, 7), "review-request72026-01-01");
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01")], null, 7), null);
 
   const line = (extra = {}) => ({ state: "active", bodyMarkdown: "x", anchor: { line: { side: "new", startLine: 3 } }, ...extra });
   assert.equal(view.publishableDrafts([line(), line({ providerPublish: {} }), line({ state: "resolved" }), line({ bodyMarkdown: " " }),
