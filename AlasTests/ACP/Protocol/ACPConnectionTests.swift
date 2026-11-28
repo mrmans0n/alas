@@ -32,7 +32,7 @@ struct ACPConnectionTests {
             let meta = try #require(capabilities["_meta"] as? [String: Any])
             #expect((meta["goal"] as? [String: Any])?.isEmpty == true)
             #expect(meta["async-tasks"] as? Bool == true)
-            #expect(Set(meta.keys) == ["goal", "async-tasks", "terminal-auth", "parameterizedModelPicker", "opencode/child-session-updates", "contextUsage", "settleAtResult", "sessionIndex", "forkPoint", "diffPatch", "planFile", "sessionFailure", "agentFileChangeReport", "permissionPresentation", "questionCustomAnswer", "recommendedConfigValue", "commandPresentation", "loadReplayEnd", "promptSuggestions", "sessionRewind"])
+            #expect(Set(meta.keys) == ["goal", "async-tasks", "terminal-auth", "parameterizedModelPicker", "opencode/child-session-updates", "contextUsage", "sessionIndex", "forkPoint", "diffPatch", "planFile", "sessionFailure", "agentFileChangeReport", "permissionPresentation", "questionCustomAnswer", "recommendedConfigValue", "commandPresentation", "loadReplayEnd", "promptSuggestions", "sessionRewind"])
             // The client-neutral session index opt-in, never the AIR declaration.
             #expect(meta["sessionIndex"] as? [String: Int] == ["version": 1])
             #expect(meta["forkPoint"] as? [String: Int] == ["version": 1])
@@ -46,7 +46,6 @@ struct ACPConnectionTests {
             #expect(meta["commandPresentation"] as? [String: Int] == ["version": 1])
             #expect(meta["loadReplayEnd"] as? [String: Int] == ["version": 1])
             #expect(meta["promptSuggestions"] as? [String: Int] == ["version": 1])
-            #expect(meta["settleAtResult"] as? Bool == true)
             #expect(meta["jetbrains"] == nil)
             #expect(meta["terminal_output_delta"] == nil)
             #expect(meta["terminal-auth"] as? Bool == true)
@@ -62,19 +61,24 @@ struct ACPConnectionTests {
         _ = try await ACPConnection(client: mock).initialize()
     }
 
-    @Test("settleAtResult is honored only when advertised", arguments: [
-        (#"{"supported":true}"#, true),
-        (#"{"supported":false}"#, false),
-        ("true", false),
-        ("null", false),
+    /// Claude 0.108.1 ends a turn at its result for a client that declares
+    /// subagents, and says nothing back, so only its identity tells.
+    @Test("turns end at their result only for a Claude adapter from 0.108.1", arguments: [
+        ("@alas-ide/claude-agent-acp", "0.113.0-alas.1", true),
+        ("@alas-ide/claude-agent-acp", "0.108.1-alas.1", true),
+        ("@agentclientprotocol/claude-agent-acp", "0.108.1", true),
+        ("@agentclientprotocol/claude-agent-acp", "0.108.0", false),
+        ("@agentclientprotocol/claude-agent-acp", "0.109.0-beta.1", true),
+        ("@alas-ide/codex-acp", "2.12.1-alas.2", false),
     ])
-    func settleAtResultNegotiation(advertisement: String, supported: Bool) async throws {
+    func turnsEndAtResultByAdapter(name: String, version: String, settles: Bool) async throws {
         let mock = ACPMockClient()
         mock.script(method: "initialize") { _ in
-            Data(#"{"protocolVersion":1,"_meta":{"settleAtResult":\#(advertisement)}}"#.utf8)
+            // The retired fork advertisement no longer counts.
+            Data(#"{"protocolVersion":1,"agentInfo":{"name":"\#(name)","version":"\#(version)"},"_meta":{"settleAtResult":{"supported":true}}}"#.utf8)
         }
         let outcome = try await ACPConnection(client: mock).initialize()
-        #expect(outcome.settlesAtResult == supported)
+        #expect(outcome.settlesAtResult == settles)
     }
 
     @Test("a neutral version contract is expected only when advertised", arguments: ["loadReplayEnd", "promptSuggestions"], [
