@@ -1639,10 +1639,12 @@ struct ACPSessionOrchestrationCoordinatorTests {
             return await isReady()
         }
         await promptGate.release()
-        try await waitUntil { await isReady() }
-
-        #expect(!childRequests(client).contains("prompt:Review the parser.") || cancelled())
-        #expect(fixture.manager.liveSession(for: "child")?.queue.isEmpty == true)
+        // The start marks the child ready before it drops the stopped prompt,
+        // so wait for the drop rather than checking the moment it's ready.
+        try await waitUntil {
+            guard await isReady(), fixture.manager.liveSession(for: "child")?.queue.isEmpty == true else { return false }
+            return !childRequests(client).contains("prompt:Review the parser.") || cancelled()
+        }
     }
 
     /// Auto-run comes from the peer's request, not this Mac's default.
