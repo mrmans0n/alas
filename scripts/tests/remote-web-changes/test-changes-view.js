@@ -271,6 +271,23 @@ assert.equal(view.isUserComment({}), true, "the Mac saves the user's comments wi
 // The id the host gives the worktree's local-changes review, field separators escaped.
 assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\u001fw1\u001f/repo/a\\u001fb\u001fall");
 
+{
+  const pr = { number: 7, state: "open", isDraft: false, reviewDecision: "changesRequested" };
+  assert.equal(view.pullRequestLine(pr), "#7 · Open · Changes requested");
+  assert.equal(view.pullRequestLine({ ...pr, isDraft: true, reviewDecision: "unknown" }), "#7 · Draft");
+  assert.equal(view.pullRequestLine({ ...pr, state: "merged", isDraft: true }), "#7 · Merged · Changes requested");
+
+  // A failure outranks a pending check, which outranks a pass; skipped checks only count.
+  assert.deepEqual(view.checksSummary([{ bucket: "pass" }, { bucket: "pending" }, { bucket: "fail" }, { bucket: "pass" }]),
+    { bucket: "fail", text: "1 failed · 1 pending · 2 passed" });
+  assert.deepEqual(view.checksSummary([{ bucket: "skipping" }]), { bucket: "skipping", text: "1 check" });
+
+  assert.deepEqual(view.shepherdActions(null), ["ship"]);
+  assert.deepEqual(view.shepherdActions({ badge: "attention", resumable: true }), ["resume", "stop"]);
+  assert.deepEqual(view.shepherdActions({ badge: "waiting" }), ["stop"]);
+  assert.deepEqual(view.shepherdActions({ badge: "merged", resumable: true }), []);
+}
+
 // The bundled @pierre/diffs parses the patch built from the host's hunks: the file keeps its own
 // name, counts come from the lines even when the host's header disagrees, and a missing final
 // newline survives.

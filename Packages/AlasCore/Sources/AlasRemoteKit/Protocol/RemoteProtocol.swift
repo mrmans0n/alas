@@ -1859,7 +1859,8 @@ public enum HostProtocolCapability: Sendable {
     /// app host included.
     public static let worktreesHunksPhoneV1 = "host.worktrees.hunks.phone.v1"
     /// Hosts that serve `shepherdSession`, and list each session's shepherd,
-    /// to a device paired as the native phone app, an app host included.
+    /// to a device paired as the native phone app, an app host included. A
+    /// browser paired with full scope is served the same.
     public static let shepherdsPhoneV1 = "host.shepherds.phone.v1"
     /// Hosts that serve `attention` and `dismissAttention` to a device paired
     /// as the native phone app, an app host included.
@@ -1875,6 +1876,9 @@ public enum HostProtocolCapability: Sendable {
     /// `sendReviewToAgent`, to a browser paired with full scope, an app host
     /// included.
     public static let reviewsBrowserV1 = "host.reviews.browser.v1"
+    /// Hosts that serve `reviewStatus` to a browser paired with full scope,
+    /// an app host included.
+    public static let reviewStatusBrowserV1 = "host.reviewStatus.browser.v1"
     /// Hosts that serve `readProviderReview`, `mutateReviewThread` and
     /// `publishReview` to a device paired as the native phone app, an app
     /// host included.

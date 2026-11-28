@@ -497,6 +497,7 @@ function handle(msg) {
       };
       renderChanges();
       refreshReview();
+      refreshPullRequest();
       break;
     case "changeListFailed":
       if (msg.sessionId !== currentSession) break;
@@ -955,6 +956,9 @@ function openSession(id) {
   changesState = { comparisonRef: null, metricsAvailable: true, files: [], staged: [], unstaged: [], commits: [], truncated: false, loaded: false };
   reviewState = { sessionId: id, comments: [], sent: {}, readError: "" };
   reviewSending = null;
+  prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "" };
+  renderPullRequestCard();
+  watchShepherd();
   renderReviewBar();   // now, not on the next change list: that may never come, and its buttons act on this session
   fileTreeTruncatedPaths = new Set();
   detailStack = [];
@@ -1407,6 +1411,14 @@ function failHostRequests() {
 function hostFailure(result) {
   const error = result && result.failure && result.failure.error;
   if (!error) return null;
+  // A session's refusal names a case, worded as the phone words it.
+  const refusal = error.session && error.session.refusal;
+  if (refusal) {
+    if (refusal.notWriter) return "Take over this session first.";
+    if (refusal.notFound) return "The host no longer lists this session.";
+    if (refusal.promptRejected) return "The session didn't take the prompt.";
+    if (refusal.ownerUnavailable && refusal.ownerUnavailable.reason) return refusal.ownerUnavailable.reason;
+  }
   const detail = Object.values(error)[0];
   const text = detail && (detail.reason || detail.message || detail.what);
   return typeof text === "string" && text ? text : "The host refused it.";
@@ -1428,10 +1440,178 @@ function activeCapabilities() {
 function reviewTarget() {
   const caps = activeCapabilities();
   if (!caps.includes("host.reviews.v1") && !caps.includes("host.reviews.browser.v1")) return null;
+  const own = sessionWorktree();
+  return own && { worktree: own.worktree, sessionID: RemoteChangesView.localChangesReviewID(own.worktreeId, own.worktree.path) };
+}
+
+// The current session's own worktree on this host. A session a gateway relays lives on another machine.
+function sessionWorktree() {
   const summary = currentSession ? listedSessions.get(currentSession) : null;
   const path = summary && summary.worktree && summary.worktree.path;
   if (!summary || summary.serverId || !summary.projectId || !summary.worktreeId || typeof path !== "string" || !path.startsWith("/")) return null;
-  return { worktree: { projectID: summary.projectId, path }, sessionID: RemoteChangesView.localChangesReviewID(summary.worktreeId, path) };
+  return { worktree: { projectID: summary.projectId, path }, worktreeId: summary.worktreeId };
+}
+
+// ---- Pull request card: the worktree's pull request and the session's shepherd
+
+// `pr`: the reviewStatus pull request, null once read without one. `shepherd`: the session list's, once loaded.
+let prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "" };
+let prReadGeneration = 0;
+let shepherdReadGeneration = 0;
+let shepherdPollTimer = null;
+
+function pullRequestWorktree() {
+  const caps = activeCapabilities();
+  if (!caps.includes("host.reviewStatus.browser.v1") && !caps.includes("host.worktrees.git.v1")) return null;
+  const own = sessionWorktree();
+  return own && own.worktree;
+}
+
+function canShepherd() {
+  const caps = activeCapabilities();
+  return (caps.includes("host.shepherds.v1") || caps.includes("host.shepherds.phone.v1")) && !!sessionWorktree();
+}
+
+// A failed read keeps what was shown: the card is a status, and the next change list reads it again.
+async function refreshPullRequest() {
+  const worktree = pullRequestWorktree();
+  const sessionId = currentSession;
+  if (!worktree) return;
+  const generation = ++prReadGeneration;
+  // The host asks the code host first, which can be slow.
+  const result = await hostRequest({ reviewStatus: { worktree } }, 60000);
+  if (generation !== prReadGeneration || sessionId !== currentSession || !result.reviewStatus) return;
+  const snapshot = result.reviewStatus.snapshot;
+  prState.pr = (snapshot && snapshot.reviewRequest) || null;
+  renderPullRequestCard();
+}
+
+async function refreshShepherd() {
+  if (!canShepherd()) return;
+  const sessionId = currentSession;
+  const generation = ++shepherdReadGeneration;
+  const result = await hostRequest({ listSessions: {} });
+  if (generation !== shepherdReadGeneration || sessionId !== currentSession) return;
+  const sessions = result.sessions && result.sessions.sessions;
+  const session = Array.isArray(sessions) ? sessions.find(entry => entry && entry.id === sessionId) : null;
+  if (!session) return;
+  prState.shepherd = session.shepherd || null;
+  prState.shipsStack = !!session.shipsStack;
+  prState.shepherdLoaded = true;
+  renderPullRequestCard();
+}
+
+// ponytail: polls while a session is open, as the phone does, since the host pushes no shepherd changes.
+function watchShepherd() {
+  clearInterval(shepherdPollTimer);
+  shepherdPollTimer = setInterval(() => { if (!document.hidden) refreshShepherd(); }, 20000);
+  refreshShepherd();
+}
+
+async function shepherdAct(action) {
+  const sessionId = currentSession;
+  if (prState.running || !canShepherd()) return;
+  prState.running = action;
+  prState.error = "";
+  renderPullRequestCard();
+  const result = await hostRequest({ shepherdSession: { sessionID: sessionId, action } }, 120000);
+  if (sessionId !== currentSession) return;
+  prState.running = null;
+  prState.error = hostFailure(result) || (result.done ? "" : "The host's answer couldn't be read.");
+  renderPullRequestCard();
+  refreshShepherd();
+}
+
+function safeLink(url) {
+  return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
+}
+
+function linkOut(text, url, className) {
+  const href = safeLink(url);
+  const node = el(href ? "a" : "span", className, text);
+  if (href) { node.href = href; node.target = "_blank"; node.rel = "noopener noreferrer"; }
+  return node;
+}
+
+function renderPullRequestCard() {
+  const card = $("pr-card");
+  const { pr, shepherd } = prState;
+  const shepherds = canShepherd() && prState.shepherdLoaded;
+  card.innerHTML = "";
+  card.classList.toggle("hidden", !pr && !shepherds);
+  if (!pr && !shepherds) return;
+  const detail = (shepherd && shepherd.detail) || null;
+  const title = pr ? pr.title : detail && detail.title;
+  if (title) card.append(linkOut(title, pr ? pr.url : detail.url, "pr-card-title"));
+  const line = pr ? RemoteChangesView.pullRequestLine(pr)
+    : [shepherd && shepherd.number, detail && detail.branch].filter(Boolean).join(" · ");
+  if (line) card.append(el("p", "pr-card-line", line));
+  // The shepherd's checks when it has read them: it is read every 20 seconds, the pull request per change list.
+  const checks = detail && detail.checks ? detail.checks
+    : pr ? (pr.checks || []).map(check => ({ name: check.name, bucket: check.bucket, url: check.detailURL })) : [];
+  if (checks.length) card.append(renderChecks(checks));
+  if (shepherds) card.append(renderShepherd());
+}
+
+function renderChecks(checks) {
+  const box = document.createElement("details");
+  box.className = "pr-checks";
+  const summary = RemoteChangesView.checksSummary(checks);
+  box.append(el("summary", "pr-check is-" + summary.bucket, summary.text));
+  for (const check of checks) box.append(linkOut(check.name, check.url, "pr-check is-" + check.bucket));
+  return box;
+}
+
+function renderShepherd() {
+  const { shepherd, running } = prState;
+  const box = el("div", "pr-shepherd");
+  const detail = (shepherd && shepherd.detail) || null;
+  if (shepherd) {
+    box.append(el("p", "pr-shepherd-status is-" + shepherd.badge, shepherd.phaseLine || shepherd.tooltip || "Shepherding"));
+    if (detail && detail.fixAttemptBudget > 0) box.append(el("p", "pr-card-line", "Attempt " + detail.fixAttempts + " of " + detail.fixAttemptBudget));
+    if (detail && typeof detail.openThreads === "number") {
+      const open = detail.openThreads;
+      box.append(el("p", "pr-card-line", open === 0 ? "No open review threads"
+        : open + (open === 1 ? " open thread, " : " open threads, ") + (detail.trustedThreads || 0) + " from trusted reviewers"));
+    }
+    for (const entry of (detail && detail.stackEntries) || []) {
+      const row = el("div", "pr-stack-entry is-" + entry.badge);
+      row.append(el("span", "pr-stack-position", String(entry.position)), linkOut(entry.number, entry.url, "pr-stack-number"),
+        el("span", "pr-stack-title", entry.title), el("span", "pr-card-line", entry.phaseLine));
+      box.append(row);
+    }
+    const finished = shepherd.badge === "merged" || shepherd.badge === "closed";
+    for (const [key, label, on, off] of [["autoFix", "Auto-fix", "enableAutoFix", "disableAutoFix"], ["autoMerge", "Auto-merge", "enableAutoMerge", "disableAutoMerge"]]) {
+      if (typeof shepherd[key] !== "boolean") continue;
+      const toggle = el("label", "pr-toggle");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = shepherd[key];
+      input.disabled = finished || !!running;
+      input.onchange = () => shepherdAct(input.checked ? on : off);
+      toggle.append(input, document.createTextNode(" " + label));
+      box.append(toggle);
+    }
+  } else {
+    box.append(el("p", "pr-card-line", prState.shipsStack
+      ? "The agent publishes every stack entry as its own pull request. Alas watches CI and reviews, and sends failures back to this session."
+      : "The agent writes the description and opens the pull request. Alas watches CI and reviews, and sends failures back to this session."));
+  }
+  const busy = lastStreamingState !== "idle";
+  const actions = el("div", "review-actions");
+  for (const action of RemoteChangesView.shepherdActions(shepherd)) {
+    const label = { ship: prState.shipsStack ? "Ship stack" : "Ship with agent", resume: "Resume", stop: "Stop shepherding" }[action];
+    const button = el("button", "review-btn" + (action === "ship" ? " is-primary" : ""), running === action ? label + "…" : label);
+    button.type = "button";
+    // Ship asks the agent, which takes it only between turns.
+    button.disabled = !!running || (action === "ship" && busy);
+    button.onclick = () => shepherdAct(action);
+    actions.append(button);
+  }
+  if (!shepherd && busy) box.append(el("p", "pr-card-line", "Ship is available after the current turn."));
+  if (actions.childElementCount) box.append(actions);
+  if (prState.error) box.append(el("p", "sheet-error", prState.error));
+  return box;
 }
 
 // A failed read keeps what was shown and says so in the review bar, with a Retry that only reads again.
@@ -1865,6 +2045,7 @@ function showSessions() {
   transcriptImageLoader.reset();
   if (currentSession) send({ type: "unsubscribe", sessionId: currentSession });
   currentSession = null; canDrive = false; canDriveKnown = false;
+  clearInterval(shepherdPollTimer); shepherdPollTimer = null;
   resetVisualCards(false); visualDrafts.clear(); visualSubmitted.clear(); $("messages").innerHTML = "";   // leaving a session ends its frames, timers, drafts and answered flags
   messages = new Map(); messageNodes = new Map(); transcriptMeta = null; olderFetchInFlight = false; turnCaptions = new Map();
   sessionConfig = null; clearAttachments(); hideConfig(); renderConfigAffordances(); markStopping(false);
@@ -5293,6 +5474,7 @@ function syncStreamingState(streamingState) {
   if (streamingState === "idle" && stopPending) markStopping(false);
   renderDriveBar(streamingState);
   noteStreamingStateForChanges(streamingState);
+  if (prState.shepherdLoaded && !prState.shepherd) renderPullRequestCard();   // Ship waits for the turn to end
 }
 
 // takeOver seizes the lease synchronously server-side and messages are ordered,

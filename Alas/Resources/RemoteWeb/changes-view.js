@@ -289,6 +289,31 @@ function commentLines(comment, placed) {
   return (placed ? "L" : "Was l") + label;
 }
 
+// "#12 · Open · Approved" for a reviewStatus pull request (RemotePullRequest), as the phone words it.
+function pullRequestLine(pr) {
+  const state = pr.state === "merged" ? "Merged" : pr.state === "closed" ? "Closed" : pr.isDraft ? "Draft" : "Open";
+  const review = { approved: "Approved", changesRequested: "Changes requested", reviewRequired: "Review required" }[pr.reviewDecision];
+  return ["#" + pr.number, state, review].filter(Boolean).join(" · ");
+}
+
+// The checks' worst bucket, by ReviewCheckBucket.severity, and "1 failed · 2 passed".
+function checksSummary(checks) {
+  const list = checks || [];
+  const bucket = ["fail", "pending", "cancel", "unknown", "pass", "skipping"].find(b => list.some(c => c.bucket === b)) || "unknown";
+  const count = b => list.filter(c => c.bucket === b).length;
+  const parts = [["failed", count("fail")], ["pending", count("pending")], ["passed", count("pass")]]
+    .filter(([, n]) => n > 0).map(([label, n]) => n + " " + label);
+  return { bucket, text: parts.length ? parts.join(" · ") : list.length + (list.length === 1 ? " check" : " checks") };
+}
+
+// What the Mac's pill offers (HostShepherdAction.offered): Ship without a shepherd, Resume while it is
+// escalated or paused, Stop until it finished, nothing once merged or closed.
+function shepherdActions(shepherd) {
+  if (!shepherd) return ["ship"];
+  if (shepherd.badge === "merged" || shepherd.badge === "closed") return [];
+  return shepherd.resumable ? ["resume", "stop"] : ["stop"];
+}
+
 globalThis.RemoteChangesView = {
   sortFiles,
   splitPath,
@@ -310,5 +335,8 @@ globalThis.RemoteChangesView = {
   isUserComment,
   commentAnnotations,
   commentAuthor,
-  commentLines
+  commentLines,
+  pullRequestLine,
+  checksSummary,
+  shepherdActions
 };

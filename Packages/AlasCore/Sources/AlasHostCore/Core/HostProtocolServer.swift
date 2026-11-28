@@ -461,7 +461,8 @@ public final class HostProtocolConnection {
             host.core.attention.store.acknowledge(eventIDs: eventIDs, at: Date())
             return .done
         case .reviewStatus(let ref):
-            let listed = try gitWorktree(ref)
+            // A read, so the user's own browser gets it too, without the git verbs.
+            let listed = try callerIsUserClient ? visibleWorktree(ref) : gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)
             return .reviewStatus(snapshot: host.reviews.status(of: listed.id))
         case .ggStack(let ref, let refresh):
