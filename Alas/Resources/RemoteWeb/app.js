@@ -1487,8 +1487,9 @@ async function refreshPullRequest() {
   prState.pr = (snapshot && snapshot.reviewRequest) || null;
   prState.remote = (snapshot && snapshot.remote) || null;
   renderPullRequestCard();
+  // The same request's status leaves its threads alone: redrawing them would take focus from a reply being written.
   if (prState.pr && pullRequestKey() !== prReview.key) refreshPullRequestReview();
-  else renderPullRequestReview();
+  else if (!prState.pr) renderPullRequestReview();
 }
 
 async function refreshShepherd() {
