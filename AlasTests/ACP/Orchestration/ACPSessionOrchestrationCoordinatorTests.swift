@@ -1621,6 +1621,8 @@ struct ACPSessionOrchestrationCoordinatorTests {
         let persistence = fixture.persistence
         func isReady() async -> Bool { (try? await persistence.delegation(childSessionId: "child"))??.phase == .ready }
         func cancelled() -> Bool { client.sent.contains { $0.method == "session/cancel" } }
+        func prompted() -> Bool { childRequests(client).contains("prompt:Review the parser.") }
+        func queueEmpty() -> Bool { fixture.manager.liveSession(for: "child")?.queue.isEmpty == true }
 
         _ = await fixture.coordinator.create(
             origin: .init(sessionId: "parent", projectId: "project", worktreeId: "worktree"),
@@ -1634,15 +1636,16 @@ struct ACPSessionOrchestrationCoordinatorTests {
             await fixture.coordinator.interruptChildren(of: "parent")
         }
         await admission.release()
+        // `.ready` is written just before the start applies the stop, so a
+        // prompt already out is only settled once its cancel is sent.
         try await waitUntil {
             if cancelled() { return true }
-            return await isReady()
+            return await isReady() && !prompted()
         }
         await promptGate.release()
-        try await waitUntil { await isReady() }
+        try await waitUntil { await isReady() && queueEmpty() }
 
-        #expect(!childRequests(client).contains("prompt:Review the parser.") || cancelled())
-        #expect(fixture.manager.liveSession(for: "child")?.queue.isEmpty == true)
+        #expect(!prompted() || cancelled())
     }
 
     /// Auto-run comes from the peer's request, not this Mac's default.
