@@ -471,10 +471,13 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// adapter without HTTP MCP falls back to stdio, so offering the switch
     /// would loop back to a `.notRegistered` stdio server.
     @Tracked public var adapterSupportsHTTPMCP: Bool = false
-    /// Where the policy that disables the built-in server in the attached
-    /// agent comes from (a managed MCP allowlist), or nil. Learned on each
-    /// attach; with `.notRegistered` it replaces the generic warning.
-    @Tracked public var builtInMCPPolicyBlock: String?
+    /// The managed policy that keeps the built-in server out of the attached
+    /// agent, or nil. Learned on each attach, from Codex's requirements or a
+    /// Claude notice; with `.notRegistered` it replaces the generic warning.
+    @Tracked public var builtInMCPPolicyBlock: BuiltInMCPPolicyBlock?
+    /// Called when a notice showed that the agent's policy refused the
+    /// built-in server, so the manager can point the preamble at the CLI.
+    public var onBuiltInMCPPolicyBlock: (() -> Void)?
     /// Runtime-only auth method selected by the user in the sign-in banner.
     /// The next attach consumes it by calling ACP `authenticate` after
     /// initialize and before session creation/loading.
@@ -1529,6 +1532,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
             clearRestoredContextRecoveryStatus()
             return appendContextCompactionSummary(chunk)
         case .notice(let notice):
+            noteBuiltInMCPRefusal(notice)
             applyNotice(notice)
             return []
         case .sessionInfoUpdate(let info):
@@ -1753,6 +1757,18 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// clobbering something the user hasn't acknowledged — there's no id/ack
     /// to recover a dropped notice with. The queued notice takes over once
     /// the pinned one clears, either by dismissal or its own auto-dismiss.
+    /// A Claude session that a managed `disableSideloadFlags` started without
+    /// the built-in server says so on a notice, and no hello will ever come.
+    private func noteBuiltInMCPRefusal(_ notice: ACPSessionNotice) {
+        guard builtInMCPRegistration != .registered,
+              let name = mcpAttachmentSummary?.statuses.first(where: { $0.id == BuiltInAlasMCP.statusId })?.name,
+              notice.mcpServersRefusedBySideloadPolicy.contains(name)
+        else { return }
+        builtInMCPPolicyBlock = .sideloadDisabled
+        builtInMCPRegistration = .notRegistered
+        onBuiltInMCPPolicyBlock?()
+    }
+
     private func applyNotice(_ notice: ACPSessionNotice) {
         if let active = activeNotice, active.isVisuallyIdentical(to: notice) { return }
         if let active = activeNotice, !active.severity.behavesAsInfo {

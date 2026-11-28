@@ -7790,6 +7790,14 @@ extension ACPSessionManager {
             // control stops warning about a server that is no longer requested.
             session.builtInMCPRegistration = .unknown
             session.builtInMCPPolicyBlock = nil
+            session.onBuiltInMCPPolicyBlock = { [weak self, weak session] in
+                guard let self, let session,
+                      self.mcpRegistrationAttachEpoch[sessionId] == mcpRegistrationEpoch else { return }
+                mcpRegistrationLogger.notice(
+                    "blocked by agent policy session=\(sessionId, privacy: .public) epoch=\(mcpRegistrationEpoch) source=notice"
+                )
+                self.useCLIPreambleForBlockedBuiltIn(sessionId: sessionId, session: session)
+            }
             // Codex drops a server its managed requirements do not allow
             // without connecting to it or reporting it over ACP, so ask its
             // CLI instead of waiting for a hello that cannot come. A block
@@ -7799,20 +7807,23 @@ extension ACPSessionManager {
                let server = builtInMCP?.server, let builtInMCPPolicyProbe {
                 let cwd = worktreePath
                 let policyKey = session.agentId + "\u{0}" + BuiltInAlasMCP.policyIdentity(of: server)
-                session.builtInMCPPolicyBlock = builtInMCPPolicyBlocks[policyKey]
+                session.builtInMCPPolicyBlock = builtInMCPPolicyBlocks[policyKey].map { .allowlist(source: $0) }
                 Task { @MainActor [weak self, weak session] in
                     let source = await builtInMCPPolicyProbe(agentLaunchSpec, server, cwd)
                     guard let self else { return }
                     self.builtInMCPPolicyBlocks[policyKey] = source
                     guard let session, self.mcpRegistrationAttachEpoch[sessionId] == mcpRegistrationEpoch else { return }
-                    // A remembered block the probe no longer confirms is gone.
+                    // A remembered block the probe no longer confirms is gone. A
+                    // block a Claude notice reported is not the probe's to clear,
+                    // and the CLI twin stays for one that may still come.
                     guard let source else {
-                        session.builtInMCPPolicyBlock = nil
-                        self.blockedBuiltInPreambles[sessionId] = nil
+                        if case .allowlist = session.builtInMCPPolicyBlock {
+                            session.builtInMCPPolicyBlock = nil
+                        }
                         return
                     }
                     guard session.builtInMCPRegistration != .registered else { return }
-                    session.builtInMCPPolicyBlock = source
+                    session.builtInMCPPolicyBlock = .allowlist(source: source)
                     session.builtInMCPRegistration = .notRegistered
                     mcpRegistrationLogger.notice(
                         "blocked by agent policy session=\(sessionId, privacy: .public) epoch=\(mcpRegistrationEpoch) name=\(server.name, privacy: .public) source=\(source, privacy: .public)"

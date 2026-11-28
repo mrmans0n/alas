@@ -265,11 +265,15 @@ private struct ACPMCPStatusPopover: View {
             return "Already using HTTP; check whether your agent policy allows http://localhost MCP servers."
         case .httpUnsupported:
             return "This agent does not advertise HTTP MCP support."
-        case .blockedByAgentPolicy(let source):
+        case .blockedByAgentPolicy(.allowlist(let source)):
             return "The agent's managed policy blocks this server (\(source)), so this session drives Alas "
                 + "through the alas CLI instead. Such policies allow MCP servers by name and by URL or command: "
                 + "set an allowed server name for this agent in Settings > Agents and reconnect, or install the "
                 + "Alas skills so agents know the CLI."
+        case .blockedByAgentPolicy(.sideloadDisabled):
+            return "The agent's managed settings (disableSideloadFlags) allow MCP servers only from sources "
+                + "an administrator approved, over any transport, so this session drives Alas through the alas "
+                + "CLI instead. Install the Alas skills so agents know the CLI."
         }
     }
 

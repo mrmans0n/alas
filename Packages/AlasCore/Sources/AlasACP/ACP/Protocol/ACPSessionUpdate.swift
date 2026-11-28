@@ -441,6 +441,24 @@ public struct ACPSessionNotice: Codable, Equatable, Sendable {
     }
 }
 
+extension ACPSessionNotice {
+    /// The MCP servers that an agent started the session without because a
+    /// managed `disableSideloadFlags` refused them. Claude says so on the
+    /// notice: `_meta.claudeCode { kind: "mcpServerStatus", server | servers,
+    /// status: "failed", reason: "sideload_flags_disabled" }`. Empty for any
+    /// other notice, including a server that failed for another reason.
+    public var mcpServersRefusedBySideloadPolicy: [String] {
+        let root = metadata?.value as? [String: AnyCodable]
+        guard let claude = root?["claudeCode"]?.value as? [String: AnyCodable],
+              claude["kind"]?.value as? String == "mcpServerStatus",
+              claude["status"]?.value as? String == "failed",
+              claude["reason"]?.value as? String == "sideload_flags_disabled"
+        else { return [] }
+        if let server = claude["server"]?.value as? String { return [server] }
+        return (claude["servers"]?.value as? [AnyCodable])?.compactMap { $0.value as? String } ?? []
+    }
+}
+
 extension ACPSessionNotice.Severity: Codable {
     public init(from decoder: Decoder) throws {
         self.init(rawValue: try decoder.singleValueContainer().decode(String.self))

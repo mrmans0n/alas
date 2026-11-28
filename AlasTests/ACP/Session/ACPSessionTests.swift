@@ -315,6 +315,34 @@ struct ACPSessionTests {
         #expect(session.transcript.streamingState == .idle)
     }
 
+    /// Claude reports a server that a managed `disableSideloadFlags` kept out on a notice.
+    @Test("a notice that policy refused the built-in server blocks it", arguments: [
+        (#"{"kind":"mcpServerStatus","server":"alas","status":"failed","reason":"sideload_flags_disabled"}"#, MCPServerRegistration.unknown, true),
+        (#"{"kind":"mcpServerStatus","servers":["files","alas"],"status":"failed","reason":"sideload_flags_disabled"}"#, .unknown, true),
+        // Failed for another reason, such as an endpoint that could not open: a transport switch may help.
+        (#"{"kind":"mcpServerStatus","server":"alas","status":"failed"}"#, .unknown, false),
+        (#"{"kind":"mcpServerStatus","server":"files","status":"failed","reason":"sideload_flags_disabled"}"#, .unknown, false),
+        (#"{"kind":"mcpServerStatus","server":"alas","status":"failed","reason":"sideload_flags_disabled"}"#, .registered, false),
+    ])
+    func builtInRefusalNotice(claudeCode: String, registration: MCPServerRegistration, blocks: Bool) async throws {
+        let session = ACPSession(id: "s", agentId: "claude", worktreeId: "w", title: "t")
+        session.mcpAttachmentSummary = MCPAttachmentSummary(
+            statuses: [.init(id: BuiltInAlasMCP.statusId, name: "alas", transport: .acp, disposition: .requested)],
+            configurationFingerprint: MCPAttachmentPlanner.configurationFingerprint(for: []))
+        session.builtInMCPRegistration = registration
+        var hooked = 0
+        session.onBuiltInMCPPolicyBlock = { hooked += 1 }
+        let notice = try JSONDecoder().decode(ACPSessionNotice.self, from: Data(
+            #"{"severity":"warning","title":"MCP server failed to start","_meta":{"claudeCode":\#(claudeCode)}}"#.utf8))
+
+        _ = session.apply(.notice(notice))
+
+        #expect(session.builtInMCPPolicyBlock == (blocks ? .sideloadDisabled : nil))
+        #expect(session.builtInMCPRegistration == (blocks ? .notRegistered : registration))
+        #expect(hooked == (blocks ? 1 : 0))
+        #expect(session.activeNotice == notice)
+    }
+
     @Test("notices that only differ by _meta still coalesce as visually identical")
     func noticesDifferingOnlyByMetadataCoalesce() async {
         let session = ACPSession(id: "s", agentId: "codex", worktreeId: "w", title: "t")
