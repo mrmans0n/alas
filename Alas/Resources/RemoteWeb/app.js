@@ -380,6 +380,7 @@ function resetServerScopedState() {
   showRepos();
   notifiedOpen = null;
   failHostRequests();
+  closeSideQuestion();   // while messages still reach the host that owns it
 }
 
 function switchServer(id) {
@@ -432,7 +433,8 @@ function handle(msg) {
     // Scope prompt events to the session currently open — a stale/in-flight
     // event for a session the user already left must not pop or close a sheet.
     case "permissionRequest": handlePromptRequest("permission", msg.sessionId, msg.payload); break;
-    case "permissionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("permission", msg.sessionId); hidePermission(); } break;
+    case "permissionResolved": if (permState && permState.sessionId === msg.sessionId && msg.sessionId !== currentSession) hidePermission();
+      if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("permission", msg.sessionId); hidePermission(); } break;
     case "questionRequest": handlePromptRequest("question", msg.sessionId, msg.payload); break;
     case "questionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("question", msg.sessionId); dismissedQuestion = null; hideQuestion(); } break;
     case "planRequest": handlePromptRequest("plan", msg.sessionId, msg.payload); break;
@@ -3285,6 +3287,8 @@ function setDetailSubtitle(sessionId) {
 }
 
 function handlePromptRequest(kind, sessionId, payload) {
+  // A side question's fetch waits on an approval; it shows over the side sheet.
+  if (kind === "permission" && sideQuestion && sessionId === sideQuestion.sideSessionId) return showPermission(sessionId, payload);
   if (sessionId !== currentSession) return;
   if (createState.open) {
     deferredCreatePrompt = { kind, sessionId, payload };
@@ -6480,6 +6484,7 @@ function closeSideQuestion() {
   sideQuestion = null;
   $("side-sheet").classList.add("hidden");
   if (!q || !q.requestId) return;
+  if (permState && q.sideSessionId && permState.sessionId === q.sideSessionId) hidePermission();
   if (q.sideSessionId) send({ type: "unsubscribe", sessionId: q.sideSessionId });
   send({ type: "dismissSideQuestion", sessionId: q.parent, requestId: q.requestId });
 }
