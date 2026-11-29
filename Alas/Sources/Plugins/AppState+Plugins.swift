@@ -325,6 +325,11 @@ extension AppState {
             })
     }
 
+    /// A native peer can cover the local worktree while its selection is retained underneath.
+    var footerProjectID: String? {
+        peerCoversCenterPane ? nil : selectedPluginProjectID
+    }
+
     var selectedPluginProjectID: String? {
         selectedWorktreeId.flatMap { worktree(withId: $0)?.projectId }
     }

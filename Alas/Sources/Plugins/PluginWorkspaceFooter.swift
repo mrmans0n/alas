@@ -13,7 +13,7 @@ struct PluginWorkspaceFooter: View {
     let state: AppState
 
     var body: some View {
-        if let projectID = state.selectedPluginProjectID, let manager = state.pluginManager {
+        if let projectID = state.footerProjectID, let manager = state.pluginManager {
             let items = manager.plugins.flatMap { plugin -> [WorkspaceFooterItem] in
                 guard let host = manager.host(pluginID: plugin.id, projectID: projectID), host.state == .active else { return [] }
                 return host.footerItems.map { item in
@@ -25,7 +25,7 @@ struct PluginWorkspaceFooter: View {
             }
             if !items.isEmpty {
                 PluginFooterStrip(items: items) { command in
-                    guard state.selectedPluginProjectID == command.projectID else { return }
+                    guard state.footerProjectID == command.projectID else { return }
                     state.runPluginCommand(command, slot: .repoMenu)
                 }
             }

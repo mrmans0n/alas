@@ -76,6 +76,8 @@ struct NativePeerNavigationTests {
         )
         try await state.projectsManager.refreshWorktrees(projectId: project.id)
         let worktree = try #require(state.projectsManager.worktrees(projectId: project.id).first)
+        state.selectedWorktreeId = worktree.id
+        #expect(state.footerProjectID == project.id)
         let links = FakeLinks()
         let client = NativePeerSessions(federation: FederatedSessionsProvider(links: links), peers: {
             [.init(serverId: "B", name: "Mac B", state: "online")]
@@ -86,10 +88,13 @@ struct NativePeerNavigationTests {
             .init(id: "s", title: "Peer session", agentId: "claude", status: "idle", canDrive: false)
         ]))
         client.select("B:s")
+        #expect(state.selectedPluginProjectID == project.id)
+        #expect(state.footerProjectID == nil)
 
         state.openFile(relativePath: "a.txt", worktreeId: worktree.id)
 
         #expect(client.selectedSessionId == nil)
+        #expect(state.footerProjectID == project.id)
         #expect(state.tabs.activeTab(forWorktree: worktree.id) != nil)
     }
 
