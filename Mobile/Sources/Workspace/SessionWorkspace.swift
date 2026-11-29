@@ -655,6 +655,23 @@ final class SessionWorkspace {
         return RemoteGitRequest.commitMessageInput(in: reply)
     }
 
+    var canWriteCommitMessage: Bool {
+        canUseGit && hub.supports(HostProtocolCapability.commitMessageAgentPhoneV1, on: hostID)
+    }
+
+    /// A message for the staged change from the host's AI tool. The agent's own deadline is 120 s.
+    func writeCommitMessage() async -> Result<CommitMessageSuggestion, RemoteGitFailure> {
+        guard canWriteCommitMessage, let target = repositoryTarget else {
+            return .failure(RemoteGitFailure("This machine can't write commit messages."))
+        }
+        return await hostReply(timeout: .seconds(150)) {
+            RemoteGitRequest.writeCommitMessage(id: $0, projectID: target.projectID, path: target.worktree.path)
+        }.flatMap { reply in
+            RemoteGitRequest.commitMessage(in: reply).map { .success($0) }
+                ?? .failure(RemoteGitFailure("The machine didn't write a message."))
+        }
+    }
+
     // MARK: Reviews
 
     /// The Mac's draft reviews of the repository's worktree, its comments readable and changeable from here.
