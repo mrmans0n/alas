@@ -15732,6 +15732,7 @@ class AppHostEnvironment: AlasHostEnvironment {
     func enabledAgents() -> [AgentDefinition] { app?.agentRegistry.enabled() ?? [] }
 
     var fileIndex: FileIndex { app?.fileIndex ?? FileIndex() }
+    var symbolIndex: WorktreeSymbolIndex? { app?.symbolIndex }
 
     func agent(id: String) -> AgentDefinition? { app?.agent(id: id) }
 

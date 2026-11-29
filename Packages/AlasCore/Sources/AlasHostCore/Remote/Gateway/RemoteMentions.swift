@@ -17,15 +17,16 @@ public enum RemoteMentions: Sendable {
     /// Longer names are cut, so a crafted mention can't bloat the prompt.
     public static let maxNameLength = 200
 
-    /// Agents above sessions above files for a plain query, as the local
-    /// picker's All scope lists them. A `File.swift#name` query drills into
-    /// that file's symbols alone, which the caller looks up and passes as
-    /// `fileSymbols`.
+    /// Agents above sessions above symbols above files for a plain query, as
+    /// the local picker's All scope lists them, with `projectSymbols` being
+    /// what the worktree's symbol index holds. A `File.swift#name` query
+    /// drills into that file's symbols alone, which the caller looks up and
+    /// passes as `fileSymbols`.
     /// `fileExists` drops listed files missing from the working tree, such
     /// as tracked files deleted since the last commit.
     public static func candidates(
         query: String, root: URL, filePaths: [String], sessions: [ACPSessionMentionCandidate],
-        fileSymbols: [SymbolEntry], agents: [ACPAgentMentionCandidate] = [],
+        fileSymbols: [SymbolEntry], projectSymbols: [SymbolEntry] = [], agents: [ACPAgentMentionCandidate] = [],
         fileExists: (URL) -> Bool = { _ in true }
     ) -> [RemoteMention] {
         let query = query.trimmingCharacters(in: .whitespaces)
@@ -41,6 +42,13 @@ public enum RemoteMentions: Sendable {
         let sessionRows = MentionSessionRanking.rank(sessions, query: query).map {
             RemoteMention(kind: RemoteMention.session, value: $0.id, name: $0.title,
                           detail: "\($0.agentName) · \($0.worktreeName)")
+        }
+        let plan = MentionQueryPlan.make(query: query, scope: .all, isAbsolute: false, offersSymbols: true,
+                                         displayLimit: symbolLimit)
+        let symbolRows = if case .project(let text, let limit) = plan.symbols {
+            MentionSymbolRanking.rank(projectSymbols, query: text, limit: limit).map(mention)
+        } else {
+            [RemoteMention]()
         }
         let files = filePaths.map { root.appendingPathComponent($0) }
         let directories = MentionFuzzy.pickerDirectories(
@@ -59,7 +67,7 @@ public enum RemoteMentions: Sendable {
                                      name: url.lastPathComponent,
                                      detail: parent.isEmpty ? nil : parent)
             }
-        return agentRows + sessionRows + fileRows
+        return agentRows + sessionRows + symbolRows + fileRows
     }
 
     public static func mention(_ entry: SymbolEntry) -> RemoteMention {

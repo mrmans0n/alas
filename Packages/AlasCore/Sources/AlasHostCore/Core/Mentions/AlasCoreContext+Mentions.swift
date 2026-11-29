@@ -33,6 +33,20 @@ extension AlasCoreContext {
                 ofFileMatching: file, root: root, fileIndex: environment.fileIndex, isFolder: isFolder)
         }
         let paths = ((try? await environment.fileIndex.entries(forWorktreePath: root, isFolder: isFolder)) ?? []).map(\.relativePath)
+        var projectSymbols: [SymbolEntry] = []
+        if let symbolIndex = environment.symbolIndex, !root.isRemoteAlasPath {
+            if opening {
+                // Index in the background, as the local picker does on open;
+                // each query ranks what is indexed so far.
+                let fileIndex = environment.fileIndex
+                Task.detached {
+                    for await _ in await symbolIndex.updates(root: root, files: {
+                        (try? await fileIndex.entries(forWorktreePath: root, isFolder: isFolder))?.map(\.relativePath)
+                    }) {}
+                }
+            }
+            projectSymbols = await symbolIndex.symbols(root: root)
+        }
         let sessions: [ACPSessionMentionCandidate]
         if let projectId {
             if !opening, let cachedSessions {
@@ -51,9 +65,13 @@ extension AlasCoreContext {
         }
         // An SSH worktree's files can't be checked without a round trip per
         // file; a missing one still fails safely, as a dangling link.
-        let mentions = RemoteMentions.candidates(
-            query: query, root: root, filePaths: paths, sessions: sessions, fileSymbols: fileSymbols,
-            agents: agents, fileExists: { root.isRemoteAlasPath || FileManager.default.fileExists(atPath: $0.path) })
+        // Ranked off the main actor: a large worktree has many symbols.
+        let mentions = await Task.detached {
+            RemoteMentions.candidates(
+                query: query, root: root, filePaths: paths, sessions: sessions, fileSymbols: fileSymbols,
+                projectSymbols: projectSymbols, agents: agents,
+                fileExists: { root.isRemoteAlasPath || FileManager.default.fileExists(atPath: $0.path) })
+        }.value
         return (mentions, sessions)
     }
 

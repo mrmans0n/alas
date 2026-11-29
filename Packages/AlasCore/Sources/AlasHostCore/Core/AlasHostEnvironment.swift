@@ -67,6 +67,9 @@ public protocol AlasHostEnvironment: AnyObject {
     var modelCatalog: ACPAgentModelCatalog? { get }
     /// The index of each worktree's files, shared with the app's own pickers.
     var fileIndex: FileIndex { get }
+    /// The index of each worktree's symbols, shared with the app's `@` picker;
+    /// nil where no grammars are linked to parse them.
+    var symbolIndex: WorktreeSymbolIndex? { get }
     /// The configured agent `id`, enabled or not.
     func agent(id: String) -> AgentDefinition?
     /// The owner of terminal session `id`, which only a host with terminals knows.
@@ -167,6 +170,9 @@ extension AlasHostEnvironment {
 
     /// A fresh index; a host that keeps one shares it instead.
     public var fileIndex: FileIndex { FileIndex() }
+
+    /// None: the headless host links no tree-sitter grammars.
+    public var symbolIndex: WorktreeSymbolIndex? { nil }
 
     public func agent(id: String) -> AgentDefinition? {
         AgentConfiguredCatalog.all(builtinState: AppConfig.defaults.agents.builtinState, customs: []).first { $0.id == id }

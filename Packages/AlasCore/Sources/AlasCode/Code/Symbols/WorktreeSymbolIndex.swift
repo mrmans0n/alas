@@ -88,6 +88,9 @@ public actor WorktreeSymbolIndex {
 
     public func isLoaded(root: URL) -> Bool { records[Self.key(root)] != nil }
 
+    /// The symbols indexed for `root` so far, without starting a refresh.
+    public func symbols(root: URL) -> [SymbolEntry] { Self.cachedSnapshot(records[Self.key(root)]).symbols }
+
     /// Streams progress while refreshing `root` against what `files` lists.
     /// Ends after a complete snapshot, or right away if `remove(root:)` drops
     /// the root. Only the newest progress is buffered. When every consumer of
