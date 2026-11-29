@@ -92,6 +92,37 @@ public enum MentionFuzzy: Sendable {
         return ancestorDirectories(forRelativePaths: normalized, root: root)
     }
 
+    /// The picker's files and folders for a `git ls-files`-style listing of
+    /// `root`. A local listing is checked against the disk; an SSH worktree's
+    /// files are not on this Mac, so its listing is taken as is.
+    public static func pickerFiles(forEntryPaths paths: [String], root: URL) -> [URL] {
+        let isRemote = root.isRemoteAlasPath
+        var result: [URL] = []
+        var dirEntries: [(path: String, isDirectory: Bool)] = []
+        for path in paths {
+            let url = root.appendingPathComponent(path)
+            guard !isRemote else {
+                result.append(url)
+                dirEntries.append((path, path.hasSuffix("/")))
+                continue
+            }
+            guard (try? url.checkResourceIsReachable()) ?? false else { continue }
+            let isDir = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            if isDir {
+                // Untracked directory or submodule gitlink; expand it so its
+                // files and subdirectories show too.
+                result.append(contentsOf: collectFiles(under: url, limit: 5000))
+            } else {
+                result.append(url)
+            }
+            dirEntries.append((path, isDir))
+        }
+        // `git ls-files` lists files only: reconstruct every directory
+        // (tracked dirs and submodules included) so they are pickable in the
+        // @ menu, flagged for the folder icon.
+        return result + pickerDirectories(forEntries: dirEntries, root: root)
+    }
+
     public static func rank(files: [URL], query: String, limit: Int, relativeTo root: URL) -> [URL] {
         let tokens = query
             .split(whereSeparator: \.isWhitespace)
