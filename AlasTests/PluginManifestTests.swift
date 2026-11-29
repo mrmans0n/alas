@@ -38,7 +38,7 @@ struct PluginManifestTests {
         (#"{"id":"io.x.h","name":" ","version":"1","api":4,"entry":"p.js"}"#, .missingField("name")),
         (#"{"id":"io.x.h","name":"H","version":"\n\t ","api":4,"entry":"p.js"}"#, .missingField("version")),
         (#"{"id":"Hello","name":"H","version":"1","api":4,"entry":"p.js"}"#, .invalidID("Hello")),
-        (manifest(api: 19), .unsupportedAPI(19)),
+        (manifest(api: 20), .unsupportedAPI(20)),
         (manifest(api: 16, #","requires":{"codeHost":"github"}"#), .needsNewerAPI(#""requires""#, api: 17)),
         (manifest(api: 17, #","requires":{"codeHost":"bitbucket"}"#), .invalidRequires(#"unknown codeHost "bitbucket"; use "github" or "gitlab""#)),
         (manifest(api: 17, #","requires":{"codeHots":"github"}"#), .invalidRequires(#"unknown key "codeHots""#)),
@@ -51,6 +51,7 @@ struct PluginManifestTests {
          .needsNewerAPI(#"command "a" "opens""#, api: 8)),
         (manifest(api: 8, #","contributes":{"tabs":[{"id":"t","title":"T"}],"commands":[{"id":"a","title":"A","slots":["palette"],"opens":"u"}]}"#),
          .invalidCommand(#"command "a" opens "u", which is not a declared tab"#)),
+        (manifest(api: 18, #","capabilities":["workspace.footer"]"#), .needsNewerAPI(#"capability "workspace.footer""#, api: 19)),
         (manifest(api: 6, #","capabilities":["session.context"]"#), .needsNewerAPI(#"capability "session.context""#, api: 7)),
         (manifest(api: 6, prompts(#"{"name":"a"}"#)), .needsNewerAPI(#""contributes.prompts""#, api: 7)),
         (manifest(api: 7, prompts(#"{"name":"Fix it"}"#)), .invalidPrompt(#"invalid prompt name "Fix it""#)),
@@ -285,8 +286,8 @@ struct PluginManifestTests {
     }
 
     @Test(arguments: [
-        (2, "built for plugin API 2, the WebAssembly runtime, which Alas no longer supports; rebuild it for API 18"),
-        (19, "requires plugin API 19; this Alas supports up to 18"),
+        (2, "built for plugin API 2, the WebAssembly runtime, which Alas no longer supports; rebuild it for API 19"),
+        (20, "requires plugin API 20; this Alas supports up to 19"),
     ])
     func unsupportedAPIMessageSaysWhatToDo(api: Int, message: String) {
         #expect(PluginManifestError.unsupportedAPI(api).description == message)

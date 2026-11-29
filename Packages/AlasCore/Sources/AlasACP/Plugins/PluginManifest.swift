@@ -7,6 +7,7 @@ import AlasCode
 
 public enum PluginCapability: String, Codable, CaseIterable, Sendable, Hashable {
     case workspaceRead = "workspace.read"
+    case workspaceFooter = "workspace.footer"
     case worktreeSwitch = "worktree.switch"
     case sessionFocus = "session.focus"
     case tasksStart = "tasks.start"
@@ -31,6 +32,7 @@ public enum PluginCapability: String, Codable, CaseIterable, Sendable, Hashable 
         case .notify, .network, .timers: 5
         case .sessionWrite, .runsRead, .runsStart, .reviewRead, .reviewWrite, .processExec, .filesRead, .filesWrite: 6
         case .sessionContext: 7
+        case .workspaceFooter: 19
         case .usageRead: 12
         default: 4
         }
@@ -39,6 +41,7 @@ public enum PluginCapability: String, Codable, CaseIterable, Sendable, Hashable 
     /// Plain-language description shown when the user approves a plugin.
     public var summary: String {
         switch self {
+        case .workspaceFooter: "Show status items and commands at the bottom of the workspace"
         case .workspaceRead: "Read this project's worktrees and what their agent sessions are doing"
         case .worktreeSwitch: "Switch the selected worktree"
         case .sessionFocus: "Open agent sessions in this project"
@@ -315,7 +318,7 @@ public struct PluginRequirements: Equatable, Sendable {
 
 /// `plugin.json`. Unknown fields are ignored so newer manifests still load.
 public struct PluginManifest: Equatable, Sendable {
-    public static let supportedAPIVersions = 4...18
+    public static let supportedAPIVersions = 4...19
     public static let maxTabs = 4
     public static let maxTabTitleLength = 40
     public static let maxCommands = 16

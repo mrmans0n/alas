@@ -26,7 +26,7 @@ public struct PluginViewNode: Equatable, Sendable {
             }
         }
     }
-    public enum Tone: String, Sendable {
+    public enum Tone: String, Decodable, Sendable {
         case normal, dim, accent, warn, danger
         // API 13.
         case success
