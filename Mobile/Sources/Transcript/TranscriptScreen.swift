@@ -479,6 +479,9 @@ private struct SideQuestionSheet: View {
                     ContentUnavailableView("Couldn't Ask", systemImage: "exclamationmark.bubble", description: Text(error))
                 } else if let side = held?.session {
                     TranscriptContent(session: side, openSubagent: { _ in })
+                        // No tab picker under the bar here, so the first row needs its own gap
+                        // below the Close and Keep buttons.
+                        .safeAreaPadding(.top, 12)
                         // The side session is hidden from the host's list, so the transcript's own
                         // waiting states don't apply.
                         .overlay { if side.items.isEmpty { ProgressView() } }
