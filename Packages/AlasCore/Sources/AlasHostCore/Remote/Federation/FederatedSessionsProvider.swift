@@ -315,11 +315,11 @@ public final class FederatedSessionsProvider {
                     return true
                 }
                 tabActionRequesters[namespaced, default: []].append(downstream.id)
-            case .askSideQuestion, .keepSideQuestion:
+            case .askSideQuestion(_, _, let requestId), .keepSideQuestion(_, let requestId, _):
                 // An older peer would drop the request without a reply.
                 guard links.peerSupports(PeerSideQuestionCapability.v1, serverId: target.serverId) else {
                     downstream.send(.sideQuestionFailed(
-                        sessionId: namespaced,
+                        sessionId: namespaced, requestId: requestId,
                         message: "\(activePeers[target.serverId]?.name ?? "This Mac") needs a newer Alas for side questions."))
                     return true
                 }
@@ -355,7 +355,12 @@ public final class FederatedSessionsProvider {
             default:
                 break
             }
-            let forwarded = message.replacingSessionId(target.sessionId)
+            var forwarded = message.replacingSessionId(target.sessionId)
+            if case .keepSideQuestion(_, let requestId, let side) = message {
+                // The client names the side session in this host's namespace; the peer knows it by its own id.
+                let peerSide = RemoteFederatedSessionID.parse(side, peers: [target.serverId])?.sessionId ?? side
+                forwarded = .keepSideQuestion(sessionId: target.sessionId, requestId: requestId, sideSessionId: peerSide)
+            }
             if let key = comparisonRequestKey(for: message, namespacedSessionId: namespaced) {
                 var queue = comparisonRequests[key, default: []]
                 queue.append(PendingComparisonRequest(
@@ -440,12 +445,14 @@ public final class FederatedSessionsProvider {
                 }
                 var routed = message.replacingSessionId(namespaced)
                 switch message {
-                case .sideQuestionStarted(_, let side):
+                case .sideQuestionStarted(_, let requestId, let side):
                     routed = .sideQuestionStarted(
-                        sessionId: namespaced, sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
-                case .sideQuestionKept(_, let side):
+                        sessionId: namespaced, requestId: requestId,
+                        sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
+                case .sideQuestionKept(_, let requestId, let side):
                     routed = .sideQuestionKept(
-                        sessionId: namespaced, sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
+                        sessionId: namespaced, requestId: requestId,
+                        sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
                 default:
                     break
                 }

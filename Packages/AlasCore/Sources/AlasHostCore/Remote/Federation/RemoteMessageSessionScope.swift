@@ -22,7 +22,7 @@ extension RemoteClientMessage {
             return nil
         case .subscribe(let id), .unsubscribe(let id), .takeOver(let id), .stop(let id), .queueClear(let id),
              .openSessionTab(let id), .closeSessionTab(let id), .installAdapter(let id),
-             .dismissSideQuestion(let id), .keepSideQuestion(let id), .askSideQuestion(let id, _):
+             .dismissSideQuestion(let id), .keepSideQuestion(let id, _, _), .askSideQuestion(let id, _, _):
             return id
         case .permissionDecision(let id, _, _, _), .questionAnswer(let id, _, _), .planResponse(let id, _, _, _),
              .elicitationResponse(let id, _, _, _), .sendPrompt(let id, _, _, _, _, _), .searchMentions(let id, _), .setModel(let id, _),
@@ -98,9 +98,13 @@ extension RemoteClientMessage {
         case .readToolTerminal(_, let terminalId): return .readToolTerminal(sessionId: new, terminalId: terminalId)
         case .readSubagent(_, let subagentId): return .readSubagent(sessionId: new, subagentId: subagentId)
         case .suggestNextPrompt: return .suggestNextPrompt(sessionId: new)
-        case .askSideQuestion(_, let question): return .askSideQuestion(sessionId: new, question: question)
+        case .askSideQuestion(_, let question, let requestId):
+            return .askSideQuestion(sessionId: new, question: question, requestId: requestId)
         case .dismissSideQuestion: return .dismissSideQuestion(sessionId: new)
-        case .keepSideQuestion: return .keepSideQuestion(sessionId: new)
+        // The side session keeps its id: only the provider knows the peer's
+        // namespace, and it re-addresses that one itself.
+        case .keepSideQuestion(_, let requestId, let side):
+            return .keepSideQuestion(sessionId: new, requestId: requestId, sideSessionId: side)
         }
     }
 }
@@ -132,7 +136,7 @@ extension RemoteServerMessage {
              .referenceSummaries(let id, _),
              .toolTerminal(let id, _, _, _, _, _, _), .subagentTranscript(let id, _, _, _, _), .nextPromptSuggestion(let id, _),
              .turnCaptions(let id, _),
-             .sideQuestionStarted(let id, _), .sideQuestionKept(let id, _), .sideQuestionFailed(let id, _),
+             .sideQuestionStarted(let id, _, _), .sideQuestionKept(let id, _, _), .sideQuestionFailed(let id, _, _),
              .fileHistory(let id, _, _, _), .fileHistoryFailed(let id, _, _, _):
             return id
         case .sessionConfig(let cfg):
@@ -229,12 +233,12 @@ extension RemoteServerMessage {
             return .turnCaptions(sessionId: new, captions: captions)
         // The side session keeps its id: only the provider knows the peer's
         // namespace, and it re-addresses that one itself.
-        case .sideQuestionStarted(_, let side):
-            return .sideQuestionStarted(sessionId: new, sideSessionId: side)
-        case .sideQuestionKept(_, let side):
-            return .sideQuestionKept(sessionId: new, sideSessionId: side)
-        case .sideQuestionFailed(_, let message):
-            return .sideQuestionFailed(sessionId: new, message: message)
+        case .sideQuestionStarted(_, let requestId, let side):
+            return .sideQuestionStarted(sessionId: new, requestId: requestId, sideSessionId: side)
+        case .sideQuestionKept(_, let requestId, let side):
+            return .sideQuestionKept(sessionId: new, requestId: requestId, sideSessionId: side)
+        case .sideQuestionFailed(_, let requestId, let message):
+            return .sideQuestionFailed(sessionId: new, requestId: requestId, message: message)
         case .fileBytes(_, let path, let data, let byteSize):
             return .fileBytes(sessionId: new, path: path, data: data, byteSize: byteSize)
         case .fileHistory(_, let path, let entries, let truncated):

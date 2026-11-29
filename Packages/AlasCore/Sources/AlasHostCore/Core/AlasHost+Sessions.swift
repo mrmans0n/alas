@@ -470,14 +470,15 @@ extension SessionsAPI {
         try await writerManager(for: sessionID).dismissSideQuestion(parentID: sessionID)
     }
 
-    /// Keeps the session's side question as a regular session and returns its
-    /// id; refused unless the question was sent and is still the open one.
-    public func keepSideQuestion(_ sessionID: String, caller: HostCaller) async throws -> String {
+    /// Keeps the session's side question `sideSessionID` as a regular
+    /// session; refused unless the question was sent and that side session is
+    /// still the open one, so a client never keeps an answer it hasn't seen.
+    public func keepSideQuestion(_ sessionID: String, sideSessionID: String, caller: HostCaller) async throws {
         caller.log("sessions.keepSideQuestion", sessionID)
-        guard let side = try await writerManager(for: sessionID).promoteSideQuestion(parentID: sessionID) else {
-            throw SessionRefusal.notPending
-        }
-        return side.id
+        let manager = try writerManager(for: sessionID)
+        guard manager.sideQuestions[sessionID]?.sessionID == sideSessionID,
+              let side = try await manager.promoteSideQuestion(parentID: sessionID), side.id == sideSessionID
+        else { throw SessionRefusal.notPending }
     }
 
     /// Renames the session's row, as the app does from its tab.

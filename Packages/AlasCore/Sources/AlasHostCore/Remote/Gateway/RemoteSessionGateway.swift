@@ -280,7 +280,7 @@ public final class RemoteSessionGateway {
             // outcome reaches the client as the session's agent issue anyway.
             let sessions = sessions, caller = hostCaller
             Task { try? await sessions?.installAdapter(id, caller: caller) }
-        case .askSideQuestion(let id, let question):
+        case .askSideQuestion(let id, let question, let requestId):
             // Off this connection's queue: forking and attaching the side
             // session takes seconds.
             let sessions = sessions, caller = hostCaller
@@ -288,25 +288,25 @@ public final class RemoteSessionGateway {
                 do {
                     guard let sessions else { throw SessionRefusal.notFound }
                     let side = try await sessions.askSideQuestion(id, question: question, caller: caller)
-                    self?.send(.sideQuestionStarted(sessionId: id, sideSessionId: side))
+                    self?.send(.sideQuestionStarted(sessionId: id, requestId: requestId, sideSessionId: side))
                 } catch {
-                    self?.send(.sideQuestionFailed(sessionId: id, message: Self.sideQuestionRefusal(error)))
+                    self?.send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
                 }
             }
         case .dismissSideQuestion(let id):
             try? await sessions?.dismissSideQuestion(id, caller: hostCaller)
-        case .keepSideQuestion(let id):
+        case .keepSideQuestion(let id, let requestId, let side):
             do {
                 guard let sessions else { throw SessionRefusal.notFound }
-                let side = try await sessions.keepSideQuestion(id, caller: hostCaller)
+                try await sessions.keepSideQuestion(id, sideSessionID: side, caller: hostCaller)
                 // Opened in a tab, as the app's Keep does, so it's listed as open. The list goes
                 // first: the client opens the kept session as soon as it hears of it.
                 _ = await presenter?.openSessionTab(for: side)
                 sessionListGeneration += 1
                 send(.sessionList(sessions: await sessionSummaries()))
-                send(.sideQuestionKept(sessionId: id, sideSessionId: side))
+                send(.sideQuestionKept(sessionId: id, requestId: requestId, sideSessionId: side))
             } catch {
-                send(.sideQuestionFailed(sessionId: id, message: Self.sideQuestionRefusal(error)))
+                send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
             }
         case .closeSessionTab(let id):
             reportTabAction(await presenter?.closeSessionTab(for: id) ?? .failure("Closing session tabs is unavailable."), sessionId: id)

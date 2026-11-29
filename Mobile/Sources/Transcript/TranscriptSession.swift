@@ -385,6 +385,8 @@ final class TranscriptSession {
     /// session, shared with the Mac: asking again replaces it there too.
     struct SideQuestion: Equatable {
         let question: String
+        /// Echoed by the host's replies, so a reply to an earlier question never lands on this one.
+        let requestId = UUID().uuidString
         /// The hidden session that answers, once the host started it.
         var sideSessionId: String?
         var error: String?
@@ -402,10 +404,10 @@ final class TranscriptSession {
     @discardableResult
     func askSideQuestion(_ question: String) -> Bool {
         rejection = nil
-        guard drive(.askSideQuestion(sessionId: sessionId, question: question), offline: "Your question wasn't sent.") else {
-            return false
-        }
-        sideQuestion = SideQuestion(question: question)
+        let entry = SideQuestion(question: question)
+        guard drive(.askSideQuestion(sessionId: sessionId, question: question, requestId: entry.requestId),
+                    offline: "Your question wasn't sent.") else { return false }
+        sideQuestion = entry
         return true
     }
 
@@ -418,8 +420,8 @@ final class TranscriptSession {
     }
 
     func keepSideQuestion() {
-        guard sideQuestion?.sideSessionId != nil, sideQuestion?.isKeeping == false,
-              drive(.keepSideQuestion(sessionId: sessionId)) else { return }
+        guard let entry = sideQuestion, let side = entry.sideSessionId, !entry.isKeeping,
+              drive(.keepSideQuestion(sessionId: sessionId, requestId: entry.requestId, sideSessionId: side)) else { return }
         sideQuestion?.isKeeping = true
     }
 
@@ -880,16 +882,17 @@ final class TranscriptSession {
             // A call can end before its terminal exits; keep reading until the exit lands.
             if tail.isAwaitingExit { pollTerminals() }
             return
-        case .sideQuestionStarted(let id, let side) where id == sessionId:
-            if sideQuestion?.sideSessionId == nil, sideQuestion?.error == nil { sideQuestion?.sideSessionId = side }
+        case .sideQuestionStarted(let id, let requestId, let side) where id == sessionId:
+            if sideQuestion?.requestId == requestId, sideQuestion?.error == nil { sideQuestion?.sideSessionId = side }
             return
-        case .sideQuestionKept(let id, let side) where id == sessionId:
-            if sideQuestion?.sideSessionId == side {
+        case .sideQuestionKept(let id, let requestId, let side) where id == sessionId:
+            if sideQuestion?.requestId == requestId, sideQuestion?.sideSessionId == side {
                 sideQuestion?.kept = true
                 sideQuestion?.isKeeping = false
             }
             return
-        case .sideQuestionFailed(let id, let message) where id == sessionId:
+        case .sideQuestionFailed(let id, let requestId, let message) where id == sessionId:
+            guard sideQuestion?.requestId == requestId else { return }
             sideQuestion?.isKeeping = false
             sideQuestion?.error = message
             return
