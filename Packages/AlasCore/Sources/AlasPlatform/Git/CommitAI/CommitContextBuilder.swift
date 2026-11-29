@@ -62,4 +62,23 @@ public enum CommitContextBuilder: Sendable {
         lines.append("---")
         return lines.joined(separator: "\n") + "\n" + diff
     }
+
+    /// The `build` payload for what is staged in `worktreePath`.
+    public static func staged(
+        worktreePath: URL,
+        base: String?,
+        priorMessage: GitService.HeadMessage?
+    ) async throws -> String {
+        async let diff = Process.git(["diff", "--cached", "--no-color"], cwd: worktreePath)
+        async let recent = Process.git(["log", "-3", "--pretty=format:%s"], cwd: worktreePath)
+        async let branchResult = Process.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: worktreePath)
+        let branch = try await branchResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await build(
+            branch: branch == "HEAD" ? nil : branch,
+            base: base,
+            recentSubjects: recent.stdout.split(separator: "\n", omittingEmptySubsequences: true).map(String.init),
+            priorMessage: priorMessage,
+            diff: diff.stdout
+        )
+    }
 }

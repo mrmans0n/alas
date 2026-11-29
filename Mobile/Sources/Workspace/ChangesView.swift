@@ -99,7 +99,8 @@ private struct ChangeList: View {
             }
             .sheet(isPresented: $committing) {
                 CommitSheet(suggest: CommitMessageModel.isAvailable
-                    ? { await CommitMessageModel.suggest(from: workspace.commitMessageInput()) } : nil
+                    ? { await CommitMessageModel.suggest(from: workspace.commitMessageInput()) } : nil,
+                    write: workspace.canWriteCommitMessage ? { await workspace.writeCommitMessage() } : nil
                 ) { subject, body in run(.commit(subject: subject, body: body)) }
             }
             .confirmationDialog(
@@ -623,11 +624,16 @@ private struct GitBar: View {
 private struct CommitSheet: View {
     /// Nil when this phone can't suggest a message.
     let suggest: (@MainActor () async -> CommitMessageSuggestion?)?
+    /// Nil when the host's AI tool can't write one.
+    let write: (@MainActor () async -> Result<CommitMessageSuggestion, RemoteGitFailure>)?
     let commit: (_ subject: String, _ body: String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var subject = ""
     @State private var message = ""
     @State private var suggesting = false
+    @State private var writing = false
+    @State private var wrote = false
+    @State private var writeError: String?
     @FocusState private var subjectFocused: Bool
 
     var body: some View {
@@ -639,6 +645,37 @@ private struct CommitSheet: View {
                 } footer: {
                     if suggesting { Label("Suggesting a message…", systemImage: "sparkles") }
                 }
+                if let write {
+                    Section {
+                        // As the Mac's AI button does, the agent's message replaces what is there.
+                        Button {
+                            // As the Mac's `runGenerate` does, the automatic suggestion stops here.
+                            suggesting = false
+                            writing = true
+                            writeError = nil
+                            Task {
+                                switch await write() {
+                                case .success(let message):
+                                    wrote = true
+                                    subject = message.subject
+                                    self.message = message.body ?? ""
+                                case .failure(let failure):
+                                    writeError = failure.message
+                                }
+                                writing = false
+                            }
+                        } label: {
+                            if writing {
+                                Label { Text("Writing…") } icon: { ProgressView() }
+                            } else {
+                                Label("Write with an agent", systemImage: "sparkles")
+                            }
+                        }
+                        .disabled(writing)
+                    } footer: {
+                        if let writeError { Text(writeError).foregroundStyle(.red) }
+                    }
+                }
             }
             // As on the Mac, a suggestion fills only the fields still empty when it arrives.
             .task {
@@ -646,7 +683,7 @@ private struct CommitSheet: View {
                 suggesting = true
                 let suggestion = await suggest()
                 suggesting = false
-                guard let suggestion, !Task.isCancelled else { return }
+                guard let suggestion, !Task.isCancelled, !writing, !wrote else { return }
                 if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { subject = suggestion.subject }
                 if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { message = suggestion.body ?? "" }
             }

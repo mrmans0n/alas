@@ -159,6 +159,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// What a commit message is suggested from, for the client's own model
     /// (`host.worktrees.git.v1`).
     case commitMessageInput(worktree: WorktreeRef)
+    /// A commit message for what is staged, written by the AI tool the
+    /// host's Settings → Changes picks (`host.commitMessage.agent.phone.v1`).
+    case writeCommitMessage(worktree: WorktreeRef)
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
@@ -809,6 +812,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case attention(items: [RemoteAttentionItem])
     /// The answer to `commitMessageInput`.
     case commitMessageInput(input: CommitMessageSuggestionInput)
+    /// The answer to `writeCommitMessage`.
+    case commitMessage(subject: String, body: String)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `ggStack`.

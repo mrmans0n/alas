@@ -136,6 +136,21 @@ public enum RemoteGitRequest {
         return try? JSONDecoder().decode(CommitMessageSuggestionInput.self, from: data)
     }
 
+    /// A commit message for the staged change, written by the host's AI tool (`HostRequest.writeCommitMessage`).
+    public static func writeCommitMessage(id: Int, projectID: String, path: String) -> OpaqueHostMessage {
+        envelope(id: id, ["writeCommitMessage": ["worktree": ["projectID": projectID, "path": path]]])
+    }
+
+    /// The message in a `writeCommitMessage` reply; nil for any other message.
+    public static func commitMessage(in message: OpaqueHostMessage) -> CommitMessageSuggestion? {
+        guard let object = try? JSONSerialization.jsonObject(with: message.json) as? [String: Any],
+              let result = (object["response"] as? [String: Any])?["result"] as? [String: Any],
+              let reply = result["commitMessage"] as? [String: Any],
+              let subject = reply["subject"] as? String else { return nil }
+        let body = reply["body"] as? String ?? ""
+        return CommitMessageSuggestion(subject: subject, body: body.isEmpty ? nil : body)
+    }
+
     /// The worktree's run scripts (`HostRequest.listRunScripts`).
     public static func listRunScripts(id: Int, projectID: String, path: String) -> OpaqueHostMessage {
         envelope(id: id, ["listRunScripts": ["worktree": ["projectID": projectID, "path": path]]])

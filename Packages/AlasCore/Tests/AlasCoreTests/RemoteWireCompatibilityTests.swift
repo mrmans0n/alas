@@ -387,6 +387,18 @@ import Testing
         #expect(RemoteGitRequest.commitMessageInput(in: reply) == input)
     }
 
+    @Test func phoneAsksTheHostToWriteACommitMessage() throws {
+        let request = RemoteGitRequest.writeCommitMessage(id: 4, projectID: "p", path: "/r").json
+        #expect(try JSONDecoder().decode(HostClientMessage.self, from: request)
+            == HostClientMessage(id: 4, request: .writeCommitMessage(worktree: WorktreeRef(projectID: "p", path: "/r"))))
+        let reply = { (body: String) in
+            OpaqueHostMessage(json: try JSONEncoder().encode(
+                HostServerMessage.response(id: 4, result: .commitMessage(subject: "fix: x", body: body))))
+        }
+        #expect(RemoteGitRequest.commitMessage(in: try reply("Why.")) == CommitMessageSuggestion(subject: "fix: x", body: "Why."))
+        #expect(RemoteGitRequest.commitMessage(in: try reply("")) == CommitMessageSuggestion(subject: "fix: x", body: nil))
+    }
+
     @Test func phoneRunsTheMacsScripts() throws {
         let ref = WorktreeRef(projectID: "p", path: "/r")
         let decode = { (m: OpaqueHostMessage) in try JSONDecoder().decode(HostClientMessage.self, from: m.json).request }
