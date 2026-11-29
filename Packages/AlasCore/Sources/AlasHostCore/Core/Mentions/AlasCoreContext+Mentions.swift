@@ -35,15 +35,13 @@ extension AlasCoreContext {
         let paths = ((try? await environment.fileIndex.entries(forWorktreePath: root, isFolder: isFolder)) ?? []).map(\.relativePath)
         var projectSymbols: [SymbolEntry] = []
         if let symbolIndex = environment.symbolIndex, !root.isRemoteAlasPath {
-            if opening {
-                // Index in the background, as the local picker does on open;
-                // each query ranks what is indexed so far.
-                let fileIndex = environment.fileIndex
-                Task.detached {
-                    for await _ in await symbolIndex.updates(root: root, files: {
-                        (try? await fileIndex.entries(forWorktreePath: root, isFolder: isFolder))?.map(\.relativePath)
-                    }) {}
-                }
+            // Index in the background, afresh when the picker opens as the
+            // local picker does, and on any query that finds no index: a
+            // viewer may never send the bare `@`. Each query ranks what is
+            // indexed so far.
+            let fileIndex = environment.fileIndex
+            await symbolIndex.refresh(root: root, onlyIfNew: !opening) {
+                (try? await fileIndex.entries(forWorktreePath: root, isFolder: isFolder))?.map(\.relativePath)
             }
             projectSymbols = await symbolIndex.symbols(root: root)
         }

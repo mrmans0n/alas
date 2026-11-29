@@ -63,6 +63,27 @@ struct WorktreeSymbolIndexTests {
         #expect(Set(failed.symbols.map(\.name)) == ["AlphaRenamed", "Gamma"])
     }
 
+    @Test("a background refresh starts on a new root and is not restarted while it runs", .timeLimit(.minutes(1)))
+    func backgroundRefreshOnlyIfNew() async throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "struct Alpha {}".write(to: root.appendingPathComponent("A.swift"), atomically: true, encoding: .utf8)
+        let index = WorktreeSymbolIndex()
+        let (gates, parked) = AsyncStream.makeStream(of: CheckedContinuation<[String]?, Never>.self)
+        let files: WorktreeSymbolIndex.FileList = { await withCheckedContinuation { parked.yield($0) } }
+        var listings = gates.makeAsyncIterator()
+
+        await index.refresh(root: root, onlyIfNew: true, files: files)
+        let listing = try #require(await listings.next())
+        await index.refresh(root: root, onlyIfNew: true, files: files)
+        listing.resume(returning: ["A.swift"])
+        // A restart would have superseded this refresh, which then never commits.
+        while await !index.isLoaded(root: root) { await Task.yield() }
+        #expect(await index.symbols(root: root).map(\.name) == ["Alpha"])
+        parked.finish()
+        #expect(await listings.next() == nil)
+    }
+
     @Test("a refresh superseded while listing files commits nothing; its consumer ends with the newer result at once")
     func newerRefreshWins() async throws {
         let root = try makeRoot()
