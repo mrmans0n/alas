@@ -442,8 +442,9 @@ public final class HostProtocolConnection {
         case .mutateWorktree(let ref, let branch, let change):
             // The branch the client saw is checked under the project's gate.
             let listed = try gitWorktree(ref)
-            // The phone, which an app host serves git to, also stages hunks there.
-            if let capability = change.capability, !(capability == HostProtocolCapability.worktreesHunksV1 && callerIsPhone) {
+            // The user's own clients, which an app host serves git to, also stage hunks there.
+            if let capability = change.capability,
+               !(capability == HostProtocolCapability.worktreesHunksV1 && (callerIsPhone || callerIsUserClient)) {
                 _ = try servedWorktree(ref, capability: capability)
             }
             return try await host.worktrees.mutate(listed, branch: branch, change: change, caller: caller)
@@ -461,8 +462,7 @@ public final class HostProtocolConnection {
             host.core.attention.store.acknowledge(eventIDs: eventIDs, at: Date())
             return .done
         case .reviewStatus(let ref):
-            // A read, so the user's own browser gets it too, without the git verbs.
-            let listed = try callerIsUserClient ? visibleWorktree(ref) : gitWorktree(ref)
+            let listed = try gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)
             return .reviewStatus(snapshot: host.reviews.status(of: listed.id))
         case .ggStack(let ref, let refresh):
@@ -697,8 +697,10 @@ public final class HostProtocolConnection {
 
     /// A visible worktree, on a host that serves git actions. An app host,
     /// which keeps git to the user at it, still serves the user's own phone.
+    /// A visible worktree, on a host that serves git actions. An app host
+    /// still serves the user's own phone or full-scope browser.
     private func gitWorktree(_ ref: WorktreeRef) throws -> Worktree {
-        guard host.servedCapabilities.contains(HostProtocolCapability.worktreesGitV1) || callerIsPhone else {
+        guard host.servedCapabilities.contains(HostProtocolCapability.worktreesGitV1) || callerIsPhone || callerIsUserClient else {
             throw HostError.invalidRequest(reason: "This host does not serve git actions.")
         }
         return try visibleWorktree(ref)
