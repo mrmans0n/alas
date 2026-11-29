@@ -934,6 +934,9 @@ function resetChangesAndFilesDOM() {
 }
 
 function openSession(id) {
+  // Leaving closes its side question; reopening re-follows it for its requests.
+  if (sideQuestion && sideQuestion.parent !== id) closeSideQuestion();
+  else if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
   clearSessionSheetsForOpen();
   const sameSession = currentSession === id;
   // A wide window opens a session straight from the sidebar, without going
@@ -2732,6 +2735,7 @@ function clearSessionSheetsForOpen() {
 
 function showSessions() {
   transcriptImageLoader.reset();
+  closeSideQuestion();   // it belongs to the session being left
   if (currentSession) send({ type: "unsubscribe", sessionId: currentSession });
   currentSession = null; canDrive = false; canDriveKnown = false;
   clearInterval(shepherdPollTimer); shepherdPollTimer = null;
