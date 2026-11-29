@@ -6498,8 +6498,10 @@ function renderSideSheet() {
     // boundary. The host submits the question before it answers sideQuestionStarted, so
     // the answer is what follows the last user row asking it; the question is the title.
     const sorted = [...q.rows.values()].sort((a, b) => a.index - b.index);
+    // Kept once seen: a later snapshot holds only the newest rows, which a long answer can push it out of.
     const asked = sorted.findLast(m => m.kind === "user" && (m.text || "").trim() === q.question);
-    const rows = asked ? sorted.filter(m => m.index > asked.index && !m.isHidden && m.kind !== "user") : [];
+    if (asked) q.askedIndex = asked.index;
+    const rows = q.askedIndex == null ? [] : sorted.filter(m => m.index > q.askedIndex && !m.isHidden && m.kind !== "user");
     for (const m of rows) {
       if (m.kind === "agent") { const node = el("div", "msg md m-agent"); setMarkdown(node, m.text); body.append(node); }
       else if (m.kind === "thought" || m.kind === "toolCall") {
