@@ -23,6 +23,31 @@ struct DiffParserTests {
         #expect(hunk.lines.contains(where: { $0.kind == .add && $0.text.contains("let c = 4") }))
     }
 
+    /// A content line can start `--` or `++` (a removed Markdown rule, an
+    /// added `++i`); only the hunk header's counts tell it from a file
+    /// header, and the next file's headers follow once they run out.
+    @Test func readsContentLinesThatLookLikeFileHeaders() {
+        let raw = """
+        diff --git a/notes.md b/notes.md
+        --- a/notes.md
+        +++ b/notes.md
+        @@ -1,3 +1,3 @@
+         # Notes
+        ----
+        +++i;
+         end
+        diff --git a/b.txt b/b.txt
+        --- a/b.txt
+        +++ b/b.txt
+        @@ -1 +1 @@
+        -x
+        +y
+        """
+        let diff = DiffParser.parse(raw)
+        #expect(diff.hunks.map { $0.lines.map(\.text) } == [["# Notes", "---", "++i;", "end"], ["x", "y"]])
+        #expect(diff.hunks[0].lines.map(\.newNumber) == [1, nil, 2, 3])
+    }
+
     @Test func emptyDiff() {
         let diff = DiffParser.parse("")
         #expect(diff.hunks.isEmpty)
