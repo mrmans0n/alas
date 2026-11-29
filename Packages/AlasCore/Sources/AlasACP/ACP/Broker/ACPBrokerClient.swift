@@ -1081,11 +1081,27 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
             return
         }
         dispatchedEventCursors.insert(event.cursor)
-        // Counted as the cursor is claimed: a concurrent replay that skips
-        // this cursor and records a later completion must count these updates
-        // before it (`ACPResponse.updatesYieldedBefore`), even while this call
-        // has yet to yield them.
-        _yieldedUpdateCount += sessionUpdates?.count ?? 0
+        // Counted and yielded as the cursor is claimed, in one critical
+        // section: a concurrent replay that skips this cursor and records a
+        // later completion (`ACPResponse.updatesYieldedBefore`) then finds
+        // these updates both counted and ahead of any later update on the
+        // stream, whose position is what the runner classifies them by.
+        // Yielding never runs the consumer inline, so it is safe under the lock.
+        if let sessionUpdates, !sessionUpdates.isEmpty {
+            _yieldedUpdateCount += sessionUpdates.count
+            let cursor = event.cursor
+            let ack: ACPDurableConsumptionAcknowledgement = { [weak self] in
+                self?.ackDurableEvent(cursor: cursor)
+            }
+            // The last update of a frame acks its cursor.
+            for (offset, update) in sessionUpdates.enumerated() {
+                updatesCont.yield(.init(
+                    sessionId: update.sessionId,
+                    update: update.update,
+                    durableConsumptionAcknowledgement: offset == sessionUpdates.count - 1 ? ack : nil
+                ))
+            }
+        }
         switch event.kind {
         case .adapterNotification(let method, _):
             if Self.durableAdapterNotificationMethods.contains(method) {
@@ -1189,8 +1205,8 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         }
     }
 
-    /// `sessionUpdates` are the notification's updates as `dispatch(_:)`
-    /// decoded and counted them.
+    /// `sessionUpdates` are the notification's updates, which `dispatch(_:)`
+    /// already counted and yielded when it claimed the cursor.
     private func dispatchAdapterNotification(
         method: String,
         params: ACPBrokerJSONValue,
@@ -1199,24 +1215,8 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     ) {
         switch method {
         case "session/update", ACPOpenCodeChildUpdate.method:
-            // See `ACPSessionUpdateFrame`: the revised subagent form can fan
-            // one frame out into several updates, and an OpenCode child update
-            // normalizes to several; the last one acks the cursor.
-            guard let updates = sessionUpdates, !updates.isEmpty else {
-                releaseUnconsumedDurableCursor(cursor)
-                return
-            }
-            let ack: ACPDurableConsumptionAcknowledgement = { [weak self] in
-                self?.ackDurableEvent(cursor: cursor)
-            }
-            for (offset, update) in updates.enumerated() {
-                let isLast = offset == updates.count - 1
-                updatesCont.yield(.init(
-                    sessionId: update.sessionId,
-                    update: update.update,
-                    durableConsumptionAcknowledgement: isLast ? ack : nil
-                ))
-            }
+            // A frame that carried no update has nothing to ack it.
+            if sessionUpdates?.isEmpty ?? true { releaseUnconsumedDurableCursor(cursor) }
         case "elicitation/complete":
             if let decoded = try? JSONDecoder().decode(ACPElicitationCompleteParams.self, from: params.data) {
                 elicitationCompletionsCont.yield(decoded)
