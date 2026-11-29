@@ -231,10 +231,12 @@ public enum ACPUsageLimitDetector: Sendable {
             ? resettableClaudePrefixes.contains { title.hasPrefix($0) }
             : resettableUnlessClaude
         let agentText = turnAgentText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A rejected rate limit that names its reset lifts at that reset.
+        let rejected = failure.kind == ACPSessionFailureRecord.rateLimitedKind
         return limit(
-            resettable: resettable,
+            resettable: rejected || resettable,
             resetCandidates: [failure.details, title, agentText].compactMap { $0 },
-            claudeRateLimit: claudeRateLimit, now: now, calendar: calendar
+            claudeRateLimit: failure.rateLimit ?? claudeRateLimit, now: now, calendar: calendar
         )
     }
 
