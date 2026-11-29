@@ -61,14 +61,26 @@ public struct ACPSessionFailureRecord: Codable, Equatable, Sendable {
     public let reason: String?
     public let actions: [String]
     public let kind: String?
+    /// The rate limit a `rate_limited` failure hit (our Claude adapter fork),
+    /// with when the account can run again.
+    public let rateLimit: ACPClaudeRateLimit?
+
+    /// The `kind` of a rate-limit failure.
+    public static let rateLimitedKind = "rate_limited"
 
     /// An unrecognized category reads as `.unknown`.
     public var knownCategory: Category { Category(rawValue: category) ?? .unknown }
 
-    public var isUsageLimit: Bool { severity == .error && kind == Self.quotaExhaustedKind }
+    /// A spent quota, or a rate limit that refuses the account until a known
+    /// reset: either way the turn can run again once the limit resets.
+    public var isUsageLimit: Bool {
+        guard severity == .error else { return false }
+        if kind == Self.quotaExhaustedKind { return true }
+        return kind == Self.rateLimitedKind && rateLimit?.status == "rejected" && rateLimit?.resetsAt != nil
+    }
 
     private enum CodingKeys: String, CodingKey {
-        case version, id, revision, category, severity, title, details, reason, actions, kind
+        case version, id, revision, category, severity, title, details, reason, actions, kind, rateLimit
     }
 
     public init(from decoder: Decoder) throws {
@@ -97,6 +109,7 @@ public struct ACPSessionFailureRecord: Codable, Equatable, Sendable {
         self.details = details?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? details : nil
         reason = try? c.decodeIfPresent(String.self, forKey: .reason)
         kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+        rateLimit = (try? c.decodeIfPresent(ACPClaudeRateLimit.self, forKey: .rateLimit)) ?? nil
         if case .array(let values)? = try? c.decodeIfPresent(LSPJSONValue.self, forKey: .actions) {
             actions = values.compactMap { value -> String? in
                 guard case .string(let action) = value else { return nil }
@@ -118,6 +131,7 @@ public struct ACPSessionFailureRecord: Codable, Equatable, Sendable {
         reason = record.reason
         actions = []
         kind = record.kind
+        rateLimit = record.rateLimit
     }
 
     /// The record a peer forwarded, for a card that shows it. Peers never carry actions.
@@ -132,6 +146,7 @@ public struct ACPSessionFailureRecord: Codable, Equatable, Sendable {
         reason = nil
         actions = []
         kind = remote.kind
+        rateLimit = nil
     }
 
     /// This record for a surface that cannot act on it.

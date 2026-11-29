@@ -203,6 +203,27 @@ struct ACPUsageLimitTests {
         #expect(limit?.resetSource == .structured)
     }
 
+    /// Claude's 429 is `rate_limited`; our fork adds the turn's rate limit to
+    /// the record. Only a rejected one with a reset holds the turn until then.
+    @Test("a rate-limit record is a usage limit only when its rate limit is rejected with a reset", arguments: [
+        (#"{"status":"rejected","resetsAt":1791036000}"#, true),
+        (#"{"status":"rejected"}"#, false),
+        (#"{"status":"allowed_warning","resetsAt":1791036000}"#, false),
+        (nil, false),
+    ] as [(String?, Bool)])
+    func rateLimitRecord(rateLimit: String?, isLimit: Bool) throws {
+        let json = #"{"version":1,"id":"t:error","revision":1,"severity":"error","kind":"rate_limited","title":"Rate limited."\#(rateLimit.map { #","rateLimit":"# + $0 } ?? "")}"#
+        let record = try JSONDecoder().decode(ACPSessionFailureRecord.self, from: Data(json.utf8))
+        let limit = ACPUsageLimitDetector.detect(
+            failure: record, turnAgentText: nil, claudeRateLimit: nil,
+            now: Self.now, calendar: Self.madrid, resettableUnlessClaude: false
+        )
+        #expect(record.isUsageLimit == isLimit)
+        #expect(limit?.resetsAt == (isLimit ? Date(timeIntervalSince1970: 1_791_036_000) : nil))
+        #expect(limit?.resetSource == (isLimit ? .structured : nil))
+        #expect(limit?.resettable == (isLimit ? true : nil))
+    }
+
     @Test("a quota record reads its reset from details, then title, then the turn's text", arguments: [
         ("Limit · resets 3pm", "Try again at 5pm.", "resets 7pm", 17),
         ("Limit · resets 3pm", nil, "resets 7pm", 15),
