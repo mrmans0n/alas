@@ -114,9 +114,16 @@ public protocol AlasHostEnvironment: AnyObject {
     /// Whether paired Macs may stage, commit and sync this host's worktrees;
     /// an app host keeps those to the user at it.
     var servesWorktreeGit: Bool { get }
+    /// Summarize Session for live agent session `sessionID`, as the app's
+    /// on-device model writes it.
+    func sessionRecap(sessionID: String, in core: AlasCoreContext) async throws -> HostSessionRecap
 }
 
 extension AlasHostEnvironment {
+    public func sessionRecap(sessionID: String, in core: AlasCoreContext) async throws -> HostSessionRecap {
+        throw HostError.invalidRequest(reason: "This host does not summarize sessions.")
+    }
+
     public func providerReviewOriginalPath(_ session: ReviewDraftSessionID, path: String, in core: AlasCoreContext) async -> String? {
         await core.providerReviewOriginalPath(session, path: path)
     }

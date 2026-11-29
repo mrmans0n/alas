@@ -303,6 +303,9 @@ a:hover { color: var(--accent-hover); }
 #usage { flex-shrink: 0; width: 24px; height: 46px; padding: 0; border: none; background: none; display: grid; place-items: center; cursor: pointer; }
 #usage .usage-ring { width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--ring-color, var(--fg-faint)) calc(var(--ratio, 0) * 360deg), var(--fill-strong) 0); -webkit-mask: radial-gradient(circle, transparent 4.5px, #000 5px); mask: radial-gradient(circle, transparent 4.5px, #000 5px); }
 #usage .usage-icon { color: var(--fg-faint); font-size: 14px; }
+.recap-list { margin: 0 0 10px; padding-left: 18px; color: var(--fg); font-size: 14px; line-height: 1.45; }
+.recap-list li + li { margin-top: 4px; }
+.recap-note { color: var(--fg-muted); font-size: 13px; margin: 4px 0 10px; }
 .usage-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 2px; color: var(--fg-muted); font-size: 14px; }
 .usage-row span:last-child { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .usage-section { margin: 12px 0 2px; color: var(--fg-faint); font-size: 12px; font-weight: 650; }

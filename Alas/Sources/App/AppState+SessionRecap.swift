@@ -601,3 +601,36 @@ extension AppState {
         return outcome
     }
 }
+
+extension AppState {
+    /// Summarize Session for a remote client: the recap stored for the
+    /// session as it is now, else a new one, which is stored too.
+    func remoteSessionRecap(sessionId: ACPSession.ID) async throws -> HostSessionRecap {
+        guard sessionSummariesRuntimeEnabled else {
+            throw HostError.failed(message: "Turn on session summaries in Alas's settings on the Mac.")
+        }
+        guard let manager = acpManager(forSession: sessionId), let session = manager.liveSession(for: sessionId) else {
+            throw HostError.notFound(what: "session \(sessionId)")
+        }
+        let context: SessionSummaryContext?
+        // As the precompute: the loaded transcript once whole, else the store's.
+        if session.hydrationState == .ready, !session.transcript.isBackfillingOlderMessages {
+            context = SessionSummaryContext.snapshot(session: session).flatMap { $0.revision?.idleFacts.isIdle == true ? $0 : nil }
+        } else {
+            let snapshot = try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
+            context = snapshot.flatMap { $0.isIdle ? SessionSummaryContext.snapshot(source: $0.source) : nil }
+        }
+        guard let context else {
+            throw HostError.failed(message: "There is not enough idle session context to summarize.")
+        }
+        let summary: SessionSummary?
+        do {
+            summary = try await sessionSummaryCoordinator.recap(sessionId: sessionId, context: context, store: manager.persistence)
+        } catch {
+            sessionRecapLogger.error("a remote recap failed: \(String(describing: error))")
+            throw HostError.failed(message: "Alas could not summarize this session.")
+        }
+        guard let summary else { throw HostError.failed(message: "Alas could not produce a usable session summary.") }
+        return HostSessionRecap(summary)
+    }
+}

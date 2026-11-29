@@ -164,28 +164,37 @@ public final class SessionSummaryCoordinator: ChangeTracking {
         context: SessionSummaryContext,
         store: any SessionSummaryStoring
     ) async -> SessionRecapPrecomputeOutcome {
-        let inputHash = context.inputHash(modelID: modelID)
-        let epoch = persistenceEpoch
         do {
-            if try await store.loadSessionSummary(sessionId: sessionId, inputHash: inputHash, modelID: modelID) != nil {
-                return .stored
-            }
-            let raw = try await engine.generate(
-                Self.request(for: context),
-                caller: .sessionRecapPrecompute(sessionId),
-                priority: .background
-            )
-            guard let summary = Self.parse(raw, context: context),
-                  let save = persist(summary, inputHash: inputHash, sessionId: sessionId, store: store, epoch: epoch)
-            else { return .skipped }
-            try await save.value
-            return .stored
+            return try await recap(sessionId: sessionId, context: context, store: store, priority: .background) == nil ? .skipped : .stored
         } catch LocalTextInferenceFailure.preempted {
             return .preempted
         } catch {
             sessionSummaryLogger.debug("recap precompute ended without a summary: \(String(describing: error))")
             return .skipped
         }
+    }
+
+    /// The recap stored for `context`, else a new one, saved. Nil when the
+    /// model's answer was unusable. Does not touch `phase` or `cardMode`.
+    public func recap(
+        sessionId: String,
+        context: SessionSummaryContext,
+        store: any SessionSummaryStoring,
+        priority: LocalTextJobPriority = .userInitiated
+    ) async throws -> SessionSummary? {
+        let inputHash = context.inputHash(modelID: modelID)
+        let epoch = persistenceEpoch
+        if let stored = try await store.loadSessionSummary(sessionId: sessionId, inputHash: inputHash, modelID: modelID) {
+            return stored
+        }
+        let raw = try await engine.generate(
+            Self.request(for: context),
+            caller: .sessionRecapPrecompute(sessionId),
+            priority: priority
+        )
+        guard let summary = Self.parse(raw, context: context) else { return nil }
+        try await persist(summary, inputHash: inputHash, sessionId: sessionId, store: store, epoch: epoch)?.value
+        return summary
     }
 
     /// Starts a tracked save, or returns nil when `epoch` was invalidated.

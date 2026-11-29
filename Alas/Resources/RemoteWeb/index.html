@@ -12,7 +12,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <title>Alas</title>
-  <link rel="stylesheet" href="/style.css?v=81" />
+  <link rel="stylesheet" href="/style.css?v=82" />
 </head>
 <body>
   <header id="bar">
@@ -28,6 +28,9 @@
     </div>
     <button id="detail-rename" class="iconbtn hidden" type="button" aria-label="Rename session">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.2 2.6l2.2 2.2-8 8-2.9.7.7-2.9z"/></svg>
+    </button>
+    <button id="detail-recap" class="iconbtn hidden" type="button" aria-label="Summarize session" title="Summarize session">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M7 2.5l1.2 3.3 3.3 1.2-3.3 1.2L7 11.5 5.8 8.2 2.5 7l3.3-1.2z"/><path d="M12 10l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z"/></svg>
     </button>
     <span id="nav-title">Alas</span>
     <span id="status" class="chip is-server" data-state="connecting">connecting…</span>
@@ -259,6 +262,13 @@
       <button id="steer-close" class="sheet-close">Close</button>
     </div>
   </div>
+  <div id="recap-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="recap-title">
+    <div class="sheet-card">
+      <p id="recap-title" class="sheet-title">Session recap</p>
+      <div id="recap-body" aria-live="polite"></div>
+      <button id="recap-close" class="sheet-close">Close</button>
+    </div>
+  </div>
   <div id="usage-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="usage-title">
     <div class="sheet-card">
       <p id="usage-title" class="sheet-title">Token usage</p>
@@ -363,7 +373,7 @@
   <script src="/turn-changes.js?v=1"></script>
   <script src="/peer-console.js?v=1"></script>
   <script src="/terminals.js?v=9"></script>
-  <script src="/app.js?v=149"></script>
+  <script src="/app.js?v=150"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
