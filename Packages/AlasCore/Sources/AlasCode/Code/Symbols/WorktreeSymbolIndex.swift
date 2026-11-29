@@ -88,6 +88,9 @@ public actor WorktreeSymbolIndex {
 
     public func isLoaded(root: URL) -> Bool { records[Self.key(root)] != nil }
 
+    /// The symbols indexed for `root` so far, without starting a refresh.
+    public func symbols(root: URL) -> [SymbolEntry] { Self.cachedSnapshot(records[Self.key(root)]).symbols }
+
     /// Streams progress while refreshing `root` against what `files` lists.
     /// Ends after a complete snapshot, or right away if `remove(root:)` drops
     /// the root. Only the newest progress is buffered. When every consumer of
@@ -107,6 +110,16 @@ public actor WorktreeSymbolIndex {
     public func refreshIfLoaded(root: URL, files: @escaping FileList) {
         let key = Self.key(root)
         guard records[key] != nil else { return }
+        start(root: root, key: key, files: files)
+    }
+
+    /// Refreshes `root` in the background, for a caller that reads
+    /// `symbols(root:)` rather than streaming. With `onlyIfNew`, a root that
+    /// is indexed or being indexed is left alone, so repeated calls neither
+    /// relist it nor restart a refresh in flight.
+    public func refresh(root: URL, onlyIfNew: Bool = false, files: @escaping FileList) {
+        let key = Self.key(root)
+        guard !onlyIfNew || (records[key] == nil && refreshes[key] == nil) else { return }
         start(root: root, key: key, files: files)
     }
 

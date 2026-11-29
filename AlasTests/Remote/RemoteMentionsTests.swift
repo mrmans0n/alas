@@ -42,25 +42,30 @@ struct RemoteMentionsTests {
         #expect(attachment.uri == ACPSymbolReference.uri(for: target))
     }
 
-    @Test func plainQueriesListAgentsThenSessionsThenFilesAndDrillDownsListOnlySymbols() {
+    @Test func plainQueriesListAgentsSessionsSymbolsThenFilesAndDrillDownsListOnlyTheFilesSymbols() {
         let session = ACPSessionMentionCandidate(id: "s2", projectId: "p", title: "App cleanup",
                                                  agentName: "Codex", worktreeName: "main")
         let symbol = SymbolEntry(name: "run", kind: .function, container: "App", languageID: "swift",
                                  relativePath: "Alas/App.swift", nameRange: NSRange(location: 0, length: 3),
                                  lineRange: 4...8)
+        let appState = SymbolEntry(name: "AppState", kind: .class, container: nil, languageID: "swift",
+                                   relativePath: "Alas/State.swift", nameRange: NSRange(location: 6, length: 8),
+                                   lineRange: 0...40)
         let plain = RemoteMentions.candidates(
             query: "app", root: root, filePaths: ["Alas/App.swift", "Deleted/App.swift", "README.md"],
-            sessions: [session], fileSymbols: [symbol],
+            sessions: [session], fileSymbols: [symbol], projectSymbols: [symbol, appState],
             agents: [ACPAgentMentionCandidate(agentId: "applet", agentName: "Applet")],
             fileExists: { !$0.path.contains("Deleted") })
-        #expect(plain.map(\.kind) == [RemoteMention.agent, RemoteMention.session, RemoteMention.file])
+        #expect(plain.map(\.kind) == [RemoteMention.agent, RemoteMention.session, RemoteMention.symbol,
+                                      RemoteMention.symbol, RemoteMention.file])
+        #expect(plain[2...3] == [RemoteMentions.mention(appState), RemoteMentions.mention(symbol)])
         #expect(plain.first?.value == "alas-agent://applet")
         #expect(plain.last == RemoteMention(kind: RemoteMention.file, value: "Alas/App.swift", name: "App.swift",
                                             detail: "Alas"))
 
         let drill = RemoteMentions.candidates(
             query: "App.swift#ru", root: root, filePaths: ["Alas/App.swift"], sessions: [session],
-            fileSymbols: [symbol])
+            fileSymbols: [symbol], projectSymbols: [symbol, appState])
         #expect(drill == [RemoteMentions.mention(symbol)])
         #expect(drill.first?.name == "App.run()")
     }
