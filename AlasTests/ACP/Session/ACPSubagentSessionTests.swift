@@ -1786,6 +1786,18 @@ struct ACPSubagentRowPolicyTests {
         ]
     }()
 
+    @Test("a tool call that acts on a child offers to show the first child Alas knows", arguments: [
+        (["gone", "c2", "c1"], "Show Reviewer" as String?),
+        (["gone"], nil),
+        ([], nil),
+    ])
+    func childReferenceAction(childSessionIds: [String], label: String?) {
+        let action = ACPSubagentRowPolicy.childReferenceAction(
+            childSessionIds: childSessionIds, childNames: ["c1": "Explore", "c2": "Reviewer"])
+        #expect(action?.label == label)
+        #expect(action?.target == (label == nil ? nil : .subagentRow(subagentSessionId: "c2")))
+    }
+
     @Test("a delegated row names the other side and where its button leads", arguments: delegationCases)
     func delegationCaptions(_ c: DelegationCase) {
         let names = ["c1": "Explore", "c2": "Reviewer"]

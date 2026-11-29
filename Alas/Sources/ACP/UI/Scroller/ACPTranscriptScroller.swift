@@ -1097,14 +1097,16 @@ struct ACPTranscriptScroller: NSViewRepresentable {
         /// message (Agent, SendMessage), once the child's view has joined it.
         /// The link shares the tool call's id.
         private static func rootDelegationAction(host: ACPTranscriptScroller, message: ACPMessage) -> ACPDelegationAction? {
-            guard case .toolCall(let call) = message,
-                  let link = host.session.delegationLink(messageId: call.toolCallId),
-                  ACPSubagentRowDescriptor(toolCall: call) == nil
-            else { return nil }
+            guard case .toolCall(let call) = message, ACPSubagentRowDescriptor(toolCall: call) == nil else { return nil }
             let session = host.session
+            let childNames = session.subagents.mapValues(\.displayName)
+            guard let link = session.delegationLink(messageId: call.toolCallId) else {
+                return ACPSubagentRowPolicy.childReferenceAction(
+                    childSessionIds: call.childSessionIds, childNames: childNames)
+            }
             return ACPSubagentRowPolicy.delegationAction(
                 link: link, viewingSessionId: session.remoteSessionId ?? session.id,
-                parentToolCallIds: [], childNames: session.subagents.mapValues(\.displayName))
+                parentToolCallIds: [], childNames: childNames)
         }
 
         /// The caption for a delegated prompt, resolved here because the

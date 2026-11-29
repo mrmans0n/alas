@@ -197,6 +197,14 @@ struct ACPToolCallContentTests {
         #expect(id == "term-42")
     }
 
+    @Test("decodes the session a tool call acts on, and encodes it back")
+    func sessionVariant() throws {
+        let data = Data(#"[{"type":"session","sessionId":"child-1"}]"#.utf8)
+        let items = try JSONDecoder().decode([ACPToolCallContent].self, from: data)
+        #expect(items == [.session(sessionId: "child-1")])
+        #expect(try JSONDecoder().decode([ACPToolCallContent].self, from: JSONEncoder().encode(items)) == items)
+    }
+
     @Test("unknown type decodes to .unknown rather than failing")
     func unknownVariant() throws {
         let data = Data(#"[{"type":"future_thing","payload":{}}]"#.utf8)
