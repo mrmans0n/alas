@@ -134,6 +134,18 @@ enum ACPSubagentRowPolicy {
     }
 }
 
+extension ACPSubagentRowPolicy {
+    /// What a root tool call that acts on a child (a stop, a message, a wait:
+    /// `session` content) offers to show: the first child it names that Alas
+    /// knows. `childNames` holds every known child.
+    static func childReferenceAction(
+        childSessionIds: [String], childNames: [String: String]
+    ) -> ACPDelegationAction? {
+        guard let id = childSessionIds.first(where: { childNames[$0] != nil }) else { return nil }
+        return ACPDelegationAction(label: "Show \(childNames[id] ?? "subagent")", target: .subagentRow(subagentSessionId: id))
+    }
+}
+
 /// A button that reveals the other side of a delegation message.
 struct ACPDelegationAction: Equatable {
     let label: String

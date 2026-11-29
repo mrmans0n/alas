@@ -5446,6 +5446,44 @@ struct ACPSessionManagerAttachRestoreTests {
         #expect(modeParams.map(\.modeId) == ["act"])
     }
 
+    /// Claude replays a still-running child as idle, then sends its current
+    /// state right after the load response. That state is live, even when it
+    /// is dispatched before the attach reads the update count.
+    @Test("a child's state sent right after the load response is live")
+    func childStateAfterLoadResponseIsLive() async throws {
+        let store = try ACPSessionStore(path: tmpStorePath())
+        try store.upsertSession(row(remoteSessionId: "remote-broker"))
+        try appendMessage(.user(id: UUID(), text: "launch a child", attachments: []), to: store, seq: 0)
+        try appendMessage(.agent(id: UUID(), StreamingText("launched")), to: store, seq: 1)
+        func child(_ cursor: UInt64, _ state: String) throws -> ACPBrokerEvent {
+            ACPBrokerEvent(cursor: .init(rawValue: cursor), kind: .adapterNotification(
+                method: "session/update",
+                params: try JSONDecoder().decode(ACPBrokerJSONValue.self, from: Data(
+                    #"{"sessionId":"remote-broker","update":{"sessionUpdate":"subagent_update","sessionId":"child","title":"sleeper","state":{"state":"\#(state)"}}}"#.utf8))
+            ))
+        }
+        let replayRunning = try child(1, "running"), replayIdle = try child(2, "idle"), live = try child(4, "running")
+        let service = ManagerBrokerService(supportsPromptResponses: true)
+        // The adapter outlived the app, so its child can still be running.
+        await service.adoptRunningAgent { loadKey, loadResult in
+            [replayRunning, replayIdle,
+             ACPBrokerEvent(cursor: .init(rawValue: 3), kind: .operationCompleted(
+                operationKey: loadKey, outcome: ACPBrokerRPCOutcome(result: loadResult, error: nil))),
+             live]
+        }
+        let manager = ACPSessionManager(
+            worktreeId: "wt", worktreePath: "/tmp/wt", store: store,
+            setupEvaluator: { _ in .ready }, brokerServiceFactory: { service })
+        defer { manager.shutdownBackgroundTasks() }
+        let session = try #require(manager.placeholderSession(id: "local"))
+        await manager.hydrateIfNeeded(id: "local")
+
+        await manager.attach(to: session.id, freshlyCreated: false)
+        try await waitUntil { session.subagentRun("child")?.state == .running }
+
+        #expect(session.subagentRun("child")?.state == .running)
+    }
+
     @Test("replayed load history is ignored when a session is already hydrated")
     func replayedLoadHistoryIgnoredWhenHydrated() async throws {
         let store = try ACPSessionStore(path: tmpStorePath())
@@ -7274,6 +7312,10 @@ private actor ManagerBrokerService: ACPBrokerServicing {
     var methodsSentBeforeFirstClose: [String]?
     var snapshotInitializeResult: ACPBrokerJSONValue?
     var snapshotRemoteSessionResult: ACPBrokerJSONValue?
+    /// The journal of an adopted agent around the `session/load` completion,
+    /// served once the load is sent.
+    private var loadJournal: (@Sendable (ACPBrokerOperationKey, ACPBrokerJSONValue) -> [ACPBrokerEvent])?
+    private var sentLoad: (key: ACPBrokerOperationKey, result: ACPBrokerJSONValue)?
 
     init(generation: UInt64 = 7, supportsPromptResponses: Bool = false, turnState: ACPBrokerTurnState = .idle) {
         self.generation = generation
@@ -7283,6 +7325,12 @@ private actor ManagerBrokerService: ACPBrokerServicing {
 
     func holdNextOpen() {
         shouldHoldNextOpen = true
+    }
+
+    func adoptRunningAgent(
+        journalAroundLoad: @escaping @Sendable (ACPBrokerOperationKey, ACPBrokerJSONValue) -> [ACPBrokerEvent]
+    ) {
+        loadJournal = journalAroundLoad
     }
 
     func setSnapshotResults(
@@ -7299,14 +7347,15 @@ private actor ManagerBrokerService: ACPBrokerServicing {
             await openGate.wait()
         }
         opened.append(params)
-        return ACPBrokerOpenResult(snapshot: snapshot(params: params), adopted: false)
+        return ACPBrokerOpenResult(snapshot: snapshot(params: params), adopted: loadJournal != nil)
     }
 
     func attach(_ params: ACPBrokerAttachParams) async throws -> ACPBrokerAttachResult {
         attached.append(params)
+        let journal = sentLoad.flatMap { load in loadJournal?(load.key, load.result) } ?? []
         return ACPBrokerAttachResult(
             snapshot: snapshot(brokerId: params.brokerId, acknowledgedCursor: params.acknowledgedCursor),
-            events: []
+            events: journal.filter { $0.cursor > params.acknowledgedCursor }
         )
     }
 
@@ -7345,6 +7394,7 @@ private actor ManagerBrokerService: ACPBrokerServicing {
         default:
             throw ACPClientError.noScript(method: params.method)
         }
+        if params.method == "session/load" { sentLoad = (params.operationKey, result) }
         return ACPBrokerSendResult(
             requestId: ACPBrokerAdapterRequestID(rawValue: UInt64(sent.count)),
             replayed: replayed,
@@ -7397,7 +7447,9 @@ private actor ManagerBrokerService: ACPBrokerServicing {
             acknowledgedCursor: ACPBrokerEventCursor(rawValue: 0),
             journalTail: ACPBrokerEventCursor(rawValue: 0),
             pendingRequests: [],
-            operations: []
+            operations: [],
+            // An adopted snapshot without a todo map reads as a legacy broker to restart.
+            cursorTodosByToolCallId: loadJournal == nil ? nil : [:]
         )
     }
 
@@ -7422,7 +7474,9 @@ private actor ManagerBrokerService: ACPBrokerServicing {
             acknowledgedCursor: acknowledgedCursor,
             journalTail: ACPBrokerEventCursor(rawValue: 0),
             pendingRequests: [],
-            operations: []
+            operations: [],
+            // An adopted snapshot without a todo map reads as a legacy broker to restart.
+            cursorTodosByToolCallId: loadJournal == nil ? nil : [:]
         )
     }
 }

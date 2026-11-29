@@ -8305,7 +8305,7 @@ extension ACPSessionManager {
                             return
                         }
                         runner.finishSuppressingLoadReplay(
-                            throughYieldedUpdateCount: connection.client.yieldedUpdateCount
+                            throughYieldedUpdateCount: connection.restoreReplayCutoff
                         )
                         if !pendingRecovery {
                             session.contextRecoveryStatus = nil
@@ -8478,14 +8478,14 @@ extension ACPSessionManager {
                     }
                     if shouldSuppressLoadReplay {
                         runner.finishSuppressingLoadReplay(
-                            throughYieldedUpdateCount: connection.client.yieldedUpdateCount
+                            throughYieldedUpdateCount: connection.restoreReplayCutoff
                         )
                     } else if !restored.resumed {
                         // Nothing was hydrated to suppress the replay against,
                         // so it is applied live once the runner starts — but
                         // it is still history.
                         runner.treatLoadReplayAsHistory(
-                            throughYieldedUpdateCount: connection.client.yieldedUpdateCount
+                            throughYieldedUpdateCount: connection.restoreReplayCutoff
                         )
                     }
                     if !pendingRecovery {
@@ -8510,13 +8510,13 @@ extension ACPSessionManager {
                             return
                         }
                         runner.finishSuppressingLoadReplay(
-                            throughYieldedUpdateCount: connection.client.yieldedUpdateCount
+                            throughYieldedUpdateCount: connection.restoreReplayCutoff
                         )
                         if !shouldSuppressLoadReplay {
                             // See `.loadStrict`: an unsuppressed replay is
                             // still history.
                             runner.treatLoadReplayAsHistory(
-                                throughYieldedUpdateCount: connection.client.yieldedUpdateCount
+                                throughYieldedUpdateCount: connection.restoreReplayCutoff
                             )
                         }
                         if !pendingRecovery {

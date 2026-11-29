@@ -23,6 +23,11 @@ public struct ACPResponse: Sendable {
     public let rawDelivery: ACPRawRPCDelivery?
     public let body: Data
     public let durableConsumptionAcknowledgement: ACPDurableConsumptionAcknowledgement?
+    /// The client's `yieldedUpdateCount` when this response arrived: the
+    /// updates the agent sent before it. Read after the caller resumes, the
+    /// count can already include updates sent right after the response.
+    /// Nil when the transport cannot place the response among its updates.
+    public var updatesYieldedBefore: Int?
 
     public init(
         body: Data,

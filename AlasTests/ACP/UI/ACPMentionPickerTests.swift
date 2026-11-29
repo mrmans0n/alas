@@ -233,6 +233,17 @@ struct ACPMentionPickerTests {
         #expect(dirs.allSatisfy { $0.hasDirectoryPath })
     }
 
+    @Test("an SSH worktree's listing is offered without checking this Mac's disk")
+    func pickerFilesKeepsRemoteListing() {
+        let root = URL(fileURLWithPath: RemotePath.root + "/host/home/me/project")
+
+        let urls = MentionFuzzy.pickerFiles(forEntryPaths: ["README.md", "Sources/App.swift"], root: root)
+        let rels = Set(urls.map { $0.path.replacingOccurrences(of: root.path + "/", with: "") })
+
+        #expect(rels.isSuperset(of: ["README.md", "Sources/App.swift"]))
+        #expect(urls.contains { $0.hasDirectoryPath && $0.lastPathComponent == "Sources" })
+    }
+
     @Test("absolute query lists one directory, itself then folders first, hiding dotfiles until a dot is typed")
     func absoluteQueryBrowsesOneDirectory() throws {
         let root = try makeTempTree(["zeta/inner.txt", "alpha.txt", "beta.md", ".hidden"])
