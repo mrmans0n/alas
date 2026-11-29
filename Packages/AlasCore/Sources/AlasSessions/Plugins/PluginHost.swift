@@ -1536,7 +1536,7 @@ public final class PluginHost {
             case .failure(let error):
                 return .violation(Self.bounded("plugin sent a malformed view/render: \(error.reason)"))
             }
-        case "footer/set" where manifest.api >= 19:
+        case "footer/set" where manifest.api >= 19 && grants.contains(.workspaceFooter):
             guard let footer = try? JSONDecoder().decode(PluginParams<PluginFooter>.self, from: data).params,
                   footer.isValid(commands: Set(manifest.commands.map(\.id)))
             else { return .violation("plugin sent a malformed footer/set") }

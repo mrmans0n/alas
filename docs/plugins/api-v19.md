@@ -2,7 +2,7 @@
 
 An active plugin can publish a single-line status display below the workspace, visible even when both side panes are closed. Alas shows the selected project's instances in plugin order. A window with no items gives the space back to the workspace.
 
-Send the notification `footer/set` with the complete ordered list for this instance. An empty list clears it. Items also clear on stop, failure or restart. No capability is required. Hosts ignore the notification for manifests below API 19. Declare API 19 when the plugin requires a footer.
+Send the notification `footer/set` with the complete ordered list for this instance. An empty list clears it. Items also clear on stop, failure or restart. Declare `"api": 19` and include `"workspace.footer"` in the manifest’s `capabilities`. The approval sheet describes the footer before the plugin runs. Adding this capability in an update requires fresh approval. Alas ignores `footer/set` from older instances and instances without the grant.
 
 ```json
 {

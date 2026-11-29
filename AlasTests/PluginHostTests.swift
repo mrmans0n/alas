@@ -1239,19 +1239,20 @@ struct PluginHostTests {
         #expect(host.decorations.isEmpty)
     }
 
-    @Test(arguments: [18, 19])
-    func footerBelongsToItsRunningInstance(api: Int) async throws {
-        let manifest = #"{"id":"io.test.footer","name":"Footer","version":"1","api":\#(api),"entry":"p.js"}"#
+    @Test(arguments: [(18, false), (19, false), (19, true)])
+    func footerBelongsToItsRunningInstance(api: Int, granted: Bool) async throws {
+        let capabilities = api >= 19 ? #""workspace.footer""# : ""
+        let manifest = #"{"id":"io.test.footer","name":"Footer","version":"1","api":\#(api),"entry":"p.js","capabilities":[\#(capabilities)]}"#
         func publish(_ items: String) -> PluginFixtureStep {
             .send(#"{"jsonrpc":"2.0","method":"footer/set","params":{"items":[\#(items)]}}"#)
         }
         let host = try makeHost([
             [.send(activateOK), publish(#"{"id":"old","label":"Old"}"#),
              publish(#"{"id":"build","label":"Build","meter":0,"values":[{"label":"Tests","text":"2/3"}]}"#)],
-        ], manifest: manifest)
+        ], grants: granted ? [.workspaceFooter] : [], manifest: manifest)
         await host.activate()
         #expect(host.state == .active)
-        #expect(host.footerItems.map(\.id) == (api >= 19 ? ["build"] : []))
+        #expect(host.footerItems.map(\.id) == (granted ? ["build"] : []))
         await host.deactivate()
         #expect(host.footerItems.isEmpty)
     }
@@ -1264,7 +1265,7 @@ struct PluginHostTests {
     func malformedFooterCannotLeaveItemsVisible(items: String) async throws {
         let host = try makeHost([[.send(activateOK),
             .send(#"{"jsonrpc":"2.0","method":"footer/set","params":{"items":[\#(items)]}}"#)]],
-            manifest: #"{"id":"io.test.footer","name":"Footer","version":"1","api":19,"entry":"p.js"}"#)
+            grants: [.workspaceFooter], manifest: #"{"id":"io.test.footer","name":"Footer","version":"1","api":19,"entry":"p.js","capabilities":["workspace.footer"]}"#)
         await host.activate()
         #expect(host.state == .failed("plugin sent a malformed footer/set"))
         #expect(host.footerItems.isEmpty)

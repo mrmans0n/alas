@@ -51,6 +51,7 @@ struct PluginManifestTests {
          .needsNewerAPI(#"command "a" "opens""#, api: 8)),
         (manifest(api: 8, #","contributes":{"tabs":[{"id":"t","title":"T"}],"commands":[{"id":"a","title":"A","slots":["palette"],"opens":"u"}]}"#),
          .invalidCommand(#"command "a" opens "u", which is not a declared tab"#)),
+        (manifest(api: 18, #","capabilities":["workspace.footer"]"#), .needsNewerAPI(#"capability "workspace.footer""#, api: 19)),
         (manifest(api: 6, #","capabilities":["session.context"]"#), .needsNewerAPI(#"capability "session.context""#, api: 7)),
         (manifest(api: 6, prompts(#"{"name":"a"}"#)), .needsNewerAPI(#""contributes.prompts""#, api: 7)),
         (manifest(api: 7, prompts(#"{"name":"Fix it"}"#)), .invalidPrompt(#"invalid prompt name "Fix it""#)),
