@@ -1618,8 +1618,9 @@ async function refreshPullRequestReview() {
     Object.assign(mine, { loading: false, error: "", sessionId: null, missing: true, data: null });
     return renderPullRequestReview();
   }
-  // With its diff once the files are open, so a submission pins the head the diff shows.
-  const withDiff = mine.filesOpen;
+  // With its diff once the files were first opened, folded since or not: a submission pins the head
+  // read here, which must be the head of the diff its drafts were written on.
+  const withDiff = mine.filesOpen || !!mine.files;
   const [provider, drafts] = await Promise.all([
     hostRequest({ readProviderReview: { worktree, sessionID: reviewId, withDiff } }, withDiff ? 120000 : 60000),
     hostRequest({ readReview: { worktree, sessionID: reviewId } })
