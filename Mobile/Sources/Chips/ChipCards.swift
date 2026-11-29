@@ -20,8 +20,14 @@ final class ChipActions {
     static let ship = RemoteSlashCommand(
         command: "/ship", description: "Have this session open a PR for the branch, or shepherd the open one.")
 
+    /// `/btw` as the composer offers it, for its card.
+    static let btw = RemoteSlashCommand(
+        command: "/btw", description: "Ask a side question in a read-only fork. The current turn keeps running.",
+        hint: "question")
+
     func command(_ name: String) -> RemoteSlashCommand {
         if name == Self.ship.command { return Self.ship }
+        if name == Self.btw.command { return Self.btw }
         return session?.config?.availableCommands?.first { $0.command == name } ?? RemoteSlashCommand(command: name)
     }
 

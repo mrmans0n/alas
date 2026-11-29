@@ -5,6 +5,7 @@ import AlasPlatform
 import AlasFeatures
 import AlasCode
 import AlasACP
+import AlasRemoteKit
 
 /// A parent session's open `/btw` side question. `sessionID` is nil until
 /// the hidden side session exists; `id` tells a replaced question apart.
@@ -92,7 +93,8 @@ public enum ACPAlasSlashCommand: Equatable, Sendable {
 
     public static func parse(_ text: String) -> ACPAlasSlashCommand? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let question = arguments(of: btwSuggestion, in: trimmed) { return .btw(question: question) }
+        // The phone reads `/btw` with the same parser.
+        if let question = PeerSideQuestionCapability.question(in: trimmed) { return .btw(question: question) }
         if let arguments = arguments(of: shipSuggestion, in: trimmed) { return .ship(arguments: arguments) }
         return nil
     }

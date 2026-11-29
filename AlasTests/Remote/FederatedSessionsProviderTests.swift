@@ -172,6 +172,26 @@ struct FederatedSessionsProviderTests {
         #expect(client.received == [.visualAidRejected(sessionId: "srv-b:s1", visualId: "V", reason: "notWriter", requestId: "r-1")])
     }
 
+    /// The client subscribes to the side session by the id it's given, so
+    /// that id must carry the peer's namespace too.
+    @Test func aSideQuestionsSideSessionComesBackUnderThePeersNamespace() {
+        let links = FakeLinks()
+        let provider = FederatedSessionsProvider(links: links)
+        let client = Client()
+        provider.attach(client.downstream)
+        links.goOnline("srv-b", name: "Mac B")
+        _ = provider.route(.subscribe(sessionId: "srv-b:s1"), from: client.downstream)
+        links.sent.removeAll()
+        #expect(provider.route(.askSideQuestion(sessionId: "srv-b:s1", question: "why?"), from: client.downstream))
+        #expect(links.sent(to: "srv-b") == [.askSideQuestion(sessionId: "s1", question: "why?")])
+        links.receive(.sideQuestionStarted(sessionId: "s1", sideSessionId: "side"), from: "srv-b")
+        links.receive(.sideQuestionKept(sessionId: "s1", sideSessionId: "side"), from: "srv-b")
+        #expect(client.received == [
+            .sideQuestionStarted(sessionId: "srv-b:s1", sideSessionId: "srv-b:side"),
+            .sideQuestionKept(sessionId: "srv-b:s1", sideSessionId: "srv-b:side"),
+        ])
+    }
+
     @Test func tabActionRepliesReachEachUnsubscribedRequesterInOrder() {
         let links = FakeLinks()
         let provider = FederatedSessionsProvider(links: links)

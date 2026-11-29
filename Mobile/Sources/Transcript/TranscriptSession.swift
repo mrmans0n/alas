@@ -381,6 +381,48 @@ final class TranscriptSession {
 
     func stop() { hub.send(.stop(sessionId: sessionId), to: hostID) }
 
+    /// A `/btw` question asked from this phone and what became of it. The host keeps one per
+    /// session, shared with the Mac: asking again replaces it there too.
+    struct SideQuestion: Equatable {
+        let question: String
+        /// The hidden session that answers, once the host started it.
+        var sideSessionId: String?
+        var error: String?
+        /// Kept as a regular session; the sheet opens it.
+        var kept = false
+        var isKeeping = false
+    }
+
+    private(set) var sideQuestion: SideQuestion?
+
+    /// The host serves `/btw` for this session.
+    var supportsSideQuestions: Bool { hub.supports(PeerSideQuestionCapability.v1, on: hostID) }
+
+    /// Asks `question` beside the running turn; false when it wasn't sent.
+    @discardableResult
+    func askSideQuestion(_ question: String) -> Bool {
+        rejection = nil
+        guard drive(.askSideQuestion(sessionId: sessionId, question: question), offline: "Your question wasn't sent.") else {
+            return false
+        }
+        sideQuestion = SideQuestion(question: question)
+        return true
+    }
+
+    /// Closes the sheet and, unless it was kept, deletes the side session on the host.
+    func dismissSideQuestion() {
+        if sideQuestion?.kept != true, hub.state(of: hostID) == .online {
+            hub.send(.dismissSideQuestion(sessionId: sessionId), to: hostID)
+        }
+        sideQuestion = nil
+    }
+
+    func keepSideQuestion() {
+        guard sideQuestion?.sideSessionId != nil, sideQuestion?.isKeeping == false,
+              drive(.keepSideQuestion(sessionId: sessionId)) else { return }
+        sideQuestion?.isKeeping = true
+    }
+
     func takeOver() { hub.send(.takeOver(sessionId: sessionId), to: hostID) }
 
     /// The host closes and reopens its session tabs for this phone, as for a Mac peer.
@@ -837,6 +879,19 @@ final class TranscriptSession {
             if toolTerminals[terminalId] != tail { toolTerminals[terminalId] = tail }
             // A call can end before its terminal exits; keep reading until the exit lands.
             if tail.isAwaitingExit { pollTerminals() }
+            return
+        case .sideQuestionStarted(let id, let side) where id == sessionId:
+            if sideQuestion?.sideSessionId == nil, sideQuestion?.error == nil { sideQuestion?.sideSessionId = side }
+            return
+        case .sideQuestionKept(let id, let side) where id == sessionId:
+            if sideQuestion?.sideSessionId == side {
+                sideQuestion?.kept = true
+                sideQuestion?.isKeeping = false
+            }
+            return
+        case .sideQuestionFailed(let id, let message) where id == sessionId:
+            sideQuestion?.isKeeping = false
+            sideQuestion?.error = message
             return
         case .nextPromptSuggestion(let id, let text) where id == sessionId:
             // Every follower gets the reply; it counts only for the transcript it was asked for.

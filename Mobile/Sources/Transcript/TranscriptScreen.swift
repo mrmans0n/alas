@@ -173,6 +173,17 @@ struct TranscriptScreen: View {
                 FileViewer(workspace: workspace, session: session, openPreview: { openPreview($0, in: session) })
             }
             .onChange(of: session.streamingState, initial: true) { workspace.noteStreaming(session.streamingState) }
+            .sheet(isPresented: Binding(
+                get: { session.sideQuestion.map { !$0.kept } ?? false },
+                set: { if !$0 { session.dismissSideQuestion() } })) {
+                SideQuestionSheet(hostID: hostID, parent: session)
+            }
+            // A kept side question is a regular session now: open it.
+            .onChange(of: session.sideQuestion?.kept) { _, kept in
+                guard kept == true, let side = session.sideQuestion?.sideSessionId else { return }
+                session.dismissSideQuestion()
+                delegated = side
+            }
             .onChange(of: available) { if !available.contains(mode) { mode = .transcript } }
             .safeAreaInset(edge: .bottom) {
                 if !session.hasEnded {
@@ -447,6 +458,55 @@ private struct TranscriptContent: View {
                     ProgressView()
                 }
             }
+        }
+    }
+}
+
+/// A `/btw` question's answer, from the hidden side session the host forked for it. Close deletes it,
+/// as on the Mac; Keep turns it into a regular session.
+private struct SideQuestionSheet: View {
+    @Environment(SessionRegistry.self) private var registry
+    let hostID: UUID
+    let parent: TranscriptSession
+    @State private var held: (session: TranscriptSession, token: ListenerToken)?
+
+    private var entry: TranscriptSession.SideQuestion? { parent.sideQuestion }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let error = entry?.error {
+                    ContentUnavailableView("Couldn't Ask", systemImage: "exclamationmark.bubble", description: Text(error))
+                } else if let side = held?.session {
+                    TranscriptContent(session: side, openSubagent: { _ in })
+                        // The side session is hidden from the host's list, so the transcript's own
+                        // waiting states don't apply.
+                        .overlay { if side.items.isEmpty { ProgressView() } }
+                        .safeAreaInset(edge: .bottom) {
+                            RequestCard(session: side).padding(.horizontal, 12).padding(.bottom, 4)
+                        }
+                } else {
+                    ProgressView("Asking…")
+                }
+            }
+            .navigationTitle(entry?.question ?? "Side Question")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close", systemImage: "xmark") { parent.dismissSideQuestion() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(entry?.isKeeping == true ? "Keeping…" : "Keep") { parent.keepSideQuestion() }
+                        .disabled(entry?.sideSessionId == nil || entry?.error != nil || entry?.isKeeping == true)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        // A swipe would delete the answer with it; Close says so.
+        .interactiveDismissDisabled()
+        .onChange(of: entry?.sideSessionId, initial: true) { _, side in
+            held = side.map { registry.acquire(hostID: hostID, sessionId: $0) }
         }
     }
 }

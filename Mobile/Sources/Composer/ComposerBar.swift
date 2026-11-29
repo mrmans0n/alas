@@ -32,12 +32,12 @@ struct ComposerBar: View {
         session.draft.content.isEmpty && session.draft.images.isEmpty ? session.nextPromptSuggestion : nil
     }
 
-    /// The commands the picker offers. Alas intercepts /ship before the agent
-    /// could see it, so the agent's own is hidden.
+    /// The commands the picker offers. Alas intercepts /btw and /ship before
+    /// the agent could see them, so the agent's own are hidden.
     private var commands: [RemoteSlashCommand] {
-        let agent = config?.availableCommands ?? []
-        guard onShip != nil else { return agent }
-        return [ChipActions.ship] + agent.filter { !["ship", "/ship"].contains($0.command) }
+        let alas = (session.supportsSideQuestions ? [ChipActions.btw] : []) + (onShip != nil ? [ChipActions.ship] : [])
+        let taken = Set(alas.flatMap { [$0.command, String($0.command.dropFirst())] })
+        return alas + (config?.availableCommands ?? []).filter { !taken.contains($0.command) }
     }
 
     private var rules: ChipRules {
@@ -330,9 +330,21 @@ struct ComposerBar: View {
         }
     }
 
-    /// `/ship` alone ships; anything more is refused, as on the Mac.
+    /// `/btw` asks a side question; `/ship` alone ships, and anything more is refused, as on the Mac.
     private func send(_ intent: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if session.supportsSideQuestions, let question = PeerSideQuestionCapability.question(in: trimmed) {
+            if question.isEmpty {
+                session.rejection = "Type a question after /btw."
+            } else if !session.draft.images.isEmpty {
+                session.rejection = "/btw doesn't support attachments yet. Remove them to ask a side question."
+            } else if session.askSideQuestion(question) {
+                session.draft = ComposerDraft()
+                // The answer opens in a sheet the keyboard would cover.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+            return
+        }
         guard let onShip, trimmed.hasPrefix("/ship"), trimmed.dropFirst(5).first?.isWhitespace ?? true else {
             return session.send(intent: intent)
         }

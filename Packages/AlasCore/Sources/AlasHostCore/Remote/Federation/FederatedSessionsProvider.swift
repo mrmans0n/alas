@@ -315,6 +315,16 @@ public final class FederatedSessionsProvider {
                     return true
                 }
                 tabActionRequesters[namespaced, default: []].append(downstream.id)
+            case .askSideQuestion, .keepSideQuestion:
+                // An older peer would drop the request without a reply.
+                guard links.peerSupports(PeerSideQuestionCapability.v1, serverId: target.serverId) else {
+                    downstream.send(.sideQuestionFailed(
+                        sessionId: namespaced,
+                        message: "\(activePeers[target.serverId]?.name ?? "This Mac") needs a newer Alas for side questions."))
+                    return true
+                }
+            case .dismissSideQuestion:
+                guard links.peerSupports(PeerSideQuestionCapability.v1, serverId: target.serverId) else { return true }
             case .installAdapter:
                 // An older peer can't decode it; its client offers no Install.
                 guard links.peerSupports(PeerAdapterInstallCapability.v1, serverId: target.serverId) else { return true }
@@ -428,7 +438,17 @@ public final class FederatedSessionsProvider {
                 default:
                     break
                 }
-                let routed = message.replacingSessionId(namespaced)
+                var routed = message.replacingSessionId(namespaced)
+                switch message {
+                case .sideQuestionStarted(_, let side):
+                    routed = .sideQuestionStarted(
+                        sessionId: namespaced, sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
+                case .sideQuestionKept(_, let side):
+                    routed = .sideQuestionKept(
+                        sessionId: namespaced, sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
+                default:
+                    break
+                }
                 switch message {
                 case .sessionTabActionSucceeded, .sessionTabActionFailed:
                     guard var queue = tabActionRequesters[namespaced], !queue.isEmpty else { return }
