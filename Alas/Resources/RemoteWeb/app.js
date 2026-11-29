@@ -1227,6 +1227,53 @@ function changeActions(stage, paths, all) {
   return box;
 }
 
+// Working-tree hunks, one at a time, as the phone changes them.
+function canChangeHunks(stage) {
+  const caps = activeCapabilities();
+  return (stage === "staged" || stage === "unstaged") && !!gitTarget()
+    && (caps.includes("host.worktrees.git.browser.v1") || caps.includes("host.worktrees.hunks.v1"));
+}
+
+let hunkFailure = null;   // { path, stage, index, text } of the hunk the host last refused
+
+function renderHunkActions(index) {
+  const box = el("div", "diff-hunk-actions");
+  if (!diffContext) return box;
+  const { path, stage, hunks } = diffContext;
+  const hunk = hunks[index];
+  const run = async (action) => {
+    hunkFailure = null;
+    const change = { hunk: { path, stage, index, header: hunk.header, linesHash: RemoteChangesView.hunkLinesHash(hunk), action } };
+    const done = runGit(change);
+    refreshDiffAnnotations();   // shows the buttons disabled while it runs
+    const ok = await done;
+    if (!ok && gitState.error) hunkFailure = { path, stage, index, text: gitState.error };
+    if (!isActiveDiff(path, stage)) return;
+    // Its only hunk gone, the diff has nothing left to show.
+    if (ok && hunks.length === 1) closeDetailLevel();
+    // Either way the diff moved on: the hunk left it, or it changed under the request.
+    else replayActiveDetailRequest();
+  };
+  const add = (label, action, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label);
+    button.type = "button";
+    button.disabled = !!gitState.running;
+    button.onclick = () => run(action);
+    if (danger) button.onclick = () => { if (confirm("Discard this hunk? Its changes are lost.")) run(action); };
+    box.append(button);
+  };
+  if (stage === "staged") add("Unstage hunk", "unstage");
+  else {
+    add("Stage hunk", "stage");
+    add("Discard hunk", "discard", true);
+  }
+  const failure = hunkFailure;
+  if (failure && failure.path === path && failure.stage === stage && failure.index === index) {
+    box.append(el("span", "diff-hunk-error", failure.text));
+  }
+  return box;
+}
+
 // The host restores a whole file from HEAD, so a file also staged loses that too.
 function discardPrompt(paths) {
   const staged = new Set((changesState.staged || []).map(file => file.path));
@@ -2233,6 +2280,7 @@ function diffAnnotations() {
   if (isPullRequestStage(stage) && prReview.data) {
     annotations.push(...RemoteChangesView.threadAnnotations(hunks, prReview.data.request && prReview.data.request.threads, path));
   }
+  if (canChangeHunks(stage)) annotations.push(...RemoteChangesView.hunkActionAnnotations(hunks));
   if (reviewDraft) {
     const anchor = reviewDraft.anchor;
     annotations.push({ side: anchor.side === "old" ? "deletions" : "additions", lineNumber: anchor.endLine, metadata: { draft: reviewDraft } });
@@ -2299,6 +2347,7 @@ function closeCommentDraft() {
 function renderCommentAnnotation(annotation) {
   const meta = annotation.metadata || {};
   if (meta.thread) return renderDiffThread(meta.thread);
+  if (meta.hunk !== undefined) return renderHunkActions(meta.hunk);
   return meta.draft ? renderCommentComposer(meta.draft) : renderCommentCard(meta.comment, meta.placed);
 }
 

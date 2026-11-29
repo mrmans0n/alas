@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 
+require("../../../Alas/Resources/RemoteWeb/hub-registry.js");
 require("../../../Alas/Resources/RemoteWeb/changes-view.js");
 
 const view = globalThis.RemoteChangesView;
@@ -406,3 +407,28 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
   assert.deepEqual(diff.deletionLines, ["a\n", "b\n"]);
   console.log("remote-web-changes: ok");
 })().catch(error => { console.error(error); process.exit(1); });
+
+// hunkLinesHash matches RemoteDiffHunk.linesHash: this digest is Swift's for the same lines, whose
+// JSONEncoder escapes "/" and control characters and drops an absent line number.
+{
+  let text = "";
+  for (let i = 0; i < 0x20; i += 1) text += String.fromCharCode(i);
+  text += "\"\\/ é 😀 \u007f \u2028 \u2029 <>&'";
+  const hunk = { lines: [
+    { kind: "add", text, newNumber: 3, noTrailingNewline: true },
+    { kind: "context", text: "a/b", oldNumber: 1, newNumber: 1, noTrailingNewline: false }
+  ] };
+  assert.equal(view.hunkLinesHash(hunk), "e6eec82fc048e8e4ad7a86d88a7f82c9140a14ded45a9d58601a3e61e27f40f0");
+}
+
+// A hunk's actions sit under its last line, on the old side when that line was deleted.
+{
+  const hunks = [
+    { lines: [{ kind: "add", newNumber: 4 }] },
+    { lines: [{ kind: "context", oldNumber: 9, newNumber: 10 }, { kind: "delete", oldNumber: 10 }] }
+  ];
+  assert.deepEqual(view.hunkActionAnnotations(hunks), [
+    { side: "additions", lineNumber: 4, metadata: { hunk: 0 } },
+    { side: "deletions", lineNumber: 10, metadata: { hunk: 1 } }
+  ]);
+}
