@@ -280,7 +280,9 @@ struct AgentMarkdown: View {
                         ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 ListMarker(marker: entry.marker, widest: widest)
-                                inline(entry.text)
+                                // Beside the marker the text is measured a line short and its last
+                                // line ends in "…"; a fixed vertical size gives it every line.
+                                inline(entry.text).fixedSize(horizontal: false, vertical: true)
                             }
                             // One element per item, so VoiceOver reads a task's state and text once.
                             .accessibilityElement(children: .combine)
