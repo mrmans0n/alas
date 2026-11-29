@@ -12,7 +12,7 @@
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <title>Alas</title>
-  <link rel="stylesheet" href="/style.css?v=84" />
+  <link rel="stylesheet" href="/style.css?v=87" />
 </head>
 <body>
   <header id="bar">
@@ -269,6 +269,14 @@
       <button id="recap-close" class="sheet-close">Close</button>
     </div>
   </div>
+  <div id="side-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="side-title">
+    <div class="sheet-card">
+      <p id="side-title" class="sheet-title"></p>
+      <div id="side-body" aria-live="polite"></div>
+      <button id="side-keep" class="btn-submit">Keep</button>
+      <button id="side-close" class="sheet-close">Close</button>
+    </div>
+  </div>
   <div id="usage-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="usage-title">
     <div class="sheet-card">
       <p id="usage-title" class="sheet-title">Token usage</p>
@@ -373,7 +381,7 @@
   <script src="/turn-changes.js?v=1"></script>
   <script src="/peer-console.js?v=1"></script>
   <script src="/terminals.js?v=9"></script>
-  <script src="/app.js?v=151"></script>
+  <script src="/app.js?v=158"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

@@ -131,7 +131,7 @@ struct RemoteWebAssetTests {
         let context = try #require(function.context)
         context.evaluateScript("""
             var sent = [], currentSession = 'peer/session', everConnected = false, pendingFirstPairing = null;
-            var createState = {open:false};
+            var createState = {open:false}, sideQuestion = null;
             function send(message) { sent.push(message); }
             function clearEscalation() {} function setStatus() {} function connectedLabel() { return 'online'; }
             function hideGate() {} function replayActiveDetailRequest() {} function replayActiveListRequest() {}

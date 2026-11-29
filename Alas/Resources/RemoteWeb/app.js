@@ -247,6 +247,7 @@ function onActiveOpen() {
   applyActiveCapabilities();
   terminals.reconnected();
   resubscribe();   // re-sync images and transcript after reconnect
+  if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
   replayActiveDetailRequest();   // the file/diff request itself doesn't survive a dropped socket
   replayActiveListRequest();     // ...and neither does a listChanges/root listFiles request
   if (createState.open) {
@@ -259,6 +260,7 @@ function onActiveOpen() {
 
 function onActiveClose() {
   failCreateOnDisconnect();
+  sideQuestionDisconnected();
   terminals.disconnected();
   if (closeState(everConnected) === "loading") {
     // Initial load still in progress — keep the neutral loading overlay up
@@ -378,6 +380,7 @@ function resetServerScopedState() {
   showRepos();
   notifiedOpen = null;
   failHostRequests();
+  closeSideQuestion();   // while messages still reach the host that owns it
 }
 
 function switchServer(id) {
@@ -417,8 +420,9 @@ function handle(msg) {
       worktreeCreation.markRecoveryListLoaded("sessions");
       refreshHubViews();
       break;
-    case "transcriptSnapshot": applySnapshot(msg); break;
-    case "transcriptDelta": applyDelta(msg); break;
+    case "transcriptSnapshot": if (!applySideTranscript(msg)) applySnapshot(msg); break;
+    case "transcriptDelta": if (!applySideTranscript(msg)) applyDelta(msg); break;
+    case "sideQuestionStarted": case "sideQuestionKept": case "sideQuestionFailed": applySideQuestionReply(msg); break;
     case "transcriptPage": applyPage(msg); break;
     case "stopPending": if (msg.sessionId === currentSession) markStopping(true); break;
     case "host": receiveHostReply(msg.host); break;
@@ -429,13 +433,14 @@ function handle(msg) {
     // Scope prompt events to the session currently open — a stale/in-flight
     // event for a session the user already left must not pop or close a sheet.
     case "permissionRequest": handlePromptRequest("permission", msg.sessionId, msg.payload); break;
-    case "permissionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("permission", msg.sessionId); hidePermission(); } break;
+    // A sheet hides only for the request it shows: the open session's and its side question's share it.
+    case "permissionResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("permission", msg.sessionId); promptResolved("permission", msg.sessionId); break;
     case "questionRequest": handlePromptRequest("question", msg.sessionId, msg.payload); break;
-    case "questionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("question", msg.sessionId); dismissedQuestion = null; hideQuestion(); } break;
+    case "questionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("question", msg.sessionId); dismissedQuestion = null; } promptResolved("question", msg.sessionId); break;
     case "planRequest": handlePromptRequest("plan", msg.sessionId, msg.payload); break;
-    case "planResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("plan", msg.sessionId); hidePlan(); } break;
+    case "planResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("plan", msg.sessionId); promptResolved("plan", msg.sessionId); break;
     case "elicitationRequest": handlePromptRequest("elicitation", msg.sessionId, msg.payload); break;
-    case "elicitationResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("elicitation", msg.sessionId); hideElicitation(); } break;
+    case "elicitationResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("elicitation", msg.sessionId); promptResolved("elicitation", msg.sessionId); break;
     case "sessionConfig": if (msg.sessionId === currentSession) { sessionConfig = msg; renderConfigAffordances(); } break;
     case "mentionCandidates": applyMentionCandidates(msg); break;
     case "sessionRenamed": applySessionRenamed(msg.sessionId, msg.title); break;
@@ -479,7 +484,7 @@ function handle(msg) {
         renderCreateSheet();
       }
       break;
-    case "sessionClosed": if (msg.sessionId === currentSession) showSessions(); break;
+    case "sessionClosed": if (msg.sessionId === currentSession) showSessions(); sideSessionClosed(msg.sessionId); break;
     case "promptRejected": if (msg.sessionId === currentSession) restoreRejectedPrompt(); break;
     case "visualAidRejected": if (msg.sessionId === currentSession) rejectVisual(msg.visualId, msg.reason, msg.requestId); break;
     case "changeList":
@@ -929,6 +934,9 @@ function resetChangesAndFilesDOM() {
 }
 
 function openSession(id) {
+  // Leaving closes its side question; reopening re-follows it for its requests.
+  if (sideQuestion && sideQuestion.parent !== id) closeSideQuestion();
+  else if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
   clearSessionSheetsForOpen();
   const sameSession = currentSession === id;
   // A wide window opens a session straight from the sidebar, without going
@@ -2715,6 +2723,7 @@ function noteStreamingStateForChanges(state) {
 }
 
 function clearSessionSheetsForOpen() {
+  heldPrompts = [];
   hidePermission();
   hideQuestion();
   hideElicitation();
@@ -2726,6 +2735,7 @@ function clearSessionSheetsForOpen() {
 
 function showSessions() {
   transcriptImageLoader.reset();
+  closeSideQuestion();   // it belongs to the session being left
   if (currentSession) send({ type: "unsubscribe", sessionId: currentSession });
   currentSession = null; canDrive = false; canDriveKnown = false;
   clearInterval(shepherdPollTimer); shepherdPollTimer = null;
@@ -3282,6 +3292,8 @@ function setDetailSubtitle(sessionId) {
 }
 
 function handlePromptRequest(kind, sessionId, payload) {
+  // A side question's approvals, questions and forms block its answer; they show over the side sheet.
+  if (isSideSession(sessionId)) return showPromptRequest(kind, sessionId, payload);
   if (sessionId !== currentSession) return;
   if (createState.open) {
     deferredCreatePrompt = { kind, sessionId, payload };
@@ -3290,7 +3302,42 @@ function handlePromptRequest(kind, sessionId, payload) {
   showPromptRequest(kind, sessionId, payload);
 }
 
+// One sheet per kind, shared by the open session and its side question: a request
+// from the other one waits until the sheet frees up.
+let heldPrompts = [];   // [{ kind, sessionId, payload }]
+
+function isSideSession(id) { return !!sideQuestion && !!id && id === sideQuestion.sideSessionId; }
+
+function promptState(kind) {
+  return { permission: permState, question: questionState, plan: planState, elicitation: elicitationState }[kind];
+}
+
+function hidePromptSheet(kind) {
+  ({ permission: hidePermission, question: hideQuestion, plan: hidePlan, elicitation: hideElicitation })[kind]();
+}
+
+// Shows the next request held for a sheet of `kind` that just freed up.
+function releaseHeldPrompt(kind) {
+  const i = heldPrompts.findIndex(p => p.kind === kind && (p.sessionId === currentSession || isSideSession(p.sessionId)));
+  if (i < 0) return;
+  const [next] = heldPrompts.splice(i, 1);
+  showPromptRequest(next.kind, next.sessionId, next.payload);
+}
+
+function promptResolved(kind, sessionId) {
+  heldPrompts = heldPrompts.filter(p => p.kind !== kind || p.sessionId !== sessionId);
+  const state = promptState(kind);
+  if (state && state.sessionId === sessionId) hidePromptSheet(kind);
+}
+
 function showPromptRequest(kind, sessionId, payload) {
+  const shown = promptState(kind);
+  if (shown && shown.sessionId !== sessionId && !$(kind).classList.contains("hidden")) {
+    // A re-send replaces what was held for that session.
+    heldPrompts = heldPrompts.filter(p => p.kind !== kind || p.sessionId !== sessionId);
+    heldPrompts.push({ kind, sessionId, payload });
+    return;
+  }
   if (kind === "permission") {
     showPermission(sessionId, payload);
   } else if (kind === "question") {
@@ -5717,7 +5764,7 @@ function showPermission(sessionId, payload) {
   // scrollable to keep visible.
   if (defaultButton) defaultButton.focus({ preventScroll: true });
 }
-function hidePermission() { $("permission").classList.add("hidden"); permState = null; }
+function hidePermission() { $("permission").classList.add("hidden"); permState = null; releaseHeldPrompt("permission"); }
 
 // --- Question sheet ---
 let questionState = null;
@@ -5809,6 +5856,7 @@ function hideQuestion() {
   $("question").classList.add("hidden");
   questionState = null;
   questionSelections = new Map();
+  releaseHeldPrompt("question");
 }
 
 function dismissQuestion() {
@@ -5862,6 +5910,7 @@ function rejectPlan() {
 function hidePlan() {
   $("plan").classList.add("hidden");
   planState = null;
+  releaseHeldPrompt("plan");
 }
 
 // --- Standard ACP elicitation sheet ---
@@ -6083,6 +6132,7 @@ function hideElicitation() {
   $("elicitation").classList.add("hidden");
   elicitationState = null;
   elicitationInputs = new Map();
+  releaseHeldPrompt("elicitation");
 }
 
 // Direct port of composerAction(...) in ComposerAction.swift. Kept as a pure
@@ -6176,6 +6226,8 @@ function submitPrompt(intent) {
   const text = ta.value.trim();
   if (!currentSession) return;
   if (!text && pendingAttachments.length === 0) return;   // nothing to send
+  const question = supportsSideQuestions() ? btwQuestion(text) : null;
+  if (question !== null) return askSideQuestion(question);
   ensureWriter();                                    // grab the wheel first; ordered before the prompt
   const mentions = liveMentions(text);
   const message = {
@@ -6332,6 +6384,167 @@ async function showRecapSheet() {
 }
 function hideRecapSheet() { recapRequest += 1; $("recap-sheet").classList.add("hidden"); }
 
+// --- /btw side questions, as the phone asks them ---
+// The host forks the session into a hidden, read-only side session; its answer streams into a sheet.
+// Close deletes the side session; Keep makes it a regular session and opens it.
+const BTW_COMMAND = { command: "/btw", hint: "question", description: "Ask a side question without interrupting" };
+let sideQuestion = null;   // { parent, question, requestId, sideSessionId, rows, meta, error, keeping }
+
+function supportsSideQuestions() { return activeCapabilities().includes("peerSideQuestion.v1"); }
+
+// The question of a `/btw` draft, as the Mac reads it; null for any other text. "" is still a /btw.
+function btwQuestion(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith("/btw") || (trimmed.length > 4 && !/\s/.test(trimmed[4]))) return null;
+  return trimmed.slice(4).trim();
+}
+
+// The host names the question by this id, which must parse as a UUID; randomUUID needs a secure context.
+function newUUID() {
+  if (crypto.randomUUID) return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+function askSideQuestion(question) {
+  const fail = (error) => { sideQuestion = { parent: currentSession, question: "Side question", error }; renderSideSheet(); };
+  if (!question) return fail("Type a question after /btw.");
+  if (pendingAttachments.length) return fail("/btw doesn't support attachments yet. Remove them to ask a side question.");
+  if ((links.activeLink() || {}).state !== "online") return fail("Your question wasn't sent: the host is offline.");
+  ensureWriter();
+  sideQuestion = { parent: currentSession, question, requestId: newUUID(), sideSessionId: null, rows: new Map(), meta: null, error: "", keeping: false };
+  send({ type: "askSideQuestion", sessionId: currentSession, text: question, requestId: sideQuestion.requestId });
+  const ta = $("prompt");
+  ta.value = "";
+  autoGrowPrompt();
+  renderSlash();
+  renderDriveBar(lastStreamingState);
+  ta.blur();   // the answer opens in a sheet the keyboard would cover
+  renderSideSheet();
+}
+
+// Each reply echoes the question's id, so one meant for an earlier question never lands on this one.
+function applySideQuestionReply(msg) {
+  const q = sideQuestion;
+  if (!q || msg.sessionId !== q.parent || msg.requestId !== q.requestId) return;
+  if (msg.type === "sideQuestionStarted") {
+    if (q.error) return;
+    q.sideSessionId = msg.sideSessionId;
+    send({ type: "subscribe", sessionId: q.sideSessionId });
+  } else if (msg.type === "sideQuestionKept") {
+    if (msg.sideSessionId !== q.sideSessionId) return;
+    send({ type: "unsubscribe", sessionId: q.sideSessionId });
+    sideQuestion = null;
+    $("side-sheet").classList.add("hidden");
+    openSession(msg.sideSessionId);   // the host listed it first
+    return;
+  } else {
+    q.keeping = false;
+    q.error = msg.message || "Couldn't ask the side question.";
+  }
+  renderSideSheet();
+}
+
+// The side session's transcript; true when `msg` was for it.
+function applySideTranscript(msg) {
+  const q = sideQuestion;
+  if (!q || !q.sideSessionId || msg.sessionId !== q.sideSessionId) return false;
+  if (msg.type === "transcriptSnapshot") {
+    q.rows = new Map(msg.messages.map(m => [m.stableId, m]));
+  } else {
+    // A missed delta means the view diverged: start over from a snapshot.
+    if (!q.meta || msg.epoch !== q.meta.epoch || msg.revision !== q.meta.revision + 1) {
+      send({ type: "subscribe", sessionId: q.sideSessionId });
+      return true;
+    }
+    msg.upserts.forEach(m => q.rows.set(m.stableId, m));
+  }
+  q.meta = { epoch: msg.epoch, revision: msg.revision, streaming: msg.streamingState };
+  renderSideSheet();
+  return true;
+}
+
+// The Mac replaced or closed the question, deleting its side session.
+function sideSessionClosed(id) {
+  if (!sideQuestion || id !== sideQuestion.sideSessionId) return;
+  sideQuestion.error = "The side question was replaced or closed.";
+  renderSideSheet();
+}
+
+function sideQuestionDisconnected() {
+  const q = sideQuestion;
+  if (!q) return;
+  q.keeping = false;
+  // A lost start never arrives: say so rather than staying on "Asking…".
+  if (!q.sideSessionId && !q.error) q.error = "The host disconnected before answering. Close and ask again.";
+  if (q.sideSessionId) q.meta = null;   // the resubscribe on reconnect sends a fresh snapshot
+  renderSideSheet();
+}
+
+function renderSideSheet() {
+  const q = sideQuestion;
+  if (!q) return;
+  $("side-title").textContent = q.question;
+  const body = $("side-body");
+  const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 40, scrolled = body.scrollTop;
+  // Rebuilt on every update: cards the user opened stay open, by their row's id.
+  const open = new Set([...body.querySelectorAll(".m-collapsible.is-open")].map(card => card.dataset.sid));
+  body.innerHTML = "";
+  if (q.error) body.append(el("p", "sheet-error", q.error));
+  else {
+    // The fork copies the session's history ahead of the question, and the host sends no
+    // boundary. The host submits the question before it answers sideQuestionStarted, so
+    // the answer is what follows the last user row asking it; the question is the title.
+    const sorted = [...q.rows.values()].sort((a, b) => a.index - b.index);
+    // Kept once seen: a later snapshot holds only the newest rows, which a long answer can push it out of.
+    const asked = sorted.findLast(m => m.kind === "user" && (m.text || "").trim() === q.question);
+    if (asked) q.askedIndex = asked.index;
+    const rows = q.askedIndex == null ? [] : sorted.filter(m => m.index > q.askedIndex && !m.isHidden && m.kind !== "user");
+    for (const m of rows) {
+      if (m.kind === "agent") { const node = el("div", "msg md m-agent"); setMarkdown(node, m.text); body.append(node); }
+      else if (m.kind === "thought" || m.kind === "toolCall") {
+        const card = m.kind === "thought" ? thoughtCard(m.text || "") : toolCard(jparse(m.json) || {});
+        card.dataset.sid = m.stableId;
+        if (open.has(m.stableId)) setCardOpen(card, true);
+        body.append(card);
+      }
+      else if (m.text) body.append(el("div", "msg m-systemNotice", m.text));
+    }
+    if (!rows.length || (q.meta && q.meta.streaming && q.meta.streaming !== "idle" && !rows.some(m => m.kind === "agent"))) {
+      body.append(el("p", "recap-note", q.sideSessionId ? "Answering…" : "Asking…"));
+    }
+    loadTranscriptImages(body, q.sideSessionId);
+  }
+  const keep = $("side-keep");
+  keep.classList.toggle("hidden", !q.requestId);
+  keep.disabled = !q.sideSessionId || !!q.error || q.keeping;
+  keep.textContent = q.keeping ? "Keeping…" : "Keep";
+  $("side-sheet").classList.remove("hidden");
+  body.scrollTop = atBottom ? body.scrollHeight : scrolled;
+}
+
+function keepSideQuestion() {
+  const q = sideQuestion;
+  if (!q || !q.sideSessionId || q.error || q.keeping) return;
+  ensureWriter();
+  q.keeping = true;
+  send({ type: "keepSideQuestion", sessionId: q.parent, requestId: q.requestId, sideSessionId: q.sideSessionId });
+  renderSideSheet();
+}
+
+// Closing deletes the side session, as on the Mac; naming the question leaves a newer one alone.
+function closeSideQuestion() {
+  const q = sideQuestion;
+  sideQuestion = null;
+  $("side-sheet").classList.add("hidden");
+  if (!q || !q.requestId) return;
+  if (q.sideSessionId) for (const kind of ["permission", "question", "plan", "elicitation"]) promptResolved(kind, q.sideSessionId);
+  if (q.sideSessionId) send({ type: "unsubscribe", sessionId: q.sideSessionId });
+  send({ type: "dismissSideQuestion", sessionId: q.parent, requestId: q.requestId });
+}
+
 function showUsageSheet() { $("usage-sheet").classList.remove("hidden"); }
 function hideUsageSheet() { $("usage-sheet").classList.add("hidden"); }
 
@@ -6382,7 +6595,10 @@ let slashState = null;   // { start, items, selected } while the picker is open
 function renderSlash() {
   const box = $("slash");
   const ta = $("prompt");
-  const commands = (sessionConfig && sessionConfig.availableCommands) || [];
+  // Alas answers /btw before the agent could see it, so the agent's own is hidden.
+  const agent = (sessionConfig && sessionConfig.availableCommands) || [];
+  const commands = supportsSideQuestions()
+    ? [BTW_COMMAND, ...agent.filter(c => c.command !== "/btw" && c.command !== "btw")] : agent;
   const token = commands.length > 0 && ta.selectionStart === ta.selectionEnd
     ? slashToken(ta.value, ta.selectionStart) : null;
   const items = token ? filterSlashCommands(commands, token.query) : [];
@@ -6774,6 +6990,8 @@ $("steer-close").onclick = hideSteerSheet;
 $("usage").onclick = showUsageSheet;
 $("detail-recap").onclick = showRecapSheet;
 $("recap-close").onclick = hideRecapSheet;
+$("side-keep").onclick = keepSideQuestion;
+$("side-close").onclick = closeSideQuestion;
 $("recap-sheet").onclick = (e) => { if (e.target.id === "recap-sheet") hideRecapSheet(); };
 $("usage-close").onclick = hideUsageSheet;
 $("usage-sheet").onclick = (e) => { if (e.target.id === "usage-sheet") hideUsageSheet(); };
