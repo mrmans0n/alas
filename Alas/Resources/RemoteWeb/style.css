@@ -480,6 +480,8 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 .change-action:hover { color: var(--fg); background: var(--fill-strong); }
 .change-action.is-danger:hover { color: var(--del); }
 .change-action:disabled { opacity: .5; cursor: default; }
+.diff-hunk-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 8px; font-family: var(--font-ui); }
+.diff-hunk-error { color: var(--del); font-size: 12px; }
 @media (hover: hover) {
   .change-item .change-actions, .changes-section-title .change-actions { visibility: hidden; }
   .change-item:hover .change-actions, .change-item:focus-within .change-actions,
