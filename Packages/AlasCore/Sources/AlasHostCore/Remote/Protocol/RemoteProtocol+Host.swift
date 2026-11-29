@@ -26,14 +26,14 @@ extension RemoteServerMessage {
             // Older peers refuse to link to a Mac that doesn't advertise this.
             federationEnabled: true,
             peers: identity.peers,
-            capabilities: identity.consoleCapabilities + [PeerSessionTabsCapability.v1, PeerSideQuestionCapability.v1, PeerAdapterInstallCapability.v1, PushRelayCapability.v1,
+            capabilities: identity.consoleCapabilities + [PeerSessionTabsCapability.v1, PeerAdapterInstallCapability.v1, PushRelayCapability.v1,
                                                            HostProtocolCapability.worktreesGitPhoneV1, HostProtocolCapability.worktreesHunksPhoneV1,
                                                            HostProtocolCapability.shepherdsPhoneV1, HostProtocolCapability.attentionPhoneV1,
                                                            HostProtocolCapability.reviewsPhoneV1, HostProtocolCapability.reviewsProviderPhoneV1,
                                                            HostProtocolCapability.reviewsBrowserV1, HostProtocolCapability.reviewStatusBrowserV1,
                                                            HostProtocolCapability.reviewsProviderBrowserV1,
                                                            HostProtocolCapability.workspacesPhoneV1,
-                                                           PeerToolTerminalCapability.v1, PeerSubagentCapability.v1]
+                                                           PeerToolTerminalCapability.v1, PeerSubagentCapability.v1, PeerSideQuestionCapability.v1]
                 + identity.hostCapabilities,
             hostVersion: identity.hostVersion)
     }
