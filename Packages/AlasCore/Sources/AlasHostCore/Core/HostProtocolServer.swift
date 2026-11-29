@@ -454,6 +454,9 @@ public final class HostProtocolConnection {
             return .commitMessageInput(input: try await CommitMessageSuggestionInput.load(
                 worktreePath: listed.path, ticketTitle: ticketTitle
             ))
+        case .writeCommitMessage(let ref):
+            let message = try await host.core.writeCommitMessage(in: try gitWorktree(ref))
+            return .commitMessage(subject: message.subject, body: message.body)
         case .attention:
             guard callerIsPhone else { throw HostError.invalidRequest(reason: "Only the phone app reads this host's inbox.") }
             return .attention(items: AttentionSignalAggregator.phoneInbox(host.core.attention.store.document))

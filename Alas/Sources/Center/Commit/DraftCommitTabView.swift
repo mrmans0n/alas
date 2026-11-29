@@ -620,23 +620,10 @@ struct DraftCommitTabView: View {
                 } else {
                     priorMessage = nil
                 }
-                let diffResult = try await Process.git(["diff", "--cached", "--no-color"], cwd: wt)
-                let recentResult = try await Process.git(["log", "-3", "--pretty=format:%s"], cwd: wt)
-                let branchResult = try await Process.git(["rev-parse", "--abbrev-ref", "HEAD"], cwd: wt)
-                try Task.checkCancellation()
-                let recentSubjects = recentResult.stdout
-                    .split(separator: "\n", omittingEmptySubsequences: true)
-                    .map(String.init)
-                let branchRaw = branchResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                let branch: String? = branchRaw == "HEAD" ? nil : branchRaw
-
-                let payload = CommitContextBuilder.build(
-                    branch: branch,
-                    base: baseBranch,
-                    recentSubjects: recentSubjects,
-                    priorMessage: priorMessage,
-                    diff: diffResult.stdout
+                let payload = try await CommitContextBuilder.staged(
+                    worktreePath: wt, base: baseBranch, priorMessage: priorMessage
                 )
+                try Task.checkCancellation()
                 let message = try await AgentRunner.runPrompt(
                     agent: agent,
                     input: payload,
