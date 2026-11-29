@@ -216,12 +216,12 @@ struct ACPHarnessBridgeTests {
         #expect(harness.activityBySession["s1"]?.state == .failed)
     }
 
-    @Test("a turn that settles at its result finishes only when its background work ends", arguments: [true, false])
-    func backgroundWorkDefersFinish(settles: Bool) async {
+    @Test("a turn that settles at its result finishes once, when its background work and follow-up end", arguments: [true, false])
+    func backgroundWorkDefersFinish(settles: Bool) async throws {
         let harness = makeHarness()
         var transitions: [HarnessActivityTransition] = []
         harness.onActivityTransition = { transitions.append($0) }
-        let bridge = ACPHarnessBridge(harness: harness)
+        let bridge = ACPHarnessBridge(harness: harness, backgroundSettleGrace: .milliseconds(200))
         let session = ACPSession(id: "s1", agentId: "claude", worktreeId: "wt", title: "t")
         session.agentState = .ready
         session.settlesAtResult = settles
@@ -249,9 +249,21 @@ struct ACPHarnessBridgeTests {
         #expect(harness.activityBySession["s1"]?.state == .busy)
         #expect(idleTransitions() == 0)
 
+        // Claude marks the child idle about a second before it announces the
+        // cycle that answers for it: the session stays busy across the gap.
         session.applySubagentState(.init(subagentSessionId: "child", state: .completed))
         await Task.yield()
-        #expect(harness.activityBySession["s1"] == nil)
+        #expect(harness.activityBySession["s1"]?.state == .busy)
+        var cycle = ACPAsyncTaskUpdate(sessionUpdate: "async_task_spawned", asyncTaskId: "cycle", name: "Autonomous turn")
+        cycle.taskType = "turn"
+        session.applyBackgroundTask(cycle, ownerSessionId: "s1")
+        await Task.yield()
+        var done = ACPAsyncTaskUpdate(sessionUpdate: "async_task_state_update", asyncTaskId: "cycle", name: "Autonomous turn")
+        done.taskType = "turn"
+        done.state = "completed"
+        session.applyBackgroundTask(done, ownerSessionId: "s1")
+
+        try await eventually("the session to finish") { harness.activityBySession["s1"] == nil }
         #expect(idleTransitions() == 1)
     }
 

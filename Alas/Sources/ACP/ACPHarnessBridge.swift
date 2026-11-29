@@ -16,12 +16,18 @@ final class ACPHarnessBridge {
     private var sessionCancellables: [ACPSession.ID: AnyCancellable] = [:]
     private var managerCancellables: [String: AnyCancellable] = [:]
     private var observedSessionsByManager: [String: Set<ACPSession.ID>] = [:]
+    /// How long background work that just ended may stay busy, waiting for the
+    /// adapter's follow-up cycle. Claude marks a finished child idle about a
+    /// second before it announces the `turn` task that answers for it.
+    private let backgroundSettleGrace: DispatchQueue.SchedulerTimeType.Stride
 
     init(
         harness: HarnessService,
+        backgroundSettleGrace: DispatchQueue.SchedulerTimeType.Stride = .seconds(2),
         acknowledgeSessionInteraction: @escaping (SessionOwnerID, ACPSession.ID) -> Void = { _, _ in }
     ) {
         self.harness = harness
+        self.backgroundSettleGrace = backgroundSettleGrace
         self.acknowledgeSessionInteraction = acknowledgeSessionInteraction
     }
 
@@ -41,6 +47,7 @@ final class ACPHarnessBridge {
         // Read from the published values: a tracked property's signal fires
         // before the session stores the new value. Constant for sessions that
         // do not settle at result, so they see no extra emissions.
+        let grace = backgroundSettleGrace
         let background = session.$backgroundTasks
             .combineLatest(session.$liveSubagentCount, session.$agentState, session.$settlesAtResult)
             .combineLatest(session.$disconnectingSubagents)
@@ -57,6 +64,17 @@ final class ACPHarnessBridge {
                 )
             }
             .removeDuplicates()
+            // Background work that ends on its own waits out the grace before
+            // it reads as ended; work that resumes within it cancels the end.
+            // A lost connection ends it at once.
+            .scan((previous: BackgroundWork?.none, current: BackgroundWork?.none)) { ($0.current, $1) }
+            .compactMap { pair -> AnyPublisher<BackgroundWork, Never>? in
+                guard let current = pair.current else { return nil }
+                let endedOnItsOwn = pair.previous?.working == true && !current.working && !current.agentLost
+                guard endedOnItsOwn else { return Just(current).eraseToAnyPublisher() }
+                return Just(current).delay(for: grace, scheduler: DispatchQueue.main).eraseToAnyPublisher()
+            }
+            .switchToLatest()
         sessionCancellables[session.id] = session.$readOnlyRestricted
             .combineLatest(session.transcript.$streamingState, stop, background)
             .filter { restricted, _, _, _ in !restricted }
