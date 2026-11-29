@@ -5,17 +5,6 @@ import Testing
 @MainActor
 @Suite("ACPHarnessBridge")
 struct ACPHarnessBridgeTests {
-    private func waitUntil(timeout: Duration = .seconds(10), _ condition: @MainActor () -> Bool) async throws {
-        let deadline = ContinuousClock.now + timeout
-        while !condition() {
-            guard ContinuousClock.now < deadline else {
-                Issue.record("Timed out waiting for condition")
-                return
-            }
-            try await Task.sleep(for: .milliseconds(10))
-        }
-    }
-
     private func makeHarness() -> HarnessService {
         HarnessService(
             socketServer: AgentHookSocketServer(socketPath: "/dev/null"),
@@ -274,7 +263,7 @@ struct ACPHarnessBridgeTests {
         done.state = "completed"
         session.applyBackgroundTask(done, ownerSessionId: "s1")
 
-        try await waitUntil { harness.activityBySession["s1"] == nil }
+        try await eventually("the session to finish") { harness.activityBySession["s1"] == nil }
         #expect(idleTransitions() == 1)
     }
 
