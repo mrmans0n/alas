@@ -93,6 +93,20 @@ struct ACPSessionManagerDisposalTests {
         #expect(client.shutdownCount == 1)
     }
 
+    @Test("a dismissal scoped to a replaced question leaves the one that replaced it")
+    func scopedSideQuestionDismissalKeepsReplacement() async throws {
+        let (manager, _, parent) = try await attachedManager(client: ACPMockClient(), supportsClose: true)
+        let stale = UUID(), current = UUID()
+        await manager.replaceSideQuestion(parentID: parent.id, with: .init(id: stale, question: "old"))
+        await manager.replaceSideQuestion(parentID: parent.id, with: .init(id: current, question: "new"))
+
+        await manager.dismissSideQuestion(parentID: parent.id, id: stale)
+        #expect(manager.sideQuestions[parent.id]?.id == current)
+
+        await manager.dismissSideQuestion(parentID: parent.id, id: current)
+        #expect(manager.sideQuestions[parent.id] == nil)
+    }
+
     @Test("dismissing a side question whose close fails still discards it")
     func failedSideQuestionCloseStillDiscards() async throws {
         let client = ACPMockClient()

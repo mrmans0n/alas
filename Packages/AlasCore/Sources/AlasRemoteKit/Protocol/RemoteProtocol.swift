@@ -455,8 +455,9 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
     /// client token that tells this question's replies from an earlier one's;
     /// see `PeerSideQuestionCapability`.
     case askSideQuestion(sessionId: String, question: String, requestId: String)
-    /// Closes the session's side question and deletes its side session.
-    case dismissSideQuestion(sessionId: String)
+    /// Closes the session's side question `requestId` and deletes its side
+    /// session; a question that replaced it meanwhile stays.
+    case dismissSideQuestion(sessionId: String, requestId: String)
     /// Keeps the session's side question as a regular session, refused unless
     /// `sideSessionId` is still its side session. Answered by
     /// `sideQuestionKept` or `sideQuestionFailed` echoing the question's `requestId`.
@@ -685,7 +686,8 @@ extension RemoteClientMessageOf: Codable {
                                     question: try c.decode(String.self, forKey: .text),
                                     requestId: try c.decode(String.self, forKey: .requestId))
         case "dismissSideQuestion":
-            self = .dismissSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId))
+            self = .dismissSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                        requestId: try c.decode(String.self, forKey: .requestId))
         case "keepSideQuestion":
             self = .keepSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId),
                                      requestId: try c.decode(String.self, forKey: .requestId),
@@ -919,9 +921,10 @@ extension RemoteClientMessageOf: Codable {
             try c.encode(s, forKey: .sessionId)
             try c.encode(question, forKey: .text)
             try c.encode(requestId, forKey: .requestId)
-        case .dismissSideQuestion(let s):
+        case .dismissSideQuestion(let s, let requestId):
             try c.encode("dismissSideQuestion", forKey: .type)
             try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
         case .keepSideQuestion(let s, let requestId, let side):
             try c.encode("keepSideQuestion", forKey: .type)
             try c.encode(s, forKey: .sessionId)

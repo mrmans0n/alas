@@ -385,7 +385,8 @@ final class TranscriptSession {
     /// session, shared with the Mac: asking again replaces it there too.
     struct SideQuestion: Equatable {
         let question: String
-        /// Echoed by the host's replies, so a reply to an earlier question never lands on this one.
+        /// The host's id for this question, echoed by its replies, so a reply to an earlier question never
+        /// lands on this one and Close never removes a newer one.
         let requestId = UUID().uuidString
         /// The hidden session that answers, once the host started it.
         var sideSessionId: String?
@@ -413,8 +414,8 @@ final class TranscriptSession {
 
     /// Closes the sheet and, unless it was kept, deletes the side session on the host.
     func dismissSideQuestion() {
-        if sideQuestion?.kept != true, hub.state(of: hostID) == .online {
-            hub.send(.dismissSideQuestion(sessionId: sessionId), to: hostID)
+        if let entry = sideQuestion, !entry.kept, hub.state(of: hostID) == .online {
+            hub.send(.dismissSideQuestion(sessionId: sessionId, requestId: entry.requestId), to: hostID)
         }
         sideQuestion = nil
     }
@@ -766,6 +767,11 @@ final class TranscriptSession {
         isStopping = false
         // A close or reopen sent on the old link has no answer coming; let the user ask again.
         tabAction = nil
+        // Nor does a side question's start or Keep: say so, and let Keep be tried again.
+        if let entry = sideQuestion, entry.sideSessionId == nil, entry.error == nil {
+            sideQuestion?.error = "\(hostName) disconnected before answering. Close and ask again."
+        }
+        sideQuestion?.isKeeping = false
         mentionCandidates = []
         mentionCandidatesQuery = nil
         references.forgetPending()

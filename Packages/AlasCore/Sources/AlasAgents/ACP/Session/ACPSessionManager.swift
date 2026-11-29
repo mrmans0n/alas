@@ -2662,13 +2662,14 @@ public final class ACPSessionManager: ChangeTracking {
     /// Asks `question` in a hidden side session forked from `parentID` at its
     /// last answer, replacing the parent's current side question. The entry
     /// is registered before any await, so a dismissal or a newer question
-    /// during creation makes this call discard its side session.
+    /// during creation makes this call discard its side session. `id` names
+    /// the question for a later scoped dismissal.
     @discardableResult
-    public func startSideQuestion(parentID: ACPSession.ID, question: String) async throws -> ACPSession {
+    public func startSideQuestion(parentID: ACPSession.ID, question: String, id: UUID = UUID()) async throws -> ACPSession {
         guard legacyRuntimeAllowed(parentID) else { throw ACPV2PreviewManagerError.viewOnly }
         activeSideQuestionWorkCount += 1
         defer { activeSideQuestionWorkCount -= 1 }
-        let entry = ACPSideQuestion(question: question)
+        let entry = ACPSideQuestion(id: id, question: question)
         await replaceSideQuestion(parentID: parentID, with: entry)
         let side: ACPSession
         do {
@@ -2801,9 +2802,11 @@ public final class ACPSessionManager: ChangeTracking {
     }
 
     /// Closes the parent's side session and deletes it with its transcript.
-    public func dismissSideQuestion(parentID: ACPSession.ID) async {
+    /// With `id`, only while that question is the open one, even mid-creation.
+    public func dismissSideQuestion(parentID: ACPSession.ID, id: UUID? = nil) async {
         activeSideQuestionWorkCount += 1
         defer { activeSideQuestionWorkCount -= 1 }
+        if let id, sideQuestions[parentID]?.id != id { return }
         guard let entry = sideQuestions.removeValue(forKey: parentID),
               let sideID = entry.sessionID
         else { return }

@@ -453,21 +453,22 @@ extension SessionsAPI {
     /// Asks `question` in a read-only side session forked from the session,
     /// as `/btw` does in the app, replacing its open side question. Returns
     /// the side session's id once the question went to it.
-    public func askSideQuestion(_ sessionID: String, question: String, caller: HostCaller) async throws -> String {
+    public func askSideQuestion(_ sessionID: String, question: String, id: UUID = UUID(), caller: HostCaller) async throws -> String {
         caller.log("sessions.askSideQuestion", sessionID)
         let manager = try writerManager(for: sessionID)
         // A side session has no side questions of its own, as in the app.
         guard manager.liveSession(for: sessionID)?.readOnlyRestricted == false else { throw SessionRefusal.notFound }
-        let side = try await manager.startSideQuestion(parentID: sessionID, question: question)
+        let side = try await manager.startSideQuestion(parentID: sessionID, question: question, id: id)
         // A newer question or a dismissal won meanwhile; this side session is gone.
         guard manager.sideQuestions[sessionID]?.sessionID == side.id else { throw SessionRefusal.notPending }
         return side.id
     }
 
-    /// Closes the session's side question and deletes its side session.
-    public func dismissSideQuestion(_ sessionID: String, caller: HostCaller) async throws {
+    /// Closes the session's side question and deletes its side session. With
+    /// `id`, only that question: one that replaced it meanwhile stays.
+    public func dismissSideQuestion(_ sessionID: String, id: UUID? = nil, caller: HostCaller) async throws {
         caller.log("sessions.dismissSideQuestion", sessionID)
-        try await writerManager(for: sessionID).dismissSideQuestion(parentID: sessionID)
+        try await writerManager(for: sessionID).dismissSideQuestion(parentID: sessionID, id: id)
     }
 
     /// Keeps the session's side question `sideSessionID` as a regular

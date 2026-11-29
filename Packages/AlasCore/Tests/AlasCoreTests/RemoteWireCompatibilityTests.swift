@@ -924,7 +924,7 @@ enum RemoteWireSamples {
         .resolveReferences(sessionId: "s1", spellings: ["#1", "!2"]),
         .suggestNextPrompt(sessionId: "s1"),
         .askSideQuestion(sessionId: "s1", question: "What does run() return?", requestId: "r1"),
-        .dismissSideQuestion(sessionId: "s1"),
+        .dismissSideQuestion(sessionId: "s1", requestId: "r1"),
         .keepSideQuestion(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
     ]
 }

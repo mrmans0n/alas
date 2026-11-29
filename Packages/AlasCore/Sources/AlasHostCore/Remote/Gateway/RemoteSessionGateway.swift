@@ -287,14 +287,18 @@ public final class RemoteSessionGateway {
             Task { [weak self] in
                 do {
                     guard let sessions else { throw SessionRefusal.notFound }
-                    let side = try await sessions.askSideQuestion(id, question: question, caller: caller)
+                    // The client's token names the question on the host too, so its Close can't remove another.
+                    guard let questionID = UUID(uuidString: requestId) else { throw SessionRefusal.invalidAnswer }
+                    let side = try await sessions.askSideQuestion(id, question: question, id: questionID, caller: caller)
                     self?.send(.sideQuestionStarted(sessionId: id, requestId: requestId, sideSessionId: side))
                 } catch {
                     self?.send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
                 }
             }
-        case .dismissSideQuestion(let id):
-            try? await sessions?.dismissSideQuestion(id, caller: hostCaller)
+        case .dismissSideQuestion(let id, let requestId):
+            // An unknown token names no question, so nothing is closed.
+            guard let questionID = UUID(uuidString: requestId) else { return }
+            try? await sessions?.dismissSideQuestion(id, id: questionID, caller: hostCaller)
         case .keepSideQuestion(let id, let requestId, let side):
             do {
                 guard let sessions else { throw SessionRefusal.notFound }

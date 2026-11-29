@@ -22,7 +22,7 @@ extension RemoteClientMessage {
             return nil
         case .subscribe(let id), .unsubscribe(let id), .takeOver(let id), .stop(let id), .queueClear(let id),
              .openSessionTab(let id), .closeSessionTab(let id), .installAdapter(let id),
-             .dismissSideQuestion(let id), .keepSideQuestion(let id, _, _), .askSideQuestion(let id, _, _):
+             .dismissSideQuestion(let id, _), .keepSideQuestion(let id, _, _), .askSideQuestion(let id, _, _):
             return id
         case .permissionDecision(let id, _, _, _), .questionAnswer(let id, _, _), .planResponse(let id, _, _, _),
              .elicitationResponse(let id, _, _, _), .sendPrompt(let id, _, _, _, _, _), .searchMentions(let id, _), .setModel(let id, _),
@@ -100,7 +100,7 @@ extension RemoteClientMessage {
         case .suggestNextPrompt: return .suggestNextPrompt(sessionId: new)
         case .askSideQuestion(_, let question, let requestId):
             return .askSideQuestion(sessionId: new, question: question, requestId: requestId)
-        case .dismissSideQuestion: return .dismissSideQuestion(sessionId: new)
+        case .dismissSideQuestion(_, let requestId): return .dismissSideQuestion(sessionId: new, requestId: requestId)
         // The side session keeps its id: only the provider knows the peer's
         // namespace, and it re-addresses that one itself.
         case .keepSideQuestion(_, let requestId, let side):
