@@ -201,6 +201,8 @@ public final class ACPConnection: @unchecked Sendable {
     }
     private static let protocolLogger = Logger(subsystem: "io.nlopez.alas", category: "acp-protocol")
     private let durableResponseLock = NSLock()
+    private let restoreLock = NSLock()
+    private var restoreResponseUpdateCount: Int?
     private var pendingDurableSessionResponses: [ACPDurableConsumptionAcknowledgement] = []
 
     /// `_meta` attached to every session/new, session/load, session/resume,
@@ -485,6 +487,16 @@ public final class ACPConnection: @unchecked Sendable {
                 }
     }
 
+    /// Where the replay of the last successful `session/load` or
+    /// `session/resume` ends among the client's updates. An agent can send
+    /// live updates right after the response (Claude announces a still-running
+    /// child's current state), and the count read after the call returns
+    /// would include them. Falls back to that count when the transport
+    /// cannot place the response.
+    public var restoreReplayCutoff: Int {
+        restoreLock.withLock { restoreResponseUpdateCount } ?? client.yieldedUpdateCount
+    }
+
     /// `loadReplayEndID` names this load for the adapter's end-of-replay event
     /// (see `ACPLoadReplayEnd`).
     public func loadSession(
@@ -504,7 +516,9 @@ public final class ACPConnection: @unchecked Sendable {
             let req = ACPRequest(method: "session/load",
                                  params: ACPSessionLoadParams(cwd: cwd, sessionId: sessionId, mcpServers: mcpServers, meta: meta, configOptions: configOptions),
                                  brokerOperationKey: brokerOperationKey)
+            restoreLock.withLock { restoreResponseUpdateCount = nil }
             let resp = try await client.send(req)
+            restoreLock.withLock { restoreResponseUpdateCount = resp.updatesYieldedBefore }
             let result = try JSONDecoder().decode(ACPSessionNewResult.self, from: resp.body)
             deferDurableSessionResponse(resp)
             return result.sessionId.isEmpty ? result.withSessionId(sessionId) : result
@@ -524,7 +538,9 @@ public final class ACPConnection: @unchecked Sendable {
                 params: ACPSessionResumeParams(cwd: cwd, sessionId: sessionId, mcpServers: mcpServers, meta: requestMeta(mcpServers: mcpServers), configOptions: configOptions),
                 brokerOperationKey: brokerOperationKey
             )
+            restoreLock.withLock { restoreResponseUpdateCount = nil }
             let resp = try await client.send(req)
+            restoreLock.withLock { restoreResponseUpdateCount = resp.updatesYieldedBefore }
             let result = try JSONDecoder().decode(ACPSessionNewResult.self, from: resp.body)
             deferDurableSessionResponse(resp)
             return result.sessionId.isEmpty ? result.withSessionId(sessionId) : result
