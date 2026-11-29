@@ -78,7 +78,8 @@ struct WorktreeSymbolIndexTests {
         await index.refresh(root: root, onlyIfNew: true, files: files)
         listing.resume(returning: ["A.swift"])
         // A restart would have superseded this refresh, which then never commits.
-        while await !index.isLoaded(root: root) { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(30)
+        while await !index.isLoaded(root: root), ContinuousClock.now < deadline { await Task.yield() }
         #expect(await index.symbols(root: root).map(\.name) == ["Alpha"])
         parked.finish()
         #expect(await listings.next() == nil)
