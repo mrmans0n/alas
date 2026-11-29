@@ -2096,8 +2096,7 @@ final class AppState {
             spacesManager.removeProjectEverywhere(project.id)
             spacesChanged = true
         }
-        for project in core.projects.primaryProjects where spacesManager.membershipCount(forProject: project.id) == 0 {
-            spacesManager.addProject(project.id, toSpace: spacesManager.activeSpaceId)
+        if spacesManager.adoptOrphanProjects(core.projects.primaryProjects) {
             spacesChanged = true
         }
         if spacesChanged {
@@ -10759,9 +10758,7 @@ final class AppState {
         if spacesManager.pruneMissingProjects(validProjectIds: validProjectIds) {
             changed = true
         }
-        for project in projectsManager.primaryProjects
-        where !project.isNoProject && spacesManager.membershipCount(forProject: project.id) == 0 {
-            spacesManager.addProject(project.id, toSpace: spacesManager.activeSpaceId)
+        if spacesManager.adoptOrphanProjects(projectsManager.primaryProjects) {
             changed = true
         }
         return changed

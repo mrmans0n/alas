@@ -23,6 +23,9 @@ extension AlasCoreContext {
         switch target {
         case .allProjects:
             let candidates = projects.projects.compactMap { project -> (project: ProjectConfig, worktree: Worktree)? in
+                // The built-in project behind the app's "No project" entry is
+                // the home folder, not one of the user's projects.
+                guard !project.isNoProject else { return nil }
                 guard let main = projects.visibleMainWorktree(projectId: project.id) else { return nil }
                 return (project, main)
             }

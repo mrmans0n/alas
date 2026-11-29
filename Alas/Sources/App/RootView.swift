@@ -226,7 +226,8 @@ struct RootView: View {
                 onExitPreview: { state.isPreviewingFirstRunScreen = false }
             )
         } else if !RootWorkspaceVisibilityPolicy.showsWorkspace(
-            hasProjects: !state.userProjects.isEmpty,
+            // The "No project" entry alone is enough to need the sidebar.
+            hasProjects: state.hasSessionTarget,
             hasWorkspaceContent: !state.workspacesManager.workspaces.isEmpty || !state.workspacesManager.checkouts.isEmpty,
             hasAttentionHistory: !state.attentionStore.events.isEmpty,
             hasAttentionHistoryLoadError: state.attentionStore.loadError != nil,
