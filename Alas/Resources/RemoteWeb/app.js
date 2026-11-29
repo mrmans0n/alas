@@ -1204,7 +1204,9 @@ function openDiff(path, stage = null) {
   $("diff-view").classList.remove("hidden");
   setDetailPath("diff-path", path);
   clearDiff();
-  send({ type: "fileDiff", sessionId: currentSession, path, stage });
+  // A pull request's files come with its review, already read.
+  if (isPullRequestStage(stage)) redrawPullRequestDiff();
+  else send({ type: "fileDiff", sessionId: currentSession, path, stage });
   setCenter("document");
 }
 
@@ -1236,6 +1238,8 @@ function replayActiveDetailRequest() {
   const top = detailStack[detailStack.length - 1];
   if (top.tab === "files") {
     send({ type: "readFile", sessionId: currentSession, path: top.path });
+  } else if (top.tab === "changes" && isPullRequestStage(top.stage)) {
+    redrawPullRequestDiff();
   } else if (top.tab === "changes") {
     send({ type: "fileDiff", sessionId: currentSession, path: top.path, stage: top.stage || null });
   }
@@ -1334,8 +1338,8 @@ async function renderDiff(path, stage, hunks, truncated, metadataNote) {
     if (current !== diffRender) return;
     const fileDiff = getSingularPatch(RemoteChangesView.unifiedPatch(path, hunks));
     diffContext = { path, stage, hunks };
-    // Only working-tree diffs: the local-changes review the comments go to takes no branch changes.
-    const commentable = !!stage && !!reviewTarget();
+    // Working-tree and pull request diffs: the local-changes review takes no branch changes.
+    const commentable = !!stage && !!diffReview(stage).target;
     if (commentable) reviewDraft = replacedDraft(keptDraft);
     diffView = new FileDiff({
       theme: "pierre-dark", themeType: "dark", disableFileHeader: true, overflow: "scroll", hunkSeparators: "line-info-basic",
@@ -1575,7 +1579,7 @@ function pullRequestKey() {
 
 function emptyPullRequestReview() {
   return { key: null, number: null, sessionId: null, missing: false, data: null, draftCount: 0, error: "", notice: "", loading: false,
-    replies: {}, acting: {}, threadErrors: {}, submit: null, focus: null };
+    replies: {}, acting: {}, threadErrors: {}, submit: null, focus: null, comments: [], files: null, filesOpen: false };
 }
 
 function pullRequestReviewWorktree() {
@@ -1614,17 +1618,63 @@ async function refreshPullRequestReview() {
     Object.assign(mine, { loading: false, error: "", sessionId: null, missing: true, data: null });
     return renderPullRequestReview();
   }
+  // With its diff once the files were first opened, folded since or not: a submission pins the head
+  // read here, which must be the head of the diff its drafts were written on.
+  const withDiff = mine.filesOpen || !!mine.files;
   const [provider, drafts] = await Promise.all([
-    hostRequest({ readProviderReview: { worktree, sessionID: reviewId, withDiff: false } }, 60000),
+    hostRequest({ readProviderReview: { worktree, sessionID: reviewId, withDiff } }, withDiff ? 120000 : 60000),
     hostRequest({ readReview: { worktree, sessionID: reviewId } })
   ]);
   if (stale()) return;
   const review = provider.providerReview && provider.providerReview.review;
   Object.assign(mine, { loading: false, sessionId: reviewId, missing: false, error: review ? "" : unreadable(provider) });
   if (review) mine.data = review;
-  const comments = drafts.review && drafts.review.review && drafts.review.review.comments;
-  if (Array.isArray(comments)) mine.draftCount = RemoteChangesView.publishableDrafts(comments).length;
+  if (review && withDiff) mine.files = RemoteChangesView.pullRequestFiles(review.diff, !!review.diffTruncated);
+  takePullRequestDrafts(mine, drafts);
   renderPullRequestReview();
+  if (review) redrawPullRequestDiff();
+}
+
+function takePullRequestDrafts(mine, drafts) {
+  const comments = drafts.review && drafts.review.review && drafts.review.review.comments;
+  if (!Array.isArray(comments)) return;
+  mine.comments = comments;
+  mine.draftCount = RemoteChangesView.publishableDrafts(comments).length;
+}
+
+// After a draft changed: only the drafts, which the host reads without asking the provider.
+async function refreshPullRequestDrafts() {
+  const worktree = pullRequestReviewWorktree();
+  const mine = prReview;
+  if (!worktree || !mine.sessionId) return;
+  const drafts = await hostRequest({ readReview: { worktree, sessionID: mine.sessionId } });
+  if (prReview !== mine) return;
+  takePullRequestDrafts(mine, drafts);
+  renderPullRequestReview();
+  refreshDiffAnnotations();
+}
+
+function pullRequestStage() {
+  const data = prReview.data;
+  return RemoteChangesView.pullRequestNamespace(data && data.remote && data.remote.kind);
+}
+
+function isPullRequestStage(stage) {
+  return stage === "github-pr" || stage === "gitlab-mr";
+}
+
+// The open diff of a pull request file, drawn again from the files last read; a file gone from them
+// shows as such.
+function redrawPullRequestDiff() {
+  const top = detailStack[detailStack.length - 1];
+  if (!top || top.tab !== "changes" || !isPullRequestStage(top.stage)) return;
+  const file = (prReview.files || []).find(entry => entry.path === top.path);
+  if (!file) {
+    clearDiff();
+    $("diff-rows").append(el("p", "placeholder-card", prReview.files ? "This file isn't in the pull request's diff any more." : "Loading…"));
+    return;
+  }
+  renderDiff(file.path, top.stage, file.hunks, file.truncated, file.note);
 }
 
 // A headless host opens the review itself, as an agent would; an app host leaves that to the Mac.
@@ -1672,6 +1722,15 @@ async function submitPullRequestReview() {
   const caps = mine.data.capabilities || {};
   const decisions = RemoteChangesView.reviewDecisions(mine.draftCount, caps.canComment, caps.canSubmitReview);
   if (!RemoteChangesView.canSubmitDecision(decisions, submit.decision, submit.body)) return;
+  // With the diff read, its head is the one pinned: a draft whose code moved since would post on other lines.
+  const moved = mine.files ? RemoteChangesView.movedDrafts(mine.files, RemoteChangesView.publishableDrafts(mine.comments), pullRequestStage()) : [];
+  if (moved.length) {
+    const where = moved.map(draft => draft.fileID ? draft.fileID.path : draft.path).filter(Boolean);
+    submit.error = (moved.length === 1 ? "A line comment's code" : moved.length + " line comments' code") + " moved since "
+      + (moved.length === 1 ? "it was" : "they were") + " written (" + [...new Set(where)].join(", ") + "). Delete or resolve "
+      + (moved.length === 1 ? "it" : "them") + " under Files changed, then comment again on the lines as they are now.";
+    return renderPullRequestReview();
+  }
   submit.sending = true;
   submit.error = "";
   renderPullRequestReview();
@@ -1745,8 +1804,52 @@ function renderPullRequestReview() {
     for (const thread of closed) fold.append(renderThread(thread, caps));
     box.append(fold);
   }
+  box.append(renderPullRequestFiles(threads));
   if (mine.notice) box.append(el("p", "pr-card-line", mine.notice));
   renderReviewSubmit(box, caps);
+}
+
+// The pull request's files, its diff read once this opens; each opens in the diff view, where its
+// threads sit on their lines and its lines take draft comments.
+function renderPullRequestFiles(threads) {
+  const mine = prReview;
+  const fold = document.createElement("details");
+  fold.className = "pr-files";
+  fold.open = mine.filesOpen;
+  fold.ontoggle = () => {
+    if (mine.filesOpen === fold.open) return;
+    mine.filesOpen = fold.open;
+    if (fold.open && !mine.files) refreshPullRequestReview();
+  };
+  const files = mine.files;
+  const count = n => n + (n === 1 ? " file changed" : " files changed");
+  fold.append(el("summary", "", files ? count(files.length) : "Files changed"));
+  if (!files) {
+    if (mine.loading) fold.append(el("p", "pr-card-line", "Loading the diff…"));
+    return fold;
+  }
+  const drafts = diffReview(pullRequestStage()).comments;
+  for (const file of files) {
+    const row = el("button", "pr-file");
+    row.type = "button";
+    row.append(el("span", "pr-file-path", file.path), el("span", "pr-file-counts", RemoteChangesView.formatFileCounts(file)));
+    const open = threads.filter(thread => thread.path === file.path && !thread.isResolved && !thread.isOutdated).length;
+    const drafted = RemoteChangesView.fileComments(drafts, pullRequestStage(), file.path).length;
+    if (open) row.append(el("span", "pr-badge", open + (open === 1 ? " thread" : " threads")));
+    if (drafted) row.append(el("span", "pr-badge", drafted + (drafted === 1 ? " draft" : " drafts")));
+    row.onclick = () => openDiff(file.path, pullRequestStage());
+    fold.append(row);
+  }
+  if (mine.data && mine.data.diffTruncated) fold.append(el("p", "pr-card-line", "The diff was too large to show in full, so the last file may be cut short."));
+  // Drafts on files the diff no longer has can't show in it, and would keep Submit refused: they show
+  // here, to read and delete.
+  const paths = new Set(files.map(file => file.path));
+  const orphans = RemoteChangesView.openComments(drafts).filter(comment => !comment.fileID || !paths.has(comment.fileID.path));
+  if (orphans.length) {
+    fold.append(el("p", "review-unlisted-title", "Not in the diff now"));
+    for (const comment of orphans) fold.append(renderCommentCard(comment, null, comment.fileID ? comment.fileID.path : comment.path || ""));
+  }
+  return fold;
 }
 
 function renderThread(thread, caps) {
@@ -1947,20 +2050,35 @@ async function refreshReview() {
   refreshDiffAnnotations();
 }
 
-async function changeReview(mutation) {
-  const target = reviewTarget();
-  if (!target) return "This worktree's reviews can't be changed from here.";
+// The review a diff's comments go to, by its stage: the pull request's for its diff, else the
+// worktree's local changes.
+function diffReview(stage) {
+  if (isPullRequestStage(stage)) {
+    const worktree = pullRequestReviewWorktree();
+    const target = worktree && prReview.sessionId ? { worktree, sessionID: prReview.sessionId } : null;
+    // Posted drafts show as the provider's threads.
+    return { target, comments: prReview.comments.filter(comment => !comment.providerPublish), sent: {}, refresh: refreshPullRequestDrafts };
+  }
+  return { target: reviewTarget(), comments: reviewState.comments, sent: reviewState.sent, refresh: refreshReview };
+}
+
+async function changeReview(mutation, stage) {
+  const review = diffReview(stage);
+  if (!review.target) return "This review can't be changed from here.";
   // Only the host's done counts as saved: anything else keeps a draft open with what was typed.
-  const result = await hostRequest({ mutateReview: { ...target, mutation } });
+  const result = await hostRequest({ mutateReview: { ...review.target, mutation } });
   const failure = hostFailure(result) || (result.done ? null : "The host's answer couldn't be read, so this may not have been saved.");
-  if (!failure) await refreshReview();
+  if (!failure) await review.refresh();
   return failure;
 }
 
 function diffAnnotations() {
   if (!diffContext) return [];
   const { path, stage, hunks } = diffContext;
-  const annotations = RemoteChangesView.commentAnnotations(hunks, reviewState.comments, stage, path);
+  const annotations = RemoteChangesView.commentAnnotations(hunks, diffReview(stage).comments, stage, path);
+  if (isPullRequestStage(stage) && prReview.data) {
+    annotations.push(...RemoteChangesView.threadAnnotations(hunks, prReview.data.request && prReview.data.request.threads, path));
+  }
   if (reviewDraft) {
     const anchor = reviewDraft.anchor;
     annotations.push({ side: anchor.side === "old" ? "deletions" : "additions", lineNumber: anchor.endLine, metadata: { draft: reviewDraft } });
@@ -1987,7 +2105,7 @@ function renderFileCommentList() {
   if (!diffCommentList) return;
   const { path, stage, box } = diffCommentList;
   box.innerHTML = "";
-  for (const comment of RemoteChangesView.fileComments(reviewState.comments, stage, path)) {
+  for (const comment of RemoteChangesView.fileComments(diffReview(stage).comments, stage, path)) {
     box.append(renderCommentCard(comment, comment.anchor && comment.anchor.line));
   }
 }
@@ -2026,7 +2144,26 @@ function closeCommentDraft() {
 
 function renderCommentAnnotation(annotation) {
   const meta = annotation.metadata || {};
+  if (meta.thread) return renderDiffThread(meta.thread);
   return meta.draft ? renderCommentComposer(meta.draft) : renderCommentCard(meta.comment, meta.placed);
+}
+
+// A provider thread in the diff, to read: it's answered and resolved in the pull request card.
+function renderDiffThread(thread) {
+  const closed = thread.isResolved || thread.isOutdated;
+  const card = el("div", "review-comment pr-diff-thread" + (closed ? " is-closed" : ""));
+  const head = el("div", "review-comment-head");
+  const anchor = RemoteChangesView.threadAnchor(thread);
+  head.append(linkOut(anchor ? RemoteChangesView.commentLines({ anchor: { line: anchor } }, anchor) : "File", thread.url, "review-comment-lines"));
+  if (thread.isOutdated) head.append(el("span", "pr-badge", "Outdated"));
+  if (thread.isResolved) head.append(el("span", "pr-badge", "Resolved"));
+  card.append(head);
+  for (const comment of thread.comments || []) {
+    const row = el("div", "review-reply");
+    row.append(el("span", "review-comment-author", comment.author || "Someone"), el("div", "review-comment-body", comment.body || ""));
+    card.append(row);
+  }
+  return card;
 }
 
 function renderCommentComposer(draft) {
@@ -2049,10 +2186,11 @@ function renderCommentComposer(draft) {
     if (!body || !diffContext || draft.saving) return;
     draft.saving = submit.disabled = input.readOnly = true;
     const { path, stage } = diffContext;
-    const failure = await changeReview({ add: {
-      fileID: { namespace: stage, path }, path,
-      anchor: { line: draft.anchor }, body
-    } });
+    const add = { fileID: { namespace: stage, path }, path, anchor: { line: draft.anchor }, body };
+    // A merge request comment on a renamed file needs its old path to publish.
+    const file = isPullRequestStage(stage) && (prReview.files || []).find(entry => entry.path === path);
+    if (file && file.renameFrom) add.originalPath = file.renameFrom;
+    const failure = await changeReview({ add }, stage);
     draft.saving = false;
     if (reviewDraft !== draft) return;
     if (failure) {
@@ -2080,7 +2218,8 @@ function renderCommentCard(comment, placed, where) {
   if (where) head.append(el("span", "review-comment-file", where));
   head.append(el("span", "review-comment-author", RemoteChangesView.commentAuthor(comment)),
     el("span", "review-comment-lines", RemoteChangesView.commentLines(comment, placed)));
-  const sent = reviewState.sent[comment.id];
+  const stage = comment.fileID && comment.fileID.namespace;
+  const sent = diffReview(stage).sent[comment.id];
   if (sent && sent.title) head.append(el("span", "review-comment-sent", "Sent to " + sent.title));
   card.append(head, el("div", "review-comment-body", comment.bodyMarkdown || ""));
   for (const reply of comment.replies || []) {
@@ -2095,7 +2234,7 @@ function renderCommentCard(comment, placed, where) {
     button.type = "button";
     button.onclick = async () => {
       button.disabled = true;
-      const failure = await changeReview(mutation);
+      const failure = await changeReview(mutation, stage);
       if (!failure) return;
       button.disabled = false;
       error.textContent = failure;
