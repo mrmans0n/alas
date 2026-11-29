@@ -1185,7 +1185,7 @@ final class AppState {
             peers: remoteServer != nil ? remotePeers.helloPeers : [],
             consoleCapabilities: PeerConsoleCapability.appHost + [PeerPortForwardCapability.v1],
             hostCapabilities: host.servedCapabilities
-                + [HostProtocolCapability.worktreesAutoBranchNameV1, HostProtocolCapability.sessionsNextPromptV1]
+                + [HostProtocolCapability.worktreesAutoBranchNameV1, HostProtocolCapability.sessionsNextPromptV1, HostProtocolCapability.sessionsRecapV1]
         )
     }
 
@@ -15734,6 +15734,11 @@ class AppHostEnvironment: AlasHostEnvironment {
     var fileIndex: FileIndex { app?.fileIndex ?? FileIndex() }
 
     func agent(id: String) -> AgentDefinition? { app?.agent(id: id) }
+
+    func sessionRecap(sessionID: String, in core: AlasCoreContext) async throws -> HostSessionRecap {
+        guard let app else { throw HostError.failed(message: "Alas is not available.") }
+        return try await app.remoteSessionRecap(sessionId: sessionID)
+    }
 
     func terminalSessionOwner(_ sessionID: String) -> SessionOwnerID? { app?.terminalSessionOwner(sessionID) }
 

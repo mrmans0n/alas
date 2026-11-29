@@ -601,3 +601,44 @@ extension AppState {
         return outcome
     }
 }
+
+extension AppState {
+    /// Summarize Session for a remote client: the recap stored for the
+    /// session as it is now, else a new one, which is stored too.
+    func remoteSessionRecap(sessionId: ACPSession.ID) async throws -> HostSessionRecap {
+        guard sessionSummariesRuntimeEnabled else {
+            throw HostError.failed(message: "Turn on session summaries in Alas's settings on the Mac.")
+        }
+        guard let manager = acpManager(forSession: sessionId), let session = manager.liveSession(for: sessionId) else {
+            throw HostError.notFound(what: "session \(sessionId)")
+        }
+        // As the precompute: the loaded transcript once whole, else the store's.
+        let live = session.hydrationState == .ready && !session.transcript.isBackfillingOlderMessages
+        let stored = live ? nil : try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
+        let context = live
+            ? SessionSummaryContext.snapshot(session: session).flatMap { $0.revision?.idleFacts.isIdle == true ? $0 : nil }
+            : stored.flatMap { $0.isIdle ? SessionSummaryContext.snapshot(source: $0.source) : nil }
+        guard let context else {
+            throw HostError.failed(message: "There is not enough idle session context to summarize.")
+        }
+        let summary: SessionSummary?
+        do {
+            summary = try await sessionSummaryCoordinator.recap(sessionId: sessionId, context: context, store: manager.persistence)
+        } catch {
+            sessionRecapLogger.error("a remote recap failed: \(String(describing: error))")
+            throw HostError.failed(message: "Alas could not summarize this session.")
+        }
+        guard let summary else { throw HostError.failed(message: "Alas could not produce a usable session summary.") }
+        // A turn that started while it was written leaves it describing a session that moved on.
+        let unchanged: Bool
+        if live {
+            unchanged = manager.liveSession(for: sessionId) === session
+                && SessionSummaryContext.snapshot(session: session)?.revision == context.revision
+        } else {
+            let now = try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
+            unchanged = now?.isIdle == true && now?.updatedAt == stored?.updatedAt
+        }
+        guard unchanged else { throw HostError.failed(message: "The session moved on while it was summarized. Try again.") }
+        return HostSessionRecap(summary)
+    }
+}

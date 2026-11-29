@@ -200,6 +200,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Publishes pull or merge request review `sessionID` on its provider, as
     /// the host's user (`host.reviews.provider.v1`).
     case publishReview(worktree: WorktreeRef, sessionID: String, publish: HostReviewPublish)
+    /// Summarize Session for agent session `sessionID`: the goal, what's
+    /// done, what blocks and what's next (`host.sessions.recap.v1`).
+    case sessionRecap(sessionID: String)
     /// The agent chats review `sessionID`'s draft comments can go to
     /// (`host.reviews.agent.phone.v1`).
     case reviewAgentTargets(worktree: WorktreeRef, sessionID: String)
@@ -489,6 +492,24 @@ public enum HostFileRevision: Codable, Equatable, Sendable {
     /// head with `after`, else what the provider diffs it from. Refused
     /// unless the host last served its diff at `head`.
     case providerReview(sessionID: String, after: Bool, head: String)
+}
+
+/// A session's recap as Summarize Session shows it. `isPartial`: it was
+/// written from the newest turns only.
+public struct HostSessionRecap: Codable, Equatable, Sendable {
+    public var goal: String?
+    public var completed: [String]
+    public var blockers: [String]
+    public var nextAction: String?
+    public var isPartial: Bool
+
+    public init(_ summary: SessionSummary) {
+        goal = summary.goal
+        completed = summary.completed
+        blockers = summary.blockers
+        nextAction = summary.nextAction
+        isPartial = summary.isPartial
+    }
 }
 
 /// A draft review as a worktree's Reviews list shows it.
@@ -809,6 +830,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewPublished(result: ProviderReviewPublishResult)
     /// The answer to `reviewAgentTargets`.
     case reviewAgentTargets(targets: [ReviewFeedbackAgentTarget])
+    /// The answer to `sessionRecap`.
+    case sessionRecap(recap: HostSessionRecap)
     /// The answer to `sendReviewToAgent`, once the agent took the turn.
     case reviewSentToAgent
     /// The answer to `listStashes`.

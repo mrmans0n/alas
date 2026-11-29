@@ -946,7 +946,8 @@ function openSession(id) {
   hasCancellableBackgroundWork = false;
   $("bar").classList.add("is-detail");
   $("back").classList.remove("hidden"); $("nav-title").classList.add("hidden");   // bar becomes ‹ title · rename
-  $("detail-title-block").classList.remove("hidden"); $("detail-rename").classList.remove("hidden"); setDetailTitle(id); setDetailSubtitle(id);
+  $("detail-title-block").classList.remove("hidden"); $("detail-rename").classList.remove("hidden"); setDetailTitle(id);
+  $("detail-recap").classList.toggle("hidden", !activeCapabilities().includes("host.sessions.recap.v1")); setDetailSubtitle(id);
   $("sessions").classList.add("hidden"); $("transcript").classList.remove("hidden");
   $("bottom-tabbar").classList.add("hidden");
   resetVisualCards(sameSession); $("messages").innerHTML = ""; renderConfigAffordances();
@@ -2708,7 +2709,7 @@ function showSessions() {
   hidePermission(); hideQuestion(); hidePlan(); hideElicitation(); hideRenameSheet(); hideCreateSheet();   // never leave a sheet over the list
   $("bar").classList.remove("is-detail");
   $("back").classList.add("hidden"); $("nav-title").classList.remove("hidden");   // bar shows app title
-  $("detail-title-block").classList.add("hidden"); $("detail-rename").classList.add("hidden");
+  $("detail-title-block").classList.add("hidden"); $("detail-rename").classList.add("hidden"); $("detail-recap").classList.add("hidden");
   $("messages").classList.remove("is-streaming");
   $("drivebar").classList.add("hidden");
   // A wide window can show Settings in the sidebar while a session is open.
@@ -6272,6 +6273,39 @@ function renderUsageDetails(usage) {
   section("Cumulative", usage.cumulative);
 }
 
+// Summarize Session, which the Mac's on-device model writes: the goal, what's done, what blocks, what's next.
+let recapRequest = 0;
+async function showRecapSheet() {
+  const sessionId = currentSession;
+  if (!sessionId) return;
+  const request = ++recapRequest;
+  const body = $("recap-body");
+  body.replaceChildren(el("p", "recap-note", "Summarizing…"));
+  $("recap-sheet").classList.remove("hidden");
+  const summary = listedSessions.get(sessionId);
+  // A session a gateway relays runs on another machine, which this one can't summarize.
+  const result = summary && summary.serverId
+    ? { failure: { error: { failed: { message: "This session runs on another machine." } } } }
+    : await hostRequest({ sessionRecap: { sessionID: sessionId } }, 120000);
+  if (request !== recapRequest) return;
+  const recap = result && result.sessionRecap && result.sessionRecap.recap;
+  if (!recap) return body.replaceChildren(el("p", "sheet-error", hostFailure(result) || "Alas could not summarize this session."));
+  body.innerHTML = "";
+  const section = (title, items) => {
+    if (!items.length) return;
+    body.append(el("p", "sheet-label", title));
+    const list = el("ul", "recap-list");
+    for (const item of items) list.append(el("li", "", item));
+    body.append(list);
+  };
+  section("Goal", recap.goal ? [recap.goal] : []);
+  section("Done", recap.completed || []);
+  section("Blockers", recap.blockers || []);
+  section("Next", recap.nextAction ? [recap.nextAction] : []);
+  if (recap.isPartial) body.append(el("p", "recap-note", "Written from the latest turns only."));
+}
+function hideRecapSheet() { recapRequest += 1; $("recap-sheet").classList.add("hidden"); }
+
 function showUsageSheet() { $("usage-sheet").classList.remove("hidden"); }
 function hideUsageSheet() { $("usage-sheet").classList.add("hidden"); }
 
@@ -6712,6 +6746,9 @@ $("steer-now").onclick = () => { hideSteerSheet(); submitPrompt("steer"); };
 $("steer-stop").onclick = () => { hideSteerSheet(); $("stop").click(); };
 $("steer-close").onclick = hideSteerSheet;
 $("usage").onclick = showUsageSheet;
+$("detail-recap").onclick = showRecapSheet;
+$("recap-close").onclick = hideRecapSheet;
+$("recap-sheet").onclick = (e) => { if (e.target.id === "recap-sheet") hideRecapSheet(); };
 $("usage-close").onclick = hideUsageSheet;
 $("usage-sheet").onclick = (e) => { if (e.target.id === "usage-sheet") hideUsageSheet(); };
 $("steer-sheet").onclick = (e) => { if (e.target.id === "steer-sheet") hideSteerSheet(); };

@@ -510,6 +510,9 @@ public final class HostProtocolConnection {
             return .reviewPublished(result: try await host.reviews.publish(
                 publish, sessionID: sessionID, in: try providerReviewWorktree(ref, servesUserClients: true), caller: caller
             ))
+        case .sessionRecap(let sessionID):
+            guard callerIsUserClient else { throw HostError.invalidRequest(reason: "Only the user's own phone or browser asks for recaps.") }
+            return .sessionRecap(recap: try await host.core.environment.sessionRecap(sessionID: sessionID, in: host.core))
         case .reviewAgentTargets(let ref, let sessionID):
             let (seam, listed) = try reviewAgentWorktree(ref, sessionID: sessionID)
             return .reviewAgentTargets(targets: await seam.targets(listed.id))

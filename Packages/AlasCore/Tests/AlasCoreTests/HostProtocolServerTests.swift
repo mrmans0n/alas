@@ -985,15 +985,15 @@ struct HostProtocolServerTests {
         #expect(try await Process.git(["rev-list", "--count", "HEAD"], cwd: repo).stdout == "2\n")
     }
 
-    /// An app host keeps git, hunks included, to the user at it, and to the user's own phone;
-    /// another paired Mac stays refused.
+    /// An app host keeps git, hunks included, and session recaps to the user at it, and to the
+    /// user's own phone or full-scope browser; another paired Mac stays refused.
     @Test(arguments: [
         (RemoteDeviceKind.phone, RemoteDeviceScope.full, true),
         (.browser, .full, true),
         (.browser, .delegation, false),
         (.alasInstance, .full, false),
     ])
-    func anAppHostServesGitToTheUsersOwnClients(kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool) async throws {
+    func anAppHostServesGitAndRecapsToTheUsersOwnClients(kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment())
         defer { fixture.tearDown() }
         let (repo, ref) = try await fixture.mainWorktree()
@@ -1022,6 +1022,15 @@ struct HostProtocolServerTests {
         }
         let unserved = HostResponse.failure(error: .invalidRequest(reason: "This host does not serve this git action."))
         #expect(served ? hunk != unserved && hunk != refused : hunk == refused)
+
+        // A recap reaches the environment past the same gate; this one writes none.
+        await connection.receive(HostClientMessage(id: 3, request: .sessionRecap(sessionID: "s1")))
+        guard case .response(3, let recap) = client.messages.last else {
+            Issue.record("no recap response")
+            return
+        }
+        let reason = served ? "This host does not summarize sessions." : "Only the user's own phone or browser asks for recaps."
+        #expect(recap == .failure(error: .invalidRequest(reason: reason)))
     }
 
     enum Refusal: CaseIterable {
