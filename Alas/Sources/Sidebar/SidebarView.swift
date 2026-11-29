@@ -82,6 +82,10 @@ struct SidebarView: View {
                                 // by the overlay below so it can also pin.
                                 Color.clear.frame(height: SidebarFilterRowMetrics.slotHeight)
                                     .padding(.bottom, SidebarFilterRowMetrics.slotSpacing)
+                                SidebarPinnedEntriesView(
+                                    state: state,
+                                    isFiltering: WorktreeSidebarFilter.isActive(worktreeFilter)
+                                )
                                 WorkspaceSidebarTree(
                                     state: state,
                                     model: treeModel,

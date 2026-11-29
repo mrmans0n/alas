@@ -2331,7 +2331,7 @@ final class AppState {
     func makeIssueResolver(selectedProjectID: String?) -> IssueResolver {
         let issueProviders = CodeHostIssueProviderRegistry.live()
         return IssueResolver(environment: .init(
-            projects: { [weak self] in self?.projects ?? [] },
+            projects: { [weak self] in self?.userProjects ?? [] },
             selectedProjectID: { selectedProjectID },
             remotes: { project in
                 try await GitService().remotes(worktreePath: URL(fileURLWithPath: project.path))
@@ -2345,7 +2345,7 @@ final class AppState {
     }
 
     func makeIssueSuggestionLoader() -> IssueSuggestionLoader {
-        let projects = projects
+        let projects = userProjects
         return IssueSuggestionLoader(environment: .init(
             projects: { projects },
             remotes: { project in
@@ -3341,14 +3341,37 @@ final class AppState {
 
     var projects: [ProjectConfig] { projectsManager.projects }
 
+    /// The user's own projects: every project but the built-in one behind the
+    /// sidebar's "No project" entry. Lists, pickers and counts use this.
+    var userProjects: [ProjectConfig] { projects.filter { !$0.isNoProject } }
+
+    /// The built-in "No project" project while its debug flag is on.
+    var noProjectEntryProject: ProjectConfig? {
+        guard config.noProjectEntryEnabled else { return nil }
+        return projects.first { $0.isNoProject }
+    }
+
+    /// Whether anything can host a new session: a project of the user's, or
+    /// the "No project" entry.
+    var hasSessionTarget: Bool { !userProjects.isEmpty || noProjectEntryProject != nil }
+
+    /// The single row of the "No project" entry while it is enabled.
+    var noProjectEntryWorktree: Worktree? {
+        noProjectEntryProject.flatMap { projectsManager.visibleWorktrees(projectId: $0.id).first }
+    }
+
     /// Both this window's projects and the latest saved list protect project-owned VM data.
     func liveProjectIDsForVMStorage() throws -> Set<String>? {
         guard let saved = try store.readIfExists(ProjectsFile.self, from: Paths.projectsFile) else { return nil }
         return Set(projects.map(\.id)).union(saved.projects.map(\.id))
     }
 
+    /// The active space's projects, then the "No project" entry while it is
+    /// enabled: it shows in every space, so selection and the center and right
+    /// panes resolve its worktree wherever the user is. Last, so a space's own
+    /// projects win when a fallback selection is picked.
     var activeSpaceProjects: [ProjectConfig] {
-        spacesManager.activeProjects(from: projects)
+        spacesManager.activeProjects(from: projects) + (noProjectEntryProject.map { [$0] } ?? [])
     }
 
     /// The selected checkout may focus a member that is not a normal Project
@@ -3532,7 +3555,7 @@ final class AppState {
         openNewWorktree: @escaping (String) -> Void
     ) -> RepoSelectorEnvironment {
         RepoSelectorEnvironment(
-            projects: { [weak self] in self?.projects ?? [] },
+            projects: { [weak self] in self?.userProjects ?? [] },
             visibleWorktrees: { [weak self] projectId in
                 guard let self else { return [] }
                 // Match `RootView.selectedWorktree()`: hide creating /
@@ -10736,7 +10759,8 @@ final class AppState {
         if spacesManager.pruneMissingProjects(validProjectIds: validProjectIds) {
             changed = true
         }
-        for project in projectsManager.primaryProjects where spacesManager.membershipCount(forProject: project.id) == 0 {
+        for project in projectsManager.primaryProjects
+        where !project.isNoProject && spacesManager.membershipCount(forProject: project.id) == 0 {
             spacesManager.addProject(project.id, toSpace: spacesManager.activeSpaceId)
             changed = true
         }
@@ -10777,7 +10801,9 @@ final class AppState {
                 MainActor.assumeIsolated {
                     guard let self else { return [] }
                     var out: [SearchWorktree] = []
-                    for project in self.projects {
+                    // Searching all of `~` is never wanted unless it is where the user is.
+                    let searchesHome = self.selectedWorktreeId.map(self.isNoProjectWorktreeID) == true
+                    for project in self.projects where !project.isNoProject || searchesHome {
                         for wt in self.projectsManager.visibleWorktrees(projectId: project.id) {
                             out.append(SearchWorktree(
                                 id: wt.id,

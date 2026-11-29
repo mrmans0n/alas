@@ -109,6 +109,9 @@ public struct AppConfig: Codable, Equatable, Sendable {
     /// Lets agents drive iOS simulators through the `device_*` tools.
     public var deviceAgentsEnabled: Bool = false
     public var fastAndroidSnapshots: Bool = false
+    /// Debug flag: pins a "No project" entry above the sidebar's projects whose
+    /// sessions start in the user's home directory.
+    public var noProjectEntryEnabled: Bool = false
     public var recentProjectIds: [String] = []
     public var recentWorktreeIdsByProject: [String: [String]] = [:]
     public var recentWorktreeRefs: [RepoSelectorRecents.RecentWorktreeRef] = []
@@ -966,6 +969,7 @@ extension AppConfig {
              experimentalACP2Enabled,
              deviceAgentsEnabled,
              fastAndroidSnapshots,
+             noProjectEntryEnabled,
              recentProjectIds, recentWorktreeIdsByProject, recentWorktreeRefs,
              collapsedProjectIds,
              sidebarChromeOverrides,
@@ -1250,6 +1254,7 @@ extension AppConfig {
         experimentalACP2Enabled = (try? c.decode(Bool.self, forKey: .experimentalACP2Enabled)) ?? false
         deviceAgentsEnabled = (try? c.decode(Bool.self, forKey: .deviceAgentsEnabled)) ?? false
         fastAndroidSnapshots = (try? c.decode(Bool.self, forKey: .fastAndroidSnapshots)) ?? false
+        noProjectEntryEnabled = (try? c.decode(Bool.self, forKey: .noProjectEntryEnabled)) ?? false
         recentProjectIds = (try? c.decode([String].self, forKey: .recentProjectIds)) ?? []
         recentWorktreeIdsByProject =
             (try? c.decode([String: [String]].self, forKey: .recentWorktreeIdsByProject)) ?? [:]

@@ -17,8 +17,8 @@ struct SpacesManagerTests {
         )
     }
 
-    @Test func migratedDefaultContainsAllProjects() {
-        let projects = [project("p1"), project("p2")]
+    @Test func migratedDefaultContainsAllUserProjects() {
+        let projects = [project("p1"), project(ProjectConfig.noProjectID), project("p2")]
         let manager = SpacesManager.migrating(projects: projects, now: date)
 
         #expect(manager.spaces.count == 1)

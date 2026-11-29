@@ -158,6 +158,7 @@ struct RootView: View {
                     state.reconcileSelectionAfterOwnershipChange()
                 }
                 guard !Task.isCancelled else { return }
+                await state.syncNoProjectEntry()
                 // Recovery launch avoids replaying the failed refresh, but still
                 // seeds project roots so tab and selection resolution can recover.
                 state.reloadTabs()
@@ -180,7 +181,7 @@ struct RootView: View {
                 state.startWorktreeCleanupReminders()
                 // Last, so the card lands on the restored workspace rather
                 // than the loading UI.
-                state.whatsNew.evaluateOnLaunch(hasConfiguredProjects: !state.projectsManager.projects.isEmpty)
+                state.whatsNew.evaluateOnLaunch(hasConfiguredProjects: !state.userProjects.isEmpty)
             }
             .onChange(of: state.selectedWorktreeId) { _, _ in
                 state.completeStartupRecoveryIfCenterPaneWillNotAppear()
@@ -225,7 +226,7 @@ struct RootView: View {
                 onExitPreview: { state.isPreviewingFirstRunScreen = false }
             )
         } else if !RootWorkspaceVisibilityPolicy.showsWorkspace(
-            hasProjects: !state.projects.isEmpty,
+            hasProjects: !state.userProjects.isEmpty,
             hasWorkspaceContent: !state.workspacesManager.workspaces.isEmpty || !state.workspacesManager.checkouts.isEmpty,
             hasAttentionHistory: !state.attentionStore.events.isEmpty,
             hasAttentionHistoryLoadError: state.attentionStore.loadError != nil,

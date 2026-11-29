@@ -48,7 +48,7 @@ final class SpacesManager {
             id: UUID().uuidString,
             name: SpaceConfig.defaultName,
             emoji: SpaceConfig.defaultEmoji,
-            projectIds: projects.map(\.id),
+            projectIds: projects.filter { !$0.isNoProject }.map(\.id),
             lastSelectedWorktreeId: nil,
             createdAt: now
         )

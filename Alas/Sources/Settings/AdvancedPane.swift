@@ -16,6 +16,18 @@ struct AdvancedPane: View {
                     .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
                     .padding(.bottom, scale.space[3])
 
+                SettingsGroup(title: "Sidebar") {
+                    SettingsRow(
+                        name: "No project entry",
+                        desc: "Pins a No project entry above the sidebar's projects. Its sessions start in your home folder."
+                    ) {
+                        AlasToggle(on: Binding(
+                            get: { state.config.noProjectEntryEnabled },
+                            set: { state.setNoProjectEntryEnabled($0) }
+                        ))
+                    }
+                }
+
 #if DEBUG
                 SettingsGroup(title: "Experiments") {
                     SettingsRow(
@@ -105,7 +117,7 @@ struct AdvancedPane: View {
                 pendingAction = nil
             }
         } message: { action in
-            Text(action.message(projectCount: state.projects.count))
+            Text(action.message(projectCount: state.userProjects.count))
         }
     }
 
