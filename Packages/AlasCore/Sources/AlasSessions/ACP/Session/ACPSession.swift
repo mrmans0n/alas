@@ -2246,6 +2246,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
         }
 
         guard let items = payload.content else { return }
+        tc.childSessionIds = Self.mergeChildSessionIds(tc.childSessionIds, items)
         if !canReplaceSnapshot {
             tc.terminalIds = Self.mergeTerminalIds(
                 tc.terminalIds,
@@ -2744,6 +2745,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
             assets: mergeAssets(extractAssets(items), rawOutputAssets),
             locations: payload.locations?.map(\.path) ?? [],
             terminalIds: terminalIds,
+            childSessionIds: mergeChildSessionIds([], items),
             executionStartedAt: payload.status == "in_progress" ? timestamp : nil,
             name: payload.name,
             diffs: ACPToolCallDiff.diffs(in: items, source: .toolCall))
@@ -2792,6 +2794,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
                 Self.extractMetadataTerminalIds(metadata, includeExit: update.content == nil))
         }
         if let content = update.content {
+            tc.childSessionIds = Self.mergeChildSessionIds(tc.childSessionIds, content)
             if !canReplaceSnapshot {
                 if let status = update.status, Self.isFinalStatus(status) {
                     tc.assets = Self.mergeAssets(tc.assets, Self.extractAssets(content))
@@ -4191,6 +4194,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
                 // IDs are tracked on tc.terminalIds; the UI renders the live
                 // tail structurally, so no text placeholder is appended here.
                 continue
+            case .session:
+                // Tracked on tc.childSessionIds; the row offers to reveal the child.
+                continue
             case .unknown:
                 // Skipped rather than rendered empty.
                 continue
@@ -4457,6 +4463,14 @@ public final class ACPSession: ChangeTracking, Identifiable {
 
     private static func extractTerminalIds(_ items: [ACPToolCallContent]) -> [String] {
         items.compactMap { if case .terminal(let id) = $0 { return id } else { return nil } }
+    }
+
+    /// The sessions a call acts on only accumulate: a later update that
+    /// leaves out the `session` item does not unlink the child.
+    static func mergeChildSessionIds(_ existing: [String], _ items: [ACPToolCallContent]) -> [String] {
+        var merged = existing
+        for case .session(let id) in items where !merged.contains(id) { merged.append(id) }
+        return merged
     }
 
     private static func mergeAssets(

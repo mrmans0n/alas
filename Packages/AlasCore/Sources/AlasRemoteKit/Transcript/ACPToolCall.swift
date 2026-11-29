@@ -85,6 +85,9 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
     /// `ACPTerminalTailView` per id, in addition to whatever text
     /// content the agent emitted.
     public var terminalIds: [String]
+    /// Sessions this call acts on (`session` content), in declaration order:
+    /// the child a stop, a message or a wait is about.
+    public var childSessionIds: [String]
     /// Local observation times for the active part of a tool invocation.
     /// They are intentionally optional because an adapter can first report
     /// a call after it has already reached a terminal state.
@@ -205,7 +208,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
          contentLanguage: String? = nil, rawInput: String? = nil,
          rawOutput: String? = nil, metadata: AnyCodable? = nil,
          assets: [ACPToolCallAsset] = [],
-         locations: [String]? = nil, terminalIds: [String] = [],
+         locations: [String]? = nil, terminalIds: [String] = [], childSessionIds: [String] = [],
          executionStartedAt: Date? = nil, executionFinishedAt: Date? = nil,
          name: String? = nil, diffs: [ACPToolCallDiff] = [])
     {
@@ -222,6 +225,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
         self.assets = assets
         self.locations = locations ?? []
         self.terminalIds = terminalIds
+        self.childSessionIds = childSessionIds
         self.executionStartedAt = executionStartedAt
         self.executionFinishedAt = executionFinishedAt
         self.name = name
@@ -234,7 +238,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
     public enum CodingKeys: String, CodingKey, Sendable {
         case toolCallId, title, kind, status, content, preview,
              contentSummary, contentLanguage, rawInput, rawOutput, metadata,
-             assets, locations, terminalIds, executionStartedAt, executionFinishedAt,
+             assets, locations, terminalIds, childSessionIds, executionStartedAt, executionFinishedAt,
              name, diffs
     }
     public init(from decoder: Decoder) throws {
@@ -253,6 +257,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
         assets = (try? c.decode([ACPToolCallAsset].self, forKey: .assets)) ?? []
         locations = (try? c.decode([String].self, forKey: .locations)) ?? []
         terminalIds = (try? c.decode([String].self, forKey: .terminalIds)) ?? []
+        childSessionIds = (try? c.decode([String].self, forKey: .childSessionIds)) ?? []
         executionStartedAt = try? c.decode(Date.self, forKey: .executionStartedAt)
         executionFinishedAt = try? c.decode(Date.self, forKey: .executionFinishedAt)
         name = try? c.decode(String.self, forKey: .name)
@@ -307,6 +312,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
         try c.encode(assets, forKey: .assets)
         try c.encode(locations, forKey: .locations)
         try c.encode(terminalIds, forKey: .terminalIds)
+        if !childSessionIds.isEmpty { try c.encode(childSessionIds, forKey: .childSessionIds) }
         try c.encodeIfPresent(executionStartedAt, forKey: .executionStartedAt)
         try c.encodeIfPresent(executionFinishedAt, forKey: .executionFinishedAt)
         try c.encodeIfPresent(name, forKey: .name)
@@ -333,6 +339,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
             && lhs.assets == rhs.assets
             && lhs.locations == rhs.locations
             && lhs.terminalIds == rhs.terminalIds
+            && lhs.childSessionIds == rhs.childSessionIds
             && lhs.executionStartedAt == rhs.executionStartedAt
             && lhs.executionFinishedAt == rhs.executionFinishedAt
             && lhs.name == rhs.name
@@ -353,6 +360,7 @@ public struct ACPToolCall: Codable, Equatable, Hashable, Sendable {
         hasher.combine(assets)
         hasher.combine(locations)
         hasher.combine(terminalIds)
+        hasher.combine(childSessionIds)
         hasher.combine(executionStartedAt)
         hasher.combine(executionFinishedAt)
         hasher.combine(name)

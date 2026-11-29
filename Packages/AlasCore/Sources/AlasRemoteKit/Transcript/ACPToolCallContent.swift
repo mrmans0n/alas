@@ -112,13 +112,16 @@ public enum ACPToolCallContent: Codable, Equatable, Sendable {
     case diff(
         path: String, oldText: String?, newText: String, kind: String?, diffStats: ACPDiffStats?,
         patch: ACPDiffPatchPayload? = nil)
+    /// A session the tool call acts on (subagents RFD): the child a stop, a
+    /// message or a wait is about. Claude 0.107 and Codex 2.7 send it.
+    case session(sessionId: String)
     case terminal(terminalId: String)
     /// Forward-compatibility bucket so a future spec variant doesn't get
     /// misdecoded as empty text (the previous bug pattern).
     case unknown
 
     private enum Keys: String, CodingKey {
-        case type, content, path, oldText, newText, terminalId
+        case type, content, path, oldText, newText, terminalId, sessionId
         case meta = "_meta"
     }
 
@@ -174,6 +177,8 @@ public enum ACPToolCallContent: Codable, Equatable, Sendable {
                 patch: meta?.diffPatch)
         case "terminal":
             self = .terminal(terminalId: try c.decode(String.self, forKey: .terminalId))
+        case "session":
+            self = .session(sessionId: try c.decode(String.self, forKey: .sessionId))
         case "text", "resource_link", "image", "resource":
             // Some adapters (and real permission-request payloads) send a
             // bare ACPContentBlock here instead of wrapping it in the
@@ -206,6 +211,9 @@ public enum ACPToolCallContent: Codable, Equatable, Sendable {
         case .terminal(let id):
             try c.encode("terminal", forKey: .type)
             try c.encode(id, forKey: .terminalId)
+        case .session(let id):
+            try c.encode("session", forKey: .type)
+            try c.encode(id, forKey: .sessionId)
         case .unknown:
             // Unknown variants are receive-only forward-compat; they
             // never round-trip, so encoding them as a discriminator-only

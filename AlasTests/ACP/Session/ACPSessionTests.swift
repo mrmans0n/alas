@@ -302,6 +302,29 @@ struct ACPSessionTests {
         #expect(session.contextUsage == .init(used: 3_000, size: 8_000, cost: nil))
     }
 
+    /// Claude sends `session` content on a TaskStop or visible SendMessage,
+    /// Codex on a collab call. A later update without it keeps the link.
+    @Test("a tool call keeps the children its content named")
+    func toolCallKeepsReferencedChildren() throws {
+        let session = ACPSession(id: "s", agentId: "claude", worktreeId: "w", title: "t")
+        session.apply(.toolCall(.init(
+            toolCallId: "stop-1", title: "Stop subagent", kind: "other", status: "in_progress",
+            content: [.session(sessionId: "child-1"), .content(.text("Stopping"))],
+            locations: nil, rawInput: nil, rawOutput: nil)))
+        session.apply(.toolCallUpdate(.init(
+            toolCallId: "stop-1", status: "completed",
+            content: [.content(.text("Stopped")), .session(sessionId: "child-2")], rawOutput: nil)))
+        session.apply(.toolCallUpdate(.init(
+            toolCallId: "stop-1", status: "completed", content: [.content(.text("Stopped"))], rawOutput: nil)))
+
+        guard case .toolCall(let call) = try #require(session.transcript.messages.first) else {
+            Issue.record("expected a tool call")
+            return
+        }
+        #expect(call.childSessionIds == ["child-1", "child-2"])
+        #expect(call.content == "Stopped")
+    }
+
     @Test("notices are live-only: no transcript row, no persistence, no streaming state change")
     func noticesAreLiveStateOnly() async {
         let session = ACPSession(id: "s", agentId: "codex", worktreeId: "w", title: "t")
