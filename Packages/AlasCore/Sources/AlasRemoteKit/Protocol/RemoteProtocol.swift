@@ -1974,6 +1974,10 @@ public enum HostProtocolCapability: Sendable {
     /// device paired as the native phone app: only an app host, whose agent
     /// chats the review goes to.
     public static let reviewsAgentPhoneV1 = "host.reviews.agent.phone.v1"
+    /// Hosts whose `mentionCandidates` list the project's symbols for a
+    /// plain query: only an app host, which links the grammars to parse them.
+    /// Viewers offer a Symbols scope only with it.
+    public static let mentionsSymbolsV1 = "host.mentions.symbols.v1"
     /// Hosts whose session list describes a Workspace checkout session's
     /// checkout and member worktrees, and that answer `readWorktree` for those
     /// members from a device paired as the native phone app. The list block

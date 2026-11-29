@@ -597,6 +597,11 @@ final class NativePeerHosts {
         servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesHunksV1)
     }
 
+    /// Whether `serverId` lists its projects' symbols among `@` candidates.
+    func listsSymbolMentions(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.mentionsSymbolsV1)
+    }
+
     /// Whether `serverId` lists, inspects, takes, deletes and restores its worktrees' checkpoints.
     func servesCheckpoints(serverId: String) -> Bool {
         servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesCheckpointsV1)

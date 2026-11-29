@@ -40,6 +40,8 @@ public final class AlasHost {
             + (selfUpdate == nil ? [] : [HostProtocolCapability.updateV1])
             // Only a host with agent chats to send to: the app installs the seam.
             + (core.reviewAgents == nil ? [] : [HostProtocolCapability.reviewsAgentPhoneV1])
+            // Only a host with a symbol index: the app installs it.
+            + (core.environment.symbolIndex == nil ? [] : [HostProtocolCapability.mentionsSymbolsV1])
     }
 
     /// Upgrades this host and restarts it on the new version; set by a

@@ -724,7 +724,8 @@ private struct NativePeerComposer: View {
     }
 
     private var offeredMentionScopes: [MentionScope] {
-        MentionScope.offered(symbols: false, sessions: true)
+        let symbols = client.selectedPeer.map { client.hosts?.listsSymbolMentions(serverId: $0.serverId) == true } ?? false
+        return MentionScope.offered(symbols: symbols, sessions: true)
     }
 
     private var scopedMentionCandidates: [RemoteMention] {
