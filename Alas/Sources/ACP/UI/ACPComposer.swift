@@ -81,6 +81,9 @@ struct ACPInputField: NSViewRepresentable {
     /// ⌃⏎ in an empty composer: send the first queued item now (steering
     /// a running turn). Returns false when there is nothing to send.
     var onSendNextQueuedNow: () -> Bool = { false }
+    /// Reports the height the field wants after its text changes, so the
+    /// chrome can animate the resize.
+    var onContentHeightChange: (CGFloat) -> Void = { _ in }
     @Environment(\.isEnabled) private var isEnabled
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -108,6 +111,7 @@ struct ACPInputField: NSViewRepresentable {
         context.coordinator.onCommandAction = onCommandAction
         context.coordinator.onOpenSkill = onOpenSkill
         context.coordinator.onSendNextQueuedNow = onSendNextQueuedNow
+        context.coordinator.onContentHeightChange = onContentHeightChange
         context.coordinator.restoreInitialDraft(into: textView)
         context.coordinator.attachUpstreamReferences(upstreamReferences)
         configureNextPrompt(textView)
@@ -186,6 +190,7 @@ struct ACPInputField: NSViewRepresentable {
         context.coordinator.onCommandAction = onCommandAction
         context.coordinator.onOpenSkill = onOpenSkill
         context.coordinator.onSendNextQueuedNow = onSendNextQueuedNow
+        context.coordinator.onContentHeightChange = onContentHeightChange
         if context.coordinator.upstreamReferences !== upstreamReferences {
             context.coordinator.attachUpstreamReferences(upstreamReferences)
         }
@@ -256,15 +261,17 @@ struct ACPInputField: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         guard let width = proposal.width, let textView = nsView.documentView as? ACPNSTextView else { return nil }
-        let contentHeight = min(140, textView.composerContentHeight(for: width))
+        let contentHeight = min(Self.maxHeight, textView.composerContentHeight(for: width))
         // Fill the offered height like a plain flexible NSView would. Hugging
         // the content height lets SwiftUI center a short editor vertically in
         // the composer, so the caret starts mid-box instead of at the top.
         guard let proposedHeight = proposal.height else {
             return CGSize(width: width, height: contentHeight)
         }
-        return CGSize(width: width, height: min(140, max(proposedHeight, contentHeight)))
+        return CGSize(width: width, height: min(Self.maxHeight, max(proposedHeight, contentHeight)))
     }
+
+    static let maxHeight: CGFloat = 140
 
     static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
         coordinator.isFocused.wrappedValue = false
@@ -362,6 +369,7 @@ struct ACPInputField: NSViewRepresentable {
         var onCommandAction: (String, String) -> Void = { _, _ in }
         var onOpenSkill: ((ACPPromptSuggestion) -> Void)?
         var onSendNextQueuedNow: () -> Bool = { false }
+        var onContentHeightChange: (CGFloat) -> Void = { _ in }
         var onSelectionChange: () -> Void = {}
         private(set) var upstreamReferences: ACPUpstreamReferenceStore?
         private var upstreamObservations: Set<AnyCancellable> = []
@@ -554,7 +562,7 @@ struct ACPInputField: NSViewRepresentable {
             if let tv = tv as? ACPNSTextView {
                 tv.reconcileSlashPanel()
             }
-            Self.remeasure(tv)
+            remeasure(tv)
             let draft = Self.draft(from: storage)
             lastSyncedDraft = draft
             onDraftChange(draft)
@@ -780,7 +788,7 @@ struct ACPInputField: NSViewRepresentable {
             }
             ACPMarkdownLiveStyler.restyle(storage, typography: typography, excluding: blockRanges)
             textView.needsDisplay = true
-            Self.remeasure(textView)
+            remeasure(textView)
             restoringDraft = false
             lastSyncedDraft = Self.draft(from: storage)
             lastAppliedComposerDraft = draft
@@ -842,13 +850,16 @@ struct ACPInputField: NSViewRepresentable {
             // fenced blocks.
             lastBlocks = []
             textView.needsDisplay = true
-            Self.remeasure(textView)
+            remeasure(textView)
             restoringDraft = false
         }
 
         /// The field hugs its content, and nothing else tells SwiftUI to measure it again.
-        private static func remeasure(_ textView: NSTextView) {
+        private func remeasure(_ textView: NSTextView) {
             textView.enclosingScrollView?.invalidateIntrinsicContentSize()
+            guard let textView = textView as? ACPNSTextView,
+                  let width = textView.enclosingScrollView?.contentSize.width, width > 0 else { return }
+            onContentHeightChange(min(ACPInputField.maxHeight, textView.composerContentHeight(for: width)))
         }
 
         private func finishSubmit(
