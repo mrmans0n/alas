@@ -842,6 +842,21 @@ private struct ACPSessionView: View {
         }
     }
 
+    /// Opens the restore sheet for `checkpointID`, where the user picks what
+    /// to restore and confirms.
+    private func previewCheckpointRestore(_ checkpointID: CheckpointID) {
+        guard let pane = state.rightPaneStore.activeState(worktreeId: worktree.id) else {
+            session.lastError = "Checkpoint restore is unavailable for this worktree."
+            return
+        }
+        Task {
+            await pane.previewCheckpointRestore(id: checkpointID)
+            if let error = pane.lastCheckpointError {
+                session.lastError = error
+            }
+        }
+    }
+
     private func messageList(contentMaxWidth: CGFloat, showMinimap: Bool) -> ACPMessageList {
         ACPMessageList(
             session: session,
@@ -978,16 +993,7 @@ private struct ACPSessionView: View {
                 }
             },
             onRestoreCheckpoint: { checkpointID in
-                guard let pane = state.rightPaneStore.activeState(worktreeId: worktree.id) else {
-                    session.lastError = "Checkpoint restore is unavailable for this worktree."
-                    return
-                }
-                Task {
-                    await pane.previewCheckpointRestore(id: checkpointID)
-                    if let error = pane.lastCheckpointError {
-                        session.lastError = error
-                    }
-                }
+                previewCheckpointRestore(checkpointID)
             },
             messageMenuItems: { [isWorkspaceCheckoutOwner] in
                 // Plugins run per project, so a workspace checkout's sessions have none.
@@ -1001,7 +1007,13 @@ private struct ACPSessionView: View {
             editMessageItem: { [manager, session] messageID in
                 guard manager.canRewind(sessionID: sessionId, beforeUserMessage: messageID) else { return nil }
                 return ACPMessageMenuItem(title: "Edit message…", icon: "pencil") { text in
-                    ACPMessageEdit.confirmAndRewind(manager: manager, session: session, messageID: messageID, text: text)
+                    let checkpointID = session.transcript.messages.lazy
+                        .first { if case .user(let id, _, _, _, _, _) = $0 { id == messageID } else { false } }
+                        .flatMap(ACPTranscriptRowContent.checkpointID(in:))
+                    ACPMessageEdit.confirmAndRewind(
+                        manager: manager, session: session, messageID: messageID, text: text,
+                        restoreFiles: checkpointID.map { id in { previewCheckpointRestore(id) } }
+                    )
                 }
             },
             // Nil in a mirror so the row never draws a Cancel the reader
