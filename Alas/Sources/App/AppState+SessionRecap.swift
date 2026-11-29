@@ -612,14 +612,12 @@ extension AppState {
         guard let manager = acpManager(forSession: sessionId), let session = manager.liveSession(for: sessionId) else {
             throw HostError.notFound(what: "session \(sessionId)")
         }
-        let context: SessionSummaryContext?
         // As the precompute: the loaded transcript once whole, else the store's.
-        if session.hydrationState == .ready, !session.transcript.isBackfillingOlderMessages {
-            context = SessionSummaryContext.snapshot(session: session).flatMap { $0.revision?.idleFacts.isIdle == true ? $0 : nil }
-        } else {
-            let snapshot = try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
-            context = snapshot.flatMap { $0.isIdle ? SessionSummaryContext.snapshot(source: $0.source) : nil }
-        }
+        let live = session.hydrationState == .ready && !session.transcript.isBackfillingOlderMessages
+        let stored = live ? nil : try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
+        let context = live
+            ? SessionSummaryContext.snapshot(session: session).flatMap { $0.revision?.idleFacts.isIdle == true ? $0 : nil }
+            : stored.flatMap { $0.isIdle ? SessionSummaryContext.snapshot(source: $0.source) : nil }
         guard let context else {
             throw HostError.failed(message: "There is not enough idle session context to summarize.")
         }
@@ -631,6 +629,16 @@ extension AppState {
             throw HostError.failed(message: "Alas could not summarize this session.")
         }
         guard let summary else { throw HostError.failed(message: "Alas could not produce a usable session summary.") }
+        // A turn that started while it was written leaves it describing a session that moved on.
+        let unchanged: Bool
+        if live {
+            unchanged = manager.liveSession(for: sessionId) === session
+                && SessionSummaryContext.snapshot(session: session)?.revision == context.revision
+        } else {
+            let now = try? await manager.persistence.loadSummarySourceSnapshot(sessionId: sessionId)
+            unchanged = now?.isIdle == true && now?.updatedAt == stored?.updatedAt
+        }
+        guard unchanged else { throw HostError.failed(message: "The session moved on while it was summarized. Try again.") }
         return HostSessionRecap(summary)
     }
 }

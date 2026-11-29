@@ -379,6 +379,9 @@ a:hover { color: var(--accent-hover); }
    scroll (mirrors #cfg-scroll) so the close/approve controls never push
    the tool name being approved off-screen. */
 #permission .sheet-card { max-height: min(85vh, 640px); display: flex; flex-direction: column; }
+/* Up to five done items and five blockers: the body scrolls, Close stays in reach. */
+#recap-sheet .sheet-card { max-height: 85vh; display: flex; flex-direction: column; }
+#recap-body { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #perm-scroll { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #perm-close { flex: 0 0 auto; }
 .perm-meta { margin: -4px 0 10px; color: var(--fg-muted); font-size: 13px; line-height: 1.35; }
