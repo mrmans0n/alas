@@ -1326,6 +1326,31 @@ function openCommitForm() {
   const go = el("button", "review-btn is-primary", "Commit");
   go.id = "git-commit-go";
   cancel.type = go.type = "button";
+  // As the phone's does, the host's AI tool replaces what is there.
+  const write = el("button", "review-btn", "Write with an agent");
+  write.type = "button";
+  write.id = "git-commit-write";
+  const writeError = el("p", "sheet-error hidden");
+  write.onclick = async () => {
+    const draft = commitDraft, target = gitTarget();
+    if (!draft || !target) return;
+    write.disabled = true;
+    write.textContent = "Writing…";
+    writeError.classList.add("hidden");
+    // The agent's own deadline is 120 s.
+    const result = await hostRequest({ writeCommitMessage: { worktree: target.worktree } }, 150000);
+    write.disabled = false;
+    write.textContent = "Write with an agent";
+    if (commitDraft !== draft) return;
+    const message = result && result.commitMessage;
+    if (!message) {
+      writeError.textContent = hostFailure(result) || "The machine didn't write a message.";
+      return writeError.classList.remove("hidden");
+    }
+    subject.value = draft.subject = message.subject || "";
+    body.value = draft.body = message.body || "";
+    syncCommitForm();
+  };
   subject.oninput = () => { commitDraft.subject = subject.value; syncCommitForm(); };
   body.oninput = () => { commitDraft.body = body.value; };
   cancel.onclick = () => { closeCommitForm(); renderGitBar(); };
@@ -1345,8 +1370,9 @@ function openCommitForm() {
     });
   }
   const actions = el("div", "review-actions");
+  if (activeCapabilities().includes("host.commitMessage.agent.phone.v1")) actions.append(write);
   actions.append(cancel, go);
-  form.append(subject, body, actions);
+  form.append(subject, body, writeError, actions);
   form.classList.remove("hidden");
   renderGitBar();
   subject.focus();
