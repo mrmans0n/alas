@@ -66,6 +66,11 @@ public enum DiffParser: Sendable {
         var current: (header: String, oldStart: Int, newStart: Int, lines: [ParsedDiff.Hunk.Line])? = nil
         var oldCounter = 0
         var newCounter = 0
+        // The lines the current hunk's header says are still to come. Only
+        // those are content: a later file's `---`/`+++` header follows a
+        // hunk, and a content line can itself start `++` or `--`.
+        var oldRemaining = 0
+        var newRemaining = 0
         var isBinary = false
         var renameFrom: String?
         var renameTo: String?
@@ -120,26 +125,32 @@ public enum DiffParser: Sendable {
             }
             if line.hasPrefix("@@") {
                 flush()
-                let (oldStart, newStart) = parseHunkHeader(line)
-                current = (header: line, oldStart: oldStart, newStart: newStart, lines: [])
-                oldCounter = oldStart
-                newCounter = newStart
+                let header = parseHunkHeader(line)
+                current = (header: line, oldStart: header.oldStart, newStart: header.newStart, lines: [])
+                oldCounter = header.oldStart
+                newCounter = header.newStart
+                oldRemaining = header.oldCount
+                newRemaining = header.newCount
                 continue
             }
             guard current != nil else { continue }
-            if line.hasPrefix("+") && !line.hasPrefix("+++") {
+            if line.hasPrefix("+"), newRemaining > 0 {
                 let text = String(line.dropFirst())
                 current!.lines.append(.init(kind: .add, text: text, oldNumber: nil, newNumber: newCounter))
                 newCounter += 1
-            } else if line.hasPrefix("-") && !line.hasPrefix("---") {
+                newRemaining -= 1
+            } else if line.hasPrefix("-"), oldRemaining > 0 {
                 let text = String(line.dropFirst())
                 current!.lines.append(.init(kind: .delete, text: text, oldNumber: oldCounter, newNumber: nil))
                 oldCounter += 1
-            } else if line.hasPrefix(" ") {
+                oldRemaining -= 1
+            } else if line.hasPrefix(" "), oldRemaining > 0, newRemaining > 0 {
                 let text = String(line.dropFirst())
                 current!.lines.append(.init(kind: .context, text: text, oldNumber: oldCounter, newNumber: newCounter))
                 oldCounter += 1
                 newCounter += 1
+                oldRemaining -= 1
+                newRemaining -= 1
             } else if line.hasPrefix("\\ No newline at end of file") {
                 // The sentinel follows whichever line (`+`, `-`, or ` `) lacks
                 // a trailing newline at EOF. Mark the previously-appended line
@@ -167,14 +178,16 @@ public enum DiffParser: Sendable {
         return ParsedDiff(hunks: hunks, isBinary: isBinary, metadataSummary: metadataSummary)
     }
 
-    private static func parseHunkHeader(_ header: String) -> (Int, Int) {
-        // @@ -10,3 +10,4 @@ ...
+    private static func parseHunkHeader(_ header: String) -> (oldStart: Int, oldCount: Int, newStart: Int, newCount: Int) {
+        // @@ -10,3 +10,4 @@ ...; an omitted count is 1.
         let parts = header.split(separator: " ")
-        guard parts.count >= 3 else { return (1, 1) }
-        let oldRange = String(parts[1].dropFirst())   // -10,3 → 10,3
-        let newRange = String(parts[2].dropFirst())   // +10,4 → 10,4
-        let oldStart = Int(oldRange.split(separator: ",").first ?? "1") ?? 1
-        let newStart = Int(newRange.split(separator: ",").first ?? "1") ?? 1
-        return (oldStart, newStart)
+        // ponytail: git never writes a header without ranges; such a hunk takes every prefixed line.
+        guard parts.count >= 3 else { return (1, .max, 1, .max) }
+        func range(_ part: Substring) -> (Int, Int) {
+            let fields = part.dropFirst().split(separator: ",")   // -10,3 → 10, 3
+            return (fields.first.flatMap { Int($0) } ?? 1, fields.count > 1 ? Int(fields[1]) ?? 1 : 1)
+        }
+        let old = range(parts[1]), new = range(parts[2])
+        return (old.0, old.1, new.0, new.1)
     }
 }

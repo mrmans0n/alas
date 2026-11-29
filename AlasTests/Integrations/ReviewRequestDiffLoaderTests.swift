@@ -401,7 +401,7 @@ struct ReviewRequestDiffLoaderTests {
     index 111..222 100644
     --- a/Sources/App.swift
     +++ b/Sources/App.swift
-    @@ -1,2 +1,3 @@
+    @@ -1,3 +1,4 @@
      struct App {
     -    let old = true
     +    let new = true
