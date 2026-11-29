@@ -449,6 +449,19 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
     /// A suggestion for the session's next prompt; see
     /// `HostProtocolCapability.sessionsNextPromptV1`.
     case suggestNextPrompt(sessionId: String)
+    /// Asks `question` in a read-only side session forked from the session,
+    /// replacing its open side question, as the Mac's `/btw` does. Answered by
+    /// `sideQuestionStarted` or `sideQuestionFailed` echoing `requestId`, a
+    /// client token that tells this question's replies from an earlier one's;
+    /// see `PeerSideQuestionCapability`.
+    case askSideQuestion(sessionId: String, question: String, requestId: String)
+    /// Closes the session's side question `requestId` and deletes its side
+    /// session; a question that replaced it meanwhile stays.
+    case dismissSideQuestion(sessionId: String, requestId: String)
+    /// Keeps the session's side question as a regular session, refused unless
+    /// `sideSessionId` is still its side session. Answered by
+    /// `sideQuestionKept` or `sideQuestionFailed` echoing the question's `requestId`.
+    case keepSideQuestion(sessionId: String, requestId: String, sideSessionId: String)
     /// The phone's answer to a visual aid question. `action` is "answer" or
     /// "dismiss"; the gateway validates the choices against the question.
     /// `requestId` is an opaque correlation token echoed on any `visualAidRejected`, so one of several
@@ -468,7 +481,7 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
 }
 
 extension RemoteClientMessageOf: Codable {
-    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings }
+    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -668,6 +681,17 @@ extension RemoteClientMessageOf: Codable {
                                  subagentId: try c.decode(String.self, forKey: .subagentId))
         case "suggestNextPrompt":
             self = .suggestNextPrompt(sessionId: try c.decode(String.self, forKey: .sessionId))
+        case "askSideQuestion":
+            self = .askSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                    question: try c.decode(String.self, forKey: .text),
+                                    requestId: try c.decode(String.self, forKey: .requestId))
+        case "dismissSideQuestion":
+            self = .dismissSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                        requestId: try c.decode(String.self, forKey: .requestId))
+        case "keepSideQuestion":
+            self = .keepSideQuestion(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                     requestId: try c.decode(String.self, forKey: .requestId),
+                                     sideSessionId: try c.decode(String.self, forKey: .sideSessionId))
         case "console":
             self = .console(try c.decode(PeerConsoleRequest.self, forKey: .console))
         case "device":
@@ -892,6 +916,20 @@ extension RemoteClientMessageOf: Codable {
         case .suggestNextPrompt(let s):
             try c.encode("suggestNextPrompt", forKey: .type)
             try c.encode(s, forKey: .sessionId)
+        case .askSideQuestion(let s, let question, let requestId):
+            try c.encode("askSideQuestion", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(question, forKey: .text)
+            try c.encode(requestId, forKey: .requestId)
+        case .dismissSideQuestion(let s, let requestId):
+            try c.encode("dismissSideQuestion", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
+        case .keepSideQuestion(let s, let requestId, let side):
+            try c.encode("keepSideQuestion", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(side, forKey: .sideSessionId)
         case .console(let request):
             try c.encode("console", forKey: .type)
             try c.encode(request, forKey: .console)
@@ -1106,6 +1144,13 @@ public enum RemoteServerMessageOf<ServerHost: Codable & Equatable & Sendable, Cl
     /// The answer to `suggestNextPrompt`: nil when the host has none for the
     /// session as it stands.
     case nextPromptSuggestion(sessionId: String, text: String?)
+    /// The answer to `askSideQuestion`: the question went to `sideSessionId`,
+    /// a hidden session the client subscribes to for the answer.
+    case sideQuestionStarted(sessionId: String, requestId: String, sideSessionId: String)
+    /// The answer to `keepSideQuestion`: `sideSessionId` is now a regular session.
+    case sideQuestionKept(sessionId: String, requestId: String, sideSessionId: String)
+    /// `askSideQuestion` or `keepSideQuestion` was refused, and why.
+    case sideQuestionFailed(sessionId: String, requestId: String, message: String)
     /// Every caption the host holds for the session's turn changes cards, replacing those sent before:
     /// after the session's transcript, and again whenever one is written. A client that does not know
     /// the case skips it.
@@ -1155,6 +1200,7 @@ extension RemoteServerMessageOf: Codable {
         case terminalId, exitCode, signal, retained
         case subagentId, found, state
         case captions
+        case sideSessionId
     }
 
     public init(from decoder: Decoder) throws {
@@ -1439,6 +1485,18 @@ extension RemoteServerMessageOf: Codable {
         case "nextPromptSuggestion":
             self = .nextPromptSuggestion(sessionId: try c.decode(String.self, forKey: .sessionId),
                                          text: try c.decodeIfPresent(String.self, forKey: .text))
+        case "sideQuestionStarted":
+            self = .sideQuestionStarted(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                        requestId: try c.decode(String.self, forKey: .requestId),
+                                        sideSessionId: try c.decode(String.self, forKey: .sideSessionId))
+        case "sideQuestionKept":
+            self = .sideQuestionKept(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                     requestId: try c.decode(String.self, forKey: .requestId),
+                                     sideSessionId: try c.decode(String.self, forKey: .sideSessionId))
+        case "sideQuestionFailed":
+            self = .sideQuestionFailed(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                       requestId: try c.decode(String.self, forKey: .requestId),
+                                       message: try c.decode(String.self, forKey: .message))
         case "turnCaptions":
             self = .turnCaptions(sessionId: try c.decode(String.self, forKey: .sessionId),
                                  captions: try c.decode([RemoteTurnCaption].self, forKey: .captions))
@@ -1777,6 +1835,21 @@ extension RemoteServerMessageOf: Codable {
             try c.encode("nextPromptSuggestion", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encodeIfPresent(text, forKey: .text)
+        case .sideQuestionStarted(let s, let requestId, let side):
+            try c.encode("sideQuestionStarted", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(side, forKey: .sideSessionId)
+        case .sideQuestionKept(let s, let requestId, let side):
+            try c.encode("sideQuestionKept", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(side, forKey: .sideSessionId)
+        case .sideQuestionFailed(let s, let requestId, let message):
+            try c.encode("sideQuestionFailed", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(requestId, forKey: .requestId)
+            try c.encode(message, forKey: .message)
         case .turnCaptions(let s, let captions):
             try c.encode("turnCaptions", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -1978,6 +2051,20 @@ public enum PeerSubagentCapability: Sendable {
     /// Advertised in `hello` by hosts that serve `readSubagent`. Older hosts
     /// cannot decode it, so clients check this before sending.
     public static let v1 = "peerSubagent.v1"
+}
+
+public enum PeerSideQuestionCapability: Sendable {
+    /// Advertised in `hello` by hosts that serve `askSideQuestion`,
+    /// `dismissSideQuestion` and `keepSideQuestion`.
+    public static let v1 = "peerSideQuestion.v1"
+
+    /// The question of a `/btw` draft, as the Mac's composer reads it; nil
+    /// for any other text. An empty question is still a `/btw`.
+    public static func question(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("/btw"), trimmed.dropFirst(4).first?.isWhitespace ?? true else { return nil }
+        return trimmed.dropFirst(4).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 public enum PeerSessionTabsCapability: Sendable {

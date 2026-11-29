@@ -33,7 +33,7 @@ extension RemoteServerMessage {
                                                            HostProtocolCapability.reviewsBrowserV1, HostProtocolCapability.reviewStatusBrowserV1,
                                                            HostProtocolCapability.reviewsProviderBrowserV1,
                                                            HostProtocolCapability.workspacesPhoneV1,
-                                                           PeerToolTerminalCapability.v1, PeerSubagentCapability.v1]
+                                                           PeerToolTerminalCapability.v1, PeerSubagentCapability.v1, PeerSideQuestionCapability.v1]
                 + identity.hostCapabilities,
             hostVersion: identity.hostVersion)
     }

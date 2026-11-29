@@ -895,6 +895,9 @@ enum RemoteWireSamples {
         .nextPromptSuggestion(sessionId: "s1", text: "Run the tests"),
         .nextPromptSuggestion(sessionId: "s1", text: nil),
         .turnCaptions(sessionId: "s1", captions: [RemoteTurnCaption(index: 4, caption: "Retry failed uploads")]),
+        .sideQuestionStarted(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
+        .sideQuestionKept(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
+        .sideQuestionFailed(sessionId: "s1", requestId: "r1", message: "Take over this session to ask a side question."),
     ]
 
     static let clientMessages: [RemoteClientMessage] = [
@@ -920,5 +923,8 @@ enum RemoteWireSamples {
         .readSkill(sessionId: "s1", command: "/review"),
         .resolveReferences(sessionId: "s1", spellings: ["#1", "!2"]),
         .suggestNextPrompt(sessionId: "s1"),
+        .askSideQuestion(sessionId: "s1", question: "What does run() return?", requestId: "r1"),
+        .dismissSideQuestion(sessionId: "s1", requestId: "r1"),
+        .keepSideQuestion(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
     ]
 }

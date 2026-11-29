@@ -5,11 +5,12 @@ import AlasPlatform
 import AlasFeatures
 import AlasCode
 import AlasACP
+import AlasRemoteKit
 
 /// A parent session's open `/btw` side question. `sessionID` is nil until
 /// the hidden side session exists; `id` tells a replaced question apart.
 public struct ACPSideQuestion: Equatable, Sendable {
-    public let id = UUID()
+    public let id: UUID
     public let question: String
     public var sessionID: ACPSession.ID?
     public var error: String?
@@ -33,7 +34,9 @@ public struct ACPSideQuestion: Equatable, Sendable {
     public static let readOnlyRejection =
         "Rejected: this is a read-only side question. Do not retry or try another way to change files or run commands; answer in text."
 
-    public init(question: String, sessionID: ACPSession.ID? = nil, error: String? = nil, isSubmitted: Bool = false, isPromoting: Bool = false) {
+    public init(id: UUID = UUID(), question: String, sessionID: ACPSession.ID? = nil, error: String? = nil,
+                isSubmitted: Bool = false, isPromoting: Bool = false) {
+        self.id = id
         self.question = question
         self.sessionID = sessionID
         self.error = error
@@ -92,7 +95,8 @@ public enum ACPAlasSlashCommand: Equatable, Sendable {
 
     public static func parse(_ text: String) -> ACPAlasSlashCommand? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let question = arguments(of: btwSuggestion, in: trimmed) { return .btw(question: question) }
+        // The phone reads `/btw` with the same parser.
+        if let question = PeerSideQuestionCapability.question(in: trimmed) { return .btw(question: question) }
         if let arguments = arguments(of: shipSuggestion, in: trimmed) { return .ship(arguments: arguments) }
         return nil
     }

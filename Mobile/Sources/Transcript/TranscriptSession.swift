@@ -381,6 +381,51 @@ final class TranscriptSession {
 
     func stop() { hub.send(.stop(sessionId: sessionId), to: hostID) }
 
+    /// A `/btw` question asked from this phone and what became of it. The host keeps one per
+    /// session, shared with the Mac: asking again replaces it there too.
+    struct SideQuestion: Equatable {
+        let question: String
+        /// The host's id for this question, echoed by its replies, so a reply to an earlier question never
+        /// lands on this one and Close never removes a newer one.
+        let requestId = UUID().uuidString
+        /// The hidden session that answers, once the host started it.
+        var sideSessionId: String?
+        var error: String?
+        /// Kept as a regular session; the sheet opens it.
+        var kept = false
+        var isKeeping = false
+    }
+
+    private(set) var sideQuestion: SideQuestion?
+
+    /// The host serves `/btw` for this session.
+    var supportsSideQuestions: Bool { hub.supports(PeerSideQuestionCapability.v1, on: hostID) }
+
+    /// Asks `question` beside the running turn; false when it wasn't sent.
+    @discardableResult
+    func askSideQuestion(_ question: String) -> Bool {
+        rejection = nil
+        let entry = SideQuestion(question: question)
+        guard drive(.askSideQuestion(sessionId: sessionId, question: question, requestId: entry.requestId),
+                    offline: "Your question wasn't sent.") else { return false }
+        sideQuestion = entry
+        return true
+    }
+
+    /// Closes the sheet and, unless it was kept, deletes the side session on the host.
+    func dismissSideQuestion() {
+        if let entry = sideQuestion, !entry.kept, hub.state(of: hostID) == .online {
+            hub.send(.dismissSideQuestion(sessionId: sessionId, requestId: entry.requestId), to: hostID)
+        }
+        sideQuestion = nil
+    }
+
+    func keepSideQuestion() {
+        guard let entry = sideQuestion, let side = entry.sideSessionId, !entry.isKeeping,
+              drive(.keepSideQuestion(sessionId: sessionId, requestId: entry.requestId, sideSessionId: side)) else { return }
+        sideQuestion?.isKeeping = true
+    }
+
     func takeOver() { hub.send(.takeOver(sessionId: sessionId), to: hostID) }
 
     /// The host closes and reopens its session tabs for this phone, as for a Mac peer.
@@ -722,6 +767,11 @@ final class TranscriptSession {
         isStopping = false
         // A close or reopen sent on the old link has no answer coming; let the user ask again.
         tabAction = nil
+        // Nor does a side question's start or Keep: say so, and let Keep be tried again.
+        if let entry = sideQuestion, entry.sideSessionId == nil, entry.error == nil {
+            sideQuestion?.error = "\(hostName) disconnected before answering. Close and ask again."
+        }
+        sideQuestion?.isKeeping = false
         mentionCandidates = []
         mentionCandidatesQuery = nil
         references.forgetPending()
@@ -837,6 +887,20 @@ final class TranscriptSession {
             if toolTerminals[terminalId] != tail { toolTerminals[terminalId] = tail }
             // A call can end before its terminal exits; keep reading until the exit lands.
             if tail.isAwaitingExit { pollTerminals() }
+            return
+        case .sideQuestionStarted(let id, let requestId, let side) where id == sessionId:
+            if sideQuestion?.requestId == requestId, sideQuestion?.error == nil { sideQuestion?.sideSessionId = side }
+            return
+        case .sideQuestionKept(let id, let requestId, let side) where id == sessionId:
+            if sideQuestion?.requestId == requestId, sideQuestion?.sideSessionId == side {
+                sideQuestion?.kept = true
+                sideQuestion?.isKeeping = false
+            }
+            return
+        case .sideQuestionFailed(let id, let requestId, let message) where id == sessionId:
+            guard sideQuestion?.requestId == requestId else { return }
+            sideQuestion?.isKeeping = false
+            sideQuestion?.error = message
             return
         case .nextPromptSuggestion(let id, let text) where id == sessionId:
             // Every follower gets the reply; it counts only for the transcript it was asked for.

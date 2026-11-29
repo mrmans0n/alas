@@ -280,6 +280,38 @@ public final class RemoteSessionGateway {
             // outcome reaches the client as the session's agent issue anyway.
             let sessions = sessions, caller = hostCaller
             Task { try? await sessions?.installAdapter(id, caller: caller) }
+        case .askSideQuestion(let id, let question, let requestId):
+            // Off this connection's queue: forking and attaching the side
+            // session takes seconds.
+            let sessions = sessions, caller = hostCaller
+            Task { [weak self] in
+                do {
+                    guard let sessions else { throw SessionRefusal.notFound }
+                    // The client's token names the question on the host too, so its Close can't remove another.
+                    guard let questionID = UUID(uuidString: requestId) else { throw SessionRefusal.invalidAnswer }
+                    let side = try await sessions.askSideQuestion(id, question: question, id: questionID, caller: caller)
+                    self?.send(.sideQuestionStarted(sessionId: id, requestId: requestId, sideSessionId: side))
+                } catch {
+                    self?.send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
+                }
+            }
+        case .dismissSideQuestion(let id, let requestId):
+            // An unknown token names no question, so nothing is closed.
+            guard let questionID = UUID(uuidString: requestId) else { return }
+            try? await sessions?.dismissSideQuestion(id, id: questionID, caller: hostCaller)
+        case .keepSideQuestion(let id, let requestId, let side):
+            do {
+                guard let sessions else { throw SessionRefusal.notFound }
+                try await sessions.keepSideQuestion(id, sideSessionID: side, caller: hostCaller)
+                // Opened in a tab, as the app's Keep does, so it's listed as open. The list goes
+                // first: the client opens the kept session as soon as it hears of it.
+                _ = await presenter?.openSessionTab(for: side)
+                sessionListGeneration += 1
+                send(.sessionList(sessions: await sessionSummaries()))
+                send(.sideQuestionKept(sessionId: id, requestId: requestId, sideSessionId: side))
+            } catch {
+                send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
+            }
         case .closeSessionTab(let id):
             reportTabAction(await presenter?.closeSessionTab(for: id) ?? .failure("Closing session tabs is unavailable."), sessionId: id)
         case .sendPrompt(let id, let text, let attachments, let intent, let mentions, let pastedSpans):
@@ -546,6 +578,17 @@ public final class RemoteSessionGateway {
 
     /// Success refreshes the list now, as session creation does, so clients
     /// see the new `isActive` without waiting for the poll.
+    /// What a client shows for a side question the host refused.
+    private static func sideQuestionRefusal(_ error: Error) -> String {
+        switch error as? SessionRefusal {
+        case .notWriter?: "Take over this session to ask a side question."
+        case .notFound?: "This session can't take side questions."
+        case .notPending?: "The side question was replaced or closed."
+        case .some: "Couldn't ask the side question."
+        case nil: error.localizedDescription
+        }
+    }
+
     private func reportTabAction(_ result: RemoteSessionTabActionResult, sessionId: String) {
         switch result {
         case .success:
@@ -608,12 +651,16 @@ public final class RemoteSessionGateway {
         sessionListRefresh?.cancel()
         sessionListRefresh = Task { @MainActor [weak self] in
             guard let self else { return }
-            let summaries = await hostCalls.sessionSummaries { [weak presenter] id, owner in
-                presenter?.sessionTabIndex(id, owner: owner)
-            } + (federation?.peerSessionSummaries ?? [])
+            let summaries = await sessionSummaries()
             guard !Task.isCancelled, generation == sessionListGeneration else { return }
             send(.sessionList(sessions: summaries))
         }
+    }
+
+    private func sessionSummaries() async -> [RemoteSessionSummary] {
+        await hostCalls.sessionSummaries { [weak presenter] id, owner in
+            presenter?.sessionTabIndex(id, owner: owner)
+        } + (federation?.peerSessionSummaries ?? [])
     }
 
     private func refreshWorktreeList() {
