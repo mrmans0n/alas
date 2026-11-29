@@ -422,14 +422,22 @@ struct ACPTranscriptRowContent: View, @preconcurrency Equatable {
     }
 
     private func toolCallCard(_ tc: ACPMessage.ToolCall) -> some View {
-        ACPToolCallCard(
-            toolCall: tc,
-            messageCreatedAt: messageCreatedAt,
-            trustedImageRoot: trustedImageRoot,
-            loadFullContent: tc.isContentTruncated ? onLoadFullToolCallContent : nil,
-            initiallyExpanded: isExpanded,
-            onExpandedChange: onExpandedChange)
-            .environment(\.acpTerminalHost, session.terminalHost)
+        VStack(alignment: .leading, spacing: 4) {
+            ACPToolCallCard(
+                toolCall: tc,
+                messageCreatedAt: messageCreatedAt,
+                trustedImageRoot: trustedImageRoot,
+                loadFullContent: tc.isContentTruncated ? onLoadFullToolCallContent : nil,
+                initiallyExpanded: isExpanded,
+                onExpandedChange: onExpandedChange)
+                .environment(\.acpTerminalHost, session.terminalHost)
+            // A workflow runs in the background after its tool call returns;
+            // its phases and agents show under the call that launched it.
+            if let task = ACPBackgroundTaskPresentation.workflowTask(toolCallId: tc.toolCallId, in: session.backgroundTasks),
+               let progress = task.workflow {
+                ACPWorkflowProgressView(progress: progress, isActive: task.isActive)
+            }
+        }
     }
 
     private func forkBoundary(kind: ACPForkMessageBoundary.Kind) -> ACPForkMessageBoundary? {

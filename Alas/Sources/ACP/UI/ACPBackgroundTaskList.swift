@@ -111,6 +111,32 @@ enum ACPBackgroundTaskPresentation {
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty && $0 != name }
     }
+
+    /// The workflow whose launch is the tool call `toolCallId`, when it reported its phases and agents.
+    static func workflowTask(toolCallId: String, in tasks: [ACPBackgroundTask]) -> ACPBackgroundTask? {
+        tasks.last { $0.toolCallId == toolCallId && $0.workflow?.agents.isEmpty == false }
+    }
+
+    /// One line of a workflow agent: its state and usage, and what a running
+    /// agent does now. A finished agent's last tool is history, so it is left out.
+    static func workflowAgentDetail(_ agent: ACPWorkflowProgress.Agent) -> String {
+        var parts = [agent.isRunning ? "running" : agent.state]
+        if let attempt = agent.attempt, attempt > 1 { parts[0] += " (attempt \(attempt))" }
+        if let tokens = agent.tokens { parts.append("\(formatContextTokens(tokens)) tokens") }
+        if let toolCalls = agent.toolCalls { parts.append(toolCalls == 1 ? "1 tool call" : "\(toolCalls) tool calls") }
+        if let durationMs = agent.durationMs { parts.append(elapsedText(Double(durationMs) / 1000)) }
+        if agent.isRunning, let tool = agent.lastToolName {
+            parts.append(agent.lastToolSummary.map { "\(tool): \($0)" } ?? tool)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The collapsed summary of a workflow: how many of its agents finished.
+    static func workflowSummary(_ progress: ACPWorkflowProgress) -> String {
+        let done = progress.agents.filter { !$0.isRunning }.count
+        let agents = progress.agents.count == 1 ? "1 agent" : "\(progress.agents.count) agents"
+        return "\(agents) · \(done) done"
+    }
 }
 
 /// Tray docked to the top of the composer listing active background work.
@@ -399,6 +425,92 @@ struct ACPBackgroundTaskTranscriptRow: View {
                 .foregroundStyle(theme.color("warn"))
         default:
             Spinner(lineWidth: 1.5, duration: 0.7).frame(width: 11, height: 11)
+        }
+    }
+}
+
+/// The phases and agents of a workflow, under its Workflow tool call. It
+/// starts open while the workflow runs and closed once it ended.
+struct ACPWorkflowProgressView: View {
+    @Environment(\.designScale) private var scale
+    @Environment(\.theme) private var theme
+    let progress: ACPWorkflowProgress
+    @State private var expanded: Bool
+
+    init(progress: ACPWorkflowProgress, isActive: Bool) {
+        self.progress = progress
+        _expanded = State(initialValue: isActive)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: scale.space[1]) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: scale.space[2]) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted")
+                        .font(scale.metaFont)
+                        .frame(width: 16)
+                        .foregroundStyle(theme.color("fg-faint"))
+                        .accessibilityHidden(true)
+                    Text(ACPBackgroundTaskPresentation.workflowSummary(progress))
+                        .font(scale.metaFont)
+                        .foregroundStyle(theme.color("fg-faint"))
+                    Image(systemName: "chevron.right")
+                        .font(scale.glyph.font(weight: .bold))
+                        .foregroundStyle(theme.color("fg-faint"))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Workflow agents, \(ACPBackgroundTaskPresentation.workflowSummary(progress))")
+
+            if expanded {
+                VStack(alignment: .leading, spacing: scale.space[2]) {
+                    ForEach(Array(progress.sections.enumerated()), id: \.offset) { _, section in
+                        sectionView(section)
+                    }
+                }
+                .textSelection(.enabled)
+                .padding(.leading, 24) // design-literal: aligns under the summary past the icon
+            }
+        }
+    }
+
+    private func sectionView(_ section: ACPWorkflowProgress.Section) -> some View {
+        VStack(alignment: .leading, spacing: scale.space[1]) {
+            if let title = section.title {
+                Text(verbatim: title)
+                    .font(scale.meta.font(weight: .semibold))
+                    .foregroundStyle(theme.color("fg-muted"))
+            }
+            if section.agents.isEmpty {
+                Text("Not started")
+                    .font(scale.metaFont)
+                    .foregroundStyle(theme.color("fg-faint"))
+            }
+            ForEach(Array(section.agents.enumerated()), id: \.offset) { _, agent in
+                HStack(spacing: scale.space[2]) {
+                    Group {
+                        if agent.isRunning {
+                            Spinner(lineWidth: 1.2, duration: 0.7)
+                        } else {
+                            Image(systemName: "checkmark")
+                                .font(scale.glyph.font(weight: .bold))
+                                .foregroundStyle(theme.color("fg-faint"))
+                        }
+                    }
+                    .frame(width: 11, height: 11)
+                    Text(verbatim: agent.label)
+                        .font(scale.metaFont)
+                        .foregroundStyle(theme.color("fg"))
+                    Text(verbatim: ACPBackgroundTaskPresentation.workflowAgentDetail(agent))
+                        .font(scale.metaFont)
+                        .foregroundStyle(theme.color("fg-dim"))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+            }
         }
     }
 }

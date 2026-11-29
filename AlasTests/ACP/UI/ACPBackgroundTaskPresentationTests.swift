@@ -71,4 +71,16 @@ struct ACPBackgroundTaskPresentationTests {
         task.description = description
         #expect(ACPBackgroundTaskPresentation.transcriptDetail(task) == expected)
     }
+
+    @Test("a workflow agent shows its state, usage and, while it runs, its current tool", arguments: [
+        ("{\"label\":\"two\",\"state\":\"done\",\"tokens\":17478,\"toolCalls\":1,\"durationMs\":1899,\"lastToolName\":\"Bash\"}",
+         "done · 17.5k tokens · 1 tool call · 1s"),
+        ("{\"label\":\"three\",\"state\":\"start\",\"attempt\":2,\"lastToolName\":\"Bash\",\"lastToolSummary\":\"echo 3\"}",
+         "running (attempt 2) · Bash: echo 3"),
+        ("{\"label\":\"sum\",\"state\":\"start\",\"attempt\":1}", "running"),
+    ])
+    func workflowAgentDetail(json: String, expected: String) throws {
+        let agent = try JSONDecoder().decode(ACPWorkflowProgress.Agent.self, from: Data(json.utf8))
+        #expect(ACPBackgroundTaskPresentation.workflowAgentDetail(agent) == expected)
+    }
 }
