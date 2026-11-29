@@ -1722,6 +1722,15 @@ async function submitPullRequestReview() {
   const caps = mine.data.capabilities || {};
   const decisions = RemoteChangesView.reviewDecisions(mine.draftCount, caps.canComment, caps.canSubmitReview);
   if (!RemoteChangesView.canSubmitDecision(decisions, submit.decision, submit.body)) return;
+  // With the diff read, its head is the one pinned: a draft whose code moved since would post on other lines.
+  const moved = mine.files ? RemoteChangesView.movedDrafts(mine.files, RemoteChangesView.publishableDrafts(mine.comments), pullRequestStage()) : [];
+  if (moved.length) {
+    const where = moved.map(draft => draft.fileID ? draft.fileID.path : draft.path).filter(Boolean);
+    submit.error = (moved.length === 1 ? "A line comment's code" : moved.length + " line comments' code") + " moved since "
+      + (moved.length === 1 ? "it was" : "they were") + " written (" + [...new Set(where)].join(", ") + "). Delete "
+      + (moved.length === 1 ? "it" : "them") + " and comment again on the lines as they are now.";
+    return renderPullRequestReview();
+  }
   submit.sending = true;
   submit.error = "";
   renderPullRequestReview();

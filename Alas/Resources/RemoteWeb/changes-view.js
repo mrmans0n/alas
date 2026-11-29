@@ -505,7 +505,22 @@ function threadAnnotations(hunks, threads, path) {
   });
 }
 
+// Drafts that no longer sit on the lines they were saved with in the pull request's `files`: their code
+// moved, or left the diff. The host posts a draft at its saved lines, so these would land on other code.
+function movedDrafts(files, drafts, namespace) {
+  const byPath = new Map((files || []).map(file => [file.path, file]));
+  return (drafts || []).filter(draft => {
+    const line = draft.anchor && draft.anchor.line;
+    const file = draft.fileID && byPath.get(draft.fileID.path);
+    if (!line || !file) return true;
+    const placed = commentAnnotations(file.hunks, [draft], namespace, file.path)[0];
+    const at = placed && placed.metadata.placed;
+    return !at || at.startLine !== line.startLine || at.endLine !== (line.endLine || line.startLine);
+  });
+}
+
 globalThis.RemoteChangesView = {
+  movedDrafts,
   pullRequestNamespace,
   pullRequestFiles,
   threadAnchor,

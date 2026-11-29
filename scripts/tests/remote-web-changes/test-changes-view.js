@@ -376,6 +376,16 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
   ], "src/a.swift");
   assert.deepEqual(placed.map(a => [a.metadata.thread.id, a.side, a.lineNumber]),
     [["a", "additions", 4], ["b", "deletions", 4], ["c", "additions", 0], ["d", "additions", 0]]);
+
+  // The host posts a draft at its saved lines, so one whose quote now reads elsewhere, or whose file
+  // left the diff, has moved; one still reading on its lines hasn't.
+  const draft = (id, path, startLine, selectedText) => ({ id, state: "active", fileID: { namespace: "github-pr", path },
+    anchor: { line: { side: "new", startLine, endLine: startLine, selectedText } } });
+  const moved = view.movedDrafts(files, [
+    draft("here", "src/a.swift", 4, "++new"), draft("moved", "src/a.swift", 3, "end"),
+    draft("gone", "deleted.swift", 1, "x"), draft("byNumber", "n.txt", 1)
+  ], "github-pr");
+  assert.deepEqual(moved.map(d => d.id), ["moved", "gone"]);
 }
 
 // The bundled @pierre/diffs parses the patch built from the host's hunks: the file keeps its own
