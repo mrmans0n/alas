@@ -104,18 +104,33 @@ enum ACPMessageActionsMenu {
 /// returns to the composer to be changed and sent again.
 @MainActor
 enum ACPMessageEdit {
-    static func confirmAndRewind(manager: ACPSessionManager, session: ACPSession, messageID: UUID, text: String) {
+    /// `restoreFiles` opens the restore sheet for the checkpoint taken just
+    /// before the message; nil when the message has none.
+    static func confirmAndRewind(
+        manager: ACPSessionManager, session: ACPSession, messageID: UUID, text: String,
+        restoreFiles: (() -> Void)?
+    ) {
         let alert = NSAlert()
         alert.messageText = "Edit this message?"
         alert.informativeText = "This message and everything after it are removed from the conversation, "
-            + "and its text returns to the composer. Files are not reverted."
+            + "and its text returns to the composer. "
+            + (restoreFiles == nil
+                ? "Files are not reverted."
+                : "Files are not reverted unless you also restore them to before this message.")
         alert.addButton(withTitle: "Edit")
+        if restoreFiles != nil {
+            alert.addButton(withTitle: "Edit and Restore Files…")
+        }
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let response = alert.runModal()
+        let restores = restoreFiles != nil && response == .alertSecondButtonReturn
+        guard response == .alertFirstButtonReturn || restores else { return }
         Task {
             let result = await manager.rewind(sessionID: session.id, beforeUserMessage: messageID)
             if case .rewound = result {
                 session.replaceComposerDraft(.init(segments: [.text(text)]))
+                // Only after the cut: a refused rewind leaves the files alone too.
+                if restores { restoreFiles?() }
             } else {
                 session.lastError = failureMessage(result)
             }
