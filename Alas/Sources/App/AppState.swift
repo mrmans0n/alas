@@ -3344,10 +3344,11 @@ final class AppState {
     /// sidebar's "No project" entry. Lists, pickers and counts use this.
     var userProjects: [ProjectConfig] { projects.filter { !$0.isNoProject } }
 
-    /// The built-in "No project" project while its debug flag is on.
+    /// The built-in "No project" project. It exists only while its debug
+    /// flag is on, or while turning the flag off waits for its unsaved tabs
+    /// to be saved, so the entry stays reachable until it is really gone.
     var noProjectEntryProject: ProjectConfig? {
-        guard config.noProjectEntryEnabled else { return nil }
-        return projects.first { $0.isNoProject }
+        projects.first { $0.isNoProject }
     }
 
     /// Whether anything can host a new session: a project of the user's, or
@@ -6068,14 +6069,14 @@ final class AppState {
         return removed
     }
 
-    private enum ProjectRemovalResult {
+    enum ProjectRemovalResult {
         case removed
         case scheduled
         case cancelled
     }
 
     @discardableResult
-    private func removeProjectResult(id: String) -> ProjectRemovalResult {
+    func removeProjectResult(id: String) -> ProjectRemovalResult {
         guard let project = projects.first(where: { $0.id == id }) else { return .cancelled }
 
         let mainId = Worktree.makeId(path: URL(fileURLWithPath: project.path))

@@ -9,7 +9,11 @@ extension AppState {
         guard config.noProjectEntryEnabled != enabled else { return }
         config.noProjectEntryEnabled = enabled
         saveConfig()
-        Task { @MainActor in await syncNoProjectEntry() }
+        if enabled {
+            Task { @MainActor in await syncNoProjectEntry() }
+        } else {
+            removeNoProjectEntry()
+        }
     }
 
     /// Keeps the built-in folder project behind the "No project" entry in step
@@ -18,9 +22,7 @@ extension AppState {
     /// created while one of the user's projects already owns the home folder.
     func syncNoProjectEntry() async {
         guard config.noProjectEntryEnabled else {
-            if projects.contains(where: \.isNoProject) {
-                _ = removeProject(id: ProjectConfig.noProjectID)
-            }
+            removeNoProjectEntry()
             return
         }
         guard !projects.contains(where: \.isNoProject) else { return }
@@ -45,6 +47,18 @@ extension AppState {
             return
         }
         _ = await refreshAllProjectTopologies()
+    }
+
+    /// Removes the built-in project after its flag was turned off. Cancelling
+    /// the prompt for its unsaved tabs keeps it, so the flag goes back on
+    /// rather than leaving a project the sidebar no longer explains. While
+    /// those tabs save before removal, the entry stays visible.
+    private func removeNoProjectEntry() {
+        guard projects.contains(where: \.isNoProject),
+              removeProjectResult(id: ProjectConfig.noProjectID) == .cancelled
+        else { return }
+        config.noProjectEntryEnabled = true
+        saveConfig()
     }
 
     /// The user's local project that already owns the home folder, as its
