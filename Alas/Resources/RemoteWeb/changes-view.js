@@ -519,7 +519,36 @@ function movedDrafts(files, drafts, namespace) {
   });
 }
 
+// `RemoteDiffHunk.linesHash`, which the host checks a hunk action against: SHA-256 of the lines as
+// Swift's JSONEncoder writes them with sorted keys, which omits absent line numbers and escapes "/".
+// A "/" only occurs inside strings here, so escaping every one is exact.
+function hunkLinesHash(hunk) {
+  const lines = (hunk.lines || []).map(line => {
+    const wire = { kind: line.kind };
+    if (line.newNumber != null) wire.newNumber = line.newNumber;
+    wire.noTrailingNewline = !!line.noTrailingNewline;
+    if (line.oldNumber != null) wire.oldNumber = line.oldNumber;
+    wire.text = line.text;
+    return wire;
+  });
+  return globalThis.RemoteHubRegistry.sha256Hex(JSON.stringify(lines).replace(/\//g, "\\/"));
+}
+
+// One annotation per hunk under its last line, which holds that hunk's actions.
+function hunkActionAnnotations(hunks) {
+  return (hunks || []).flatMap((hunk, index) => {
+    const lines = hunk.lines || [];
+    const last = lines[lines.length - 1];
+    if (!last) return [];
+    return [last.newNumber != null
+      ? { side: "additions", lineNumber: last.newNumber, metadata: { hunk: index } }
+      : { side: "deletions", lineNumber: last.oldNumber, metadata: { hunk: index } }];
+  });
+}
+
 globalThis.RemoteChangesView = {
+  hunkLinesHash,
+  hunkActionAnnotations,
   movedDrafts,
   pullRequestNamespace,
   pullRequestFiles,

@@ -28,6 +28,7 @@ extension RemoteServerMessage {
             peers: identity.peers,
             capabilities: identity.consoleCapabilities + [PeerSessionTabsCapability.v1, PeerAdapterInstallCapability.v1, PushRelayCapability.v1,
                                                            HostProtocolCapability.worktreesGitPhoneV1, HostProtocolCapability.worktreesHunksPhoneV1,
+                                                           HostProtocolCapability.worktreesGitBrowserV1,
                                                            HostProtocolCapability.shepherdsPhoneV1, HostProtocolCapability.attentionPhoneV1,
                                                            HostProtocolCapability.reviewsPhoneV1, HostProtocolCapability.reviewsProviderPhoneV1,
                                                            HostProtocolCapability.reviewsBrowserV1, HostProtocolCapability.reviewStatusBrowserV1,

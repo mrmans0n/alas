@@ -987,15 +987,20 @@ struct HostProtocolServerTests {
 
     /// An app host keeps git, hunks included, to the user at it, and to the user's own phone;
     /// another paired Mac stays refused.
-    @Test(arguments: [(RemoteDeviceKind.phone, true), (.alasInstance, false)])
-    func anAppHostServesGitOnlyToThePhone(kind: RemoteDeviceKind, served: Bool) async throws {
+    @Test(arguments: [
+        (RemoteDeviceKind.phone, RemoteDeviceScope.full, true),
+        (.browser, .full, true),
+        (.browser, .delegation, false),
+        (.alasInstance, .full, false),
+    ])
+    func anAppHostServesGitToTheUsersOwnClients(kind: RemoteDeviceKind, scope: RemoteDeviceScope, served: Bool) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment())
         defer { fixture.tearDown() }
         let (repo, ref) = try await fixture.mainWorktree()
         try "new\n".write(to: repo.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
         let server = HostProtocolServer(host: fixture.host)
         server.delegationPairing = RemotePairingService(store: MemoryDeviceStore(devices: [RemoteDevice(
-            id: "d1", name: "d1", tokenHash: "d1", createdAt: .distantPast, lastSeenAt: nil, kind: kind
+            id: "d1", name: "d1", tokenHash: "d1", createdAt: .distantPast, lastSeenAt: nil, kind: kind, scope: scope
         )]))
         let client = Client()
         let connection = server.connect(caller: .remotePeer(deviceID: "d1"), send: client.receive)

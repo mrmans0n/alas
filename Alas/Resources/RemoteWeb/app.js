@@ -958,6 +958,8 @@ function openSession(id) {
   reviewSending = null;
   prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "", checksOpen: false };
   prReview = emptyPullRequestReview();
+  gitState = { running: null, error: "" };
+  closeCommitForm();
   renderPullRequestCard();
   renderPullRequestReview();
   watchShepherd();
@@ -1106,6 +1108,7 @@ $("changes-refresh").addEventListener("click", requestChanges);
 function renderChanges() {
   updateChangesTabBadge();
   renderReviewBar();
+  renderGitBar();
   const list = $("changes-list");
   list.innerHTML = "";
   $("changes-summary").textContent = changesState.loaded
@@ -1123,8 +1126,12 @@ function renderChanges() {
     return;
   }
 
+  const git = !!gitTarget();
   for (const section of sections) {
-    list.append(el("h2", "changes-section-title", section.title));
+    const title = el("h2", "changes-section-title", section.title);
+    // A truncated list doesn't name every file, so "all" would not be all.
+    if (git && section.stage && !changesState.truncated) title.append(changeActions(section.stage, section.files.map(file => file.path), true));
+    list.append(title);
     for (const item of RemoteChangesView.fileRows(section.files)) {
       if (item.type === "directory") {
         list.append(el("div", "change-directory", item.dir));
@@ -1146,7 +1153,13 @@ function renderChanges() {
         if (file.del) counts.append(el("span", "count-del", "−" + file.del));
         row.append(counts);
       }
-      list.appendChild(row);
+      if (git && section.stage) {
+        const item = el("div", "change-item");
+        item.append(row, changeActions(section.stage, [file.path], false));
+        list.appendChild(item);
+      } else {
+        list.appendChild(row);
+      }
     }
     for (const commit of section.commits || []) {
       const row = document.createElement("div");
@@ -1162,6 +1175,194 @@ function renderChanges() {
   const notice = RemoteChangesView.truncationNotice(changesState.truncated, "files");
   if (notice) list.append(el("p", "placeholder-card", notice));
   if (changesState.commitsTruncated) list.append(el("p", "placeholder-card", "Commit list truncated — showing the first 100 commits."));
+}
+
+// ---- Git actions on the session's worktree, as the phone offers them: no amend, no force push.
+
+let gitState = { running: null, error: "" };   // running: the change's name while the host does it
+let commitDraft = null;   // { subject, body } while the commit form is open
+
+// The session's own worktree and the branch it was listed on, which the host checks is still checked out.
+function gitTarget() {
+  const caps = activeCapabilities();
+  if (!caps.includes("host.worktrees.git.browser.v1") && !caps.includes("host.worktrees.git.v1")) return null;
+  const own = sessionWorktree();
+  const summary = own && listedSessions.get(currentSession);
+  const branch = summary && summary.worktree && summary.worktree.branch;
+  return own && typeof branch === "string" && branch ? { worktree: own.worktree, branch } : null;
+}
+
+// Returns whether the host did it; its refusal shows over the changes.
+async function runGit(change) {
+  const target = gitTarget();
+  if (!target || gitState.running) return false;
+  const sessionId = currentSession;
+  gitState = { running: Object.keys(change)[0], error: "" };
+  renderChanges();
+  // Push and pull wait on the network, a commit on its hooks.
+  const result = await hostRequest({ mutateWorktree: { ...target, change } }, 300000);
+  if (sessionId !== currentSession) return false;
+  const failure = hostFailure(result);
+  gitState = { running: null, error: failure || "" };
+  renderChanges();
+  requestChanges();
+  return !failure;
+}
+
+// Stage, Unstage and Discard for `paths` of `stage`: a file's, or its whole section's.
+function changeActions(stage, paths, all) {
+  const box = el("span", "change-actions" + (all ? " is-section" : ""));
+  const add = (label, run, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label + (all ? " all" : ""));
+    button.type = "button";
+    button.disabled = !!gitState.running;
+    button.onclick = (event) => { event.stopPropagation(); run(); };
+    box.append(button);
+  };
+  if (stage === "staged") add("Unstage", () => runGit({ unstage: { paths } }));
+  else {
+    add("Stage", () => runGit({ stage: { paths } }));
+    add("Discard", () => { if (confirm(discardPrompt(paths))) runGit({ discard: { paths } }); }, true);
+  }
+  return box;
+}
+
+// Working-tree hunks, one at a time, as the phone changes them.
+function canChangeHunks(stage) {
+  const caps = activeCapabilities();
+  return (stage === "staged" || stage === "unstaged") && !!gitTarget()
+    && (caps.includes("host.worktrees.git.browser.v1") || caps.includes("host.worktrees.hunks.v1"));
+}
+
+let hunkFailure = null;   // { path, stage, index, text } of the hunk the host last refused
+
+function renderHunkActions(index) {
+  const box = el("div", "diff-hunk-actions");
+  if (!diffContext) return box;
+  const { path, stage, hunks } = diffContext;
+  const hunk = hunks[index];
+  const run = async (action) => {
+    hunkFailure = null;
+    const change = { hunk: { path, stage, index, header: hunk.header, linesHash: RemoteChangesView.hunkLinesHash(hunk), action } };
+    const done = runGit(change);
+    refreshDiffAnnotations();   // shows the buttons disabled while it runs
+    const ok = await done;
+    if (!ok && gitState.error) hunkFailure = { path, stage, index, text: gitState.error };
+    if (!isActiveDiff(path, stage)) return;
+    // Its only hunk gone, the diff has nothing left to show.
+    if (ok && hunks.length === 1) closeDetailLevel();
+    // Either way the diff moved on: the hunk left it, or it changed under the request.
+    else replayActiveDetailRequest();
+  };
+  const add = (label, action, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label);
+    button.type = "button";
+    button.disabled = !!gitState.running;
+    button.onclick = () => run(action);
+    if (danger) button.onclick = () => { if (confirm("Discard this hunk? Its changes are lost.")) run(action); };
+    box.append(button);
+  };
+  if (stage === "staged") add("Unstage hunk", "unstage");
+  else {
+    add("Stage hunk", "stage");
+    add("Discard hunk", "discard", true);
+  }
+  const failure = hunkFailure;
+  if (failure && failure.path === path && failure.stage === stage && failure.index === index) {
+    box.append(el("span", "diff-hunk-error", failure.text));
+  }
+  return box;
+}
+
+// The host restores a whole file from HEAD, so a file also staged loses that too.
+function discardPrompt(paths) {
+  const staged = new Set((changesState.staged || []).map(file => file.path));
+  const what = paths.length === 1 ? "Discard changes to " + paths[0] + "?" : "Discard changes to " + paths.length + " files?";
+  return what + (paths.some(path => staged.has(path)) ? " Their staged changes are discarded too." : "") + " This can't be undone.";
+}
+
+function renderGitBar() {
+  const bar = $("git-bar");
+  const shown = !!gitTarget() && changesState.loaded && !changesState.failed;
+  bar.classList.toggle("hidden", !shown);
+  if (!shown) return closeCommitForm();
+  const actions = $("git-actions");
+  actions.innerHTML = "";
+  const running = gitState.running;
+  const staged = (changesState.staged || []).length;
+  const button = (label, name, onclick, primary) => {
+    const node = el("button", "review-btn" + (primary ? " is-primary" : ""), running === name ? label + "…" : label);
+    node.type = "button";
+    node.disabled = !!running;
+    node.onclick = onclick;
+    actions.append(node);
+    return node;
+  };
+  const commit = button("Commit…", "commit", openCommitForm, true);
+  commit.disabled = !!running || !staged || !!commitDraft;
+  if (!staged && !running) commit.title = "Stage changes to commit them.";
+  button("Push", "push", () => runGit({ push: { forceWithLease: false } }));
+  button("Pull", "pull", () => runGit({ pull: {} }));
+  button("Fetch", "fetch", () => runGit({ fetch: {} }));
+  if (gitState.error) actions.append(el("p", "sheet-error", gitState.error));
+  syncCommitForm();
+}
+
+// Built once when it opens, so the list's redraws never take what's being typed.
+function openCommitForm() {
+  if (commitDraft) return;
+  commitDraft = { subject: "", body: "" };
+  const form = $("git-commit");
+  form.innerHTML = "";
+  const subject = document.createElement("input");
+  subject.type = "text";
+  subject.placeholder = "Summary";
+  subject.id = "git-commit-subject";
+  const body = document.createElement("textarea");
+  body.rows = 3;
+  body.placeholder = "Description (optional)";
+  const cancel = el("button", "review-btn", "Cancel");
+  const go = el("button", "review-btn is-primary", "Commit");
+  go.id = "git-commit-go";
+  cancel.type = go.type = "button";
+  subject.oninput = () => { commitDraft.subject = subject.value; syncCommitForm(); };
+  body.oninput = () => { commitDraft.body = body.value; };
+  cancel.onclick = () => { closeCommitForm(); renderGitBar(); };
+  go.onclick = async () => {
+    const draft = commitDraft;
+    if (!draft || !draft.subject.trim()) return;
+    // What's sent is what's committed: no edits while the host commits.
+    subject.readOnly = body.readOnly = true;
+    const done = await runGit({ commit: { subject: draft.subject.trim(), body: draft.body.trim(), amend: false } });
+    subject.readOnly = body.readOnly = false;
+    if (done && commitDraft === draft) { closeCommitForm(); renderGitBar(); }
+  };
+  for (const input of [subject, body]) {
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) go.click();
+      if (event.key === "Escape") { event.stopPropagation(); cancel.click(); }
+    });
+  }
+  const actions = el("div", "review-actions");
+  actions.append(cancel, go);
+  form.append(subject, body, actions);
+  form.classList.remove("hidden");
+  renderGitBar();
+  subject.focus();
+}
+
+function syncCommitForm() {
+  const go = $("git-commit-go");
+  if (!go || !commitDraft) return;
+  go.disabled = !!gitState.running || !commitDraft.subject.trim() || !(changesState.staged || []).length;
+  go.textContent = gitState.running === "commit" ? "Committing…" : "Commit";
+}
+
+function closeCommitForm() {
+  commitDraft = null;
+  const form = $("git-commit");
+  form.innerHTML = "";
+  form.classList.add("hidden");
 }
 
 function updateChangesTabBadge() {
@@ -2079,6 +2280,7 @@ function diffAnnotations() {
   if (isPullRequestStage(stage) && prReview.data) {
     annotations.push(...RemoteChangesView.threadAnnotations(hunks, prReview.data.request && prReview.data.request.threads, path));
   }
+  if (canChangeHunks(stage)) annotations.push(...RemoteChangesView.hunkActionAnnotations(hunks));
   if (reviewDraft) {
     const anchor = reviewDraft.anchor;
     annotations.push({ side: anchor.side === "old" ? "deletions" : "additions", lineNumber: anchor.endLine, metadata: { draft: reviewDraft } });
@@ -2145,6 +2347,7 @@ function closeCommentDraft() {
 function renderCommentAnnotation(annotation) {
   const meta = annotation.metadata || {};
   if (meta.thread) return renderDiffThread(meta.thread);
+  if (meta.hunk !== undefined) return renderHunkActions(meta.hunk);
   return meta.draft ? renderCommentComposer(meta.draft) : renderCommentCard(meta.comment, meta.placed);
 }
 

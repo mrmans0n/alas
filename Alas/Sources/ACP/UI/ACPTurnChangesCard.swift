@@ -183,12 +183,16 @@ private struct ReviewChangesButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(scale.meta.font(weight: .semibold))
-            .padding(.horizontal, scale.space[3])
+            .font(scale.meta.font(weight: .medium))
+            .padding(.horizontal, scale.space[2])
             .frame(height: 24)
-            .background(theme.color("accent").opacity(configuration.isPressed ? 0.78 : 0.95))
-            .foregroundStyle(Color.white)
+            .background(theme.color("bg-0").opacity(configuration.isPressed ? 0.8 : 0.55))
+            .foregroundStyle(theme.color("fg-muted"))
             .clipShape(RoundedRectangle(cornerRadius: scale.radius.medium))
+            .overlay(
+                RoundedRectangle(cornerRadius: scale.radius.medium)
+                    .strokeBorder(theme.color("line"), lineWidth: 0.5)
+            )
     }
 }
 
