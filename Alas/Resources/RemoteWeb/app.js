@@ -433,14 +433,14 @@ function handle(msg) {
     // Scope prompt events to the session currently open — a stale/in-flight
     // event for a session the user already left must not pop or close a sheet.
     case "permissionRequest": handlePromptRequest("permission", msg.sessionId, msg.payload); break;
-    case "permissionResolved": if (permState && permState.sessionId === msg.sessionId && msg.sessionId !== currentSession) hidePermission();
-      if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("permission", msg.sessionId); hidePermission(); } break;
+    // A sheet hides only for the request it shows: the open session's and its side question's share it.
+    case "permissionResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("permission", msg.sessionId); promptResolved("permission", msg.sessionId); break;
     case "questionRequest": handlePromptRequest("question", msg.sessionId, msg.payload); break;
-    case "questionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("question", msg.sessionId); dismissedQuestion = null; hideQuestion(); } break;
+    case "questionResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("question", msg.sessionId); dismissedQuestion = null; } promptResolved("question", msg.sessionId); break;
     case "planRequest": handlePromptRequest("plan", msg.sessionId, msg.payload); break;
-    case "planResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("plan", msg.sessionId); hidePlan(); } break;
+    case "planResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("plan", msg.sessionId); promptResolved("plan", msg.sessionId); break;
     case "elicitationRequest": handlePromptRequest("elicitation", msg.sessionId, msg.payload); break;
-    case "elicitationResolved": if (msg.sessionId === currentSession) { clearDeferredCreatePrompt("elicitation", msg.sessionId); hideElicitation(); } break;
+    case "elicitationResolved": if (msg.sessionId === currentSession) clearDeferredCreatePrompt("elicitation", msg.sessionId); promptResolved("elicitation", msg.sessionId); break;
     case "sessionConfig": if (msg.sessionId === currentSession) { sessionConfig = msg; renderConfigAffordances(); } break;
     case "mentionCandidates": applyMentionCandidates(msg); break;
     case "sessionRenamed": applySessionRenamed(msg.sessionId, msg.title); break;
@@ -2720,6 +2720,7 @@ function noteStreamingStateForChanges(state) {
 }
 
 function clearSessionSheetsForOpen() {
+  heldPrompts = [];
   hidePermission();
   hideQuestion();
   hideElicitation();
@@ -3287,8 +3288,8 @@ function setDetailSubtitle(sessionId) {
 }
 
 function handlePromptRequest(kind, sessionId, payload) {
-  // A side question's fetch waits on an approval; it shows over the side sheet.
-  if (kind === "permission" && sideQuestion && sessionId === sideQuestion.sideSessionId) return showPermission(sessionId, payload);
+  // A side question's approvals, questions and forms block its answer; they show over the side sheet.
+  if (isSideSession(sessionId)) return showPromptRequest(kind, sessionId, payload);
   if (sessionId !== currentSession) return;
   if (createState.open) {
     deferredCreatePrompt = { kind, sessionId, payload };
@@ -3297,7 +3298,42 @@ function handlePromptRequest(kind, sessionId, payload) {
   showPromptRequest(kind, sessionId, payload);
 }
 
+// One sheet per kind, shared by the open session and its side question: a request
+// from the other one waits until the sheet frees up.
+let heldPrompts = [];   // [{ kind, sessionId, payload }]
+
+function isSideSession(id) { return !!sideQuestion && !!id && id === sideQuestion.sideSessionId; }
+
+function promptState(kind) {
+  return { permission: permState, question: questionState, plan: planState, elicitation: elicitationState }[kind];
+}
+
+function hidePromptSheet(kind) {
+  ({ permission: hidePermission, question: hideQuestion, plan: hidePlan, elicitation: hideElicitation })[kind]();
+}
+
+// Shows the next request held for a sheet of `kind` that just freed up.
+function releaseHeldPrompt(kind) {
+  const i = heldPrompts.findIndex(p => p.kind === kind && (p.sessionId === currentSession || isSideSession(p.sessionId)));
+  if (i < 0) return;
+  const [next] = heldPrompts.splice(i, 1);
+  showPromptRequest(next.kind, next.sessionId, next.payload);
+}
+
+function promptResolved(kind, sessionId) {
+  heldPrompts = heldPrompts.filter(p => p.kind !== kind || p.sessionId !== sessionId);
+  const state = promptState(kind);
+  if (state && state.sessionId === sessionId) hidePromptSheet(kind);
+}
+
 function showPromptRequest(kind, sessionId, payload) {
+  const shown = promptState(kind);
+  if (shown && shown.sessionId !== sessionId && !$(kind).classList.contains("hidden")) {
+    // A re-send replaces what was held for that session.
+    heldPrompts = heldPrompts.filter(p => p.kind !== kind || p.sessionId !== sessionId);
+    heldPrompts.push({ kind, sessionId, payload });
+    return;
+  }
   if (kind === "permission") {
     showPermission(sessionId, payload);
   } else if (kind === "question") {
@@ -5724,7 +5760,7 @@ function showPermission(sessionId, payload) {
   // scrollable to keep visible.
   if (defaultButton) defaultButton.focus({ preventScroll: true });
 }
-function hidePermission() { $("permission").classList.add("hidden"); permState = null; }
+function hidePermission() { $("permission").classList.add("hidden"); permState = null; releaseHeldPrompt("permission"); }
 
 // --- Question sheet ---
 let questionState = null;
@@ -5816,6 +5852,7 @@ function hideQuestion() {
   $("question").classList.add("hidden");
   questionState = null;
   questionSelections = new Map();
+  releaseHeldPrompt("question");
 }
 
 function dismissQuestion() {
@@ -5869,6 +5906,7 @@ function rejectPlan() {
 function hidePlan() {
   $("plan").classList.add("hidden");
   planState = null;
+  releaseHeldPrompt("plan");
 }
 
 // --- Standard ACP elicitation sheet ---
@@ -6090,6 +6128,7 @@ function hideElicitation() {
   $("elicitation").classList.add("hidden");
   elicitationState = null;
   elicitationInputs = new Map();
+  releaseHeldPrompt("elicitation");
 }
 
 // Direct port of composerAction(...) in ComposerAction.swift. Kept as a pure
@@ -6484,7 +6523,7 @@ function closeSideQuestion() {
   sideQuestion = null;
   $("side-sheet").classList.add("hidden");
   if (!q || !q.requestId) return;
-  if (permState && q.sideSessionId && permState.sessionId === q.sideSessionId) hidePermission();
+  if (q.sideSessionId) for (const kind of ["permission", "question", "plan", "elicitation"]) promptResolved(kind, q.sideSessionId);
   if (q.sideSessionId) send({ type: "unsubscribe", sessionId: q.sideSessionId });
   send({ type: "dismissSideQuestion", sessionId: q.parent, requestId: q.requestId });
 }

@@ -383,7 +383,7 @@ a:hover { color: var(--accent-hover); }
 #recap-sheet .sheet-card, #side-sheet .sheet-card { max-height: 85vh; display: flex; flex-direction: column; }
 #recap-body, #side-body { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #side-body .msg { margin: 0 0 10px; }
-#permission { z-index: 11; }   /* a side question's approval shows over its sheet */
+#permission, #question, #plan, #elicitation { z-index: 11; }   /* a side question's requests show over its sheet */
 #perm-scroll { min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 #perm-close { flex: 0 0 auto; }
 .perm-meta { margin: -4px 0 10px; color: var(--fg-muted); font-size: 13px; line-height: 1.35; }
