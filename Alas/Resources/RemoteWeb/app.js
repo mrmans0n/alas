@@ -6494,8 +6494,12 @@ function renderSideSheet() {
   body.innerHTML = "";
   if (q.error) body.append(el("p", "sheet-error", q.error));
   else {
-    // The question is the title; the rest is the answer.
-    const rows = [...q.rows.values()].filter(m => !m.isHidden && m.kind !== "user").sort((a, b) => a.index - b.index);
+    // The fork copies the session's history ahead of the question, and the host sends no
+    // boundary. The host submits the question before it answers sideQuestionStarted, so
+    // the answer is what follows the last user row asking it; the question is the title.
+    const sorted = [...q.rows.values()].sort((a, b) => a.index - b.index);
+    const asked = sorted.findLast(m => m.kind === "user" && (m.text || "").trim() === q.question);
+    const rows = asked ? sorted.filter(m => m.index > asked.index && !m.isHidden && m.kind !== "user") : [];
     for (const m of rows) {
       if (m.kind === "agent") { const node = el("div", "msg md m-agent"); setMarkdown(node, m.text); body.append(node); }
       else if (m.kind === "thought" || m.kind === "toolCall") {
@@ -6509,6 +6513,7 @@ function renderSideSheet() {
     if (!rows.length || (q.meta && q.meta.streaming && q.meta.streaming !== "idle" && !rows.some(m => m.kind === "agent"))) {
       body.append(el("p", "recap-note", q.sideSessionId ? "Answering…" : "Asking…"));
     }
+    loadTranscriptImages(body, q.sideSessionId);
   }
   const keep = $("side-keep");
   keep.classList.toggle("hidden", !q.requestId);
