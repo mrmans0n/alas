@@ -1263,6 +1263,14 @@ public final class ACPSessionManager: ChangeTracking {
         let remoteId = session.remoteSessionId ?? id
         let baselineConfigOptions = session.availableConfigOptions
         let baselineConfigOptionsRevision = session.availableConfigOptionsRevision
+        // The effort the user had before a model switch, which the new model may keep,
+        // and its edit revision: a newer pick during the switch wins.
+        let effortBeforeSwitch: (id: String, value: String, revision: UInt64)? = {
+            guard updatesModel, case .configOption(let effortId)? = session.chipState.thinking?.source,
+                  effortId != configId, let current = session.chipState.thinking?.currentId
+            else { return nil }
+            return (effortId, current, session.userConfigOptionEditRevision(for: effortId))
+        }()
         do {
             let updated = try await activeRunner.connection.setConfigOption(
                 sessionId: remoteId,
@@ -1296,6 +1304,15 @@ public final class ACPSessionManager: ChangeTracking {
                     .first { $0.id == configId }?.currentStringValue
             }
             persist(session)
+            if let effortBeforeSwitch, case .string(let modelId) = value,
+               session.userConfigOptionEditRevision(for: effortBeforeSwitch.id) == effortBeforeSwitch.revision,
+               let keep = ACPModelEfforts.effortToKeep(
+                previousEffort: effortBeforeSwitch.value,
+                newModelEfforts: session.availableConfigOptions.first { $0.id == configId }?
+                    .options.first { $0.id == modelId }?.reasoningEfforts,
+                effortOption: session.availableConfigOptions.first { $0.id == effortBeforeSwitch.id }) {
+                await setConfigOption(for: id, configId: effortBeforeSwitch.id, value: .string(keep))?.value
+            }
         } catch {
             rollbackConfigOptionSelection(
                 session: session,

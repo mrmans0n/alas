@@ -65,12 +65,16 @@ public struct ChipSpec: Equatable, Sendable {
         public let name: String
         public let description: String?
         public let kind: ACPModeKind?
+        /// On a model chip: the effort levels that model offers.
+        public let reasoningEfforts: ACPModelReasoningEfforts?
 
-        public init(id: String, name: String, description: String?, kind: ACPModeKind? = nil) {
+        public init(id: String, name: String, description: String?, kind: ACPModeKind? = nil,
+                    reasoningEfforts: ACPModelReasoningEfforts? = nil) {
             self.id = id
             self.name = name
             self.description = description
             self.kind = kind
+            self.reasoningEfforts = reasoningEfforts
         }
     }
 
@@ -195,7 +199,8 @@ extension ACPChipState {
         return ChipSpec(
             source: .configOption(id: opt.id),
             options: opt.options.map {
-                ChipSpec.Item(id: $0.id, name: $0.name, description: $0.description, kind: $0.kind)
+                ChipSpec.Item(id: $0.id, name: $0.name, description: $0.description, kind: $0.kind,
+                              reasoningEfforts: $0.reasoningEfforts)
             },
             currentId: opt.currentStringValue,
             recommendedId: opt.recommendedValue)

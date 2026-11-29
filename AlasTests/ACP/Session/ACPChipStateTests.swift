@@ -495,4 +495,11 @@ extension ACPChipStateTests {
             configOptions: [])
         #expect(state.thinking == nil)
     }
+
+    @Test("a model's effort line uses the effort chip's names, and capitalizes the rest")
+    func modelEffortSummary() {
+        let efforts = ACPModelReasoningEfforts(values: ["low", "xhigh", "max"], recommended: "low")
+        #expect(ACPModelEfforts.summary(efforts, names: ["low": "Low", "xhigh": "Extra high"])
+            == "Effort: Low · Extra high · Max")
+    }
 }

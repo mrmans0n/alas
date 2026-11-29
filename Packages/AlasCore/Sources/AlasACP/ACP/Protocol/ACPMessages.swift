@@ -306,6 +306,8 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
     public let questionCustomAnswer: ACPPresentationContractDeclaration
     /// Asks our Claude and Codex adapter forks to name the recommended model and effort.
     public let recommendedConfigValue: ACPPresentationContractDeclaration
+    /// Asks our Claude and Codex adapter forks for each model's effort levels.
+    public let reasoningEfforts: ACPPresentationContractDeclaration
     /// Asks our Claude and Codex adapter forks to mark skill commands with their
     /// `SKILL.md` path and to name the command actions Alas can run.
     public let commandPresentation: ACPPresentationContractDeclaration
@@ -336,6 +338,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         permissionPresentation: ACPPresentationContractDeclaration = .init(),
         questionCustomAnswer: ACPPresentationContractDeclaration = .init(),
         recommendedConfigValue: ACPPresentationContractDeclaration = .init(),
+        reasoningEfforts: ACPPresentationContractDeclaration = .init(),
         commandPresentation: ACPPresentationContractDeclaration = .init(),
         loadReplayEnd: ACPPresentationContractDeclaration = .init(),
         promptSuggestions: ACPPresentationContractDeclaration = .init(),
@@ -358,6 +361,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         self.permissionPresentation = permissionPresentation
         self.questionCustomAnswer = questionCustomAnswer
         self.recommendedConfigValue = recommendedConfigValue
+        self.reasoningEfforts = reasoningEfforts
         self.commandPresentation = commandPresentation
         self.loadReplayEnd = loadReplayEnd
         self.promptSuggestions = promptSuggestions
@@ -366,7 +370,7 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
 
     public enum CodingKeys: String, CodingKey, Sendable {
         case contextUsage, sessionIndex, codexHooks, forkPoint, diffPatch, planFile, sessionFailure
-        case agentFileChangeReport, permissionPresentation, questionCustomAnswer, recommendedConfigValue
+        case agentFileChangeReport, permissionPresentation, questionCustomAnswer, recommendedConfigValue, reasoningEfforts
         case commandPresentation, loadReplayEnd, promptSuggestions, sessionRewind
         case terminalAuth = "terminal-auth"
         case parameterizedModelPicker
@@ -399,6 +403,8 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
             ACPPresentationContractDeclaration.self, forKey: .questionCustomAnswer)) ?? .init()
         recommendedConfigValue = (try? c.decodeIfPresent(
             ACPPresentationContractDeclaration.self, forKey: .recommendedConfigValue)) ?? .init()
+        reasoningEfforts = (try? c.decodeIfPresent(
+            ACPPresentationContractDeclaration.self, forKey: .reasoningEfforts)) ?? .init()
         commandPresentation = (try? c.decodeIfPresent(
             ACPPresentationContractDeclaration.self, forKey: .commandPresentation)) ?? .init()
         loadReplayEnd = (try? c.decodeIfPresent(
