@@ -51,7 +51,7 @@ cask "alas" do
   homepage "https://github.com/mrmans0n/alas"
 
   conflicts_with cask: "alas-host"
-  depends_on macos: :sonoma
+  depends_on macos: :sequoia
 
   app "Alas.app"
   binary "#{{appdir}}/Alas.app/Contents/Resources/alas-host/alas-host"
@@ -97,7 +97,7 @@ cask "alas-host" do
   homepage "https://github.com/mrmans0n/alas"
 
   conflicts_with cask: "alas"
-  depends_on macos: :sonoma
+  depends_on macos: :sequoia
 
   binary "alas-host/alas-host"
 
