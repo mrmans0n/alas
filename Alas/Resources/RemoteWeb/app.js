@@ -6488,7 +6488,9 @@ function renderSideSheet() {
   if (!q) return;
   $("side-title").textContent = q.question;
   const body = $("side-body");
-  const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 40;
+  const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 40, scrolled = body.scrollTop;
+  // Rebuilt on every update: cards the user opened stay open, by their row's id.
+  const open = new Set([...body.querySelectorAll(".m-collapsible.is-open")].map(card => card.dataset.sid));
   body.innerHTML = "";
   if (q.error) body.append(el("p", "sheet-error", q.error));
   else {
@@ -6496,8 +6498,12 @@ function renderSideSheet() {
     const rows = [...q.rows.values()].filter(m => !m.isHidden && m.kind !== "user").sort((a, b) => a.index - b.index);
     for (const m of rows) {
       if (m.kind === "agent") { const node = el("div", "msg md m-agent"); setMarkdown(node, m.text); body.append(node); }
-      else if (m.kind === "thought") body.append(thoughtCard(m.text || ""));
-      else if (m.kind === "toolCall") body.append(toolCard(jparse(m.json) || {}));
+      else if (m.kind === "thought" || m.kind === "toolCall") {
+        const card = m.kind === "thought" ? thoughtCard(m.text || "") : toolCard(jparse(m.json) || {});
+        card.dataset.sid = m.stableId;
+        if (open.has(m.stableId)) setCardOpen(card, true);
+        body.append(card);
+      }
       else if (m.text) body.append(el("div", "msg m-systemNotice", m.text));
     }
     if (!rows.length || (q.meta && q.meta.streaming && q.meta.streaming !== "idle" && !rows.some(m => m.kind === "agent"))) {
@@ -6509,7 +6515,7 @@ function renderSideSheet() {
   keep.disabled = !q.sideSessionId || !!q.error || q.keeping;
   keep.textContent = q.keeping ? "Keeping…" : "Keep";
   $("side-sheet").classList.remove("hidden");
-  if (atBottom) body.scrollTop = body.scrollHeight;
+  body.scrollTop = atBottom ? body.scrollHeight : scrolled;
 }
 
 function keepSideQuestion() {
