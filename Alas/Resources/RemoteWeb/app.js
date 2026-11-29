@@ -1727,8 +1727,8 @@ async function submitPullRequestReview() {
   if (moved.length) {
     const where = moved.map(draft => draft.fileID ? draft.fileID.path : draft.path).filter(Boolean);
     submit.error = (moved.length === 1 ? "A line comment's code" : moved.length + " line comments' code") + " moved since "
-      + (moved.length === 1 ? "it was" : "they were") + " written (" + [...new Set(where)].join(", ") + "). Delete "
-      + (moved.length === 1 ? "it" : "them") + " and comment again on the lines as they are now.";
+      + (moved.length === 1 ? "it was" : "they were") + " written (" + [...new Set(where)].join(", ") + "). Delete or resolve "
+      + (moved.length === 1 ? "it" : "them") + " under Files changed, then comment again on the lines as they are now.";
     return renderPullRequestReview();
   }
   submit.sending = true;
@@ -1841,6 +1841,14 @@ function renderPullRequestFiles(threads) {
     fold.append(row);
   }
   if (mine.data && mine.data.diffTruncated) fold.append(el("p", "pr-card-line", "The diff was too large to show in full, so the last file may be cut short."));
+  // Drafts on files the diff no longer has can't show in it, and would keep Submit refused: they show
+  // here, to read and delete.
+  const paths = new Set(files.map(file => file.path));
+  const orphans = RemoteChangesView.openComments(drafts).filter(comment => !comment.fileID || !paths.has(comment.fileID.path));
+  if (orphans.length) {
+    fold.append(el("p", "review-unlisted-title", "Not in the diff now"));
+    for (const comment of orphans) fold.append(renderCommentCard(comment, null, comment.fileID ? comment.fileID.path : comment.path || ""));
+  }
   return fold;
 }
 
