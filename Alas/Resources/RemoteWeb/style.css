@@ -470,6 +470,29 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 .changes-section-title:first-child { margin-top: 4px; }
 .change-directory { padding: 8px 6px 4px; color: var(--fg-faint); font-size: 12px; font-family: var(--font-mono); letter-spacing: -0.02em; }
 .change-row-nested { padding-left: 18px; }
+/* Stage, Unstage and Discard: on hover where there is one, always on touch. */
+.change-item { display: flex; align-items: center; border-bottom: 0.5px solid var(--line); }
+.change-item > .change-row { flex: 1; min-width: 0; border-bottom: none; }
+.changes-section-title { display: flex; align-items: center; gap: 8px; }
+.change-actions { display: inline-flex; gap: 4px; flex-shrink: 0; }
+.change-actions.is-section { margin-left: auto; text-transform: none; letter-spacing: normal; font-weight: 500; }
+.change-action { padding: 3px 8px; border: none; border-radius: 6px; background: var(--fill); color: var(--fg-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.change-action:hover { color: var(--fg); background: var(--fill-strong); }
+.change-action.is-danger:hover { color: var(--del); }
+.change-action:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) {
+  .change-item .change-actions, .changes-section-title .change-actions { visibility: hidden; }
+  .change-item:hover .change-actions, .change-item:focus-within .change-actions,
+  .changes-section-title:hover .change-actions, .changes-section-title:focus-within .change-actions { visibility: visible; }
+}
+#git-bar { display: flex; flex-direction: column; gap: 8px; padding: 0 4px 10px; }
+#git-bar.hidden, #git-commit.hidden { display: none; }
+#git-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#git-actions .sheet-error { flex-basis: 100%; margin: 0; }
+#git-commit { display: flex; flex-direction: column; gap: 6px; }
+#git-commit input, #git-commit textarea { box-sizing: border-box; width: 100%; padding: 7px 9px; border: none; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 0.5px var(--ring); color: var(--fg); font: inherit; resize: vertical; }
+#git-commit input[readonly], #git-commit textarea[readonly] { opacity: .7; }
+#git-commit .review-actions { margin-top: 0; }
 .change-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .change-counts { margin-left: auto; display: inline-flex; gap: 7px; font-family: var(--font-mono); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .count-add { color: var(--add); }

@@ -1931,6 +1931,10 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `HostWorktreeChange.hunk` to the native phone app, an
     /// app host included.
     public static let worktreesHunksPhoneV1 = "host.worktrees.hunks.phone.v1"
+    /// Hosts that serve the verbs of `worktreesGitV1`, and
+    /// `HostWorktreeChange.hunk`, to a browser paired with full scope, an
+    /// app host included.
+    public static let worktreesGitBrowserV1 = "host.worktrees.git.browser.v1"
     /// Hosts that serve `shepherdSession`, and list each session's shepherd,
     /// to a device paired as the native phone app, an app host included. A
     /// browser paired with full scope is served the same.
