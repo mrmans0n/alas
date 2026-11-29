@@ -853,5 +853,12 @@ a.pr-card-title:hover { color: var(--accent-hover); }
 .pr-threads-closed { display: flex; flex-direction: column; gap: 8px; }
 .pr-threads-closed summary { cursor: pointer; color: var(--fg-dim); }
 .pr-threads-closed[open] > .pr-thread { margin-top: 8px; }
+.pr-files { display: flex; flex-direction: column; }
+.pr-files summary { cursor: pointer; color: var(--fg-dim); margin-bottom: 4px; }
+.pr-file { display: flex; align-items: baseline; gap: 6px; padding: 4px 6px; border: none; border-radius: 6px; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.pr-file:hover { background: var(--fill); }
+.pr-file-path { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.pr-file-counts { color: var(--fg-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
+.pr-diff-thread.is-closed { opacity: .7; }
 .pr-submit { display: flex; flex-direction: column; gap: 6px; }
 .pr-submit-decisions { display: flex; flex-wrap: wrap; gap: 4px 14px; }

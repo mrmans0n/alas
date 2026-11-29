@@ -321,6 +321,63 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
   assert.equal(view.providerFailureMessage("boom"), "boom");
 }
 
+{
+  // A pull request's raw diff: numbered as the host numbers it, an added "++" line kept, renames,
+  // quoted paths, binary and metadata-only files as notes, and a cut-short last file.
+  const raw = [
+    "diff --git a/src/a.swift b/src/a.swift",
+    "index 1..2 100644",
+    "--- a/src/a.swift",
+    "+++ b/src/a.swift",
+    "@@ -3,3 +3,3 @@ func f()",
+    " keep",
+    "-old",
+    "+++new",
+    " end",
+    "\\ No newline at end of file",
+    "diff --git a/old.txt b/new.txt",
+    "similarity index 100%",
+    "rename from old.txt",
+    "rename to new.txt",
+    "diff --git \"a/caf\\303\\251 x.png\" \"b/caf\\303\\251 x.png\"",
+    "Binary files a/x and b/x differ",
+    "diff --git a/run.sh b/run.sh",
+    "old mode 100644",
+    "new mode 100755",
+    "diff --git a/n.txt b/n.txt",
+    "new file mode 100644",
+    "@@ -0,0 +1 @@",
+    "+hi",
+    ""
+  ].join("\n");
+  const files = view.pullRequestFiles(raw, true);
+  assert.deepEqual(files.map(f => [f.path, f.status, f.add, f.del, f.note, f.truncated]), [
+    ["src/a.swift", "M", 1, 1, "", false],
+    ["new.txt", "R", 0, 0, "Renamed from old.txt to new.txt — no content changes.", false],
+    ["café x.png", "M", 0, 0, "Binary file", false],
+    ["run.sh", "M", 0, 0, "File mode changed from 100644 to 100755 — no content changes.", false],
+    ["n.txt", "A", 1, 0, "", true]
+  ]);
+  assert.equal(files[1].renameFrom, "old.txt");
+  assert.deepEqual(files[0].hunks[0].lines.map(l => [l.kind, l.text, l.oldNumber, l.newNumber, !!l.noTrailingNewline]), [
+    ["context", "keep", 3, 3, false], ["delete", "old", 4, null, false], ["add", "++new", null, 4, false], ["context", "end", 5, 5, true]
+  ]);
+
+  assert.deepEqual(view.threadAnchor({ line: 9, startLine: 7, diffSide: "RIGHT" }), { side: "new", startLine: 7, endLine: 9 });
+  assert.deepEqual(view.threadAnchor({ line: null, originalLine: 4 }), { side: "old", startLine: 4, endLine: 4 });
+  assert.equal(view.threadAnchor({ line: null, originalLine: null }), null);
+  // On its line while the diff shows it; above the first hunk when outdated, file-level or not shown.
+  const placed = view.threadAnnotations(files[0].hunks, [
+    { id: "a", path: "src/a.swift", line: 4, diffSide: "RIGHT" },
+    { id: "b", path: "src/a.swift", originalLine: 4, diffSide: "LEFT" },
+    { id: "c", path: "src/a.swift", line: 4, isOutdated: true },
+    { id: "d", path: "src/a.swift", line: 90 },
+    { id: "e", path: "other.swift", line: 4 }
+  ], "src/a.swift");
+  assert.deepEqual(placed.map(a => [a.metadata.thread.id, a.side, a.lineNumber]),
+    [["a", "additions", 4], ["b", "deletions", 4], ["c", "additions", 0], ["d", "additions", 0]]);
+}
+
 // The bundled @pierre/diffs parses the patch built from the host's hunks: the file keeps its own
 // name, counts come from the lines even when the host's header disagrees, and a missing final
 // newline survives.

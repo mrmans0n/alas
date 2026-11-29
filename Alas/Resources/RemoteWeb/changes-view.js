@@ -381,7 +381,135 @@ function providerFailureMessage(message) {
   return text;
 }
 
+// --- A pull request's own diff --------------------------------------------------
+
+// The namespace the Mac files a provider review's comments under (PullRequestDiff.namespace).
+function pullRequestNamespace(provider) {
+  return provider === "gitlab" ? "gitlab-mr" : "github-pr";
+}
+
+// A path as git writes it: C-quoted ("a/caf\303\251") when it holds odd bytes. `at` is where it starts;
+// returns { path, end }, or null when it isn't quoted.
+function gitQuotedPath(text, at = 0) {
+  if (text[at] !== "\"") return null;
+  const bytes = [];
+  const named = { n: 10, t: 9, r: 13, b: 8, f: 12, a: 7, v: 11, "\"": 34, "\\": 92 };
+  let i = at + 1;
+  for (; i < text.length && text[i] !== "\""; i++) {
+    if (text[i] !== "\\") { bytes.push(...new TextEncoder().encode(text[i])); continue; }
+    const next = text[++i];
+    if (/[0-7]/.test(next)) { bytes.push(parseInt(text.slice(i, i + 3), 8)); i += 2; }
+    else bytes.push(named[next] !== undefined ? named[next] : next.charCodeAt(0));
+  }
+  return { path: new TextDecoder().decode(new Uint8Array(bytes)), end: i + 1 };
+}
+
+// A file's path from its `diff --git a/P b/P` line (the new side's when quoted), or null.
+function diffHeaderPath(header) {
+  const payload = header.slice("diff --git ".length);
+  const old = gitQuotedPath(payload);
+  if (old) {
+    let at = old.end;
+    while (payload[at] === " ") at++;
+    return ((gitQuotedPath(payload, at) || old).path).slice(2);
+  }
+  // "a/P b/P": both halves match, so P is what's left of the 5 fixed characters.
+  if (!payload.startsWith("a/") || payload.length < 7 || payload.length % 2 !== 1) return null;
+  return payload.slice(2, 2 + (payload.length - 5) / 2);
+}
+
+// One file's section of a raw diff, as DiffParser reads it: hunks in the host's shape, or a note for
+// a binary file or one with only a rename, copy or mode change.
+function diffSection(lines) {
+  const value = prefix => {
+    const line = lines.find(text => text.startsWith(prefix));
+    if (line === undefined) return null;
+    const raw = line.slice(prefix.length);
+    const quoted = gitQuotedPath(raw);
+    return quoted ? quoted.path : raw;
+  };
+  const renameFrom = value("rename from "), renameTo = value("rename to ");
+  const path = renameTo || diffHeaderPath(lines[0]);
+  if (!path) return null;
+  const hunks = [];
+  let hunk = null, oldNumber = 0, newNumber = 0, binary = false;
+  for (const line of lines) {
+    if (line.startsWith("@@")) {
+      const match = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+      oldNumber = match ? Number(match[1]) : 1;
+      newNumber = match ? Number(match[2]) : 1;
+      hunk = { header: line, oldStart: oldNumber, newStart: newNumber, lines: [] };
+      hunks.push(hunk);
+    } else if (!hunk) {
+      if (line.startsWith("Binary files ") || line === "GIT binary patch") binary = true;
+    } else if (line[0] === "+") {
+      hunk.lines.push({ kind: "add", text: line.slice(1), oldNumber: null, newNumber: newNumber++ });
+    } else if (line[0] === "-") {
+      hunk.lines.push({ kind: "delete", text: line.slice(1), oldNumber: oldNumber++, newNumber: null });
+    } else if (line[0] === " ") {
+      hunk.lines.push({ kind: "context", text: line.slice(1), oldNumber: oldNumber++, newNumber: newNumber++ });
+    } else if (line.startsWith("\\ ") && hunk.lines.length) {
+      hunk.lines[hunk.lines.length - 1].noTrailingNewline = true;
+    }
+  }
+  const all = hunks.flatMap(h => h.lines);
+  let note = "";
+  if (binary) note = "Binary file";
+  else if (!hunks.length) {
+    const copyFrom = value("copy from "), copyTo = value("copy to "), oldMode = value("old mode "), newMode = value("new mode ");
+    if (renameFrom && renameTo) note = "Renamed from " + renameFrom + " to " + renameTo + " — no content changes.";
+    else if (copyFrom && copyTo) note = "Copied from " + copyFrom + " to " + copyTo + " — no content changes.";
+    else if (oldMode && newMode) note = "File mode changed from " + oldMode + " to " + newMode + " — no content changes.";
+  }
+  return {
+    path, renameFrom,
+    status: renameTo ? "R" : lines.some(l => l.startsWith("new file mode ")) ? "A" : lines.some(l => l.startsWith("deleted file mode ")) ? "D" : "M",
+    add: all.filter(l => l.kind === "add").length, del: all.filter(l => l.kind === "delete").length,
+    hunks: binary ? [] : hunks, note, truncated: false
+  };
+}
+
+// A pull request's raw unified diff as files, in its order. `truncated`: the host cut it short, so the
+// last file may be missing lines.
+function pullRequestFiles(raw, truncated) {
+  const sections = [];
+  for (const line of String(raw || "").split("\n")) {
+    if (line.startsWith("diff --git ")) sections.push([]);
+    if (sections.length) sections[sections.length - 1].push(line);
+  }
+  const files = sections.map(diffSection).filter(Boolean);
+  const last = files[files.length - 1];
+  if (truncated && last && last.hunks.length) last.truncated = true;
+  return files;
+}
+
+// A provider thread's lines as the Mac reads them (RemoteProviderThread.anchor): the old side for a
+// LEFT one, or one with only old lines; null for a file-level thread.
+function threadAnchor(thread) {
+  const side = thread && thread.diffSide;
+  const old = side ? String(side).toUpperCase() === "LEFT" : thread.line == null && thread.originalLine != null;
+  const end = thread.line != null ? thread.line : thread.originalLine;
+  if (end == null) return null;
+  const start = old ? thread.originalStartLine : thread.startLine;
+  return { side: old ? "old" : "new", startLine: start != null ? start : end, endLine: end };
+}
+
+// A file's threads as diff annotations under their last line; line 0 (above the first hunk) for an
+// outdated one, a file-level one, or one whose line the diff doesn't show.
+function threadAnnotations(hunks, threads, path) {
+  const rows = diffRows(hunks).filter(row => row.type === "line");
+  return (threads || []).filter(thread => thread && thread.path === path).map(thread => {
+    const anchor = thread.isOutdated ? null : threadAnchor(thread);
+    const shown = !!anchor && rows.some(row => (anchor.side === "old" ? row.oldNumber : row.newNumber) === anchor.endLine);
+    return { side: anchor && anchor.side === "old" ? "deletions" : "additions", lineNumber: shown ? anchor.endLine : 0, metadata: { thread } };
+  });
+}
+
 globalThis.RemoteChangesView = {
+  pullRequestNamespace,
+  pullRequestFiles,
+  threadAnchor,
+  threadAnnotations,
   sortFiles,
   splitPath,
   fileRows,
