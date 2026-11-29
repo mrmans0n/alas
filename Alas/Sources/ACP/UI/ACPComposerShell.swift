@@ -255,6 +255,8 @@ struct ACPComposer: View {
     @State private var inputFocused = false
     @State private var hasText: Bool = false
     @State private var composerNotice: String?
+    /// Drives the pill's resize animation as the field grows or shrinks.
+    @State private var inputContentHeight: CGFloat = 0
     @StateObject private var dictation = ACPDictationService(engine: ACPSpeechDictationEngine())
 
     init(
@@ -401,6 +403,7 @@ struct ACPComposer: View {
                 pill
             }
         }
+        .animation(.easeOut(duration: 0.15), value: inputContentHeight)
     }
 
     private func composerLayout(bottomInset: CGFloat) -> some View {
@@ -535,7 +538,8 @@ struct ACPComposer: View {
                     let sessionId = session.id
                     Task { await manager.queueForceSend(for: sessionId, itemId: item.id) }
                     return true
-                }
+                },
+                onContentHeightChange: { inputContentHeight = $0 }
             )
             .disabled(isMirror)
             .opacity(isMirror ? 0.5 : 1)
