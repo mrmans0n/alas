@@ -1880,6 +1880,10 @@ public enum HostProtocolCapability: Sendable {
     /// an app host included.
     public static let reviewStatusBrowserV1 = "host.reviewStatus.browser.v1"
     /// Hosts that serve `readProviderReview`, `mutateReviewThread` and
+    /// `publishReview` to a browser paired with full scope, an app host
+    /// included.
+    public static let reviewsProviderBrowserV1 = "host.reviews.provider.browser.v1"
+    /// Hosts that serve `readProviderReview`, `mutateReviewThread` and
     /// `publishReview` to a device paired as the native phone app, an app
     /// host included.
     public static let reviewsProviderPhoneV1 = "host.reviews.provider.phone.v1"

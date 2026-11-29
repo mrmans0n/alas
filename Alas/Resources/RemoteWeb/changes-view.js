@@ -314,6 +314,73 @@ function shepherdActions(shepherd) {
   return shepherd.resumable ? ["resume", "stop"] : ["stop"];
 }
 
+// The draft session id of the worktree's newest review of pull request `number` on `remote` (the
+// CodeHostRemote reviewStatus read it from), if any. A fork checkout can review the same number on
+// another remote, so provider, host and repository must match too.
+function pullRequestReviewID(reviews, remote, number) {
+  if (!remote || !remote.kind || !remote.host || !remote.owner || !remote.repository) return null;
+  const slug = (remote.owner + "/" + remote.repository).split("/").filter(Boolean).join("/").toLowerCase();
+  const target = summary => summary && summary.record && summary.record.target;
+  const matches = (reviews || []).filter(summary => {
+    const t = target(summary);
+    const request = t && t.kind === "review-request" && t.payload && t.payload.reviewRequest;
+    return !!request && request.number === number && typeof t.draftSessionID === "string"
+      && request.provider === remote.kind && String(request.host).toLowerCase() === remote.host.toLowerCase()
+      && String(request.repositorySlug).toLowerCase() === slug;
+  });
+  matches.sort((a, b) => String(b.record.updatedAt).localeCompare(String(a.record.updatedAt)));
+  return matches.length ? target(matches[0]).draftSessionID : null;
+}
+
+// Drafts a submission posts (ProviderReviewPublishPlanner.publishableDrafts): open line comments not yet posted.
+function publishableDrafts(comments) {
+  return (comments || []).filter(comment => {
+    const line = comment && comment.anchor && comment.anchor.line;
+    return comment.state === "active" && !comment.providerPublish && !!line && line.side !== "unknown"
+      && line.startLine > 0 && String(comment.bodyMarkdown || "").trim() !== "";
+  });
+}
+
+// What may be submitted, by the Mac's publish sheet's rules: a comment-only review needs a draft to post,
+// a verdict needs the provider to take reviews.
+function reviewDecisions(draftCount, canComment, canSubmitReview) {
+  return ["comment", "approve", "requestChanges"].filter(decision =>
+    decision === "comment" ? draftCount > 0 && canComment : canSubmitReview);
+}
+
+// Requesting changes needs a summary saying which.
+function canSubmitDecision(decisions, decision, body) {
+  return decisions.includes(decision) && (decision !== "requestChanges" || String(body || "").trim() !== "");
+}
+
+// Open threads first, then by file and line, as the phone lists them.
+function sortThreads(threads) {
+  const key = thread => [thread.isResolved || thread.isOutdated ? 1 : 0, thread.path || "", thread.line || thread.originalLine || 0];
+  return [...(threads || [])].sort((a, b) => {
+    const [x, y] = [key(a), key(b)];
+    return x[0] - y[0] || x[1].localeCompare(y[1]) || x[2] - y[2];
+  });
+}
+
+// "src/a.swift:12", "src/a.swift" for a file-level thread, or "General" for one on no file.
+function threadLocation(thread) {
+  if (!thread || !thread.path) return "General";
+  const line = thread.line || thread.originalLine;
+  return line ? thread.path + ":" + line : thread.path;
+}
+
+// A provider failure as the phone words it: a CLI missing or signed out on the host reads as what to do there.
+function providerFailureMessage(message) {
+  const text = String(message || "");
+  const lower = text.toLowerCase();
+  if (lower.includes("does not match head")) return "The pull request changed since you loaded it. Refresh, then submit again.";
+  const cli = lower.startsWith("glab") || lower.includes("glab auth") ? "glab" : "gh";
+  if (lower.includes("is not installed")) return cli + " isn't installed on the host. Install it there, then refresh.";
+  const signedOut = ["auth login", "not logged in", "authentication is required", "bad credentials", "http 401", "401 unauthorized"];
+  if (signedOut.some(needle => lower.includes(needle))) return "Sign in to " + cli + " on the host (run " + cli + " auth login there), then refresh.";
+  return text;
+}
+
 globalThis.RemoteChangesView = {
   sortFiles,
   splitPath,
@@ -338,5 +405,12 @@ globalThis.RemoteChangesView = {
   commentLines,
   pullRequestLine,
   checksSummary,
-  shepherdActions
+  shepherdActions,
+  pullRequestReviewID,
+  publishableDrafts,
+  reviewDecisions,
+  canSubmitDecision,
+  sortThreads,
+  threadLocation,
+  providerFailureMessage
 };

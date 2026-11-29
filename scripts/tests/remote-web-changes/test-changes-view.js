@@ -288,6 +288,39 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
   assert.deepEqual(view.shepherdActions({ badge: "merged", resumable: true }), []);
 }
 
+{
+  const review = (number, updatedAt, kind = "review-request", repositorySlug = "me/app") => ({ record: { updatedAt, target: {
+    kind, draftSessionID: kind + number + updatedAt, payload: { reviewRequest: { provider: "github", host: "github.com", repositorySlug, number } } } } });
+  const origin = { kind: "github", host: "GitHub.com", owner: "Me", repository: "app" };
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01"), review(7, "2026-02-01"), review(8, "2026-03-01")], origin, 7), "review-request72026-02-01");
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01", "branch")], origin, 7), null);
+  // The same number on a fork's upstream is another pull request; without a remote, none is.
+  assert.equal(view.pullRequestReviewID([review(7, "2026-03-01", "review-request", "upstream/app"), review(7, "2026-01-01")], origin, 7), "review-request72026-01-01");
+  assert.equal(view.pullRequestReviewID([review(7, "2026-01-01")], null, 7), null);
+
+  const line = (extra = {}) => ({ state: "active", bodyMarkdown: "x", anchor: { line: { side: "new", startLine: 3 } }, ...extra });
+  assert.equal(view.publishableDrafts([line(), line({ providerPublish: {} }), line({ state: "resolved" }), line({ bodyMarkdown: " " }),
+    line({ anchor: { file: {} } }), line({ anchor: { line: { side: "unknown", startLine: 3 } } })]).length, 1);
+
+  // A comment-only review needs a draft; requesting changes needs a summary.
+  assert.deepEqual(view.reviewDecisions(0, true, true), ["approve", "requestChanges"]);
+  assert.deepEqual(view.reviewDecisions(2, true, false), ["comment"]);
+  const decisions = view.reviewDecisions(1, true, true);
+  assert.equal(view.canSubmitDecision(decisions, "requestChanges", "  "), false);
+  assert.equal(view.canSubmitDecision(decisions, "requestChanges", "Fix it"), true);
+  assert.equal(view.canSubmitDecision(["approve"], "comment", ""), false);
+
+  const threads = view.sortThreads([{ id: "r", path: "a", line: 1, isResolved: true }, { id: "b", path: "b", line: 2 },
+    { id: "a2", path: "a", line: 9 }, { id: "o", path: "a", line: 1, isOutdated: true }]);
+  assert.deepEqual(threads.map(t => t.id), ["a2", "b", "r", "o"]);
+  assert.equal(view.threadLocation({ path: "a.swift", line: null, originalLine: 4 }), "a.swift:4");
+  assert.equal(view.threadLocation({ path: null }), "General");
+
+  assert.equal(view.providerFailureMessage("gh: Bad credentials (HTTP 401)"), "Sign in to gh on the host (run gh auth login there), then refresh.");
+  assert.equal(view.providerFailureMessage("glab is not installed"), "glab isn't installed on the host. Install it there, then refresh.");
+  assert.equal(view.providerFailureMessage("boom"), "boom");
+}
+
 // The bundled @pierre/diffs parses the patch built from the host's hunks: the file keeps its own
 // name, counts come from the lines even when the host's header disagrees, and a missing final
 // newline survives.

@@ -956,8 +956,10 @@ function openSession(id) {
   changesState = { comparisonRef: null, metricsAvailable: true, files: [], staged: [], unstaged: [], commits: [], truncated: false, loaded: false };
   reviewState = { sessionId: id, comments: [], sent: {}, readError: "" };
   reviewSending = null;
-  prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "" };
+  prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "", checksOpen: false };
+  prReview = emptyPullRequestReview();
   renderPullRequestCard();
+  renderPullRequestReview();
   watchShepherd();
   renderReviewBar();   // now, not on the next change list: that may never come, and its buttons act on this session
   fileTreeTruncatedPaths = new Set();
@@ -1455,7 +1457,7 @@ function sessionWorktree() {
 // ---- Pull request card: the worktree's pull request and the session's shepherd
 
 // `pr`: the reviewStatus pull request, null once read without one. `shepherd`: the session list's, once loaded.
-let prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "" };
+let prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "", checksOpen: false };
 let prReadGeneration = 0;
 let shepherdReadGeneration = 0;
 let shepherdPollTimer = null;
@@ -1483,7 +1485,11 @@ async function refreshPullRequest() {
   if (generation !== prReadGeneration || sessionId !== currentSession || !result.reviewStatus) return;
   const snapshot = result.reviewStatus.snapshot;
   prState.pr = (snapshot && snapshot.reviewRequest) || null;
+  prState.remote = (snapshot && snapshot.remote) || null;
   renderPullRequestCard();
+  // The same request's status leaves its threads alone: redrawing them would take focus from a reply being written.
+  if (prState.pr && pullRequestKey() !== prReview.key) refreshPullRequestReview();
+  else if (!prState.pr) renderPullRequestReview();
 }
 
 async function refreshShepherd() {
@@ -1533,12 +1539,14 @@ function linkOut(text, url, className) {
   return node;
 }
 
+// The card's own part, redrawn on every shepherd poll; the review threads below it are drawn apart,
+// so a poll never drops a reply being written.
 function renderPullRequestCard() {
-  const card = $("pr-card");
+  const card = $("pr-main");
   const { pr, shepherd } = prState;
   const shepherds = canShepherd() && prState.shepherdLoaded;
   card.innerHTML = "";
-  card.classList.toggle("hidden", !pr && !shepherds);
+  $("pr-card").classList.toggle("hidden", !pr && !shepherds);
   if (!pr && !shepherds) return;
   const detail = (shepherd && shepherd.detail) || null;
   const title = pr ? pr.title : detail && detail.title;
@@ -1553,9 +1561,315 @@ function renderPullRequestCard() {
   if (shepherds) card.append(renderShepherd());
 }
 
+// ---- Pull request review: its threads, answered and resolved as the host's user, and submitting a review.
+// Each action checks it still has the same `prReview`: one for another session or pull request drops the answer.
+
+let prReview = emptyPullRequestReview();
+let prReviewGeneration = 0;
+
+// The card's pull request by its repository and number: which review the threads below it are of.
+function pullRequestKey() {
+  const { pr, remote } = prState;
+  return pr ? JSON.stringify([remote && remote.kind, remote && remote.host, remote && remote.owner, remote && remote.repository, pr.number]) : null;
+}
+
+function emptyPullRequestReview() {
+  return { key: null, number: null, sessionId: null, missing: false, data: null, draftCount: 0, error: "", notice: "", loading: false,
+    replies: {}, acting: {}, threadErrors: {}, submit: null, focus: null };
+}
+
+function pullRequestReviewWorktree() {
+  const caps = activeCapabilities();
+  const reviews = caps.includes("host.reviews.v1") || caps.includes("host.reviews.browser.v1");
+  const provider = caps.includes("host.reviews.provider.v1") || caps.includes("host.reviews.provider.browser.v1");
+  const own = reviews && provider ? sessionWorktree() : null;
+  return own && own.worktree;
+}
+
+function unreadable(result) {
+  return RemoteChangesView.providerFailureMessage(hostFailure(result) || "The host's answer couldn't be read.");
+}
+
+// Finds the worktree's review of the card's pull request, then reads its threads and drafts. A failed read
+// keeps the threads shown, with the reason.
+async function refreshPullRequestReview() {
+  const worktree = pullRequestReviewWorktree();
+  const pr = prState.pr;
+  if (!worktree || !pr) return renderPullRequestReview();
+  if (prReview.key !== pullRequestKey()) prReview = { ...emptyPullRequestReview(), number: pr.number, key: pullRequestKey() };
+  const mine = prReview;
+  const generation = ++prReviewGeneration;
+  const stale = () => generation !== prReviewGeneration || prReview !== mine;
+  mine.loading = true;
+  renderPullRequestReview();
+  const listed = await hostRequest({ listReviews: { worktree } });
+  if (stale()) return;
+  const reviews = listed.reviews && listed.reviews.reviews;
+  if (!Array.isArray(reviews)) {
+    Object.assign(mine, { loading: false, error: unreadable(listed) });
+    return renderPullRequestReview();
+  }
+  const reviewId = RemoteChangesView.pullRequestReviewID(reviews, prState.remote, pr.number);
+  if (!reviewId) {
+    Object.assign(mine, { loading: false, error: "", sessionId: null, missing: true, data: null });
+    return renderPullRequestReview();
+  }
+  const [provider, drafts] = await Promise.all([
+    hostRequest({ readProviderReview: { worktree, sessionID: reviewId, withDiff: false } }, 60000),
+    hostRequest({ readReview: { worktree, sessionID: reviewId } })
+  ]);
+  if (stale()) return;
+  const review = provider.providerReview && provider.providerReview.review;
+  Object.assign(mine, { loading: false, sessionId: reviewId, missing: false, error: review ? "" : unreadable(provider) });
+  if (review) mine.data = review;
+  const comments = drafts.review && drafts.review.review && drafts.review.review.comments;
+  if (Array.isArray(comments)) mine.draftCount = RemoteChangesView.publishableDrafts(comments).length;
+  renderPullRequestReview();
+}
+
+// A headless host opens the review itself, as an agent would; an app host leaves that to the Mac.
+async function openPullRequestReview() {
+  const worktree = pullRequestReviewWorktree();
+  const mine = prReview;
+  if (!worktree || !mine.number || mine.acting.open) return;
+  mine.acting.open = true;
+  renderPullRequestReview();
+  const result = await hostRequest({ openProviderReview: { worktree, number: mine.number } }, 60000);
+  delete mine.acting.open;
+  if (prReview !== mine) return;
+  mine.error = result.review ? "" : unreadable(result);
+  renderPullRequestReview();
+  if (result.review) refreshPullRequestReview();
+}
+
+async function changeThread(thread, kind) {
+  const worktree = pullRequestReviewWorktree();
+  const mine = prReview;
+  if (!worktree || !mine.sessionId || mine.acting[thread.id]) return;
+  const reply = mine.replies[thread.id];
+  const body = kind === "reply" ? String((reply && reply.body) || "").trim() : "";
+  if (kind === "reply" && !body) return;
+  mine.acting[thread.id] = kind;
+  delete mine.threadErrors[thread.id];
+  renderPullRequestReview();
+  const request = { worktree, sessionID: mine.sessionId, threadID: thread.id, kind };
+  if (body) request.body = body;
+  const result = await hostRequest({ mutateReviewThread: request }, 60000);
+  delete mine.acting[thread.id];
+  if (prReview !== mine) return;
+  // Only the host's answer counts as done: anything else keeps the reply with what was typed.
+  if (!result.reviewThreadMutated) mine.threadErrors[thread.id] = unreadable(result);
+  else if (kind === "reply") delete mine.replies[thread.id];
+  renderPullRequestReview();
+  if (result.reviewThreadMutated) refreshPullRequestReview();
+}
+
+async function submitPullRequestReview() {
+  const worktree = pullRequestReviewWorktree();
+  const mine = prReview;
+  const submit = mine.submit;
+  if (!worktree || !submit || submit.sending || !mine.data || !mine.sessionId) return;
+  const caps = mine.data.capabilities || {};
+  const decisions = RemoteChangesView.reviewDecisions(mine.draftCount, caps.canComment, caps.canSubmitReview);
+  if (!RemoteChangesView.canSubmitDecision(decisions, submit.decision, submit.body)) return;
+  submit.sending = true;
+  submit.error = "";
+  renderPullRequestReview();
+  // Pinned to the head the threads were read at, so drafts land on the lines they were written on.
+  const publish = { decision: submit.decision, body: submit.body.trim() };
+  const head = mine.data.request && mine.data.request.headSHA;
+  if (head) publish.headSHA = head;
+  // Each draft may be its own provider call; giving up early would invite a second submission.
+  const result = await hostRequest({ publishReview: { worktree, sessionID: mine.sessionId, publish } }, 300000);
+  submit.sending = false;
+  if (prReview !== mine || mine.submit !== submit) return;
+  const published = result.reviewPublished && result.reviewPublished.result;
+  if (!published) {
+    submit.error = hostFailure(result) ? unreadable(result) : "The host's answer couldn't be read, so the review may have been submitted.";
+    return renderPullRequestReview();
+  }
+  const problems = [...(published.failed || []).map(failed => failed.message), ...(published.warnings || [])].filter(Boolean);
+  mine.submit = null;
+  mine.notice = problems.length ? "Submitted, but: " + problems.join(" ") : "Review submitted.";
+  renderPullRequestReview();
+  refreshPullRequestReview();
+  refreshPullRequest();
+}
+
+function renderPullRequestReview() {
+  const box = $("pr-review");
+  box.innerHTML = "";
+  const mine = prReview;
+  const pr = prState.pr;
+  const shown = !!pr && !!pullRequestReviewWorktree() && mine.key === pullRequestKey();
+  box.classList.toggle("hidden", !shown);
+  if (!shown) return;
+  const data = mine.data;
+  const request = (data && data.request) || {};
+  const caps = (data && data.capabilities) || {};
+  const providerName = data && data.remote && data.remote.kind === "gitlab" ? "GitLab" : "GitHub";
+  const threads = RemoteChangesView.sortThreads(request.threads);
+  const open = threads.filter(thread => !thread.isResolved && !thread.isOutdated);
+  const head = el("div", "pr-review-head");
+  head.append(el("span", "pr-review-title", !data ? "Review threads"
+    : open.length ? (open.length === 1 ? "1 open thread" : open.length + " open threads") : "No open review threads"));
+  const refresh = el("button", "review-btn", mine.loading ? "Loading…" : "Refresh");
+  refresh.type = "button";
+  refresh.disabled = mine.loading;
+  refresh.onclick = refreshPullRequestReview;
+  head.append(refresh);
+  box.append(head);
+  if (mine.error) box.append(el("p", "sheet-error", mine.error));
+  if (mine.missing) {
+    if (activeCapabilities().includes("host.reviews.provider.v1")) {
+      const start = el("button", "review-btn", mine.acting.open ? "Opening…" : "Open review");
+      start.type = "button";
+      start.disabled = !!mine.acting.open;
+      start.onclick = openPullRequestReview;
+      box.append(el("p", "pr-card-line", "Open a review of this pull request to read and answer its threads here."), start);
+    } else {
+      box.append(el("p", "pr-card-line", "Open this pull request's review on the Mac to read and answer its threads here."));
+    }
+    return;
+  }
+  if (!data) return;
+  if (request.areThreadsComplete === false) box.append(el("p", "pr-card-line", providerName + " listed only some of the threads."));
+  for (const thread of open) box.append(renderThread(thread, caps));
+  const closed = threads.filter(thread => thread.isResolved || thread.isOutdated);
+  if (closed.length) {
+    const fold = document.createElement("details");
+    fold.className = "pr-threads-closed";
+    fold.open = !!mine.closedOpen;
+    fold.ontoggle = () => { mine.closedOpen = fold.open; };
+    fold.append(el("summary", "", closed.length + " resolved or outdated"));
+    for (const thread of closed) fold.append(renderThread(thread, caps));
+    box.append(fold);
+  }
+  if (mine.notice) box.append(el("p", "pr-card-line", mine.notice));
+  renderReviewSubmit(box, caps);
+}
+
+function renderThread(thread, caps) {
+  const mine = prReview;
+  const closed = thread.isResolved || thread.isOutdated;
+  const card = el("div", "pr-thread" + (closed ? " is-closed" : ""));
+  const head = el("div", "pr-thread-head");
+  head.append(linkOut(RemoteChangesView.threadLocation(thread), thread.url, "pr-thread-location"));
+  if (thread.isOutdated) head.append(el("span", "pr-badge", "Outdated"));
+  if (thread.isResolved) head.append(el("span", "pr-badge", "Resolved"));
+  card.append(head);
+  for (const comment of thread.comments || []) {
+    const row = el("div", "pr-thread-comment");
+    row.append(el("span", "review-comment-author", comment.author || "Someone"), el("div", "review-comment-body", comment.body || ""));
+    card.append(row);
+  }
+  const acting = mine.acting[thread.id];
+  const reply = mine.replies[thread.id];
+  const canReply = !!caps.canReply && !!thread.viewerCanReply;
+  const canResolve = !!caps.canResolve && (thread.isResolved ? !!thread.viewerCanUnresolve : !!thread.viewerCanResolve);
+  const actions = el("div", "review-actions");
+  if (reply && canReply) {
+    const input = document.createElement("textarea");
+    input.rows = 3;
+    input.placeholder = "Reply…";
+    input.value = reply.body;
+    input.readOnly = acting === "reply";
+    input.oninput = () => { reply.body = input.value; };
+    const cancel = el("button", "review-btn", "Cancel");
+    const send = el("button", "review-btn is-primary", acting === "reply" ? "Replying…" : "Reply");
+    cancel.type = send.type = "button";
+    cancel.disabled = send.disabled = !!acting;
+    cancel.onclick = () => { delete mine.replies[thread.id]; delete mine.threadErrors[thread.id]; renderPullRequestReview(); };
+    send.onclick = () => changeThread(thread, "reply");
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) send.click();
+      if (event.key === "Escape") { event.stopPropagation(); cancel.click(); }
+    });
+    card.append(input);
+    actions.append(cancel, send);
+    if (mine.focus === thread.id) { mine.focus = null; setTimeout(() => input.focus(), 0); }
+  } else if (canReply) {
+    const open = el("button", "review-btn", "Reply");
+    open.type = "button";
+    open.disabled = !!acting;
+    open.onclick = () => { mine.replies[thread.id] = { body: "" }; mine.focus = thread.id; renderPullRequestReview(); };
+    actions.append(open);
+  }
+  if (canResolve && !reply) {
+    const kind = thread.isResolved ? "unresolve" : "resolve";
+    const label = thread.isResolved ? "Unresolve" : "Resolve";
+    const button = el("button", "review-btn", acting === kind ? label.replace(/e$/, "") + "ing…" : label);
+    button.type = "button";
+    button.disabled = !!acting;
+    button.onclick = () => changeThread(thread, kind);
+    actions.append(button);
+  }
+  if (mine.threadErrors[thread.id]) card.append(el("p", "sheet-error", mine.threadErrors[thread.id]));
+  if (actions.childElementCount) card.append(actions);
+  return card;
+}
+
+const REVIEW_DECISION_LABELS = { comment: "Comment", approve: "Approve", requestChanges: "Request changes" };
+
+function renderReviewSubmit(box, caps) {
+  const mine = prReview;
+  const decisions = RemoteChangesView.reviewDecisions(mine.draftCount, caps.canComment, caps.canSubmitReview);
+  if (!decisions.length) return;
+  const submit = mine.submit;
+  if (!submit) {
+    const start = el("button", "review-btn is-primary", "Submit review…");
+    start.type = "button";
+    start.onclick = () => { mine.submit = { decision: decisions[0], body: "", sending: false, error: "" }; mine.notice = ""; renderPullRequestReview(); };
+    const row = el("div", "review-actions");
+    row.append(start);
+    box.append(row);
+    return;
+  }
+  if (!decisions.includes(submit.decision)) submit.decision = decisions[0];
+  const form = el("div", "pr-submit");
+  const choices = el("div", "pr-submit-decisions");
+  for (const decision of decisions) {
+    const label = el("label", "pr-toggle");
+    const radio = document.createElement("input");
+    radio.type = "radio";
+    radio.name = "pr-review-decision";
+    radio.checked = submit.decision === decision;
+    radio.disabled = submit.sending;
+    radio.onchange = () => { submit.decision = decision; renderPullRequestReview(); };
+    label.append(radio, document.createTextNode(" " + REVIEW_DECISION_LABELS[decision]));
+    choices.append(label);
+  }
+  form.append(choices);
+  if (mine.draftCount) {
+    form.append(el("p", "pr-card-line", "Posts " + mine.draftCount + (mine.draftCount === 1 ? " line comment" : " line comments") + " drafted for this pull request."));
+  }
+  const input = document.createElement("textarea");
+  input.rows = 3;
+  input.placeholder = submit.decision === "requestChanges" ? "Say what to change…" : "Summary (optional)";
+  input.value = submit.body;
+  input.readOnly = submit.sending;
+  const cancel = el("button", "review-btn", "Cancel");
+  const go = el("button", "review-btn is-primary", submit.sending ? "Submitting…" : "Submit");
+  cancel.type = go.type = "button";
+  const ready = () => !submit.sending && RemoteChangesView.canSubmitDecision(decisions, submit.decision, submit.body);
+  go.disabled = !ready();
+  cancel.disabled = submit.sending;
+  input.oninput = () => { submit.body = input.value; go.disabled = !ready(); };
+  cancel.onclick = () => { mine.submit = null; renderPullRequestReview(); };
+  go.onclick = submitPullRequestReview;
+  const actions = el("div", "review-actions");
+  actions.append(cancel, go);
+  form.append(input);
+  if (submit.error) form.append(el("p", "sheet-error", submit.error));
+  form.append(actions);
+  box.append(form);
+}
+
 function renderChecks(checks) {
   const box = document.createElement("details");
   box.className = "pr-checks";
+  box.open = prState.checksOpen;
+  box.ontoggle = () => { prState.checksOpen = box.open; };
   const summary = RemoteChangesView.checksSummary(checks);
   box.append(el("summary", "pr-check is-" + summary.bucket, summary.text));
   for (const check of checks) box.append(linkOut(check.name, check.url, "pr-check is-" + check.bucket));
