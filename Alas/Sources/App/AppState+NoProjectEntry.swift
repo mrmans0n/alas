@@ -12,21 +12,25 @@ extension AppState {
         Task { @MainActor in await syncNoProjectEntry() }
     }
 
-    /// Creates the built-in folder project behind the "No project" entry the
-    /// first time its flag is on. Turning the flag off only hides the entry:
-    /// the project and its sessions stay, so turning it back on restores them.
+    /// Keeps the built-in folder project behind the "No project" entry in step
+    /// with its flag. It exists only while the flag is on, so it never holds
+    /// the home folder against a project the user adds there, and it is not
+    /// created while one of the user's projects already owns the home folder.
     func syncNoProjectEntry() async {
         guard config.noProjectEntryEnabled else {
-            if let selected = selectedWorktreeId, isNoProjectWorktreeID(selected) {
-                selectWorktree(id: resolvedSelectionForActiveSpaceForStartup())
+            if projects.contains(where: \.isNoProject) {
+                _ = removeProject(id: ProjectConfig.noProjectID)
             }
             return
         }
         guard !projects.contains(where: \.isNoProject) else { return }
-        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        if let owner = noProjectEntryHomeOwner {
+            noProjectEntryLogger.info("No project entry unavailable: \(owner.name, privacy: .public) owns the home folder")
+            return
+        }
         do {
             _ = try await projectsManager.addProject(
-                path: home,
+                path: Self.noProjectEntryHome,
                 displayName: "No project",
                 icon: ProjectIcon(mode: .symbol, color: ProjectIcon.defaultColor, symbolName: "square.dashed"),
                 kind: .folder,
@@ -43,8 +47,40 @@ extension AppState {
         _ = await refreshAllProjectTopologies()
     }
 
+    /// The user's local project that already owns the home folder, as its
+    /// root or one of its worktrees. The entry stays off while there is one.
+    var noProjectEntryHomeOwner: ProjectConfig? {
+        let home = Self.canonicalLocalPath(Self.noProjectEntryHome.path)
+        return userProjects.first { project in
+            project.host == nil
+                && (Self.canonicalLocalPath(project.path) == home
+                    || projectsManager.worktrees(projectId: project.id).contains {
+                        Self.canonicalLocalPath($0.path.path) == home
+                    })
+        }
+    }
+
+    /// Releases the home folder from the built-in project before the user adds
+    /// a local project there. Returns false when the user kept it, for example
+    /// by cancelling the prompt for unsaved editor tabs.
+    func releaseHomeFolderFromNoProjectEntry(forAddingProjectAt path: URL, host: String?) -> Bool {
+        guard host == nil,
+              let builtIn = projects.first(where: \.isNoProject),
+              Self.canonicalLocalPath(path.path) == Self.canonicalLocalPath(builtIn.path)
+        else { return true }
+        return removeProject(id: builtIn.id)
+    }
+
     /// Whether `id` names the "No project" entry's row, enabled or not.
     func isNoProjectWorktreeID(_ id: String) -> Bool {
         projectsManager.worktrees(projectId: ProjectConfig.noProjectID).contains { $0.id == id }
+    }
+
+    private static var noProjectEntryHome: URL {
+        URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    }
+
+    private static func canonicalLocalPath(_ path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().path
     }
 }

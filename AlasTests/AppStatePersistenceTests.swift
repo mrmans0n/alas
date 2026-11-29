@@ -276,6 +276,24 @@ struct AppStatePersistenceTests {
         #expect(state.projectsManager.projects.map(\.id) == [existingProject.id])
     }
 
+    @Test func addingAProjectAtTheNoProjectEntrysFolderReplacesTheEntry() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        var builtIn = ProjectConfig(
+            id: ProjectConfig.noProjectID, name: "No project", path: home.path,
+            color: "#5fb7c4", addedAt: .distantPast
+        )
+        builtIn.kind = .folder
+        let state = AppState(store: RecordingStore(initialProjectsFile: ProjectsFile(projects: [builtIn])))
+
+        try await state.addProject(
+            path: home, displayName: "dotfiles", icon: .default(color: "#5fb7c4"), kind: .folder, id: "dotfiles"
+        )
+
+        #expect(state.projectsManager.projects.map(\.id) == ["dotfiles"])
+    }
+
     @Test func deletedWorktreeOverrideIsRemovedAndPersistedBeforeTopologyRefresh() throws {
         let persistedProject = ProjectConfig(
             id: "project",

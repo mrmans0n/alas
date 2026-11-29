@@ -5881,6 +5881,11 @@ final class AppState {
         guard !projectsManager.projects.contains(where: { $0.id == id }) else {
             throw ProjectCreationError.projectAlreadyExists
         }
+        guard releaseHomeFolderFromNoProjectEntry(forAddingProjectAt: path, host: host) else {
+            throw NSError(domain: "AppState", code: 3, userInfo: [
+                NSLocalizedDescriptionKey: "The No project entry still uses your home folder. Once its unsaved tabs are saved or closed, add the project again.",
+            ])
+        }
 
         let project = try await projectsManager.addProject(
             path: path,
@@ -6054,7 +6059,13 @@ final class AppState {
 
     @discardableResult
     func removeProject(id: String) -> Bool {
-        removeProjectResult(id: id) == .removed
+        let removed = removeProjectResult(id: id) == .removed
+        // Removing the user's home-folder project frees the home folder for
+        // the "No project" entry, if it is on.
+        if removed, id != ProjectConfig.noProjectID, config.noProjectEntryEnabled {
+            Task { @MainActor in await syncNoProjectEntry() }
+        }
+        return removed
     }
 
     private enum ProjectRemovalResult {
