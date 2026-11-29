@@ -144,6 +144,21 @@ struct ACPConfigOptionTests {
         #expect(option.currentStringValue == "low")
     }
 
+    @Test("reads a model entry's effort levels only from a version 1 record", arguments: [
+        (#"{"reasoningEfforts":{"version":1,"values":["low","high"],"recommended":"low"}}"#,
+         ACPModelReasoningEfforts(values: ["low", "high"], recommended: "low") as ACPModelReasoningEfforts?),
+        (#"{"reasoningEfforts":{"version":1,"values":["high"]}}"#, ACPModelReasoningEfforts(values: ["high"])),
+        (#"{"reasoningEfforts":{"version":2,"values":["high"]}}"#, nil),
+        (#"{"reasoningEfforts":{"version":1,"values":[]}}"#, nil),
+        (#"{"jetbrains":{"air":{"version":1,"reasoningEfforts":{"values":["high"]}}}}"#, nil),
+    ])
+    func decodesModelEfforts(meta: String, expected: ACPModelReasoningEfforts?) throws {
+        let json = #"{"value":"sonnet","name":"Sonnet","_meta":\#(meta)}"#
+        let item = try JSONDecoder().decode(ACPConfigOptionItem.self, from: Data(json.utf8))
+        #expect(item.reasoningEfforts == expected)
+        #expect(item.id == "sonnet")
+    }
+
     @Test("a stored copy of an option carries no recommendation")
     func encodingDropsRecommendation() throws {
         let option = ACPConfigOption(

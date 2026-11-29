@@ -280,7 +280,7 @@ struct ACPComposerChips {
             accent: accent,
             items: spec.options.map {
                 ACPSelectChip.Item(
-                    id: $0.id, name: $0.name, description: $0.description,
+                    id: $0.id, name: $0.name, description: itemDescription($0),
                     icon: $0.kind.map { .system($0.iconSystemName) },
                     badge: $0.id == spec.recommendedId ? "Recommended" : nil)
             },
@@ -291,6 +291,17 @@ struct ACPComposerChips {
             fallbackIcon: fallbackIcon,
             onSelect: { item in onSelect(spec, item.id) }
         )
+    }
+
+    /// A model's row names the effort levels that model offers, under its
+    /// description, in the effort chip's own words.
+    private func itemDescription(_ item: ChipSpec.Item) -> String? {
+        guard let efforts = item.reasoningEfforts else { return item.description }
+        let names = Dictionary(
+            (chipState.thinking?.options ?? []).map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let summary = ACPModelEfforts.summary(efforts, names: names)
+        guard let description = item.description, !description.isEmpty else { return summary }
+        return description + "\n" + summary
     }
 
     /// "Fast: On" when a value is selected, the bare prefix while pending.

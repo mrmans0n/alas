@@ -180,17 +180,44 @@ public struct ACPConfigOption: Codable, Equatable, Identifiable, Hashable, Senda
     }
 }
 
+/// A model's effort levels and the one the adapter recommends, from a `model`
+/// option entry's `_meta.reasoningEfforts` (our Claude and Codex adapter forks).
+public struct ACPModelReasoningEfforts: Decodable, Equatable, Hashable, Sendable {
+    public let values: [String]
+    public let recommended: String?
+
+    public init(values: [String], recommended: String? = nil) {
+        self.values = values
+        self.recommended = recommended
+    }
+}
+
 public struct ACPConfigOptionItem: Codable, Equatable, Identifiable, Hashable, Sendable {
     public let id: String
     public let name: String
     public let description: String?
     public let kind: ACPModeKind?
+    /// On a `model` option entry: that model's effort levels. Not encoded,
+    /// like `ACPConfigOption.recommendedValue`, so only a live adapter message
+    /// sets it.
+    public let reasoningEfforts: ACPModelReasoningEfforts?
 
-    public init(id: String, name: String, description: String? = nil, kind: ACPModeKind? = nil) {
+    public init(id: String, name: String, description: String? = nil, kind: ACPModeKind? = nil,
+                reasoningEfforts: ACPModelReasoningEfforts? = nil) {
         self.id = id
         self.name = name
         self.description = description
         self.kind = kind
+        self.reasoningEfforts = reasoningEfforts
+    }
+
+    private struct EffortsMetadata: Decodable {
+        struct Efforts: Decodable {
+            let version: Int
+            let values: [String]
+            let recommended: String?
+        }
+        let reasoningEfforts: Efforts?
     }
 
     // Wire format uses `value` for the option identifier; accept both
@@ -207,6 +234,10 @@ public struct ACPConfigOptionItem: Codable, Equatable, Identifiable, Hashable, S
         description = try? c.decode(String.self, forKey: .description)
         let meta = (try? c.decodeIfPresent(ACPModeKindMetadata.self, forKey: .meta)) ?? nil
         kind = meta?.kind.flatMap(ACPModeKind.init(rawValue:))
+        let efforts = ((try? c.decodeIfPresent(EffortsMetadata.self, forKey: .meta)) ?? nil)?.reasoningEfforts
+        reasoningEfforts = efforts.flatMap {
+            $0.version == 1 && !$0.values.isEmpty ? ACPModelReasoningEfforts(values: $0.values, recommended: $0.recommended) : nil
+        }
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
