@@ -392,7 +392,6 @@ final class SessionWorkspace {
     /// read it or doesn't answer within 10 s, and in a checkout when the file isn't in the focused
     /// member: peeking never moves the focus.
     func peekFile(_ sessionPath: String) async -> String? {
-        guard hub.state(of: hostID) == .online else { return nil }
         let path: String
         if let checkout {
             guard let found = checkout.memberFile(atRootRelative: sessionPath),
@@ -401,6 +400,12 @@ final class SessionWorkspace {
         } else {
             path = sessionPath
         }
+        return await peekRepositoryFile(path)
+    }
+
+    /// `peekFile` for `path` relative to the repository Changes and Files read, as review comments name it.
+    func peekRepositoryFile(_ path: String) async -> String? {
+        guard hub.state(of: hostID) == .online else { return nil }
         if peekWaiters[path] == nil { sendRead(.file(path: path)) }
         let timeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))

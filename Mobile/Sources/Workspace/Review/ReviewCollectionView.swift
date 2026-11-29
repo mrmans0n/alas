@@ -282,7 +282,7 @@ final class ReviewCollectionController: UIViewController, UICollectionViewDelega
             var hunks: [RemoteDiffHunk] = []
             if case .hunks(let found, _) = entry.content { hunks = found }
             // Threads first: under the same line, the provider's conversation reads before the drafts answering it.
-            let placed = ReviewCommentPlacement.place(threads.map(Self.placeable) + comments.map(Self.placeable), in: hunks)
+            let placed = ReviewCommentPlacement.place(threads.map(Self.placeable) + comments.map(ReviewPlaceable.init), in: hunks)
             for (thread, place) in zip(threads, placed) {
                 let id = Self.rowID(thread)
                 if thread.isOutdated || (place.row == nil && thread.anchor != nil) { outdated.insert(id) } else { outdated.remove(id) }
@@ -337,13 +337,6 @@ final class ReviewCollectionController: UIViewController, UICollectionViewDelega
                 as? FileHeaderView { configure(view, section: indexPath.section) }
         }
         placePill()
-    }
-
-    private static func placeable(_ comment: RemoteReviewComment) -> ReviewPlaceable {
-        guard case .line(let side, let start, let end, let quoted) = comment.anchor else {
-            return ReviewPlaceable(id: comment.id, side: nil, line: nil, endLine: nil)
-        }
-        return ReviewPlaceable(id: comment.id, side: side, line: start, endLine: end, selectedText: quoted)
     }
 
     private static func rowID(_ thread: RemoteProviderThread) -> String { "thread:" + thread.id }

@@ -61,6 +61,8 @@ private struct ReviewDetailView: View {
     let workspace: SessionWorkspace
     let summary: RemoteReviewSummary
     @State private var review: Load<RemoteReview> = .loading
+    /// Where comments whose code has moved read now, by id.
+    @State private var moved: [String: ClosedRange<Int>] = [:]
     @State private var threads: Load<RemoteProviderReview> = .loading
     @State private var composing: Composing?
     @State private var deleting: RemoteReviewComment?
@@ -187,7 +189,7 @@ private struct ReviewDetailView: View {
             ForEach(files, id: \.key) { path, comments in
                 Section {
                     ForEach(comments.sorted(by: Self.order)) { comment in
-                        CommentRow(comment: comment, sent: review.sent[comment.id])
+                        CommentRow(comment: comment, sent: review.sent[comment.id], moved: moved[comment.id])
                             .swipeActions(edge: .leading) {
                                 if comment.isOpen {
                                     Button("Resolve", systemImage: "checkmark") { change(.resolve(commentID: comment.id)) }.tint(.green)
@@ -281,9 +283,27 @@ private struct ReviewDetailView: View {
 
     private func loadDrafts() async {
         switch await workspace.review(summary.id) {
-        case .success(let found): review = .loaded(found)
+        case .success(let found):
+            review = .loaded(found)
+            moved = await movedComments(found)
         case .failure(let failure): review = .failed(failure.message)
         }
+    }
+
+    /// As the diff shows them: a local change's new side is the file on disk, so a comment that quotes its
+    /// code follows it there. Staged comments, commits and pull requests keep their lines.
+    private func movedComments(_ review: RemoteReview) async -> [String: ClosedRange<Int>] {
+        guard summary.kind == "local-changes" else { return [:] }
+        let quoting = review.comments.filter { comment in
+            guard comment.fileID.namespace != "staged", case .line("new", _, _, _?) = comment.anchor else { return false }
+            return true
+        }
+        var moved: [String: ClosedRange<Int>] = [:]
+        for (path, comments) in Dictionary(grouping: quoting, by: \.path) {
+            guard let text = await workspace.peekRepositoryFile(path) else { continue }
+            moved.merge(ReviewCommentPlacement.moved(comments.map(ReviewPlaceable.init), inFile: text)) { $1 }
+        }
+        return moved
     }
 
     private func loadThreads() async {
@@ -327,6 +347,7 @@ private extension RemoteReviewComment {
 private struct CommentRow: View {
     let comment: RemoteReviewComment
     let sent: RemoteReviewSent?
+    let moved: ClosedRange<Int>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -361,7 +382,8 @@ private struct CommentRow: View {
         case .file: return "File"
         case .image: return "Image"
         case .line(let side, let start, let end, _):
-            let range = end.flatMap { $0 != start ? "L\(start)–\($0)" : nil } ?? "L\(start)"
+            let (start, end) = moved.map { ($0.lowerBound, $0.upperBound) } ?? (start, end ?? start)
+            let range = end != start ? "L\(start)–\(end)" : "L\(start)"
             return range + (side == "old" ? " (old)" : "")
         }
     }
