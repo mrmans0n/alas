@@ -16,8 +16,11 @@ extension AlasCoreContext {
         ).agent else {
             throw HostError.failed(message: "Pick an AI tool in Alas Settings → Changes.")
         }
+        let staged = try await Process.git(["diff", "--cached", "--name-only"], cwd: worktree.path)
+        guard !staged.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw HostError.failed(message: "Nothing is staged.")
+        }
         let payload = try await CommitContextBuilder.staged(worktreePath: worktree.path, base: nil, priorMessage: nil)
-        guard !payload.hasSuffix("---\n") else { throw HostError.failed(message: "Nothing is staged.") }
         let message: GeneratedMessage
         do {
             message = try await AgentRunner.runPrompt(

@@ -632,6 +632,7 @@ private struct CommitSheet: View {
     @State private var message = ""
     @State private var suggesting = false
     @State private var writing = false
+    @State private var wrote = false
     @State private var writeError: String?
     @FocusState private var subjectFocused: Bool
 
@@ -648,11 +649,14 @@ private struct CommitSheet: View {
                     Section {
                         // As the Mac's AI button does, the agent's message replaces what is there.
                         Button {
+                            // As the Mac's `runGenerate` does, the automatic suggestion stops here.
+                            suggesting = false
                             writing = true
                             writeError = nil
                             Task {
                                 switch await write() {
                                 case .success(let message):
+                                    wrote = true
                                     subject = message.subject
                                     self.message = message.body ?? ""
                                 case .failure(let failure):
@@ -679,7 +683,7 @@ private struct CommitSheet: View {
                 suggesting = true
                 let suggestion = await suggest()
                 suggesting = false
-                guard let suggestion, !Task.isCancelled else { return }
+                guard let suggestion, !Task.isCancelled, !writing, !wrote else { return }
                 if subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { subject = suggestion.subject }
                 if message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { message = suggestion.body ?? "" }
             }
