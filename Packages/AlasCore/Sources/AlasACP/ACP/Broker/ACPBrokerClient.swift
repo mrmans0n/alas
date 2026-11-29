@@ -196,9 +196,11 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     private var pendingInboundCursors: [JSONRPCID: ACPBrokerEventCursor] = [:]
     private var pendingOutboundRequestIds: Set<JSONRPCID> = []
     private var operationCompletionCursors: [ACPBrokerOperationKey: ACPBrokerEventCursor] = [:]
-    /// `_yieldedUpdateCount` when an operation's completion was first dispatched,
-    /// which places its response among the updates (see `ACPResponse.updatesYieldedBefore`).
-    private var operationCompletionUpdateCounts: [ACPBrokerOperationKey: Int] = [:]
+    /// `_yieldedUpdateCount` when an operation's latest successful completion
+    /// was dispatched, which places its response among the updates (see
+    /// `ACPResponse.updatesYieldedBefore`). A hook-review rejection is skipped:
+    /// the operation is retried under the same key and its answer comes later.
+    private var operationCompletionUpdateCounts: [ACPBrokerOperationKey: (cursor: ACPBrokerEventCursor, count: Int)] = [:]
     private var preRegisteredOperationKeyRefCounts: [ACPBrokerOperationKey: Int] = [:]
     private var preRegisteredOperationCompletions:
         [ACPBrokerOperationKey: (outcome: ACPBrokerRPCOutcome, cursor: ACPBrokerEventCursor)] = [:]
@@ -716,7 +718,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
                     }
                 }
             )
-            response.updatesYieldedBefore = stateLock.withLock { operationCompletionUpdateCounts[operationKey] }
+            response.updatesYieldedBefore = stateLock.withLock { operationCompletionUpdateCounts[operationKey]?.count }
             return response
         }
     }
@@ -1092,14 +1094,14 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         case .operationCompleted(let operationKey, let outcome):
             inFlightPromptOperationKeys.remove(operationKey)
             operationCompletionCursors[operationKey] = max(operationCompletionCursors[operationKey] ?? event.cursor, event.cursor)
-            if operationCompletionUpdateCounts[operationKey] == nil {
-                operationCompletionUpdateCounts[operationKey] = _yieldedUpdateCount
-            }
             if let error = outcome.error, ACPCodexHookReviewError.classify(error) != nil {
                 if preRegisteredOperationKeyRefCounts[operationKey] != nil {
                     reviewRejectionsAwaitingSnapshot[operationKey] = max(reviewRejectionsAwaitingSnapshot[operationKey] ?? event.cursor, event.cursor)
                 }
                 break
+            }
+            if operationCompletionUpdateCounts[operationKey].map({ $0.cursor < event.cursor }) ?? true {
+                operationCompletionUpdateCounts[operationKey] = (event.cursor, _yieldedUpdateCount)
             }
             // Protect this cursor from `ackAfterEarlierDurableEvents`
             // immediately, at the moment ANY caller observes it — not only

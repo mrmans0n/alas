@@ -1028,6 +1028,37 @@ struct ACPBrokerClientTests {
         }
     }
 
+    /// A load that hook review rejects is retried under the same key; its
+    /// response follows the successful completion, not the rejected one.
+    @Test func responsePlacesItselfAtTheSuccessfulCompletion() async throws {
+        let service = MockBrokerService()
+        let key = ACPBrokerOperationKey(rawValue: "startup:local:session/load:remote-1")
+        let rejection = JSONRPCError(code: -32044, message: "Changed", data: AnyCodable(["kind": "codex_hook_changed"]))
+        await service.enqueueAttach(events: [])
+        await service.enqueueSendResult(ACPBrokerSendResult(
+            requestId: ACPBrokerAdapterRequestID(rawValue: 1),
+            replayed: false,
+            result: .object(["sessionId": .string("remote-1")]),
+            pending: false
+        ))
+        await service.enqueueAttach(events: [
+            .init(cursor: .init(rawValue: 5), kind: .operationCompleted(operationKey: key, outcome: .init(result: nil, error: rejection))),
+            sessionUpdateEvent(cursor: .init(rawValue: 6), text: "replayed"),
+            .init(cursor: .init(rawValue: 7), kind: .operationCompleted(
+                operationKey: key, outcome: .init(result: .object(["sessionId": .string("remote-1")]), error: nil))),
+        ])
+        let client = makeClient(service: service)
+        try await client.start()
+
+        let response = try await client.send(ACPRequest(
+            method: "session/load",
+            params: ACPSessionLoadParams(cwd: "/tmp", sessionId: "remote-1", mcpServers: []),
+            brokerOperationKey: key.rawValue
+        ))
+
+        #expect(response.updatesYieldedBefore == 1)
+    }
+
     /// A concurrent replay that skips a claimed cursor and records the next
     /// completion reads the update count at that instant
     /// (`ACPResponse.updatesYieldedBefore`), so the claimed notification's
