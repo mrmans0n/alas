@@ -269,6 +269,7 @@ struct RootView: View {
                 },
                 right: { collapsed in rightContent(selection: rightPaneSelection, collapsed: collapsed) }
             )
+            .safeAreaInset(edge: .bottom, spacing: 0) { PluginWorkspaceFooter(state: state) }
         }
     }
 

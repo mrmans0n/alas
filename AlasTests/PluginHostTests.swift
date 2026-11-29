@@ -1239,6 +1239,37 @@ struct PluginHostTests {
         #expect(host.decorations.isEmpty)
     }
 
+    @Test(arguments: [18, 19])
+    func footerBelongsToItsRunningInstance(api: Int) async throws {
+        let manifest = #"{"id":"io.test.footer","name":"Footer","version":"1","api":\#(api),"entry":"p.js"}"#
+        func publish(_ items: String) -> PluginFixtureStep {
+            .send(#"{"jsonrpc":"2.0","method":"footer/set","params":{"items":[\#(items)]}}"#)
+        }
+        let host = try makeHost([
+            [.send(activateOK), publish(#"{"id":"old","label":"Old"}"#),
+             publish(#"{"id":"build","label":"Build","meter":0,"values":[{"label":"Tests","text":"2/3"}]}"#)],
+        ], manifest: manifest)
+        await host.activate()
+        #expect(host.state == .active)
+        #expect(host.footerItems.map(\.id) == (api >= 19 ? ["build"] : []))
+        await host.deactivate()
+        #expect(host.footerItems.isEmpty)
+    }
+
+    @Test(arguments: [
+        #"{"id":"a","label":"A"},{"id":"a","label":"B"}"#,
+        #"{"id":"a","label":"A","meter":1.1}"#,
+        #"{"id":"a","label":"A","command":"undeclared"}"#,
+    ])
+    func malformedFooterCannotLeaveItemsVisible(items: String) async throws {
+        let host = try makeHost([[.send(activateOK),
+            .send(#"{"jsonrpc":"2.0","method":"footer/set","params":{"items":[\#(items)]}}"#)]],
+            manifest: #"{"id":"io.test.footer","name":"Footer","version":"1","api":19,"entry":"p.js"}"#)
+        await host.activate()
+        #expect(host.state == .failed("plugin sent a malformed footer/set"))
+        #expect(host.footerItems.isEmpty)
+    }
+
     /// A panel at a location with a worktree or run must name it, and shows only for that place and while not empty.
     @Test func inlinePanelsRenderForTheirPlaceAndHideWhileEmpty() async throws {
         let checks = PluginPanelPlace(panel: "checks", worktree: "wt")

@@ -191,6 +191,7 @@ public final class PluginHost {
     public private(set) var panelPlaces: [String: PluginPanelPlace] = [:]
     /// Badges the plugin put on rows with `decorations/set`. Cleared whenever the instance ends.
     public private(set) var decorations: [PluginDecorationKey: [PluginDecoration]] = [:]
+    public private(set) var footerItems: [PluginFooter.Item] = []
     /// Rail badges of `right` panels, by id (API 15). Cleared whenever the instance ends.
     public private(set) var panelBadges: [String: PluginPanelBadge] = [:]
     /// Long-running processes this instance started, shown in the Run tab; kept after they exit until the next start.
@@ -538,6 +539,7 @@ public final class PluginHost {
         panelPlaces = [:]
         decorations = [:]
         panelBadges = [:]
+        footerItems = []
         lastTick = nil
     }
 
@@ -1534,6 +1536,12 @@ public final class PluginHost {
             case .failure(let error):
                 return .violation(Self.bounded("plugin sent a malformed view/render: \(error.reason)"))
             }
+        case "footer/set" where manifest.api >= 19:
+            guard let footer = try? JSONDecoder().decode(PluginParams<PluginFooter>.self, from: data).params,
+                  footer.isValid(commands: Set(manifest.commands.map(\.id)))
+            else { return .violation("plugin sent a malformed footer/set") }
+            if footerItems != footer.items { footerItems = footer.items }
+            return .none
         case "decorations/set" where manifest.api >= 6:
             guard let params = try? JSONDecoder().decode(PluginParams<PluginDecorationSetParams>.self, from: data).params else {
                 return .violation("plugin sent a malformed decorations/set")
