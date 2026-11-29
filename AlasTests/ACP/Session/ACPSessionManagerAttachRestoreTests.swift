@@ -3930,6 +3930,47 @@ struct ACPSessionManagerAttachRestoreTests {
         #expect(session.chipState.thinking?.currentId == (keeps ? "high" : "medium"))
     }
 
+    /// The user picks another effort while the model switch is in flight: that
+    /// pick wins over the effort the switch would keep.
+    @Test("an effort picked during a model switch is not overridden")
+    func effortPickedDuringModelSwitchWins() async throws {
+        let store = try ACPSessionStore(path: tmpStorePath())
+        try store.upsertSession(row(remoteSessionId: "remote-old"))
+        let client = ACPMockClient()
+        scriptInitialize(client)
+        func options(model: String, effort: String) -> Data {
+            Data(#"""
+            {"configOptions":[{"id":"model","name":"Model","type":"select","category":"model","currentValue":"\#(model)",
+            "options":[{"value":"a","name":"A"},{"value":"b","name":"B","_meta":{"reasoningEfforts":{"version":1,"values":["low","medium","high"]}}}]},
+            {"id":"effort","name":"Effort","type":"select","category":"thought_level","currentValue":"\#(effort)",
+            "options":[{"value":"low","name":"Low"},{"value":"medium","name":"Medium"},{"value":"high","name":"High"}]}]}
+            """#.utf8)
+        }
+        client.script(method: "session/load") { _ in options(model: "a", effort: "high") }
+        let modelGate = AttachPhaseGate()
+        client.scriptAsync(method: "session/set_config_option") { request in
+            let params = try #require(request.params as? ACPSessionSetConfigOptionParams)
+            // The adapter applies the effort pick while the switch is in flight.
+            guard params.configId == "model" else { return options(model: "b", effort: "low") }
+            await modelGate.enterAndWait()
+            return options(model: "b", effort: "medium")
+        }
+        let manager = manager(store: store, client: client)
+        let session = try #require(manager.placeholderSession(id: "local"))
+        await manager.hydrateIfNeeded(id: "local")
+        await manager.attach(to: session.id, freshlyCreated: false)
+
+        let modelSwitch = try #require(manager.setConfigOption(for: session.id, configId: "model", value: .string("b")))
+        try await waitUntilAsync { await modelGate.hasEntered }
+        await manager.setConfigOption(for: session.id, configId: "effort", value: .string("low"))?.value
+        await modelGate.release()
+        await modelSwitch.value
+
+        let sets = client.sent.compactMap { $0.params as? ACPSessionSetConfigOptionParams }
+        #expect(sets.map(\.value) == [.string("b"), .string("low")])
+        #expect(session.chipState.thinking?.currentId == "low")
+    }
+
     @Test("a failed apply keeps the live recommendation, and only the choice is stored")
     func failedApplyKeepsLiveRecommendation() async throws {
         let store = try ACPSessionStore(path: tmpStorePath())
