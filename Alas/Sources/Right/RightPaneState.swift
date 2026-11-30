@@ -4,12 +4,14 @@ import Observation
 import os
 
 enum RightPaneTab: String {
-    case changes, files, agent, run, schedules, device
+    case changes, files, artifacts, agent, run, schedules, device
 
     /// Folder projects have no git, so no Changes tab. Devices shows where the
-    /// Mac can run worktree VMs or iOS simulators.
-    static func available(isFolder: Bool = false, devices: Bool = false) -> [Self] {
-        let tabs: [Self] = isFolder ? [.files, .agent, .run, .schedules] : [.changes, .files, .agent, .run, .schedules]
+    /// Mac can run worktree VMs or iOS simulators. Artifacts is offered for
+    /// local owners only.
+    static func available(isFolder: Bool = false, devices: Bool = false, artifacts: Bool = false) -> [Self] {
+        let files: [Self] = (isFolder ? [.files] : [.changes, .files]) + (artifacts ? [.artifacts] : [])
+        let tabs = files + [.agent, .run, .schedules]
         return devices ? tabs + [.device] : tabs
     }
 
@@ -88,7 +90,7 @@ final class RightPaneState: GGSplitCommitServicing {
         // Design captures open on another tab without clicking; see scripts/design/README.md.
         if let raw = ProcessInfo.processInfo.environment["ALAS_CAPTURE_RIGHT_TAB"],
            let tab = RightPaneTab(rawValue: raw),
-           RightPaneTab.available(isFolder: isFolder, devices: true).contains(tab) {
+           RightPaneTab.available(isFolder: isFolder, devices: true, artifacts: true).contains(tab) {
             return tab
         }
         #endif

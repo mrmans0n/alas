@@ -10,7 +10,7 @@ struct ACPArtifactCard: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: iconName)
+            Image(systemName: reference.kind.iconName)
                 .font(scale.meta.font(weight: .semibold))
                 .foregroundStyle(theme.color("accent"))
                 .frame(width: 18, height: 18)
@@ -35,27 +35,9 @@ struct ACPArtifactCard: View {
         .clipShape(.rect(cornerRadius: scale.radius.medium))
     }
 
-    private var iconName: String {
-        switch reference.kind {
-        case .html: "doc.richtext"
-        case .markdown: "doc.text"
-        case .image: "photo"
-        case .other: "doc"
-        }
-    }
-
-    private var kindName: String {
-        switch reference.kind {
-        case .html: "HTML"
-        case .markdown: "Markdown"
-        case .image: "Image"
-        case .other: "File"
-        }
-    }
-
     private var detail: String {
         [
-            kindName,
+            reference.kind.displayName,
             "v\(reference.version)",
             ByteCountFormatter.string(fromByteCount: Int64(reference.byteSize), countStyle: .file),
         ].joined(separator: " · ")

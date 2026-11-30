@@ -31,6 +31,8 @@ enum RightPaneToolbarModel {
             return branch.isEmpty ? "Detached HEAD" : branch
         case .files:
             return "Working tree"
+        case .artifacts:
+            return "Artifacts"
         case .agent:
             guard activeAgentCount > 0 else { return "No agents" }
             guard waitingAgentCount > 0 else { return "\(activeAgentCount) active" }
@@ -52,7 +54,7 @@ enum RightPaneToolbarModel {
         switch tab {
         case .files:
             return .search
-        case .changes, .agent, .run, .schedules, .device:
+        case .changes, .artifacts, .agent, .run, .schedules, .device:
             return .none
         }
     }

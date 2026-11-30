@@ -418,6 +418,7 @@
 		32A11F8AF508AA2A7D3EF788 /* ThemeEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7BF6F2D792F7DFAE3DA8E597 /* ThemeEnvironment.swift */; };
 		32A4E1C6A5A43C8B9C47C3C9 /* MergeOperationState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 542B9A0D90AC20BBCA6073F8 /* MergeOperationState.swift */; };
 		32B3513F0BFC2F9B72763773 /* GitHubCLIProviderVerdictTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48594A1746139E9C11B175FF /* GitHubCLIProviderVerdictTests.swift */; };
+		32B8A3A4A4735EBFE4932A1F /* ArtifactKind+Display.swift in Sources */ = {isa = PBXBuildFile; fileRef = 104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */; };
 		32F202FB1BC376A6B4088D08 /* ACPSessionForkManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4723038DCD9A70A7DB96D13E /* ACPSessionForkManagerTests.swift */; };
 		3326658AC801C394C43AC8A2 /* SearchKbd.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36992F601C8EB6C3D45B584F /* SearchKbd.swift */; };
 		33376EB37508D556E2385D33 /* ACPSessionUpdateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5D62D907375A5CBAED1E698 /* ACPSessionUpdateTests.swift */; };
@@ -571,6 +572,7 @@
 		45662ECAA60BB27895E0B0EB /* DiffPaneRowPlanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D831DF53F0548536E919CA30 /* DiffPaneRowPlanTests.swift */; };
 		457553A235F8D1C2FD22CFFD /* LocalTextModelStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC001812B909166E5E8B5B1E /* LocalTextModelStoreTests.swift */; };
 		4588452A485D34C0365F8436 /* PairedMacEntryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4150EC522DE56A31DACBEF /* PairedMacEntryTests.swift */; };
+		458A069ED6266B9E391502B5 /* ArtifactsRailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA062B45656A14405FD27F6D /* ArtifactsRailView.swift */; };
 		45A09649E0861956EB4366D5 /* ComputerUseAXActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7302D00E1D18178F864BF44 /* ComputerUseAXActions.swift */; };
 		45B14EFA547AACAB5539504B /* ThreePaneSizing.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEC68B05B719B9235865027F /* ThreePaneSizing.swift */; };
 		45CD675EC237B954C0BAAE82 /* WorkspaceMemberReviewRollupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2095AC0451AF13ECED80E1F2 /* WorkspaceMemberReviewRollupTests.swift */; };
@@ -2237,6 +2239,7 @@
 		0FB91182CAC794B0BEDD222D /* ACPThoughtView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPThoughtView.swift; sourceTree = "<group>"; };
 		100091C8ABC3F3FA66C744E9 /* HoverHighlightFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverHighlightFeatureTests.swift; sourceTree = "<group>"; };
 		1003EEEA51DA385A0DD57CA0 /* ThemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStoreTests.swift; sourceTree = "<group>"; };
+		104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArtifactKind+Display.swift"; sourceTree = "<group>"; };
 		10602801D3FA990E60CB072D /* ACPQueueHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPQueueHeader.swift; sourceTree = "<group>"; };
 		10E6555B18FE1822F3815D18 /* RemotePairingApprovalIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairingApprovalIntegrationTests.swift; sourceTree = "<group>"; };
 		10E9A3EA1F28833042AD211F /* AgentBadgePopoverModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentBadgePopoverModelTests.swift; sourceTree = "<group>"; };
@@ -3800,6 +3803,7 @@
 		D9C7B2268F3CE7A5FEDF8580 /* ProjectMCPServerEditorPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectMCPServerEditorPolicy.swift; sourceTree = "<group>"; };
 		D9CEF76FBF31C0DA4B19B692 /* AppKitDiffScroller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKitDiffScroller.swift; sourceTree = "<group>"; };
 		D9E6D61B213F3378243B4A26 /* AlasField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlasField.swift; sourceTree = "<group>"; };
+		DA062B45656A14405FD27F6D /* ArtifactsRailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactsRailView.swift; sourceTree = "<group>"; };
 		DA37989E95747FA367AB10B0 /* DeviceEntryActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceEntryActions.swift; sourceTree = "<group>"; };
 		DA5A64AEDC7F12F08DA8D2A5 /* RepoSelectorRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoSelectorRow.swift; sourceTree = "<group>"; };
 		DA92DF8763DF7CC38F321E8A /* PaneCollapseMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCollapseMotion.swift; sourceTree = "<group>"; };
@@ -7311,6 +7315,8 @@
 				C0C205B7E6698D30183B06FF /* AppState+Artifacts.swift */,
 				309BD8C2689470F45FBA9368 /* ArtifactFolderMonitor.swift */,
 				1E72D9200665AD746EEFC6F0 /* ArtifactHTMLView.swift */,
+				104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */,
+				DA062B45656A14405FD27F6D /* ArtifactsRailView.swift */,
 				A21B3E138A352FE8BC1867B7 /* ArtifactTabView.swift */,
 			);
 			path = Artifacts;
@@ -8180,7 +8186,9 @@
 				3B0629E55CC38A713F763AA8 /* AppearancePane.swift in Sources */,
 				CB60482E7D9B8E56A87DD69E /* ArtifactFolderMonitor.swift in Sources */,
 				1F065A67D2C15B2CABF0C01D /* ArtifactHTMLView.swift in Sources */,
+				32B8A3A4A4735EBFE4932A1F /* ArtifactKind+Display.swift in Sources */,
 				7F5D36F88F381F56D7A69152 /* ArtifactTabView.swift in Sources */,
+				458A069ED6266B9E391502B5 /* ArtifactsRailView.swift in Sources */,
 				17EA736FA0386E75D8D42B2E /* AttachIssueDialog.swift in Sources */,
 				4DE075F8DA19958C4D55D671 /* AttachIssueDialogModel.swift in Sources */,
 				597B1697EFF3B1CE03D538A3 /* AttentionInboxView.swift in Sources */,

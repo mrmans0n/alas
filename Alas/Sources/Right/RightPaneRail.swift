@@ -78,6 +78,7 @@ struct RightPaneRail: View {
         switch tab {
         case .changes: return "Changes"
         case .files:   return "Files"
+        case .artifacts: return "Artifacts"
         case .agent:   return "Agent"
         case .run:     return "Run"
         case .schedules: return "Schedules"
@@ -89,6 +90,7 @@ struct RightPaneRail: View {
         switch tab {
         case .changes: return "diff"
         case .files:   return "folder"
+        case .artifacts: return "doc.richtext"
         case .agent:   return "cpu"
         case .run:     return "play"
         case .schedules: return "clock"
