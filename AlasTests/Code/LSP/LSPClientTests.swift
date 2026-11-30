@@ -195,10 +195,11 @@ struct LSPClientLifecycleTests {
         #expect(tail.finish() == testCase.expected)
     }
 
-    @Test("initialize handshake completes when server returns capabilities")
+    @Test("initialize sends the project root as a named workspace folder")
     func handshake() async throws {
         let transport = FakeTransport()
-        let client = LSPClient(transport: transport, language: "swift", rootURI: "file:///tmp")
+        let rootURI = "file:///tmp/My%20%22Project%22"
+        let client = LSPClient(transport: transport, language: "python", rootURI: rootURI)
         transport.onSend = { sent in
             if sent.contains("\"method\":\"initialize\"") {
                 // reply with id matching the request
@@ -206,6 +207,12 @@ struct LSPClientLifecycleTests {
             }
         }
         try await client.initialize()
+        let initialize = try #require(transport.sent.first)
+        let params = try LSPJSONValue.decode(from: Data(initialize.utf8))["params"]
+        #expect(params?["rootUri"] == .string(rootURI))
+        #expect(params?["workspaceFolders"] == .array([.object([
+            "uri": .string(rootURI), "name": .string(#"My "Project""#)
+        ])]))
         let isReady = await client.isReady
         #expect(isReady)
         transport.finish()
