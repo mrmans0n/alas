@@ -1048,7 +1048,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             // lies above the window cannot claim a different call inside it.
             let head = min(transcript.visibleHead, messages.count)
             let tail = max(head, min(transcript.visibleTailBound, messages.count))
-            let hiddenToolCallIds = ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: messages)
+            let hiddenToolCallIds = ACPToolCallPresentation.hiddenToolCallIds(in: messages)
             let rows = ACPTranscriptVisibleRow.rows(
                 messages: messages,
                 visibleHead: head,
@@ -1949,7 +1949,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             }
             // Hidden messages never become rows; land on the nearest message that does.
             let messages = host.transcript.messages
-            let hiddenToolCallIds = ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: messages)
+            let hiddenToolCallIds = ACPToolCallPresentation.hiddenToolCallIds(in: messages)
             func isHidden(_ index: Int) -> Bool {
                 ACPTranscriptVisibleRow.isHidden(messages[index], hiddenToolCallIds: hiddenToolCallIds)
             }

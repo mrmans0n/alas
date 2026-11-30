@@ -10350,21 +10350,34 @@ extension ACPSessionManager {
     /// Append a visual aid an agent showed. True only once its row is written,
     /// so `visual_show` never reports a visual that a reload would lose.
     public func showVisualAid(_ visual: ACPVisualAid, in sessionId: ACPSession.ID) async -> Bool {
-        guard legacyRuntimeAllowed(sessionId) else { return false }
-        guard !mergingForks.contains(sessionId), sessions[sessionId] != nil else { return false }
+        guard let runner = await confirmedWriterRunner(for: sessionId) else { return false }
+        return await runner.appendAndPersistVisualAidAwaitingResult(visual)
+    }
+
+    /// Record a published artifact Version's card. True only once its row is
+    /// written, so `artifact_publish` never reports a card a reload would lose.
+    public func recordArtifact(_ reference: ACPArtifactReference, in sessionId: ACPSession.ID) async -> Bool {
+        guard let runner = await confirmedWriterRunner(for: sessionId) else { return false }
+        return await runner.recordArtifactAwaitingResult(reference)
+    }
+
+    /// The runner of a session this instance writes, once the writer lease is
+    /// confirmed. The call may be relayed from an SSH host, so the cached
+    /// writer observation is not enough: confirm authority, then make sure
+    /// neither the session nor its runner was replaced meanwhile. A takeover
+    /// landing during the confirmation yields nil.
+    private func confirmedWriterRunner(for sessionId: ACPSession.ID) async -> ACPSessionRunner? {
+        guard legacyRuntimeAllowed(sessionId) else { return nil }
+        guard !mergingForks.contains(sessionId), sessions[sessionId] != nil else { return nil }
         await awaitBackfill(id: sessionId)
         guard !mergingForks.contains(sessionId), let session = sessions[sessionId],
               let runner = runners[sessionId], isWriter(for: sessionId)
-        else { return false }
-        // The call may be relayed from an SSH host, so the cached writer
-        // observation is not enough: confirm authority, then make sure
-        // neither the session nor its runner was replaced meanwhile. A
-        // takeover landing during the confirmation leaves nothing appended.
+        else { return nil }
         guard await confirmedWriterLease(for: sessionId),
               !mergingForks.contains(sessionId), sessions[sessionId] === session,
               runners[sessionId] === runner, isWriter(for: sessionId)
-        else { return false }
-        return await runner.appendAndPersistVisualAidAwaitingResult(visual)
+        else { return nil }
+        return runner
     }
 
     /// Store the user's answer on the visual and start sending it to the agent

@@ -50,4 +50,31 @@ extension ACPToolCallPresentation {
         }
         return embeddedCalls.filter { latestStatus[$0] == "completed" }
     }
+
+    /// Completed `artifact_publish` calls whose card names them.
+    public static func hiddenArtifactPublishToolCallIds(
+        in messages: some BidirectionalCollection<ACPMessage>
+    ) -> Set<String> {
+        var named = Set<String>()
+        for message in messages {
+            if case .artifact(let reference) = message, let toolCallId = reference.toolCallId {
+                named.insert(toolCallId)
+            }
+        }
+        guard !named.isEmpty else { return [] }
+        var latestStatus: [String: String] = [:]
+        for message in messages {
+            if case .toolCall(let toolCall) = message, named.contains(toolCall.toolCallId) {
+                latestStatus[toolCall.toolCallId] = toolCall.status
+            }
+        }
+        return named.filter { latestStatus[$0] == "completed" }
+    }
+
+    /// Every tool call a row stands in for: embedded visuals and artifact cards.
+    public static func hiddenToolCallIds(
+        in messages: some BidirectionalCollection<ACPMessage>
+    ) -> Set<String> {
+        hiddenVisualShowToolCallIds(in: messages).union(hiddenArtifactPublishToolCallIds(in: messages))
+    }
 }

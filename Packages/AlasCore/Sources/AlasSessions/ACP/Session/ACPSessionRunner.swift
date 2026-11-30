@@ -6266,15 +6266,8 @@ extension ACPSessionRunner {
             if case .visualAid(let existing) = $0 { return existing.id == visual.id }
             return false
         }) {
-            if index == session.transcript.messages.count - 1 {
-                session.removeVisualAid(id: visual.id)
-                // Nothing was stored at or after this index, so the caches must not claim otherwise.
-                persistedMessageCount = min(persistedMessageCount, index)
-                lastPersistedPayloads = lastPersistedPayloads.filter { $0.key < index }
-            } else {
-                written = await awaitingWrite(ofRowAt: index) {
-                    persistIndices([index])
-                }
+            written = await resolveFailedFirstWrite(ofRowAt: index) {
+                _ = session.removeVisualAid(id: visual.id)
             }
         }
         if !written { failedFirstWriteVisualAidIDs.insert(visual.id) }
@@ -6311,6 +6304,53 @@ extension ACPSessionRunner {
         return await awaitingWrite(ofRowAt: index) {
             persistIndices([index])
         }
+    }
+
+    /// Record a published artifact Version and report whether its row reached the store. A path
+    /// keeps one card per turn: a republish before the next user message replaces that card in
+    /// place (keeping its id), and an unchanged republish of a stored card writes nothing. A failed
+    /// first write of an appended card is handled like a failed visual card.
+    public func recordArtifactAwaitingResult(_ reference: ACPArtifactReference) async -> Bool {
+        guard holdsLeaseForWrite() else { return false }
+        switch ACPArtifactCardPlacement.of(path: reference.path, in: session.transcript.messages) {
+        case .replace(let index, let id):
+            let replacement = ACPMessage.artifact(reference.withID(id))
+            if session.transcript.messages[index] == replacement { return true }
+            session.transcript.replaceMessage(at: index, with: replacement)
+            return await awaitingWrite(ofRowAt: index) {
+                persistIndices([index])
+            }
+        case .append:
+            let before = session.transcript.messages.count
+            session.appendArtifact(reference)
+            let written = await awaitingWrite(ofRowAt: session.transcript.messages.count - 1) {
+                persistFromIndex(before)
+            }
+            guard !written, let index = session.transcript.messages.firstIndex(where: {
+                if case .artifact(let existing) = $0 { return existing.id == reference.id }
+                return false
+            }) else { return written }
+            return await resolveFailedFirstWrite(ofRowAt: index) {
+                session.transcript.messages.remove(at: index)
+            }
+        }
+    }
+
+    /// After an appended card's first write failed. Rows are keyed by position, so a failed card
+    /// never shifts the rows behind it. As the last row it was never stored, so `remove` drops it and
+    /// the caches stop claiming anything at or after its index; with rows appended behind it, its
+    /// single row is written once more. True when that second write lands.
+    private func resolveFailedFirstWrite(ofRowAt index: Int, remove: () -> Void) async -> Bool {
+        guard index == session.transcript.messages.count - 1 else {
+            return await awaitingWrite(ofRowAt: index) {
+                persistIndices([index])
+            }
+        }
+        remove()
+        // Nothing was stored at or after this index, so the caches must not claim otherwise.
+        persistedMessageCount = min(persistedMessageCount, index)
+        lastPersistedPayloads = lastPersistedPayloads.filter { $0.key < index }
+        return false
     }
 
     /// Persist the row of a visual aid already changed in the transcript with

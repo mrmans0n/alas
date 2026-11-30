@@ -1891,6 +1891,57 @@ struct ACPSessionManagerTests {
         #expect(await manager.showVisualAid(visual, in: "unknown") == false)
     }
 
+    private func storedArtifacts(_ store: ACPSessionStore, sessionId: String) throws -> [ACPArtifactReference] {
+        try store.loadMessages(sessionId: sessionId).compactMap { stored in
+            guard stored.kind == "artifact",
+                  case .artifact(let reference) = try ACPMessageCodec.decode(kind: stored.kind, payload: stored.payload)
+            else { return nil }
+            return reference
+        }
+    }
+
+    private func statusArtifact(version: Int) -> ACPArtifactReference {
+        ACPArtifactReference(
+            id: UUID(), path: "status.html", version: version, title: "Status", kind: .html,
+            byteSize: 10, publishedAt: Date(timeIntervalSince1970: 1_800_000_000))
+    }
+
+    private func artifactRows(_ session: ACPSession) -> [ACPArtifactReference] {
+        session.transcript.messages.compactMap {
+            if case .artifact(let reference) = $0 { return reference }
+            return nil
+        }
+    }
+
+    @Test("recordArtifact appends the card, then replaces it for a republish in the same turn")
+    func recordArtifactAppendsThenReplacesWithinTheTurn() async throws {
+        let (manager, session, store, _) = try await attachedVisualAidManager()
+        defer { manager.shutdownBackgroundTasks() }
+        let first = statusArtifact(version: 1)
+
+        #expect(await manager.recordArtifact(first, in: session.id))
+        #expect(await manager.recordArtifact(statusArtifact(version: 2), in: session.id))
+
+        let expected = statusArtifact(version: 2).withID(first.id)
+        #expect(artifactRows(session) == [expected])
+        #expect(try storedArtifacts(store, sessionId: session.id) == [expected])
+        #expect(await manager.recordArtifact(first, in: "unknown") == false)
+    }
+
+    @Test("an unchanged republish after a new user message still adds a card")
+    func anUnchangedRepublishStillAddsTheCard() async throws {
+        let (manager, session, _, _) = try await attachedVisualAidManager()
+        defer { manager.shutdownBackgroundTasks() }
+
+        #expect(await manager.recordArtifact(statusArtifact(version: 1), in: session.id))
+        session.transcript.appendMessage(.user(id: UUID(), text: "next", attachments: []))
+        #expect(await manager.recordArtifact(statusArtifact(version: 1), in: session.id))
+
+        let rows = artifactRows(session)
+        #expect(rows.map(\.version) == [1, 1])
+        #expect(Set(rows.map(\.id)).count == 2)
+    }
+
     @Test("a takeover while showVisualAid confirms the lease appends and persists nothing")
     func showVisualAidRefusesAfterTakeoverDuringConfirmation() async throws {
         let (manager, session, store, _) = try await attachedVisualAidManager()
