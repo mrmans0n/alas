@@ -37,10 +37,10 @@ private struct WorkspaceDefinitionEditor: View {
         self.workspace = workspace
         self._presented = presented
         self._model = State(initialValue: workspace.map {
-            WorkspaceDefinitionDialogModel(editing: $0, projects: state.projects)
+            WorkspaceDefinitionDialogModel(editing: $0, projects: state.userProjects)
         } ?? WorkspaceDefinitionDialogModel(
-            executionLocation: state.projects.first?.host.map(ExecutionLocation.ssh) ?? .local,
-            projects: state.projects
+            executionLocation: state.userProjects.first?.host.map(ExecutionLocation.ssh) ?? .local,
+            projects: state.userProjects
         ))
     }
 

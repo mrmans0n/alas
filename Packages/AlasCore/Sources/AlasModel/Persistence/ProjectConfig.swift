@@ -179,6 +179,10 @@ public struct ProjectConfig: Codable, Equatable, Identifiable, Sendable {
     /// Omitted from disk for `.git`, so git projects encode exactly as before.
     public var kind: ProjectKind = .git
     public var isFolder: Bool { kind == .folder }
+    /// The built-in folder project behind the sidebar's "No project" entry.
+    /// It belongs to no space and is kept out of project lists and pickers.
+    public static let noProjectID = "alas.no-project"
+    public var isNoProject: Bool { id == Self.noProjectID }
     /// Per-project stacked-diffs (gg) mode. Defaults to `.auto`.
     public var ggMode: GGProjectMode = .auto
     /// Sparse per-worktree overrides. Missing entries inherit project policy.

@@ -57,7 +57,8 @@ extension AlasCoreContext {
     /// their Git metrics.
     func remoteWorktreeOptions() async -> [RemoteWorktreeOption] {
         var options: [RemoteWorktreeOption] = []
-        for project in projects.projects {
+        // The "No project" entry is local-only for now.
+        for project in projects.projects where !project.isNoProject {
             for worktree in projects.visibleWorktrees(projectId: project.id) {
                 switch projects.operationState(forWorktreeId: worktree.id, projectId: project.id) {
                 case .creating, .preparingDelete, .deleting, .archiving, .createFailed:

@@ -17,13 +17,24 @@ struct SpacesManagerTests {
         )
     }
 
-    @Test func migratedDefaultContainsAllProjects() {
-        let projects = [project("p1"), project("p2")]
+    @Test func migratedDefaultContainsAllUserProjects() {
+        let projects = [project("p1"), project(ProjectConfig.noProjectID), project("p2")]
         let manager = SpacesManager.migrating(projects: projects, now: date)
 
         #expect(manager.spaces.count == 1)
         #expect(manager.activeSpace?.name == SpaceConfig.defaultName)
         #expect(manager.activeSpace?.emoji == SpaceConfig.defaultEmoji)
+        #expect(manager.activeSpace?.projectIds == ["p1", "p2"])
+    }
+
+    @Test func adoptingOrphansKeepsTheNoProjectEntryOutOfEverySpace() {
+        let manager = SpacesManager.migrating(projects: [project("p1")], now: date)
+        // An older build may have persisted the built-in project as a member.
+        manager.addProject(ProjectConfig.noProjectID, toSpace: manager.activeSpaceId)
+
+        let changed = manager.adoptOrphanProjects([project("p1"), project(ProjectConfig.noProjectID), project("p2")])
+
+        #expect(changed)
         #expect(manager.activeSpace?.projectIds == ["p1", "p2"])
     }
 

@@ -100,7 +100,7 @@ struct WorktreesPane: View {
                             .disabled(state.isDeletingArchivedWorktrees)
                         }
                         .padding(.bottom, scale.space[2])
-                        ForEach(state.projects) { project in
+                        ForEach(state.userProjects) { project in
                             let archived = state.projectsManager.archivedWorktrees(projectId: project.id)
                             if !archived.isEmpty {
                                 ArchivedProjectSection(

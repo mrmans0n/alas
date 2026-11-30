@@ -12,6 +12,7 @@ public final class WorktreeWatcher {
     public var onChange: (() -> Void)?
     private let path: URL
     private let watchesGitDir: Bool
+    private let ignoredPathPrefixes: [String]
     private var stream: FileEventStream?
     private var gitDirStream: FileEventStream?
     private var isRunning = false
@@ -23,9 +24,12 @@ public final class WorktreeWatcher {
     // pane stuck on stale data.
     private let debouncer = DebounceTimer(interval: 0.5, maxWait: 2.0)
 
-    public init(path: URL, watchesGitDir: Bool = true) {
+    /// `ignoredPathPrefixes` drops events under those paths: the home folder
+    /// is watched without `~/Library` and dot-folders, which churn constantly.
+    public init(path: URL, watchesGitDir: Bool = true, ignoredPathPrefixes: [String] = []) {
         self.path = path
         self.watchesGitDir = watchesGitDir
+        self.ignoredPathPrefixes = ignoredPathPrefixes
         self.debouncer.onFire = { [weak self] in
             self?.onChange?()
         }
@@ -60,9 +64,11 @@ public final class WorktreeWatcher {
     isolated deinit { stop() }
 
     private func makeStream(paths: [String]) -> FileEventStream? {
-        FileEventStream(paths: paths, fileEvents: true, queue: eventQueue) { [weak self] paths in
+        let ignored = ignoredPathPrefixes
+        return FileEventStream(paths: paths, fileEvents: true, queue: eventQueue) { [weak self] paths in
             // Unreadable paths fall back to a refresh, so no real change is dropped.
-            if paths.map(WorktreeWatcher.shouldRefresh(forEventPaths:)) ?? true {
+            let relevant = paths.map { WorktreeWatcher.paths($0, outside: ignored) }
+            if relevant.map(WorktreeWatcher.shouldRefresh(forEventPaths:)) ?? true {
                 self?.pokeDebouncerFromStream()
             }
         }
@@ -78,6 +84,12 @@ public final class WorktreeWatcher {
                 self.debouncer.poke()
             }
         }
+    }
+
+    /// The event paths that are not under any of `prefixes`.
+    public nonisolated static func paths(_ paths: [String], outside prefixes: [String]) -> [String] {
+        guard !prefixes.isEmpty else { return paths }
+        return paths.filter { path in !prefixes.contains { path.hasPrefix($0) } }
     }
 
     /// Returns `true` iff at least one event path represents a change we want

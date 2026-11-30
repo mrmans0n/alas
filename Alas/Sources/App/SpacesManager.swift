@@ -48,7 +48,7 @@ final class SpacesManager {
             id: UUID().uuidString,
             name: SpaceConfig.defaultName,
             emoji: SpaceConfig.defaultEmoji,
-            projectIds: projects.map(\.id),
+            projectIds: projects.filter { !$0.isNoProject }.map(\.id),
             lastSelectedWorktreeId: nil,
             createdAt: now
         )
@@ -123,6 +123,22 @@ final class SpacesManager {
         }
 
         return spaces.first { $0.projectIds.contains(projectId) }?.id
+    }
+
+    /// Puts every primary project that belongs to no space into the active
+    /// space, and keeps the built-in "No project" one out of all spaces: it is
+    /// pinned above them instead. Returns whether membership changed.
+    func adoptOrphanProjects(_ primaryProjects: [ProjectConfig]) -> Bool {
+        var changed = false
+        if membershipCount(forProject: ProjectConfig.noProjectID) > 0 {
+            removeProjectEverywhere(ProjectConfig.noProjectID)
+            changed = true
+        }
+        for project in primaryProjects where !project.isNoProject && membershipCount(forProject: project.id) == 0 {
+            addProject(project.id, toSpace: activeSpaceId)
+            changed = true
+        }
+        return changed
     }
 
     func addProject(_ projectId: String, toSpace spaceId: String) {

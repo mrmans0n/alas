@@ -241,7 +241,9 @@ public struct ProjectsAPI {
     let core: AlasCoreContext
 
     public func list() -> [ProjectSnapshot] {
-        core.projects.projects.map(ProjectSnapshot.init)
+        // The built-in project behind the app's "No project" entry is not one
+        // of the user's projects.
+        core.projects.projects.filter { !$0.isNoProject }.map(ProjectSnapshot.init)
     }
 
     /// Registers the project at `path` (on `host` for a remote one) and

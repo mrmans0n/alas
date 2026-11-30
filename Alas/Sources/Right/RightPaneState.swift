@@ -630,6 +630,13 @@ final class RightPaneState: GGSplitCommitServicing {
         return true
     }
 
+    /// The home folder churns under `~/Library` and its dot-folders all the
+    /// time; none of it shows in the Files tab's top level.
+    nonisolated static func homeWatchIgnoredPrefixes(home: String) -> [String] {
+        let root = home.hasSuffix("/") ? home : home + "/"
+        return [root + "Library/", root + "."]
+    }
+
     init(
         worktree: Worktree,
         baseBranch: String,
@@ -648,7 +655,13 @@ final class RightPaneState: GGSplitCommitServicing {
         self.currentBranch = worktree.branch
         self.reviewLoop = reviewLoop ?? ReviewLoopState(worktreePath: worktree.path, baseBranch: baseBranch)
         self.mergeOp = MergeOperationState(worktreePath: worktree.path, gitService: GitService())
-        self.watcher = WorktreeWatcher(path: worktree.path, watchesGitDir: !isFolder)
+        self.watcher = WorktreeWatcher(
+            path: worktree.path,
+            watchesGitDir: !isFolder,
+            ignoredPathPrefixes: worktree.projectId == ProjectConfig.noProjectID
+                ? Self.homeWatchIgnoredPrefixes(home: worktree.path.path)
+                : []
+        )
         activeTab = defaultTab
         watcher.onChange = { [weak self] in
             Task { @MainActor in

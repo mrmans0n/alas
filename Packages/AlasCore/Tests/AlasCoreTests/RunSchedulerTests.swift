@@ -790,4 +790,21 @@ struct RunSchedulerTests {
         #expect(reported == [reason])
         #expect(projects.worktrees(projectId: "p").map(\.id) == [main.id])
     }
+
+    @Test func anAllProjectsScheduleSkipsTheNoProjectEntry() {
+        var user = ProjectConfig(id: "p", name: "notes", path: "/srv/notes", color: "blue", addedAt: .distantPast)
+        user.kind = .folder
+        var home = ProjectConfig(id: ProjectConfig.noProjectID, name: "No project", path: "/srv/home", color: "blue", addedAt: .distantPast)
+        home.kind = .folder
+        let projects = ProjectsManager(persistedProjects: [user, home])
+        projects.insertOptimisticWorktree(ProjectsManager.folderWorktree(for: user))
+        projects.insertOptimisticWorktree(ProjectsManager.folderWorktree(for: home))
+        let core = AlasCoreContext(projects: projects, runHistoryStore: nil, attentionStore: .scratch())
+
+        guard case .targets(let targets) = core.resolveScheduleTargets(.allProjects) else {
+            Issue.record("expected targets")
+            return
+        }
+        #expect(targets.map(\.project.id) == ["p"])
+    }
 }
