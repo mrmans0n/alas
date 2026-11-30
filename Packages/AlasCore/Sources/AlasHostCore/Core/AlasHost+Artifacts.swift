@@ -26,6 +26,8 @@ public struct ArtifactsAPI {
         let resolved = try ArtifactPathPolicy.resolve(path, folder: ArtifactPathPolicy.folder(ownerRoot: root)).get()
         let publication = try await library(forOwnerKey: owner.storageKey).publish(
             relativePath: resolved.relativePath, file: resolved.file, title: title, note: note, sessionId: sessionID)
+        // Kept lists of other owners in the scope show its latest version and title.
+        if publication.artifact.isKept { core.artifactKeptRevision += 1 }
         // Only an ACP session of this same owner gets a card: a terminal id
         // never reaches a transcript, whatever ACP session shares it.
         if core.environment.terminalSessionOwner(sessionID) == nil,
