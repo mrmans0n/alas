@@ -52,6 +52,10 @@ public actor ArtifactStore {
     private struct Index: Codable {
         var schema = 1
         var artifacts: [Artifact] = []
+        /// The last Version number of each deleted path. A path published again
+        /// continues after it, so a card for a deleted Version never opens
+        /// another file's bytes. Optional so older indexes decode.
+        var retiredNumbers: [String: Int]?
     }
 
     /// The store's own directory; a library follows it to see other processes' publishes.
@@ -103,7 +107,9 @@ public actor ArtifactStore {
                 guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
                     throw ArtifactPublishError.notFound("no artifact at \(path)")
                 }
-                index.artifacts.remove(at: position)
+                let removed = index.artifacts.remove(at: position)
+                index.retiredNumbers = (index.retiredNumbers ?? [:]).merging(
+                    [path: removed.latest.number], uniquingKeysWith: max)
                 // Save before deleting: a crash leaves an extra blob, never a missing one.
                 try saveIndex(index)
                 removeUnreferencedBlobs(index)
@@ -188,7 +194,7 @@ public actor ArtifactStore {
 
         let existing = position.map { index.artifacts[$0] }
         let version = ArtifactVersion(
-            number: (existing?.latest.number ?? 0) + 1,
+            number: (existing?.latest.number ?? index.retiredNumbers?[relativePath] ?? 0) + 1,
             sha256: hash,
             byteSize: bytes.count,
             publishedAt: date,
@@ -215,6 +221,8 @@ public actor ArtifactStore {
             index.artifacts[position] = artifact
         } else {
             index.artifacts.append(artifact)
+            // The artifact carries the numbering again.
+            index.retiredNumbers?[relativePath] = nil
         }
         // Save before deleting: a crash leaves an extra blob, never a missing one.
         try saveIndex(index)

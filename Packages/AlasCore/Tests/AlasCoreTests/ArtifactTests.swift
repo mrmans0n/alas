@@ -474,6 +474,10 @@ private struct ArtifactStoreFixture {
             try await fixture.store.delete(path: "a.html")
         }
         #expect(missing?.code == "not_found")
+        // Published again, the path continues after its deleted Versions: an old
+        // card asking for v2 must not open the new file's bytes.
+        let republished = try await fixture.publish("a.html", "new")
+        #expect(republished.version.number == 3)
     }
 }
 
@@ -655,6 +659,13 @@ private final class HashCounter: @unchecked Sendable {
         try folder.write("old.html", "edited again", at: 1)
         await library.refreshFolder()
         #expect(library.folderRevision > revision)
+        // An unpublished file outside the listing, edited without becoming newer.
+        try folder.write("draft.md", "one", at: 0)
+        await library.refreshFolder()
+        let draftRevision = library.folderRevision
+        try folder.write("draft.md", "one more", at: 0)
+        await library.refreshFolder()
+        #expect(library.folderRevision > draftRevision)
     }
 }
 
@@ -691,7 +702,7 @@ private final class HashCounter: @unchecked Sendable {
                   truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
         let model = ArtifactRailModel.make(
             artifacts: artifacts,
-            folder: ArtifactFolderListing(entries: entries, unlistedPaths: truncated ? ["old.html"] : []),
+            folder: ArtifactFolderListing(entries: entries, unlisted: truncated ? ["old.html": Self.fileEntry] : [:]),
             workingCopies: states)
         #expect(model.published == published)
         #expect(model.unpublished == unpublished)
