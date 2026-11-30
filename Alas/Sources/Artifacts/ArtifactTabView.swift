@@ -141,6 +141,12 @@ private struct ArtifactContentView: View {
                 }
                 // A superseded load must not overwrite the selection picked since.
                 guard !Task.isCancelled else { return }
+                // Any file in the folder bumps the revision; bytes that did not
+                // change keep the loaded key, so the page is not rebuilt.
+                if data == content, Self.isRefresh(of: contentKey, to: key) {
+                    loadError = nil
+                    return
+                }
                 content = data
                 contentKey = key
                 loadError = nil
@@ -202,7 +208,7 @@ private struct ArtifactContentView: View {
                 switch kind {
                 case .html:
                     ArtifactHTMLView(html: text, typography: typography)
-                        .id(content)
+                        .id(contentKey)
                 case .markdown:
                     ScrollView {
                         ACPMarkdownText(raw: text, typography: typography)
