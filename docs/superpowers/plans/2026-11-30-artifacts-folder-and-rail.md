@@ -264,7 +264,7 @@
 - [ ] **Step 3: Extend the state.** Add the field with a custom `init(from:)` that uses `decodeIfPresent(…) ?? false` and keeps the synthesized keys for the rest. Rename `setArtifactVersion` to `setArtifactSelection` and update its one caller.
 - [ ] **Step 4: Extend the tab.**
   - The tab retains the owner's monitor while it is visible (resolve `ArtifactFolderOwner` from the tab's `ownerKey` by matching `state.artifactFolderOwner(for:)` of the selected worktree; when it does not match, show the Versions without a Working copy entry).
-  - The picker's tags become a private `enum Selection: Hashable { case workingCopy, latest, version(Int) }`. "Working copy" comes first and is offered only while `library.folder` lists the path.
+  - The picker's tags become a private `enum Selection: Hashable { case workingCopy, latest, version(Int) }`. "Working copy" comes first and is offered only while the file exists: `library.workingCopyStates[path]` is not `.missing` for a published path (the library stats published files the listing cut off), or `library.folder` lists an unpublished one.
   - An Unpublished path (no Artifact in the library) shows only the working copy: the header title is the file name and the picker is hidden.
   - Working copy content loads with `library.workingCopyData(path:)` in a `.task` keyed on the path and `library.folderRevision`, with the same `Task.isCancelled` guards as the Version load. Kind comes from `ArtifactKind.of(path:)`. A load error shows its `message` in the unavailable view.
   - When the file disappears while Working copy is shown, fall back to Latest, or to "Artifact unavailable" when there is no Version.

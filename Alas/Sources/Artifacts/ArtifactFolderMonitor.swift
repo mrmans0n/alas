@@ -44,8 +44,14 @@ struct ArtifactFolderOwner: Equatable {
     func retain() {
         retainCount += 1
         guard retainCount == 1 else { return }
-        library.attachFolder(ArtifactPathPolicy.folder(ownerRoot: root))
-        Task { [library] in await library.refreshFolder() }
+        let folder = ArtifactPathPolicy.folder(ownerRoot: root)
+        if library.folderURL == folder {
+            // Attached before: catch up on what changed while nothing watched.
+            Task { [library] in await library.refreshFolder() }
+        } else {
+            // A first attach refreshes by itself.
+            library.attachFolder(folder)
+        }
         watcher.start()
     }
 
