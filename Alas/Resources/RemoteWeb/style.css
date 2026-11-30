@@ -342,6 +342,7 @@ a:hover { color: var(--accent-hover); }
 #detail-title-block.hidden ~ #detail-more { display: none; }
 #session-actions-body .sheet-note { margin: 0 0 10px; color: var(--fg-muted); font-size: 14px; line-height: 1.4; }
 #session-actions-body .option-btn:disabled { opacity: 0.5; cursor: default; }
+#session-actions-body .project-row .change-action { display: inline-block; width: auto; margin: 0; padding: 4px 10px; font-size: 13px; }
 
 /* Config sheet (⚙) — reuses .option-btn / .is-selected for the radio lists. */
 #cfg .sheet-card { max-height: min(85vh, 640px); display: flex; flex-direction: column; }

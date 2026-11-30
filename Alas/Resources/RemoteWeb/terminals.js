@@ -38,6 +38,7 @@ function createTerminals({ send, el, keepView = () => false, onView = () => {} }
   let shown = false;
   let consoles = null;
   let opening = null;
+  let wanted = null;   // { consoleId, deadline }: a console to open once a list has it
   const closing = new Set();   // consoles terminated here, hidden until a list no longer has them
   let error = "";
   let view = null;   // { attachment, term, fit, observer }
@@ -223,6 +224,7 @@ function createTerminals({ send, el, keepView = () => false, onView = () => {} }
     setWorktree(id) {
       if (id === worktreeId) return;
       worktreeId = id || null;
+      wanted = null;
       opening = null;
       error = "";
       // Another worktree: close the open terminal and drop one still loading, even unseen.
@@ -242,6 +244,11 @@ function createTerminals({ send, el, keepView = () => false, onView = () => {} }
       shown = false;
       if (!keepView()) closeConsole();
     },
+    // Opens `consoleId` once the host lists it: a run's console can trail its run record.
+    openConsole(consoleId) {
+      wanted = { consoleId, deadline: Date.now() + 3000 };
+      sendConsole({ list: {} });
+    },
     // Closes the open terminal, as its tab's close button does.
     closeView() {
       showList(true);
@@ -254,6 +261,13 @@ function createTerminals({ send, el, keepView = () => false, onView = () => {} }
         const listed = body.consoles || [];
         for (const id of closing) if (!listed.some(c => c.consoleId === id)) closing.delete(id);
         consoles = listed.filter(c => !closing.has(c.consoleId));
+        const found = wanted && consoles.find(c => c.consoleId === wanted.consoleId);
+        if (wanted && (found || Date.now() > wanted.deadline)) {
+          wanted = null;
+          if (found && shown) return showConsole(found);
+        } else if (wanted) {
+          setTimeout(() => { if (wanted) sendConsole({ list: {} }); }, 150);
+        }
         if (shown) renderList();
       } else if (kind === "opened" && body.requestId === opening) {
         opening = null;
