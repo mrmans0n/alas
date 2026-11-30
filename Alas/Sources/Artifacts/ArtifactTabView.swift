@@ -46,7 +46,6 @@ struct ArtifactTabView: View {
             ArtifactContentView(
                 state: state, worktree: worktree, tab: tab, library: library, artifact: artifact,
                 workingCopyExists: workingCopyExists,
-                ownerRoot: owner?.root,
                 typography: ACPChatTypography(
                     fontFamily: state.config.agents.chatFontFamily,
                     fontSize: state.config.agents.chatFontSize
@@ -68,8 +67,6 @@ private struct ArtifactContentView: View {
     /// Nil for an Unpublished file, which only has its working copy.
     let artifact: Artifact?
     let workingCopyExists: Bool
-    /// Where Save a Copy starts; nil for an owner that is not a live local one.
-    let ownerRoot: URL?
     let typography: ACPChatTypography
 
     @Environment(\.designScale) private var scale
@@ -278,30 +275,56 @@ private struct ArtifactContentView: View {
         guard let content else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportName
-        panel.directoryURL = ownerRoot ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.directoryURL = exportRoot ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try content.write(to: url, options: .atomic)
-        } catch {
-            failure = error.localizedDescription
+        run { try await Task.detached { try content.write(to: url, options: .atomic) }.value }
+    }
+
+    /// The root of the artifact's live local owner, wherever the tab was
+    /// opened from; nil for a kept tab, a Machine owner or a gone one.
+    private var exportRoot: URL? {
+        guard tab.keptScope == nil else { return nil }
+        if let checkout = state.workspacesManager.checkouts.first(where: {
+            $0.executionLocation == .local
+                && SessionOwnerID.workspaceCheckout($0.id, $0.executionLocation).storageKey == tab.ownerKey
+        }) {
+            return URL(fileURLWithPath: checkout.rootPath, isDirectory: true)
+        }
+        guard let (project, worktree) = state.projectAndWorktree(withWorktreeId: tab.ownerKey), project.host == nil
+        else { return nil }
+        return worktree.path
+    }
+
+    private func openInBrowser() {
+        guard let content else { return }
+        let name = exportName
+        run {
+            let file = try await Task.detached { try Self.writeForBrowser(content, name: name) }.value
+            FileSystemOpen.open(url: file)
         }
     }
 
-    /// One directory per open, so two Versions of one file never replace each other's page.
-    private func openInBrowser() {
-        guard let content else { return }
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("alas-artifacts", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let file = directory.appendingPathComponent(exportName)
-            try content.write(to: file, options: .atomic)
-            FileSystemOpen.open(url: file)
-        } catch {
-            failure = error.localizedDescription
+    /// One directory per open, so two Versions of one file never replace each
+    /// other's page. Directories older than an hour go first: whatever opened
+    /// them has long read them.
+    private nonisolated static func writeForBrowser(_ data: Data, name: String) throws -> URL {
+        let fileManager = FileManager.default
+        let root = fileManager.temporaryDirectory.appendingPathComponent("alas-artifacts", isDirectory: true)
+        let cutoff = Date().addingTimeInterval(-3600)
+        let previous = (try? fileManager.contentsOfDirectory(
+            at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for directory in previous {
+            guard let modified = try? directory.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  modified < cutoff
+            else { continue }
+            try? fileManager.removeItem(at: directory)
         }
+        let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent(name)
+        try data.write(to: file, options: .atomic)
+        return file
     }
 
     private func copySource() {
