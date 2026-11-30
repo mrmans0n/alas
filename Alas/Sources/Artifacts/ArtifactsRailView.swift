@@ -18,6 +18,7 @@ struct ArtifactsRailView: View {
             ContentUnavailableView(
                 "Artifacts unavailable", systemImage: "doc.richtext",
                 description: Text("Artifacts are listed for worktrees on this Mac."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -53,6 +54,8 @@ private struct ArtifactsRailList: View {
                 ContentUnavailableView(
                     "No artifacts yet", systemImage: "doc.richtext",
                     description: Text("Files an agent writes to .alas/artifacts show up here."))
+                    // Fills the pane, or the rail's header is centered with it.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
