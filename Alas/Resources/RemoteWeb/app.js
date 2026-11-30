@@ -946,7 +946,8 @@ function openSession(id) {
     send({ type: "unsubscribe", sessionId: currentSession });
     transcriptImageLoader.reset();
   }
-  if (!sameSession) { visualDrafts.clear(); visualSubmitted.clear(); unsettledSends = []; }   // drafts and answered flags belong to one session
+  if (!sameSession) { visualDrafts.clear(); visualSubmitted.clear(); }   // drafts and answered flags belong to one session
+  if (!sameSession) unsettledSends = [];
   currentSession = id; messages = new Map(); messageNodes = new Map(); transcriptMeta = null; olderFetchInFlight = false;
   turnCaptions = new Map();
   dismissedQuestion = null; canDrive = false; canDriveKnown = false;
@@ -6275,10 +6276,13 @@ function noteSent(text, attachments) {
 // Drops each send the host now shows in a user row or queue item added since it was sent; a user row
 // appends attachment labels after the text.
 function settleSends(rows) {
+  const before = unsettledSends.length;
   unsettledSends = unsettledSends.filter(s => s.sessionId === currentSession && !(
     rows.some(m => m.kind === "user" && m.index >= s.rowFloor && (m.text || "").startsWith(s.text))
     || queueItems.some(i => !s.priorQueue.has(i.id) && (i.text || "") === s.text && (i.imageCount || 0) === s.attachments.length)));
   renderPendingSends();
+  // A settled busy send (a steer) drops its "Sending…" queue row too.
+  if (unsettledSends.length !== before) renderQueue();
 }
 
 // A send from before a dropped link stops drawing: the fresh snapshot shows it if the host got it.
