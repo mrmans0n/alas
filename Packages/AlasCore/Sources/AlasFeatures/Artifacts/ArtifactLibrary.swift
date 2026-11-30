@@ -9,8 +9,19 @@ public final class ArtifactLibrary {
     public let ownerKey: String
     public private(set) var artifacts: [Artifact] = []
     public private(set) var isLoaded = false
+    /// `.empty` until the first refresh.
+    public private(set) var folder: ArtifactFolderListing = .empty
+    /// By published path.
+    public private(set) var workingCopyStates: [String: ArtifactWorkingCopyState] = [:]
+    /// Goes up when a refresh finds the listing or a working copy changed; an open Working copy reloads on it.
+    public private(set) var folderRevision = 0
+    /// The owner's Artifacts Folder; nil until the app attaches one.
+    public private(set) var folderURL: URL?
     @ObservationIgnored private let store: ArtifactStore
     @ObservationIgnored private var storeWatcher: WorktreeWatcher?
+    @ObservationIgnored private var workingCopies = ArtifactWorkingCopies()
+    @ObservationIgnored private var runningRefresh: Task<Void, Never>?
+    @ObservationIgnored private var needsAnotherRefresh = false
 
     public init(ownerKey: String, store: ArtifactStore) {
         self.ownerKey = ownerKey
@@ -53,16 +64,106 @@ public final class ArtifactLibrary {
         storeWatcher = watcher
     }
 
+    /// Sets `folderURL`, then refreshes. Attaching the same folder again does nothing.
+    public func attachFolder(_ folder: URL) {
+        guard folderURL != folder else { return }
+        folderURL = folder
+        workingCopies = ArtifactWorkingCopies()
+        Task { await refreshFolder() }
+    }
+
+    /// Scans the folder and compares working copies off the main actor, then
+    /// publishes the result. A call during a refresh asks for one more pass
+    /// and waits for it, so a burst of events never stacks scans.
+    public func refreshFolder() async {
+        if let runningRefresh {
+            needsAnotherRefresh = true
+            await runningRefresh.value
+            return
+        }
+        let refresh = Task {
+            repeat {
+                needsAnotherRefresh = false
+                await refreshFolderOnce()
+            } while needsAnotherRefresh
+            // Cleared in the same main-actor step as the last check, so a later call starts a new pass.
+            runningRefresh = nil
+        }
+        runningRefresh = refresh
+        await refresh.value
+    }
+
+    private func refreshFolderOnce() async {
+        guard let folderURL else { return }
+        let artifacts = artifacts
+        let limit = store.limits.maxVersionBytes
+        let cached = workingCopies
+        let (listing, states, updated) = await Task.detached {
+            var copies = cached
+            let listing = ArtifactFolderScan.scan(folder: folderURL)
+            let entries = Dictionary(listing.entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+            var states: [String: ArtifactWorkingCopyState] = [:]
+            for artifact in artifacts {
+                states[artifact.path] = copies.state(
+                    of: artifact, entry: entries[artifact.path], folder: folderURL, limit: limit)
+            }
+            return (listing, states, copies)
+        }.value
+        // The folder may have been swapped while the scan ran.
+        guard self.folderURL == folderURL else { return }
+        workingCopies = updated
+        guard listing != folder || states != workingCopyStates else { return }
+        folder = listing
+        workingCopyStates = states
+        folderRevision += 1
+    }
+
     public func publish(relativePath: String, file: URL, title: String?, note: String?,
                         sessionId: String?) async throws -> ArtifactPublication {
         let publication = try await store.publish(
             relativePath: relativePath, file: file, title: title, note: note, sessionId: sessionId, at: Date())
         await reload()
+        await refreshFolder()
         return publication
+    }
+
+    /// Removes the Artifact's Versions from the store; the file stays.
+    public func delete(path: String) async throws {
+        try await store.delete(path: path)
+        await reload()
+        await refreshFolder()
     }
 
     public func data(path: String, version: Int) async throws -> Data {
         try await store.data(path: path, version: version)
+    }
+
+    /// The file as it is on disk, through `ArtifactPathPolicy` and bounded by
+    /// the version limit. Throws `ArtifactPublishError`.
+    public func workingCopyData(path: String) async throws -> Data {
+        guard let folderURL else { throw ArtifactPublishError.notFound("no artifacts folder is attached") }
+        let limit = store.limits.maxVersionBytes
+        return try await Task.detached {
+            let resolved = try ArtifactPathPolicy.resolve(path, folder: folderURL).get()
+            let handle: FileHandle
+            do {
+                handle = try FileHandle(forReadingFrom: resolved.file)
+            } catch {
+                throw ArtifactPublishError.unreadable("cannot open \(resolved.file.path): \(error.localizedDescription)")
+            }
+            defer { try? handle.close() }
+            let bytes: Data
+            do {
+                bytes = try handle.read(upToCount: limit + 1) ?? Data()
+            } catch {
+                throw ArtifactPublishError.unreadable("cannot read \(resolved.file.path): \(error.localizedDescription)")
+            }
+            if bytes.count > limit {
+                let size = (try? FileManager.default.attributesOfItem(atPath: resolved.file.path)[.size] as? Int) ?? nil
+                throw ArtifactPublishError.tooLarge(limit: limit, actual: size ?? bytes.count)
+            }
+            return bytes
+        }.value
     }
 
     public func artifact(path: String) -> Artifact? {

@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 @testable import AlasCore
+@testable import AlasFeatures
 
 /// An owner root under the temporary directory with an Artifacts Folder that
 /// holds every case the path policy tests need.
@@ -446,6 +447,124 @@ private struct ArtifactStoreFixture {
         let publication = try await fixture.publish("status.html", "one", note: note)
         #expect(publication.version.note?.unicodeScalars.count == 500)
         #expect(try await fixture.store.artifacts().first?.latest.note?.unicodeScalars.count == 500)
+    }
+
+    @Test func deleteRemovesVersionsAndUnusedBlobs() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("a.html", "first")
+        _ = try await fixture.publish("a.html", "shared")
+        _ = try await fixture.publish("b.html", "shared")
+        #expect(fixture.blobs.count == 2)
+        try await fixture.store.delete(path: "a.html")
+        #expect(try await fixture.store.artifacts().map(\.path) == ["b.html"])
+        #expect(fixture.blobs == [WorktreeFileVersion.contentHash(of: Data("shared".utf8))])
+        let missing = await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.store.delete(path: "a.html")
+        }
+        #expect(missing?.code == "not_found")
+    }
+}
+
+private func artifact(_ path: String, latest text: String) -> Artifact {
+    let data = Data(text.utf8)
+    let version = ArtifactVersion(
+        number: 1, sha256: WorktreeFileVersion.contentHash(of: data), byteSize: data.count,
+        publishedAt: Date(timeIntervalSince1970: 0), sessionId: nil, note: nil)
+    return Artifact(path: path, title: path, titleIsExplicit: false, kind: ArtifactKind.of(path: path), versions: [version])
+}
+
+private func entry(_ folder: ArtifactScratchFolder, _ path: String) throws -> ArtifactFolderEntry {
+    let attributes = try FileManager.default.attributesOfItem(atPath: folder.url.appendingPathComponent(path).path)
+    return ArtifactFolderEntry(
+        path: path, kind: ArtifactKind.of(path: path), byteSize: try #require(attributes[.size] as? Int),
+        modifiedAt: try #require(attributes[.modificationDate] as? Date))
+}
+
+/// Counts calls to the default hash, from any thread.
+private final class HashCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+
+    func hash(_ file: URL, limit: Int) -> String? {
+        lock.withLock { value += 1 }
+        return ArtifactWorkingCopies.boundedHash(file, limit: limit)
+    }
+}
+
+@Suite struct ArtifactWorkingCopiesTests {
+    @Test(arguments: [
+        ("one", 100, ArtifactWorkingCopyState.same),
+        ("two", 100, .edited),
+        (nil, 100, .missing),
+        ("three", 2, .unreadable),
+    ] as [(String?, Int, ArtifactWorkingCopyState)])
+    func workingCopyState(contents: String?, limit: Int, expected: ArtifactWorkingCopyState) throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        var copies = ArtifactWorkingCopies()
+        let found = try contents.map { text -> ArtifactFolderEntry in
+            try folder.write("a.html", text)
+            return try entry(folder, "a.html")
+        }
+        let state = copies.state(of: artifact("a.html", latest: "one"), entry: found, folder: folder.url, limit: limit)
+        #expect(state == expected)
+    }
+
+    @Test func unchangedStatsSkipTheHash() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        let counter = HashCounter()
+        var copies = ArtifactWorkingCopies(hash: { counter.hash($0, limit: $1) })
+        let published = artifact("a.html", latest: "one")
+        try folder.write("a.html", "one", at: 1)
+        let first = try entry(folder, "a.html")
+        #expect(copies.state(of: published, entry: first, folder: folder.url, limit: 100) == .same)
+        #expect(copies.state(of: published, entry: first, folder: folder.url, limit: 100) == .same)
+        #expect(counter.count == 1)
+        try folder.write("a.html", "two", at: 2)
+        let second = try entry(folder, "a.html")
+        #expect(copies.state(of: published, entry: second, folder: folder.url, limit: 100) == .edited)
+        #expect(counter.count == 2)
+    }
+}
+
+@MainActor
+@Suite struct ArtifactLibraryTests {
+    @Test func refreshListsTheFolderAndMarksEditedCopies() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        let file = try folder.write("a.html", "one", at: 1)
+        _ = try await library.publish(relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(folder.url)
+        try folder.write("a.html", "two", at: 2)
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+        #expect(library.workingCopyStates["a.html"] == .edited)
+        let revision = library.folderRevision
+        await library.refreshFolder()
+        #expect(library.folderRevision == revision)
+    }
+
+    @Test func workingCopyDataRefusesWhatPublishingRefuses() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        try folder.write("a.html", "one")
+        try FileManager.default.createSymbolicLink(
+            at: folder.url.appendingPathComponent("link.html"), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        library.attachFolder(folder.url)
+        #expect(try await library.workingCopyData(path: "a.html") == Data("one".utf8))
+        for (path, code) in [("../x", "outside_artifacts_folder"), ("link.html", "symlink")] {
+            let error = await #expect(throws: ArtifactPublishError.self) {
+                try await library.workingCopyData(path: path)
+            }
+            #expect(error?.code == code)
+        }
     }
 }
 

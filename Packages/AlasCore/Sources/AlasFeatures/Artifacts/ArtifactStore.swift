@@ -56,7 +56,7 @@ public actor ArtifactStore {
 
     /// The store's own directory; a library follows it to see other processes' publishes.
     public let directory: URL
-    private let limits: ArtifactLimits
+    public let limits: ArtifactLimits
     private let persistence = PersistenceStore()
 
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
@@ -90,6 +90,23 @@ public actor ArtifactStore {
         try wrapped {
             try withStoreLock(creating: false) {
                 try loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
+            }
+        }
+    }
+
+    /// Removes the Artifact and every blob no other Version names. Throws
+    /// `ArtifactPublishError.notFound` for an unknown path.
+    public func delete(path: String) throws {
+        try wrapped {
+            try withStoreLock(creating: false) {
+                var index = try loadIndex()
+                guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
+                    throw ArtifactPublishError.notFound("no artifact at \(path)")
+                }
+                index.artifacts.remove(at: position)
+                // Save before deleting: a crash leaves an extra blob, never a missing one.
+                try saveIndex(index)
+                removeUnreferencedBlobs(index)
             }
         }
     }
