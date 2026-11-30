@@ -87,9 +87,10 @@ extension AlasCoreContext {
         async let upstreamAhead = (try? git.upstreamAheadCommitCount(worktreePath: path)) ?? 0
         async let ahead = try? git.branchCommitCount(worktreePath: path, baseBranch: baseBranch)
         async let remotes = git.remotes(worktreePath: path)
+        async let behindBase = Self.behindBase(at: path, baseBranch: baseBranch, git: git)
         let resolvedUpstream = await upstream
         let files = try await changes
-        let local = ReviewLoopLocalState(
+        var local = ReviewLoopLocalState(
             branchName: try await branch,
             headSHA: try await head,
             baseBranch: baseBranch,
@@ -102,6 +103,16 @@ extension AlasCoreContext {
             upstreamAheadCommitCount: await upstreamAhead,
             needsPush: await needsPush
         )
+        local.behindBase = await behindBase
         return (local, try await remotes)
+    }
+
+    /// How far `path` is behind its base ref, as the local Commits header's
+    /// chip reads it. Only the remote-tracking ref is read; nothing is fetched.
+    private static func behindBase(at path: URL, baseBranch: String, git: GitService) async -> ReviewLoopBehindBase? {
+        guard let resolved = try? await git.resolveBaseRef(worktreePath: path, baseBranch: baseBranch),
+              let status = try? await git.behindStatus(worktreePath: path, ref: resolved.baseRef)
+        else { return nil }
+        return ReviewLoopBehindBase(ref: resolved.baseRef, count: status.count)
     }
 }

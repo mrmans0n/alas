@@ -321,6 +321,10 @@ struct NativePeerRightPaneView: View {
     private var commitsAccessory: AnyView? {
         guard gitTarget != nil else { return nil }
         return AnyView(HStack(spacing: 6) {
+            if let behind = behindBase {
+                BehindChip(count: behind.count, role: .base, ref: behind.ref)
+                    .help("\(behind.count) behind \(behind.ref)")
+            }
             if let gitTarget, let local = behindUpstream {
                 BehindChip(
                     count: local.upstreamAheadCommitCount,
@@ -1432,6 +1436,15 @@ struct NativePeerRightPaneView: View {
               local.upstreamAheadCommitCount > 0, !local.branchName.isEmpty
         else { return nil }
         return local
+    }
+
+    /// The host's branch when it is behind its base, as `showBehindBaseChip`:
+    /// not on a detached HEAD, nor on the base branch itself.
+    private var behindBase: ReviewLoopBehindBase? {
+        guard gitTarget != nil, let local = reviewLoop.snapshot?.local, let behind = local.behindBase,
+              behind.count > 0, !local.branchName.isEmpty, local.branchName != local.baseBranch
+        else { return nil }
+        return behind
     }
 
     private var deviceHost: String? {
