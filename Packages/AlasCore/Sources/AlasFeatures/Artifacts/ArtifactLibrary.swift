@@ -41,10 +41,14 @@ public final class ArtifactLibrary {
 
     /// Reads the index again. Another process (Alas Dev beside the release
     /// app, or the instance a mirrored session is driven by) may have
-    /// published since; a failed read keeps what is shown.
+    /// published since; a failed read keeps what is shown. When the list
+    /// changed and a folder is attached, working copies are compared again:
+    /// states computed before the index loaded would call every file missing.
     public func reload() async {
+        let before = artifacts
         if let artifacts = try? await store.artifacts() { self.artifacts = artifacts }
         isLoaded = true
+        if folderURL != nil, artifacts != before { await refreshFolder() }
     }
 
     /// Reloads whenever the store's directory changes on disk, so a publish
@@ -62,13 +66,10 @@ public final class ArtifactLibrary {
             free(real)
         }
         let watcher = WorktreeWatcher(path: store.directory, watchesGitDir: false, ignoredPathPrefixes: ignored)
-        // Another instance's publish may name a file already in the folder, which
-        // raises no folder event, so its working copy is compared here.
+        // Another instance's publish may name a file already in the folder,
+        // which raises no folder event; `reload` compares its working copy.
         watcher.onChange = { [weak self] in
-            Task {
-                await self?.reload()
-                await self?.refreshFolder()
-            }
+            Task { await self?.reload() }
         }
         watcher.start()
         storeWatcher = watcher
@@ -150,7 +151,6 @@ public final class ArtifactLibrary {
         let publication = try await store.publish(
             relativePath: relativePath, file: file, title: title, note: note, sessionId: sessionId, at: Date())
         await reload()
-        await refreshFolder()
         return publication
     }
 
@@ -158,7 +158,6 @@ public final class ArtifactLibrary {
     public func delete(path: String) async throws {
         try await store.delete(path: path)
         await reload()
-        await refreshFolder()
     }
 
     public func data(path: String, version: Int) async throws -> Data {

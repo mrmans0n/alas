@@ -553,6 +553,21 @@ private final class HashCounter: @unchecked Sendable {
         #expect(library.folderRevision == revision)
     }
 
+    /// A surface shown at launch attaches the folder before the index has loaded.
+    @Test func loadingTheIndexAfterAttachingComparesWorkingCopies() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        let file = try folder.write("a.html", "one")
+        _ = try await fixture.store.publish(
+            relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
+        await library.load()
+        #expect(library.workingCopyStates["a.html"] == .same)
+    }
+
     @Test func workingCopyDataRefusesWhatPublishingRefuses() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
