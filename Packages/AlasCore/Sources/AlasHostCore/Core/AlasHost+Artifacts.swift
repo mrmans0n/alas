@@ -104,9 +104,9 @@ extension ArtifactsAPI {
             try ArtifactStore.deleteKept(path: path, directory: directory, keptScopeRoot: scopeDirectory)
         }.value
         core.artifactKeptRevision += 1
-        guard let library = core.cachedKeptArtifactLibrary(scope: scope, ownerKey: ownerKey) else { return }
-        await library.reload()
-        if library.artifacts.isEmpty { core.forgetKeptArtifactLibrary(scope: scope, ownerKey: ownerKey) }
+        // Stays cached even when empty: a tab may still hold it, and removing
+        // this owner key again must reload that same instance.
+        await core.cachedKeptArtifactLibrary(scope: scope, ownerKey: ownerKey)?.reload()
     }
 
     /// Kept artifacts of every live local owner in the scope, except

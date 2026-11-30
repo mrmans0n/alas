@@ -65,10 +65,6 @@ public final class AlasCoreContext {
         keptArtifactLibraries[scope]?[ownerKey]
     }
 
-    func forgetKeptArtifactLibrary(scope: String, ownerKey: String) {
-        keptArtifactLibraries[scope]?[ownerKey] = nil
-    }
-
     /// Observed command lifecycles, keyed by worktree then script. A run's
     /// outcome outlives whatever shell ran it.
     public var runRecords = RunRecordStore()
