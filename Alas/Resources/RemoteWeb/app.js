@@ -946,7 +946,7 @@ function openSession(id) {
     send({ type: "unsubscribe", sessionId: currentSession });
     transcriptImageLoader.reset();
   }
-  if (!sameSession) { visualDrafts.clear(); visualSubmitted.clear(); }   // drafts and answered flags belong to one session
+  if (!sameSession) { visualDrafts.clear(); visualSubmitted.clear(); unsettledSends = []; }   // drafts and answered flags belong to one session
   currentSession = id; messages = new Map(); messageNodes = new Map(); transcriptMeta = null; olderFetchInFlight = false;
   turnCaptions = new Map();
   dismissedQuestion = null; canDrive = false; canDriveKnown = false;
@@ -2739,6 +2739,7 @@ function showSessions() {
   closeSideQuestion();   // it belongs to the session being left
   if (currentSession) send({ type: "unsubscribe", sessionId: currentSession });
   currentSession = null; canDrive = false; canDriveKnown = false;
+  unsettledSends = [];   // a refusal for them is ignored once the session is left, so they would never clear
   clearInterval(shepherdPollTimer); shepherdPollTimer = null;
   resetVisualCards(false); visualDrafts.clear(); visualSubmitted.clear(); $("messages").innerHTML = "";   // leaving a session ends its frames, timers, drafts and answered flags
   messages = new Map(); messageNodes = new Map(); transcriptMeta = null; olderFetchInFlight = false; turnCaptions = new Map();
@@ -6272,7 +6273,7 @@ function noteSent(text, attachments) {
 }
 
 // Drops each send the host now shows in a user row or queue item added since it was sent; a user row
-// appends attachment labels after the text. Sends to another session are dropped with it.
+// appends attachment labels after the text.
 function settleSends(rows) {
   unsettledSends = unsettledSends.filter(s => s.sessionId === currentSession && !(
     rows.some(m => m.kind === "user" && m.index >= s.rowFloor && (m.text || "").startsWith(s.text))
@@ -6335,7 +6336,8 @@ function sendPrompt() { submitPrompt("auto"); }
 // only if the user hasn't started composing a new one.
 function restoreRejectedPrompt() {
   const rejected = unsettledSends.findIndex(s => s.sessionId === currentSession);
-  if (rejected >= 0) { unsettledSends.splice(rejected, 1); renderPendingSends(); }
+  // A send to a busy session draws in the queue tray, which no queueState is coming to redraw.
+  if (rejected >= 0) { unsettledSends.splice(rejected, 1); renderPendingSends(); renderQueue(); }
   const ta = $("prompt");
   // Only restore if the user hasn't started a new message — no new text AND no
   // newly-staged images — otherwise we'd splice the failed prompt's content
