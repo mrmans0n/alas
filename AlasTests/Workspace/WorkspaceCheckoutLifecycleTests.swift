@@ -1965,6 +1965,51 @@ struct WorkspaceCheckoutLifecycleTests {
 
         #expect(FileManager.default.fileExists(atPath: fixture.root.path) == !shape.isManaged)
         #expect(FileManager.default.fileExists(atPath: fixture.userFile.path) == !shape.isManaged)
+        if !shape.isManaged {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
+        }
+    }
+
+    /// `.alas` is classified again at removal time, so an entry added after
+    /// the leftover check keeps it, and no renamed copy is left behind.
+    @Test(arguments: RootCleanupLocation.allCases)
+    func rootCleanupKeepsAnArtifactsFolderThatGainedAnEntryAfterInspection(location: RootCleanupLocation) async throws {
+        let fixture = try Self.makeRootArtifactsFolderFixture(.onlyArtifacts)
+        defer { fixture.removeFiles() }
+        let member = fixture.root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: member, withIntermediateDirectories: true)
+        let inspection = await location.lifecycle.inspectRoot(fixture.plan(location, member: member))
+        #expect(inspection.leftovers.isEmpty)
+        try FileManager.default.removeItem(at: member)
+        let notes = fixture.root.appendingPathComponent(".alas/notes.txt")
+        try Data("mine".utf8).write(to: notes)
+
+        try await location.lifecycle.removeCheckoutRootArtifacts(for: fixture.checkout(location))
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
+        #expect(FileManager.default.fileExists(atPath: notes.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userFile.path))
+    }
+
+    /// An `.alas` that can't be listed can't be shown to hold only artifacts,
+    /// so it is a leftover and stays.
+    @Test(arguments: RootCleanupLocation.allCases)
+    func rootCleanupTreatsAnUnreadableArtifactsFolderAsALeftover(location: RootCleanupLocation) async throws {
+        guard getuid() != 0 else { return }
+        let fixture = try Self.makeRootArtifactsFolderFixture(.onlyArtifacts)
+        defer { fixture.removeFiles() }
+        let alas = fixture.root.appendingPathComponent(".alas")
+        try FileManager.default.setAttributes([.posixPermissions: 0o111], ofItemAtPath: alas.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: alas.path) }
+        let member = fixture.root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: member, withIntermediateDirectories: true)
+
+        let inspection = await location.lifecycle.inspectRoot(fixture.plan(location, member: member))
+        try FileManager.default.removeItem(at: member)
+        try await location.lifecycle.removeCheckoutRootArtifacts(for: fixture.checkout(location))
+
+        #expect(inspection.leftovers == [".alas"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
     }
 
     /// Routine stale-registration cleanup versus the explicit-deletion
