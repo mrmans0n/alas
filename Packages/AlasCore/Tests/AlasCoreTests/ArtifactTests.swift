@@ -163,6 +163,84 @@ private struct ArtifactFolderFixture {
     }
 }
 
+/// A fresh temporary folder with helpers to write files at chosen times.
+private struct ArtifactScratchFolder {
+    let url: URL
+
+    init() throws {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("alas-artifact-folder-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    @discardableResult
+    func write(_ path: String, _ text: String, at seconds: TimeInterval = 0) throws -> URL {
+        let file = url.appendingPathComponent(path)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000 + seconds)], ofItemAtPath: file.path)
+        return file
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+@Suite struct ArtifactFolderScanTests {
+    @Test func listsVisibleFilesNewestFirst() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("reports/q3.md", "# Q3", at: 3)
+        try folder.write("img.png", "png!", at: 2)
+        let listing = ArtifactFolderScan.scan(folder: folder.url)
+        #expect(listing.entries.map(\.path) == ["reports/q3.md", "img.png", "a.html"])
+        #expect(listing.entries.map(\.kind) == [.markdown, .image, .html])
+        #expect(listing.entries.map(\.byteSize) == [4, 4, 1])
+        #expect(!listing.isTruncated)
+    }
+
+    @Test(arguments: [".hidden.html", ".cache/a.html", "link.html", "dir-link", "empty/"])
+    func skipsWhatCannotBePublished(name: String) throws {
+        let folder = try ArtifactScratchFolder()
+        let outside = try ArtifactScratchFolder()
+        defer { folder.remove(); outside.remove() }
+        try folder.write("a.html", "a")
+        let fileManager = FileManager.default
+        switch name {
+        case "link.html":
+            try fileManager.createSymbolicLink(
+                at: folder.url.appendingPathComponent(name), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        case "dir-link":
+            try outside.write("x.html", "x")
+            try fileManager.createSymbolicLink(at: folder.url.appendingPathComponent(name), withDestinationURL: outside.url)
+        case "empty/":
+            try fileManager.createDirectory(at: folder.url.appendingPathComponent(name), withIntermediateDirectories: true)
+        default:
+            try folder.write(name, "hidden")
+        }
+        #expect(ArtifactFolderScan.scan(folder: folder.url).entries.map(\.path) == ["a.html"])
+    }
+
+    @Test func cutsAtTheLimitAndSaysSo() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("b.html", "b", at: 2)
+        try folder.write("c.html", "c", at: 3)
+        let listing = ArtifactFolderScan.scan(folder: folder.url, limit: 2)
+        #expect(listing.entries.map(\.path) == ["c.html", "b.html"])
+        #expect(listing.isTruncated)
+    }
+
+    @Test func aMissingFolderScansEmpty() {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("alas-missing-\(UUID().uuidString)")
+        #expect(ArtifactFolderScan.scan(folder: missing) == .empty)
+    }
+}
+
 /// A store on a fresh temporary directory, and a way to write source files
 /// into a second one.
 private struct ArtifactStoreFixture {
