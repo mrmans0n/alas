@@ -110,10 +110,14 @@ struct ACPTranscriptRowContent: View, @preconcurrency Equatable {
     var reportedChanges: ACPReportedChangesPresentation?
     /// Not compared, like the other callbacks.
     var reportedChangesActions: ACPReportedChangesActions?
+    /// The workflow a Workflow tool call launched. Compared: its progress
+    /// lands on a separate background task message, not on this one.
+    var workflowCard: ACPBackgroundTaskPresentation.WorkflowCard?
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.messagePhase == rhs.messagePhase, lhs.isExpanded == rhs.isExpanded,
-              lhs.reportedChanges?.title == rhs.reportedChanges?.title
+              lhs.reportedChanges?.title == rhs.reportedChanges?.title,
+              lhs.workflowCard == rhs.workflowCard
         else { return false }
         return equalityKey(
             stableId: lhs.stableId, message: lhs.message,
@@ -422,14 +426,21 @@ struct ACPTranscriptRowContent: View, @preconcurrency Equatable {
     }
 
     private func toolCallCard(_ tc: ACPMessage.ToolCall) -> some View {
-        ACPToolCallCard(
-            toolCall: tc,
-            messageCreatedAt: messageCreatedAt,
-            trustedImageRoot: trustedImageRoot,
-            loadFullContent: tc.isContentTruncated ? onLoadFullToolCallContent : nil,
-            initiallyExpanded: isExpanded,
-            onExpandedChange: onExpandedChange)
-            .environment(\.acpTerminalHost, session.terminalHost)
+        VStack(alignment: .leading, spacing: 4) {
+            ACPToolCallCard(
+                toolCall: tc,
+                messageCreatedAt: messageCreatedAt,
+                trustedImageRoot: trustedImageRoot,
+                loadFullContent: tc.isContentTruncated ? onLoadFullToolCallContent : nil,
+                initiallyExpanded: isExpanded,
+                onExpandedChange: onExpandedChange)
+                .environment(\.acpTerminalHost, session.terminalHost)
+            // A workflow runs in the background after its tool call returns;
+            // its phases and agents show under the call that launched it.
+            if let workflowCard {
+                ACPWorkflowProgressView(progress: workflowCard.progress, isActive: workflowCard.isActive)
+            }
+        }
     }
 
     private func forkBoundary(kind: ACPForkMessageBoundary.Kind) -> ACPForkMessageBoundary? {

@@ -19,11 +19,13 @@ public struct ACPAsyncTaskUpdate: Codable, Equatable, Sendable {
     public var outputFilePath: String?
     public var toolCallId: String?
     public var usage: AnyCodable?
+    /// A workflow's latest phases and agents, when the report carries them.
+    public var workflow: ACPWorkflowProgress?
     public var metadata: AnyCodable?
 
     public enum CodingKeys: String, CodingKey, Sendable {
         case sessionUpdate, asyncTaskId, name, taskType, description, summary, state,
-             canStop, showInTranscript, outputFilePath, toolCallId, usage
+             canStop, showInTranscript, outputFilePath, toolCallId, usage, workflow
         case metadata = "_meta"
     }
 
@@ -51,6 +53,7 @@ public struct ACPAsyncTaskUpdate: Codable, Equatable, Sendable {
         outputFilePath = try? c.decodeIfPresent(String.self, forKey: .outputFilePath)
         toolCallId = try? c.decodeIfPresent(String.self, forKey: .toolCallId)
         usage = try? c.decodeIfPresent(AnyCodable.self, forKey: .usage)
+        workflow = try? c.decodeIfPresent(ACPWorkflowProgress.self, forKey: .workflow)
         metadata = try? c.decodeIfPresent(AnyCodable.self, forKey: .metadata)
     }
 }

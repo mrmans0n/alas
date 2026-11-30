@@ -481,6 +481,34 @@ struct ACPTranscriptScrollerRowSpecsTests {
         #expect(try spec().native != nil)
     }
 
+    @Test("a tool call whose workflow reports agents leaves native drawing and changes token with each report")
+    func workflowProgressReachesItsLaunchingRow() throws {
+        let host = makeHost()
+        host.transcript.messages = [.user(id: UUID(), text: "go", attachments: []), tool("wf")]
+        func spec() throws -> ACPTranscriptRowSpec {
+            try #require(ACPTranscriptScroller.Coordinator.rowSpecs(host: host, nativeRowsEnabled: true).first { $0.id == "tc-wf" })
+        }
+        func report(_ state: String) {
+            var update = ACPAsyncTaskUpdate(sessionUpdate: "async_task_progress", asyncTaskId: "w")
+            update.toolCallId = "wf"
+            update.showInTranscript = false
+            update.workflow = .init(phases: [.init(index: 1, title: "Count")],
+                                    agents: [.init(label: "two", state: state, phaseIndex: 1)])
+            host.session.applyBackgroundTask(update, ownerSessionId: "s")
+        }
+
+        let before = try spec()
+        report("start")
+        let running = try spec()
+        report("done")
+        let done = try spec()
+
+        #expect(before.native != nil)
+        #expect(running.native == nil)
+        #expect(!before.equalityToken.isEqual(to: running.equalityToken))
+        #expect(!running.equalityToken.isEqual(to: done.equalityToken))
+    }
+
     @Test("pressing a mounted native tool row swaps it for the card only after the press returns")
     func pressingAMountedNativeToolRowSwapsItAfterThePressReturns() async throws {
         let session = ACPSession(id: "s", agentId: "claude", worktreeId: "w", title: "t")

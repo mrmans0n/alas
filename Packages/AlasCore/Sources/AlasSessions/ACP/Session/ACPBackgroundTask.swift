@@ -21,6 +21,8 @@ public struct ACPBackgroundTask: Codable, Equatable, Identifiable, Sendable {
     public var outputFilePath: String?
     public var toolCallId: String?
     public var usage: AnyCodable?
+    /// A workflow's latest phases and agents. A report without them keeps the last ones.
+    public var workflow: ACPWorkflowProgress?
     public var startedAt = Date()
     public var finishedAt: Date?
     public var wakeId: UUID?
@@ -54,6 +56,7 @@ public struct ACPBackgroundTask: Codable, Equatable, Identifiable, Sendable {
         if let value = update.outputFilePath { outputFilePath = value }
         if let value = update.toolCallId { toolCallId = value }
         if let value = update.usage { usage = value }
+        if let value = update.workflow { workflow = value }
         // A replayed spawn/progress must not reopen a completed task. A later
         // authoritative terminal report may correct stopped -> completed/failed.
         if let value = update.state, isActive || ["completed", "failed", "stopped"].contains(value) {

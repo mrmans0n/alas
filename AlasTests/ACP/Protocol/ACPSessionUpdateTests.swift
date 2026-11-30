@@ -14,6 +14,24 @@ struct ACPSessionUpdateTests {
         #expect(try JSONDecoder().decode(ACPSessionUpdate.self, from: JSONEncoder().encode(update)) == update)
     }
 
+    @Test("a workflow's progress groups its agents under their phases, after the unphased ones")
+    func workflowProgress() throws {
+        let data = Data("""
+        {"sessionUpdate":"async_task_progress","asyncTaskId":"w","workflow":{
+          "phases":[{"index":1,"title":"Count"},{"index":2,"title":"Sum"}],
+          "agents":[{"label":"two","state":"done","phaseIndex":1},{"label":"lead","state":"start"},
+                    {"label":"three","state":"start","phaseIndex":1},{"label":"stray","state":"done","phaseIndex":9}]}}
+        """.utf8)
+        guard case .asyncTask(let update) = try JSONDecoder().decode(ACPSessionUpdate.self, from: data),
+              let workflow = update.workflow
+        else {
+            Issue.record("expected a workflow progress")
+            return
+        }
+        #expect(workflow.sections.map(\.title) == [nil, "Count", "Sum"])
+        #expect(workflow.sections.map { $0.agents.map(\.label) } == [["lead", "stray"], ["two", "three"], []])
+    }
+
     @Test("decodes agent message chunk")
     func agentChunk() throws {
         let env = try decode("session-update-agent-chunk")
