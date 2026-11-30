@@ -51,6 +51,10 @@ struct TranscriptItem: Identifiable, Equatable {
     /// Shown inside an expanded group.
     var isGroupMember = false
 
+    static let pendingPrefix = "pending:"
+    /// A prompt this device sent that the host has not shown yet.
+    var isPending: Bool { id.hasPrefix(Self.pendingPrefix) }
+
     /// `id` defaults to the message's; a child transcript's rows prefix theirs, as its ids repeat the parent's.
     init(message: RemoteWireMessage, worktreeRoot: String? = nil, id: String? = nil) {
         self.id = id ?? message.stableId
@@ -227,6 +231,7 @@ final class TranscriptSession {
         let expansion: UInt64
         let isTurnActive: Bool
         let captions: [Int: String]
+        let pending: [UUID]
     }
     @ObservationIgnored private var fetchingOlder = false
     @ObservationIgnored private var listener: ListenerToken?
@@ -243,9 +248,26 @@ final class TranscriptSession {
     /// Only rows and queue items the host adds after the send can show it: a take-over replays
     /// the whole transcript first, and older prompts may share the text.
     private struct Unsettled {
+        let id = UUID()
         let draft: ComposerDraft
         let rowFloor: Int
         let priorQueue: Set<String>
+        /// Drawn as a pending row at the tail until the host's row replaces it.
+        let showsInTranscript: Bool
+        /// Sent before a reopen or reconnect. The fresh snapshot shows it if the host got it,
+        /// so it stops drawing as pending; it still settles, and a refusal still restores it.
+        var stale = false
+
+        var showsPendingRow: Bool { showsInTranscript && !stale }
+    }
+
+    /// Sent prompts the host has not shown yet, as dimmed user rows, so a send shows at once.
+    private var pendingItems: [TranscriptItem] {
+        unsettled.filter { $0.showsPendingRow && !$0.draft.text.isEmpty }.enumerated().map { offset, sent in
+            TranscriptItem(message: RemoteWireMessage(
+                stableId: TranscriptItem.pendingPrefix + sent.id.uuidString, kind: "user", text: sent.draft.text,
+                json: nil, index: state.totalCount + offset, pastedSpans: sent.draft.content.pastedSpans))
+        }
     }
     @ObservationIgnored private var lastMentionQuery: String?
     @ObservationIgnored private var lastSummary: RemoteSessionSummary?
@@ -374,9 +396,12 @@ final class TranscriptSession {
                                      mentions: mentions, pastedSpans: draft.content.pastedSpans),
                          offline: "Your message wasn't sent.")
         guard sent else { return }
-        sendCount += 1
-        unsettled.append(Unsettled(draft: draft, rowFloor: state.totalCount, priorQueue: Set(state.queue.map(\.id))))
+        // An idle session runs the prompt at once, so its row is coming; a busy one queues it.
+        unsettled.append(Unsettled(draft: draft, rowFloor: state.totalCount, priorQueue: Set(state.queue.map(\.id)),
+                                   showsInTranscript: state.streamingState == "idle"))
         draft = ComposerDraft()
+        publish()
+        sendCount += 1
     }
 
     func stop() { hub.send(.stop(sessionId: sessionId), to: hostID) }
@@ -757,6 +782,8 @@ final class TranscriptSession {
     /// only those its connection remembers, so anything held from before could be stale for good.
     /// The hold in `publish()` keeps a card through the host's re-send, so nothing flashes.
     private func forgetTransientState() {
+        // A prompt lost with the old link would otherwise stay pending under every later turn.
+        for index in unsettled.indices { unsettled[index].stale = true }
         state.clearPendingRequests()
         // A request sent on the old link has no answer coming.
         suggestionGeneration = nil
@@ -1004,10 +1031,11 @@ final class TranscriptSession {
             shownFold = nil
         }
         let fold = FoldKey(messages: state.messagesGeneration, expansion: seeds.generation,
-                           isTurnActive: state.streamingState != "idle", captions: state.turnCaptions)
+                           isTurnActive: state.streamingState != "idle", captions: state.turnCaptions,
+                           pending: unsettled.filter(\.showsPendingRow).map(\.id))
         if fold != shownFold {
             shownFold = fold
-            items = foldedItems(isTurnActive: fold.isTurnActive)
+            items = foldedItems(isTurnActive: fold.isTurnActive) + pendingItems
         }
         if hasSnapshot != (state.epoch != nil) { hasSnapshot = state.epoch != nil }
         if isClosed != state.isClosed { isClosed = state.isClosed }
