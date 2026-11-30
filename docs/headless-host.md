@@ -74,27 +74,39 @@ consoles, run scripts, schedules, reviews and shepherds work as on a Mac.
 
 ### On a Linux desktop
 
-The host serves the web client, so a Linux desktop uses Alas in the browser,
-installed as an app. After the install above, serve it to this machine only
-and pair the browser:
+The host serves the web client, so a Linux desktop uses Alas through it, in
+Alas Lite or in a browser. After the install above, serve it to
+this machine only and print a pairing link:
 
 ```bash
 alas-host config set host.reachability loopback --restart
 alas-host pair
 ```
 
-Open the link `pair` prints in Chrome or Chromium. To give it its own window,
-dock icon and keyboard shortcuts, choose **Install Alas** from the install icon
-in the address bar (or ⋮ › Cast, save and share › Install page as app). The
-installed app opens even while the host is down and reconnects once it is
-back.
+**Alas Lite.** Alas Lite is a small Linux app that opens the host's web
+client in its own window. Each release has it as an AppImage and a `.deb`
+for x64 and arm64 (`alas-lite-<version>-<arch>`). Install the `.deb` with
+`sudo apt install ./alas-lite-<version>-<arch>.deb`, or make the AppImage
+executable and run it (Ubuntu 24.04 and later block an AppImage's sandbox, so
+there run it with `--no-sandbox`, or use the `.deb`). Alas Lite opens the host
+on `127.0.0.1:8765`; for another host or the first pairing, paste the link
+`pair` printed into **File › Connect to Host…** (Ctrl+Shift+O), or launch it
+with the link as its argument. It has its own launcher entry, remembers the
+window's size, opens links in your default browser, and has a context menu
+with spelling suggestions. It can notify you from a plain-http LAN or tailnet
+host too, which a browser can't.
+
+**Browser.** Open the link `pair` prints in Chrome or Chromium. To give it its
+own window, dock icon and keyboard shortcuts, choose **Install Alas** from the
+install icon in the address bar (or ⋮ › Cast, save and share › Install page as
+app). The installed app opens even while the host is down and reconnects once
+it is back. Browsers allow notifications only on `localhost` or HTTPS, so a
+page opened over plain-http LAN doesn't show the notification setting.
 
 To hear about a session that needs you while the window is in the background,
-turn on **Notify me when a session needs me** in Settings. Browsers allow
-notifications only on `localhost` or HTTPS, so a page opened over plain-http
-LAN doesn't show the setting.
+turn on **Notify me when a session needs me** in Settings.
 
-The browser gets no terminals until you allow it:
+Alas Lite or a browser gets no terminals until you allow it:
 
 ```bash
 alas-host browsers list

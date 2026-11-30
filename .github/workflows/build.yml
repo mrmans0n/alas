@@ -1022,6 +1022,26 @@ jobs:
           path: ${{ runner.temp }}/alas-core-tests.log
           if-no-files-found: error
 
+  desktop-shell:
+    name: Linux desktop shell
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Test and package the desktop shell
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run dist -- --x64
+
   remote-web-tests:
     name: Remote web tests
     runs-on: ubuntu-26.04
