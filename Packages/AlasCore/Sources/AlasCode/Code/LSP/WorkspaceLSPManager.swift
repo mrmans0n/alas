@@ -173,6 +173,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
 
     private var registry: LanguageServerRegistry
     private let makeClient: (_ executable: URL, _ arguments: [String], _ environment: [String: String], _ language: String, _ rootURI: String, _ remoteHost: String?) -> LSPClient
+    private let pythonEnvironment: (LSPServerStatus) -> PythonEnvironment?
     private let remoteLSPAvailable: (_ command: String, _ host: String, _ environment: [String: String]) async -> Bool
 
     /// Cached per-language availability so the status badge doesn't re-run
@@ -187,6 +188,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
 
     public init(
         registry: LanguageServerRegistry,
+        pythonEnvironment: @escaping (LSPServerStatus) -> PythonEnvironment? = { _ in nil },
         makeAvailability: @escaping () -> LanguageServerAvailability = { LanguageServerAvailability() },
         remoteLSPAvailable: @escaping (_ command: String, _ host: String, _ environment: [String: String]) async -> Bool = { command, host, environment in
             await RemoteLSPLauncher.isAvailable(command: command, host: host, env: environment)
@@ -202,6 +204,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.registry = registry
+        self.pythonEnvironment = pythonEnvironment
         self.makeAvailability = makeAvailability
         self.cachedAvailability = makeAvailability()
         self.remoteLSPAvailable = remoteLSPAvailable
@@ -1024,15 +1027,30 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// Indentation uses the same document-derived options as explicit formatting.
     /// Unknown sections and scopes never borrow configuration from another holder.
     private func configurationValue(scope: String?, section: String?, key: Key) -> LSPJSONValue {
-        guard let scope, let holder = holders[key], holder.openedURIs.contains(scope),
-              let text = holder.texts[scope] else { return .null }
-        let options = LSPFormattingOptions.inferred(from: text)
+        guard let scope else { return .null }
         switch section {
-        case "editor": return .object(["tabSize": .number(String(options.tabSize)), "insertSpaces": .bool(options.insertSpaces)])
-        case "editor.tabSize": return .number(String(options.tabSize))
-        case "editor.insertSpaces": return .bool(options.insertSpaces)
-        default: return .null
+        case "python":
+            // Pyright scopes this section to its workspace folder, not to a document.
+            guard let status = statuses[key],
+                  URL(string: scope).flatMap({ $0.isFileURL ? $0.path : nil }) == status.workspacePath,
+                  let environment = pythonEnvironment(status) else { return .null }
+            return environment.configuration
+        case "editor":
+            return documentOptions(scope: scope, key: key).map {
+                .object(["tabSize": .number(String($0.tabSize)), "insertSpaces": .bool($0.insertSpaces)])
+            } ?? .null
+        case "editor.tabSize":
+            return documentOptions(scope: scope, key: key).map { .number(String($0.tabSize)) } ?? .null
+        case "editor.insertSpaces":
+            return documentOptions(scope: scope, key: key).map { .bool($0.insertSpaces) } ?? .null
+        default:
+            return .null
         }
+    }
+
+    private func documentOptions(scope: String, key: Key) -> LSPFormattingOptions? {
+        guard let holder = holders[key], holder.openedURIs.contains(scope), let text = holder.texts[scope] else { return nil }
+        return .inferred(from: text)
     }
 
     public func workspaceEditVersion(for document: EditorDocumentID, worktreeRoot: URL) -> Int? {
@@ -1087,6 +1105,14 @@ public final class WorkspaceLSPManager: DocumentFormatter {
             return .unavailable(language: entry.language, reason: reason)
         case .abandoned:
             preconditionFailure("lease claims are never abandoned")
+        }
+    }
+
+    /// Servers that pull settings through workspace/configuration re-read them after this notification.
+    public func configurationDidChange(language: String) async {
+        for (key, status) in statuses where status.language == language {
+            guard let holder = holders[key], await holder.ready.value else { continue }
+            try? await holder.client.didChangeConfiguration()
         }
     }
 

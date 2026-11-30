@@ -291,6 +291,10 @@ public actor LSPClient {
         ])
     }
 
+    public func didChangeConfiguration() throws {
+        try sendNotification(method: "workspace/didChangeConfiguration", params: ["settings": [String: Any]()])
+    }
+
     public func didSave(uri: String) throws {
         try sendNotification(method: "textDocument/didSave", params: [
             "textDocument": ["uri": uri]

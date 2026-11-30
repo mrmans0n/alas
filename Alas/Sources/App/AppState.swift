@@ -1923,9 +1923,55 @@ final class AppState {
 
     var lsp: WorkspaceLSPManager {
         if let lspManager { return lspManager }
-        let manager = WorkspaceLSPManager(registry: LanguageServerRegistry(userDefined: config.code.languageServers))
+        let manager = WorkspaceLSPManager(
+            registry: LanguageServerRegistry(userDefined: config.code.languageServers),
+            pythonEnvironment: { [weak self] in self?.pythonEnvironment(for: $0) }
+        )
         lspManager = manager
         return manager
+    }
+
+    /// The setting a Pyright server's popover edits, or nil when the server ignores it.
+    func pythonEnvironmentSetting(for status: LSPServerStatus) -> PythonEnvironmentSetting? {
+        guard PythonEnvironment.isRead(language: status.language, command: status.command),
+              let worktree = worktree(servedBy: status) else { return nil }
+        return PythonEnvironmentSetting(
+            saved: config.code.pythonEnvironmentsByProject[worktree.projectId] ?? "",
+            apply: { [weak self] in self?.setPythonEnvironment($0, for: status, in: worktree) }
+        )
+    }
+
+    private func pythonEnvironment(for status: LSPServerStatus) -> PythonEnvironment? {
+        guard PythonEnvironment.isRead(language: status.language, command: status.command),
+              let worktree = worktree(servedBy: status),
+              let folder = config.code.pythonEnvironmentsByProject[worktree.projectId] else { return nil }
+        return PythonEnvironment(folder: folder, worktree: worktree.path.path)
+    }
+
+    /// Saves `folder` for the worktree's whole project and has its servers re-read it.
+    /// Returns why a local folder was refused; a remote one is not checked.
+    private func setPythonEnvironment(_ folder: String, for status: LSPServerStatus, in worktree: Worktree) -> String? {
+        let folder = folder.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !folder.isEmpty, status.remoteHost == nil,
+           !FileManager.default.isExecutableFile(atPath: PythonEnvironment(folder: folder, worktree: worktree.path.path).interpreter.path) {
+            return "This folder needs an executable bin/python."
+        }
+        config.code.pythonEnvironmentsByProject[worktree.projectId] = folder.isEmpty ? nil : folder
+        saveConfig()
+        Task { await lsp.configurationDidChange(language: status.language) }
+        return nil
+    }
+
+    /// The deepest worktree a server's root is, or sits inside of. Compares path
+    /// components only: editor views call this while rendering.
+    private func worktree(servedBy status: LSPServerStatus) -> Worktree? {
+        let root = URL(fileURLWithPath: status.workspacePath).standardizedFileURL.pathComponents
+        return projects
+            .flatMap { projectsManager.worktrees(projectId: $0.id) }
+            .map { (worktree: $0, components: $0.path.standardizedFileURL.pathComponents) }
+            .filter { root.starts(with: $0.components) }
+            .max { $0.components.count < $1.components.count }?
+            .worktree
     }
 
     @ObservationIgnored

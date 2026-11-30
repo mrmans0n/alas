@@ -60,3 +60,44 @@ struct LSPServerStatusDetail: View {
         }
     }
 }
+
+/// A project's Pyright virtual environment, as its server's popover shows it.
+struct PythonEnvironmentSetting {
+    let saved: String
+    /// Returns why the folder was refused.
+    let apply: (String) -> String?
+}
+
+struct PythonEnvironmentField: View {
+    let setting: PythonEnvironmentSetting
+
+    @State private var draft = ""
+    @State private var error: String?
+
+    private var path: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Python virtual environment").font(.caption.bold())
+            HStack {
+                TextField("Default", text: $draft)
+                    .accessibilityLabel("Virtual environment folder")
+                    .onSubmit { apply() }
+                Button("Apply") { apply() }.disabled(path == setting.saved)
+            }
+            if let error {
+                Text(error).foregroundStyle(.red).font(.caption)
+            } else {
+                Text("A folder relative to the worktree, such as .venv, or an absolute path. Applies to every worktree in this project. Clear to use Pyright’s default.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { draft = setting.saved }
+        .onChange(of: draft) { error = nil }
+    }
+
+    private func apply() {
+        guard path != setting.saved else { return }
+        error = setting.apply(path)
+    }
+}

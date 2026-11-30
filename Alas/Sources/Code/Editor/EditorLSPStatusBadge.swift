@@ -17,6 +17,8 @@ struct EditorLSPStatusBadge: View {
     let onOverride: (String) -> Void
     let onOpenSettings: () -> Void
     let onInstall: () -> Void
+    /// Shown below the actions when this file's server reads a Python environment.
+    var pythonEnvironment: PythonEnvironmentSetting?
 
     @State private var popoverOpen: Bool = false
     @Environment(\.designScale) private var scale
@@ -33,7 +35,14 @@ struct EditorLSPStatusBadge: View {
         .accessibilityHint(Text("Shows actions for this file's language server"))
         .accessibilityAddTraits(.isButton)
         .popover(isPresented: $popoverOpen, arrowEdge: .top) {
-            popoverBody.padding(scale.space[3]).frame(width: 280)
+            VStack(alignment: .leading, spacing: 8) {
+                popoverBody
+                if let pythonEnvironment, let serverStatus {
+                    Divider()
+                    PythonEnvironmentField(setting: pythonEnvironment).id(serverStatus.id)
+                }
+            }
+            .padding(scale.space[3]).frame(width: 280)
         }
     }
 
