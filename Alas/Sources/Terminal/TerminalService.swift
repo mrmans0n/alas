@@ -72,16 +72,20 @@ final class TerminalService {
         context: WorkspaceTerminalContext,
         leafID: String
     ) -> CheckoutLaunchContext {
-        CheckoutLaunchContext(
+        var environment = [
+            "ALAS_WORKSPACE_CHECKOUT_ID": context.checkoutID.uuidString.lowercased(),
+            "ALAS_WORKSPACE_CHECKOUT_ROOT": context.rootPath,
+            "ALAS_WORKSPACE_BRANCH": context.branch,
+            "ALAS_WORKSPACE_MANIFEST": context.manifestPath,
+        ]
+        // Artifacts are stored and served locally only; remote checkouts have no folder.
+        if context.executionLocation == .local {
+            environment["ALAS_ARTIFACTS_DIR"] = ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: context.rootPath)).path
+        }
+        return CheckoutLaunchContext(
             owner: context.owner,
             cwd: URL(fileURLWithPath: context.rootPath),
-            environment: [
-                "ALAS_WORKSPACE_CHECKOUT_ID": context.checkoutID.uuidString.lowercased(),
-                "ALAS_WORKSPACE_CHECKOUT_ROOT": context.rootPath,
-                "ALAS_WORKSPACE_BRANCH": context.branch,
-                "ALAS_WORKSPACE_MANIFEST": context.manifestPath,
-                "ALAS_ARTIFACTS_DIR": ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: context.rootPath)).path,
-            ],
+            environment: environment,
             startupScript: context.startupScript
         )
     }
