@@ -342,8 +342,9 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "stack_ship (pr_create for a gg stack: publishes every entry as its own PR/MR and has "
                 + "Alas watch them all; same consent rule), "
                 + "visual_show (show an HTML visual inline in this transcript, before your final reply), "
-                + "artifact_publish (publish a file from $ALAS_ARTIFACTS_DIR as an artifact the user can "
-                + "reopen; publishing the same path again adds a version), "
+                + "artifact_publish (publish a file from this session's artifacts folder, $ALAS_ARTIFACTS_DIR, "
+                + "as an artifact the user can reopen; publishing the same path with changed content adds "
+                + "a version), "
                 + "\(sessionTools)."
             if isPeerChild {
                 line += " " + peerChildReportSentence + " It cannot create descendants."
@@ -508,8 +509,9 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "`alas stack ship` does the same for a gg stack (same consent rule), "
                 + "`alas visual show --title <title> --html-file <path>` shows an HTML visual inline in this "
                 + "transcript, before your final reply, "
-                + "`alas artifact publish <path>` publishes a file from $ALAS_ARTIFACTS_DIR as an artifact the "
-                + "user can reopen (publishing the same path again adds a version), "
+                + "`alas artifact publish <path>` publishes a file from this session's artifacts folder, "
+                + "$ALAS_ARTIFACTS_DIR, as an artifact the user can reopen (publishing the same path with "
+                + "changed content adds a version), "
                 + "and `\(sessionCLI)` manages delegated sessions."
             if isPeerChild {
                 line += " " + peerChildReportSentence + " It cannot create descendants."
@@ -653,9 +655,10 @@ public enum ACPMCPPromptPreamble: Sendable {
     private static func artifactPolicy(tool: String) -> String {
         "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
             + "changes while work goes on: a report, a status page, a prototype. Write it as one "
-            + "self-contained file under $ALAS_ARTIFACTS_DIR (create the folder with mkdir -p), then call "
-            + "\(tool) with its path; edit the file and publish again to add a version instead of "
-            + "rewriting it in a message."
+            + "self-contained file in this session's artifacts folder, $ALAS_ARTIFACTS_DIR (the .alas/artifacts "
+            + "folder of the worktree or Workspace Checkout; create it with mkdir -p), then call \(tool) "
+            + "with its path. Edit the file and publish again to add a version instead of rewriting it in "
+            + "a message; unchanged content keeps the current version."
     }
 
     private static func ggStackLine(_ context: GGPreambleStackContext, cliMode: Bool, shipsWithAlas: Bool) -> String {

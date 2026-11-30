@@ -114,7 +114,7 @@ A read-only Workspace Checkout summary that preserves snapshot member order and 
 _Avoid_: Workspace review, checkout completion
 
 **Artifacts Folder**:
-The `.alas/artifacts` folder at the root of a Session Owner, where agents write files they publish. Git ignores it through `info/exclude`.
+The `.alas/artifacts` folder at the root of a Session Owner, where agents write files they publish. In a worktree, Git ignores it through `info/exclude`; a Workspace Checkout's folder sits at the checkout root, outside the member repositories, and needs no exclusion.
 _Avoid_: Scratch directory, output folder
 
 **Artifact**:
