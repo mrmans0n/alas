@@ -258,6 +258,15 @@ pub enum Command {
         /// `tools/call` named one, so the transcript pairs the two exactly.
         tool_call_id: Option<String>,
     },
+    /// Publish a file from the session's artifacts folder as an artifact
+    /// Version. A relative `path` resolves against that folder in the app.
+    ArtifactPublish {
+        path: String,
+        title: Option<String>,
+        note: Option<String>,
+        /// The agent's id for the tool call that published it, when known.
+        tool_call_id: Option<String>,
+    },
     /// One page of a direct parent's, child's, or this session's fork transcript. The
     /// app applies its defaults to omitted bounds.
     SessionRead {
@@ -1176,6 +1185,17 @@ pub fn build_request(
             }
             if let Some(tool_call_id) = tool_call_id {
                 params["tool_call_id"] = serde_json::json!(tool_call_id);
+            }
+            r.params = Some(params);
+            r
+        }
+        Command::ArtifactPublish { path, title, note, tool_call_id } => {
+            let mut r = Request::new("artifact_publish");
+            let mut params = serde_json::json!({ "path": path });
+            for (key, value) in [("title", title), ("note", note), ("tool_call_id", tool_call_id)] {
+                if let Some(value) = value {
+                    params[key] = serde_json::json!(value);
+                }
             }
             r.params = Some(params);
             r
@@ -2394,6 +2414,41 @@ mod tests {
                 }
             }))
         );
+    }
+
+    #[test]
+    fn artifact_publish_request_carries_its_arguments_in_params() {
+        let full = build_request(
+            &Command::ArtifactPublish {
+                path: "/wt/.alas/artifacts/a.html".into(),
+                title: Some("T".into()),
+                note: Some("n".into()),
+                tool_call_id: Some("t1".into()),
+            },
+            Some("acp-1".into()),
+            Some("/wt".into()),
+        );
+        assert_eq!(full.command, "artifact_publish");
+        assert_eq!(
+            full.params,
+            Some(serde_json::json!({
+                "path": "/wt/.alas/artifacts/a.html",
+                "title": "T",
+                "note": "n",
+                "tool_call_id": "t1"
+            }))
+        );
+        let bare = build_request(
+            &Command::ArtifactPublish {
+                path: "/wt/.alas/artifacts/a.html".into(),
+                title: None,
+                note: None,
+                tool_call_id: None,
+            },
+            None,
+            None,
+        );
+        assert_eq!(bare.params, Some(serde_json::json!({ "path": "/wt/.alas/artifacts/a.html" })));
     }
 
     #[test]

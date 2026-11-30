@@ -90,6 +90,8 @@ struct ACPTranscriptRowContent: View, @preconcurrency Equatable {
     /// card re-reads (and re-reads when `changes` fires), so a mounted row
     /// follows writer ownership without a new value reaching this struct.
     var visualAidActions: ACPVisualAidActions = .readOnly
+    /// Not compared, like the other callbacks. Nil hides an artifact card's Open.
+    var openArtifact: ((ACPArtifactReference) -> Void)? = nil
     /// Not compared, for the same reason: the card re-reads its context live.
     var failureIncidentActions: ACPFailureIncidentActions = .readOnly
     /// Not compared, for the same reason. Nil (a mirror) shows `session_new`
@@ -422,6 +424,8 @@ struct ACPTranscriptRowContent: View, @preconcurrency Equatable {
                 visual: visual, form: session.visualAidForm(for: visual),
                 sendStatus: session.visualAidSendStatus(for: visual.id), actions: visualAidActions,
                 typography: typography)
+        case .artifact(let reference):
+            ACPArtifactCard(reference: reference, onOpen: openArtifact.map { open in { open(reference) } })
         }
     }
 

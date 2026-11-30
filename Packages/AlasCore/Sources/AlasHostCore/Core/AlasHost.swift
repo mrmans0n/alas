@@ -58,6 +58,7 @@ public final class AlasHost {
     public var workspaces: WorkspacesAPI { WorkspacesAPI(core: core) }
     public var runs: RunsAPI { RunsAPI(core: core) }
     public var sessions: SessionsAPI { SessionsAPI(core: core) }
+    public var artifacts: ArtifactsAPI { ArtifactsAPI(core: core) }
 
     /// Everything the host holds, as values. Projects, worktrees and runs
     /// describe one moment; Workspace checkouts are read from their own

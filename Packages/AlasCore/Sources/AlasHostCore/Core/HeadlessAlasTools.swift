@@ -1,5 +1,6 @@
 import Foundation
 import AlasModel
+import AlasFeatures
 import AlasAgents
 import AlasAgentKit
 import AlasACP
@@ -94,6 +95,9 @@ public struct HeadlessAlasTools {
 
     func environment(worktreePath: String, sessionId: String) async -> [String: String]? {
         let parentSessionId = await core()?.delegatedParentSessionID(for: sessionId)
+        // Best effort: never hold the session launch on git.
+        let worktreeURL = URL(fileURLWithPath: worktreePath)
+        Task.detached { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
         return AlasCLIEnvInjection.environment(
             enabled: config().harness.exposeAlasMCP,
             binDirPath: binDir.path,

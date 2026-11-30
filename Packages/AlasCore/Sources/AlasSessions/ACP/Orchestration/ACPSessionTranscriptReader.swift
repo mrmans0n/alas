@@ -79,6 +79,8 @@ public enum ACPSessionTranscriptReader: Sendable {
                 append("system", card.text)
             case .visualAid(let visual):
                 append("tool", visual.transcriptSummary)
+            case .artifact(let reference):
+                append("tool", reference.transcriptSummary)
             case .planDocument(_, let document):
                 // A removed plan keeps its slot, so paged reads that
                 // started before the removal don't skip the next entry.

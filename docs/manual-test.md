@@ -205,6 +205,16 @@ for other macOS versions, rebuilds, signing identities, or apps.
 3. Repeat with a pending ordinary prompt in the queue. Confirm queue dispatch takes precedence and no event is offered for the preceding turn.
 4. Repeat with a user cancellation whose prompt response says `end_turn`. Confirm no successful-turn event is emitted.
 
+## Artifacts
+
+1. In a local worktree with an ACP session, ask the agent to write a small HTML status page as an artifact. Confirm a card appears with the title, "HTML", `v1` and a size, that the `artifact_publish` tool chip is gone, and that `git status` does not list `.alas/artifacts/`.
+2. Open the card. Confirm the tab renders the page and that Source shows its HTML. Pick Latest in the version picker.
+3. Ask for a change in the same turn. Confirm the same card now says `v2` and the tab on Latest shows the new page.
+4. Send a new message and ask for another change. Confirm a second card says `v3` and the first still opens `v2`.
+5. Pick `v1` in the version picker, quit and relaunch. Confirm the tab comes back on `v1`.
+6. In a terminal tab of the worktree, run `echo '# Notes' > "$ALAS_ARTIFACTS_DIR/notes.md" && alas artifact publish "$ALAS_ARTIFACTS_DIR/notes.md"`. Confirm it prints a JSON line with `"version":1` and that no card appears.
+7. Run `alas artifact publish /etc/hosts`. Confirm it prints `outside_artifacts_folder: …` and exits non-zero.
+
 ## ACP Provider Auto-Discovery
 
 1. Ensure `opencode` is installed and available on `PATH`.

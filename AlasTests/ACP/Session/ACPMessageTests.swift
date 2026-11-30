@@ -108,6 +108,24 @@ struct ACPMessageTests {
         #expect(RemoteSessionGateway.toWire(session.transcript.messages[0], index: 0).text == "ship it")
     }
 
+    @Test("an artifact row round-trips under its own kind and keeps its identity")
+    func artifactRowRoundTripsUnderItsOwnKind() throws {
+        let reference = ACPArtifactReference(
+            id: UUID(), path: "report/index.html", version: 3, title: "Report", kind: .html,
+            byteSize: 2048, publishedAt: Date(timeIntervalSince1970: 1_800_000_000), toolCallId: "call-1")
+        let message = ACPMessage.artifact(reference)
+        #expect(message.kind == "artifact")
+        let payload = try ACPMessageCodec.encode(message)
+        guard case .artifact(let back) = try ACPMessageCodec.decode(kind: "artifact", payload: payload) else {
+            Issue.record("expected artifact row")
+            return
+        }
+        #expect(back == reference)
+        #expect(throws: Never.self) {
+            try ACPMessageCodec.decode(kind: "artifact", payload: payload, identity: .artifact(reference.id))
+        }
+    }
+
     @Test("user message round-trips through JSON")
     func userRoundtrip() throws {
         let m = ACPMessage.user(id: UUID(), text: "hello", attachments: [.init(uri: "file:///a.swift", name: "a.swift")])

@@ -77,7 +77,7 @@ extension ACPToolCallGrouping {
             guard let first = rows.first?.index, let last = rows.last?.index,
                   messages.indices.contains(first), messages.indices.contains(last), first <= last
             else { return [] }
-            return ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: messages[first...last])
+            return ACPToolCallPresentation.hiddenToolCallIds(in: messages[first...last])
         }()
         return withoutActuallyEscaping(messageCreatedAt) { createdAt in
             fold(

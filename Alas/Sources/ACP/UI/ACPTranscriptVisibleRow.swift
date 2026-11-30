@@ -6,8 +6,9 @@ extension ACPTranscriptVisibleRow {
     /// Messages that never become a row: the toolbar pill renders plans, removed or empty plan
     /// documents show nothing, hidden background
     /// tasks are not shown, a visual aid's answer prompt is shown by its answered card, and an
-    /// embedded visual's `visual_show` chip gives way to the visual itself. `hiddenToolCallIds`
-    /// comes from `ACPToolCallPresentation.hiddenVisualShowToolCallIds`, computed once per row build.
+    /// embedded visual's `visual_show` chip gives way to the visual itself, as a completed
+    /// `artifact_publish` chip does to its card. `hiddenToolCallIds` comes from
+    /// `ACPToolCallPresentation.hiddenToolCallIds`, computed once per row build.
     static func isHidden(_ message: ACPMessage, hiddenToolCallIds: Set<String> = []) -> Bool {
         switch message {
         case .plan:
@@ -35,7 +36,7 @@ extension ACPTranscriptVisibleRow {
         let head = min(visibleHead, messages.count)
         let tail = max(head, min(visibleTail, messages.count))
         let hiddenToolCallIds = hiddenToolCallIds
-            ?? ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: messages[head..<tail])
+            ?? ACPToolCallPresentation.hiddenToolCallIds(in: messages[head..<tail])
         // Replayed history can contain several snapshots of the same message.
         // Match the lookup's last-snapshot policy so the tiler receives one row
         // per identity, without changing the stored transcript.

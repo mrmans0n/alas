@@ -537,6 +537,19 @@ fn all_tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "artifact_publish",
+            "description": "Publish a file from this session's artifacts folder ($ALAS_ARTIFACTS_DIR, the .alas/artifacts folder of the worktree or Workspace Checkout) as an artifact: something the user comes back to, or that you update while work goes on, such as a report, a status page or a prototype. Write or edit the file first, then publish it. Publishing the same path again with changed content adds a version to the same artifact (unchanged content keeps the current one), and the user sees a card that opens it. One artifact is one self-contained file: HTML renders under the same rules as visual_show (scripts and https CDN resources load; fetch, XHR and WebSockets are blocked), Markdown and images render natively, anything else is listed. `path` is absolute or relative to the artifacts folder. For a shape inside your answer, use a visual instead.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "minLength": 1, "description": "The file to publish: absolute, or relative to the artifacts folder." },
+                    "title": { "type": "string", "maxLength": 120, "description": "Title for the artifact. Default: derived from the file." },
+                    "note": { "type": "string", "maxLength": 500, "description": "What changed in this version." }
+                },
+                "required": ["path"]
+            }
+        }),
+        json!({
             "name": "agent_list",
             "description": "Read-only: list the ACP agents this session could delegate to with session_new. Returns versioned JSON with each agent's id, display name, availability, model-selection support, and remembered model catalog state. Only agents with available=true are valid session_new targets. Never starts a session or model request.",
             "inputSchema": {
@@ -1749,7 +1762,7 @@ fn is_headless_hidden(name: &str) -> bool {
 fn is_workspace_tool(name: &str) -> bool {
     name.starts_with("workspace_")
         || name.starts_with("preview_")
-        || matches!(name, "session_read" | "visual_show")
+        || matches!(name, "session_read" | "visual_show" | "artifact_publish")
 }
 
 /// Translate a tool call into the CLI command it mirrors. Relative `open`
@@ -1876,6 +1889,7 @@ pub fn command_for_tool(name: &str, args: &Value, worktree_dir: &str) -> Result<
             })
         }
         "visual_show" => visual_show_command(args),
+        "artifact_publish" => artifact_publish_command(args),
         "session_send" => Ok(Command::SessionSend {
             session_id: required_string(args, "session_id")?,
             prompt: required_string(args, "prompt")?,
@@ -2878,6 +2892,23 @@ const VISUAL_HTML_MAX_BYTES: usize = 512 * 1024;
 const VISUAL_PROMPT_MAX_CHARS: usize = 500;
 const VISUAL_OPTION_ID_MAX_CHARS: usize = 64;
 const VISUAL_OPTION_LABEL_MAX_CHARS: usize = 200;
+const ARTIFACT_TITLE_MAX_CHARS: usize = 120;
+const ARTIFACT_NOTE_MAX_CHARS: usize = 500;
+
+/// `path` stays as given: Alas resolves a relative path against the owner's
+/// artifacts folder, not the worktree.
+fn artifact_publish_command(args: &Value) -> Result<Command, String> {
+    let path = required_string(args, "path")?;
+    let title = optional_string(args, "title");
+    if title.as_ref().is_some_and(|t| t.chars().count() > ARTIFACT_TITLE_MAX_CHARS) {
+        return Err(format!("title must be at most {ARTIFACT_TITLE_MAX_CHARS} characters"));
+    }
+    let note = optional_string(args, "note");
+    if note.as_ref().is_some_and(|n| n.chars().count() > ARTIFACT_NOTE_MAX_CHARS) {
+        return Err(format!("note must be at most {ARTIFACT_NOTE_MAX_CHARS} characters"));
+    }
+    Ok(Command::ArtifactPublish { path, title, note, tool_call_id: None })
+}
 
 fn visual_show_command(args: &Value) -> Result<Command, String> {
     let title = required_string(args, "title")?;
@@ -2919,8 +2950,10 @@ fn tool_call_id(params: &Value) -> Option<String> {
 /// `command` with the id of the tool call behind it, for the commands whose
 /// transcript entry pairs with that call.
 fn with_tool_call_id(mut command: Command, params: &Value) -> Command {
-    if let Command::VisualShow { tool_call_id: id, .. } = &mut command {
-        *id = tool_call_id(params);
+    match &mut command {
+        Command::VisualShow { tool_call_id: id, .. }
+        | Command::ArtifactPublish { tool_call_id: id, .. } => *id = tool_call_id(params),
+        _ => {}
     }
     command
 }
@@ -3492,6 +3525,7 @@ pub(crate) fn success_message(command: &Command) -> String {
         Command::ReviewResolve { reopen: true, .. } => "Comment reopened.".into(),
         Command::ReviewCommentAdd { path, .. } => format!("Filed review comment on {path}."),
         Command::ReviewFinish { .. } => "Review finished.".into(),
+        Command::ArtifactPublish { .. } => "Artifact published.".into(),
         Command::PrCreate { .. } | Command::PrStatus | Command::StackShip => "OK".into(),
         Command::AgentList { .. } => "No delegation agents found.".into(),
         Command::SessionList => "No delegated sessions found.".into(),
@@ -4756,6 +4790,39 @@ mod tests {
             Some("acp-1".into())
         );
         assert_eq!(call(""), None);
+        let artifact = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"artifact_publish","arguments":{"path":"a.html"},"_meta":{"io.nlopez.alas/toolCallId":"acp-2"}}}"#;
+        let msg: Value = serde_json::from_str(artifact).unwrap();
+        let Ok(Some((_, command))) = tools_call_command(&msg, "/wt", ToolScope::All) else {
+            panic!("expected an artifact_publish command");
+        };
+        assert!(matches!(
+            command,
+            Command::ArtifactPublish { tool_call_id: Some(id), .. } if id == "acp-2"
+        ));
+    }
+
+    #[test]
+    fn artifact_publish_maps_arguments() {
+        let command =
+            command_for_tool("artifact_publish", &json!({ "path": " status.html ", "title": " T " }), "/wt")
+                .unwrap();
+        assert_eq!(
+            command,
+            Command::ArtifactPublish {
+                path: "status.html".into(),
+                title: Some("T".into()),
+                note: None,
+                tool_call_id: None,
+            }
+        );
+        for args in [
+            json!({}),
+            json!({ "path": "  " }),
+            json!({ "path": "a.html", "title": "x".repeat(121) }),
+            json!({ "path": "a.html", "note": "x".repeat(501) }),
+        ] {
+            assert!(command_for_tool("artifact_publish", &args, "/wt").is_err(), "accepted {args}");
+        }
     }
 
     #[test]
@@ -4957,6 +5024,7 @@ mod tests {
                 "open",
                 "notify",
                 "visual_show",
+                "artifact_publish",
                 "agent_list",
                 "session_list",
                 "session_new",
@@ -5116,6 +5184,7 @@ mod tests {
             names,
             vec![
                 "visual_show",
+                "artifact_publish",
                 "session_read",
                 "preview_list",
                 "preview_open",
@@ -5170,6 +5239,19 @@ mod tests {
         )
         .unwrap();
         assert_eq!(send["error"]["code"], json!(-32602));
+
+        let artifact = handle_line_with_parent(
+            r#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"artifact_publish","arguments":{"path":"a.html"}}}"#,
+            "/checkout",
+            None,
+            ToolScope::Workspace,
+            |command| {
+                assert!(matches!(command, Command::ArtifactPublish { path, .. } if path == "a.html"));
+                Ok(Response { ok: true, lines: Some(vec!["{}".into()]), error: None, exit_code: None })
+            },
+        )
+        .unwrap();
+        assert!(artifact.get("error").is_none());
 
         let workspace = handle_line_with_parent(
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workspace_list","arguments":{}}}"#,
@@ -5311,6 +5393,7 @@ mod tests {
                 .filter(|tool| allowed.contains(&tool["name"].as_str().unwrap()))
                 .collect();
             assert_eq!(list["result"]["tools"], json!(expected), "{relay:?}");
+            assert!(!list["result"]["tools"].to_string().contains("artifact_publish"), "{relay:?}");
 
             // Every other name, listed or hidden, is refused before dispatch on
             // both the shared path and the stdio/HTTP pre-parse path.

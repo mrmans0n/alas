@@ -112,3 +112,19 @@ _Avoid_: Workspace review, shared review
 **Member Review Rollup**:
 A read-only Workspace Checkout summary that preserves snapshot member order and visibility while reporting each member's availability, publication state, and Member Review state. It provides no combined completion state; every action targets one member and review.
 _Avoid_: Workspace review, checkout completion
+
+**Artifacts Folder**:
+The `.alas/artifacts` folder at the root of a Session Owner, where agents write files they publish. In a worktree, Git ignores it through `info/exclude`; a Workspace Checkout's folder sits at the checkout root, outside the member repositories, and needs no exclusion.
+_Avoid_: Scratch directory, output folder
+
+**Artifact**:
+A file in a Session Owner's Artifacts Folder, identified by its path relative to that folder. Renaming the file makes a new Artifact.
+_Avoid_: Deliverable, attachment, leftover file
+
+**Published**:
+The state of an Artifact with at least one Version. An Unpublished Artifact is a file in the folder with none.
+_Avoid_: Shared, uploaded
+
+**Version**:
+An immutable copy of an Artifact's bytes that Alas stores when the Artifact is published, numbered from 1.
+_Avoid_: Revision, snapshot

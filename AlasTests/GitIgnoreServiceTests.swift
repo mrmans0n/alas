@@ -314,4 +314,14 @@ struct GitIgnoreServiceTests {
         """
         #expect(try read(gi) == expected)
     }
+
+    @Test func anArtifactsFolderEntryIgnoresTheFolderOnly() async throws {
+        let repo = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: repo)
+
+        let result = try await Process.git(
+            ["check-ignore", ".alas/artifacts/a.html", ".alas/config.json"], cwd: repo)
+        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == ".alas/artifacts/a.html")
+    }
 }

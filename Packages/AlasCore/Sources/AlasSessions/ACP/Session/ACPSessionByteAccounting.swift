@@ -47,6 +47,8 @@ extension ACPSession {
                 total &+= UInt64(card.text.utf8.count)
             case .visualAid(let visual):
                 total &+= UInt64(visual.title.utf8.count + visual.html.utf8.count)
+            case .artifact(let reference):
+                total &+= UInt64(reference.title.utf8.count + reference.path.utf8.count)
             }
         }
         return total

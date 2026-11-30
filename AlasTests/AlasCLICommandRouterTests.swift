@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import UserNotifications
 @testable import Alas
-@_spi(Testing) import AlasCore
+@_spi(Testing) @_spi(AppHost) import AlasCore
 
 @MainActor
 struct AlasCLICommandRouterTests {
@@ -1525,6 +1525,66 @@ struct AlasCLICommandRouterTests {
 
         #expect(terminal == .error("visual_show is only available to ACP agent sessions"))
         #expect(directory == .error("visual_show is only available to ACP agent sessions"))
+    }
+
+    /// A router whose `terminal-1` session belongs to a worktree in a fresh temp directory,
+    /// with its artifact stores in another.
+    private static func artifactRouter() throws -> (router: AlasCLICommandRouter, folder: URL) {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("alas-artifacts-\(UUID().uuidString)")
+        let root = scratch.appendingPathComponent("repo")
+        let folder = root.appendingPathComponent(".alas/artifacts")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let worktree = Self.worktree(branch: "main", path: root.resolvingSymlinksInPath().path, projectId: "p1")
+        let host = AlasHost.routerFixture([worktree], sessionWorktree: { $0 == "terminal-1" ? worktree.id : nil })
+        host.coreContext.artifactsRoot = scratch.appendingPathComponent("store")
+        let router = AlasCLICommandRouter(
+            host: host, openRelativeFile: { _, _ in }, openExternalFile: { _, _ in }, activateApp: {})
+        return (router, folder)
+    }
+
+    @Test func aTerminalSessionPublishesWithoutATranscriptRow() async throws {
+        let (router, folder) = try Self.artifactRouter()
+        try "<title>Status</title><p>ok</p>".write(
+            to: folder.appendingPathComponent("status.html"), atomically: true, encoding: .utf8)
+        let request = AlasCLIRequest(
+            version: 1, sessionId: "terminal-1", cwd: nil,
+            command: .artifactPublish(path: "status.html", title: nil, note: nil))
+
+        let first = try Self.publishReply(await router.handle(request))
+        let second = try Self.publishReply(await router.handle(request))
+
+        #expect(first["version"] as? Int == 1)
+        #expect(first["unchanged"] as? Bool == false)
+        #expect(first["path"] as? String == "status.html")
+        #expect(first["kind"] as? String == "html")
+        #expect(second["version"] as? Int == 1)
+        #expect(second["unchanged"] as? Bool == true)
+    }
+
+    @Test("artifact_publish answers with its error code", arguments: [
+        ("terminal-1", "missing.html", "not_found: "),
+        ("terminal-1", "../x", "outside_artifacts_folder: "),
+        (nil, "status.html", "artifact_publish needs an Alas session"),
+    ] as [(String?, String, String)])
+    func artifactPublishReportsItsErrorCode(sessionId: String?, path: String, expected: String) async throws {
+        let (router, _) = try Self.artifactRouter()
+
+        let response = await router.handle(.init(
+            version: 1, sessionId: sessionId, cwd: nil, command: .artifactPublish(path: path, title: nil, note: nil)))
+
+        guard case .error(let message) = response else {
+            Issue.record("expected an error, got \(response)")
+            return
+        }
+        #expect(message.hasPrefix(expected))
+    }
+
+    private static func publishReply(_ response: AlasCLIResponse) throws -> [String: Any] {
+        guard case .text(let lines) = response, lines.count == 1 else {
+            Issue.record("expected one line of text, got \(response)")
+            return [:]
+        }
+        return try #require(JSONSerialization.jsonObject(with: Data(lines[0].utf8)) as? [String: Any])
     }
 
     private static func router(

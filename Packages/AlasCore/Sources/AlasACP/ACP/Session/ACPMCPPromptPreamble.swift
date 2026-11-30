@@ -68,7 +68,7 @@ public enum ACPMCPPromptPreamble: Sendable {
     /// AlasCLI/crates/alas/src/mcp.rs (its unit test asserts this order).
     /// Update both sides together.
     public static let builtInToolNames: [String] = [
-        "open", "notify", "visual_show",
+        "open", "notify", "visual_show", "artifact_publish",
         "agent_list", "session_list", "session_new", "session_send",
         "session_read", "session_search", "session_wait", "session_interrupt",
         "worktree_list", "worktree_switch", "worktree_new", "worktree_delete",
@@ -342,6 +342,9 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "stack_ship (pr_create for a gg stack: publishes every entry as its own PR/MR and has "
                 + "Alas watch them all; same consent rule), "
                 + "visual_show (show an HTML visual inline in this transcript, before your final reply), "
+                + "artifact_publish (publish a file from this session's artifacts folder, $ALAS_ARTIFACTS_DIR, "
+                + "as an artifact the user can reopen; publishing the same path with changed content adds "
+                + "a version), "
                 + "\(sessionTools)."
             if isPeerChild {
                 line += " " + peerChildReportSentence + " It cannot create descendants."
@@ -424,6 +427,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "visual_show"))
+                lines.append(artifactPolicy(tool: "artifact_publish"))
             }
             lines.append(
                 "If these MCP tools do not appear in your inventory (some harnesses "
@@ -431,9 +435,9 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "`alas tool call <name> '<json-arguments>'` (`alas tool list` names them, "
                 + "`alas tool schema <name>` prints one's arguments). Shorter commands cover the common ones: "
                 + (isPeerChild
-                    ? "`alas notify`, `alas review …`, `alas session …`, `alas pr …`, `alas stack ship` and `alas visual show`."
+                    ? "`alas notify`, `alas review …`, `alas session …`, `alas pr …`, `alas stack ship`, `alas visual show` and `alas artifact publish`."
                     : "`alas open`, `alas notify`, `alas wt …`, `alas review …`, `alas session …`, "
-                        + "`alas pr …`, `alas stack ship`, `alas visual show`, `alas preview …`"
+                        + "`alas pr …`, `alas stack ship`, `alas visual show`, `alas artifact publish`, `alas preview …`"
                         + (computerUseAvailable ? ", `alas computer …` and `alas vm …`." : ".")))
         }
         if !userServerNames.isEmpty {
@@ -505,6 +509,9 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "`alas stack ship` does the same for a gg stack (same consent rule), "
                 + "`alas visual show --title <title> --html-file <path>` shows an HTML visual inline in this "
                 + "transcript, before your final reply, "
+                + "`alas artifact publish <path>` publishes a file from this session's artifacts folder, "
+                + "$ALAS_ARTIFACTS_DIR, as an artifact the user can reopen (publishing the same path with "
+                + "changed content adds a version), "
                 + "and `\(sessionCLI)` manages delegated sessions."
             if isPeerChild {
                 line += " " + peerChildReportSentence + " It cannot create descendants."
@@ -574,6 +581,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "`alas visual show`"))
+                lines.append(artifactPolicy(tool: "`alas artifact publish`"))
             }
         }
         if !userServerNames.isEmpty {
@@ -640,6 +648,17 @@ public enum ACPMCPPromptPreamble: Sendable {
             + "a visual or to show a UI mockup in a titled card. Skip visuals for short answers, "
             + "single facts, code edits, and status updates. Put long logs, full command output and "
             + "side explanations in a <details> section with a <summary> line, which Alas shows collapsed."
+    }
+
+    /// When to reach for an artifact instead of a visual. Mirrors the
+    /// artifact_publish description in AlasCLI/crates/alas/src/mcp.rs.
+    private static func artifactPolicy(tool: String) -> String {
+        "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
+            + "changes while work goes on: a report, a status page, a prototype. Write it as one "
+            + "self-contained file in this session's artifacts folder, $ALAS_ARTIFACTS_DIR (the .alas/artifacts "
+            + "folder of the worktree or Workspace Checkout; create it with mkdir -p), then call \(tool) "
+            + "with its path. Edit the file and publish again to add a version instead of rewriting it in "
+            + "a message; unchanged content keeps the current version."
     }
 
     private static func ggStackLine(_ context: GGPreambleStackContext, cliMode: Bool, shipsWithAlas: Bool) -> String {

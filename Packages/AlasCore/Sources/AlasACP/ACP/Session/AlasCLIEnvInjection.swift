@@ -26,6 +26,7 @@ public enum AlasCLIEnvInjection: Sendable {
         var env: [String: String] = [
             "ALAS_SOCKET_PATH": socketPath,
             "ALAS_WORKTREE_DIR": worktreePath,
+            "ALAS_ARTIFACTS_DIR": ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: worktreePath)).path,
             "ALAS_SESSION_ID": sessionId,
             "PATH": TerminalCLIInjection.pathValue(prepending: binDirPath, to: basePATH),
         ]

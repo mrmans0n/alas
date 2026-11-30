@@ -188,6 +188,45 @@ struct ACPToolCallPresentationTests {
         #expect(ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: messages) == hidden)
     }
 
+    private func artifactCard(toolCallId: String?) -> ACPMessage {
+        .artifact(ACPArtifactReference(
+            id: UUID(), path: "status.html", version: 1, title: "Status", kind: .html,
+            byteSize: 1, publishedAt: Date(), toolCallId: toolCallId))
+    }
+
+    private func publishCall(status: String) -> ACPMessage {
+        .toolCall(.init(
+            toolCallId: "t1", title: "mcp__alas__artifact_publish", status: status,
+            name: "mcp__alas__artifact_publish"))
+    }
+
+    @Test("an artifact card hides its call's chip only once the call completed", arguments: [
+        ("completed", ["t1"]),
+        ("in_progress", []),
+        ("failed", []),
+    ] as [(String, Set<String>)])
+    func anArtifactCardHidesItsCompletedToolCall(status: String, hidden: Set<String>) {
+        let messages = [publishCall(status: status), artifactCard(toolCallId: "t1")]
+        #expect(ACPToolCallPresentation.hiddenArtifactPublishToolCallIds(in: messages) == hidden)
+        let unnamed = [publishCall(status: status), artifactCard(toolCallId: nil)]
+        #expect(ACPToolCallPresentation.hiddenArtifactPublishToolCallIds(in: unnamed).isEmpty)
+    }
+
+    @Test("hiddenToolCallIds joins embedded visuals and artifact cards")
+    func hiddenToolCallIdsJoinsVisualsAndArtifacts() {
+        let messages: [ACPMessage] = [
+            publishCall(status: "completed"),
+            artifactCard(toolCallId: "t1"),
+            .toolCall(.init(
+                toolCallId: "a", title: "mcp__alas__visual_show", status: "completed",
+                name: "mcp__alas__visual_show")),
+            .visualAid(ACPVisualAid(
+                id: UUID(), title: "T", html: "<p>", question: nil, presentation: .embedded,
+                createdAt: Date())),
+        ]
+        #expect(ACPToolCallPresentation.hiddenToolCallIds(in: messages) == ["t1", "a"])
+    }
+
     @Test("a named tool whose title merely mentions visual_show is not the visual tool", arguments: [
         ("rg visual_show Alas/", "Bash"),
         ("Read visual_show.md", "Read"),

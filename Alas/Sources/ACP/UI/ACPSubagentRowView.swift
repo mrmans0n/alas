@@ -21,6 +21,7 @@ private extension ACPMessage {
         case .thought(let id, _, _): id
         case .fileEdit(let id, _): id
         case .visualAid(let visual): visual.id
+        case .artifact(let reference): reference.id
         case .questionAnswer(let answer): answer.id
         case .outcomeCard(let card): card.id
         case .plan(let id, _), .planDocument(let id, _): id
@@ -323,6 +324,10 @@ private struct ACPSubagentMessageRow: View {
             ACPSystemNoticeView(text: outcome.text)
         case .visualAid(let visual):
             Label(visual.title, systemImage: "rectangle.on.rectangle")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+        case .artifact(let reference):
+            Label(reference.title, systemImage: "doc.richtext")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }

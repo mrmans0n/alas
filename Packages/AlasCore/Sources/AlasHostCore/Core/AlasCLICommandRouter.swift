@@ -130,6 +130,24 @@ public struct AlasCLICommandRouter {
         #"{"visual_id":"\#(id.uuidString)","presentation":"\#(presentation.rawValue)"}"#
     }
 
+    /// One JSON line: {"bytes":…,"kind":"…","path":"…","title":"…","unchanged":…,"version":…}
+    public static func artifactPublishReply(_ publication: ArtifactPublication) -> String {
+        struct Reply: Encodable {
+            let path: String
+            let version: Int
+            let title: String
+            let kind: String
+            let bytes: Int
+            let unchanged: Bool
+        }
+        let reply = Reply(
+            path: publication.artifact.path, version: publication.version.number, title: publication.artifact.title,
+            kind: publication.artifact.kind.rawValue, bytes: publication.version.byteSize, unchanged: publication.unchanged)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return (try? encoder.encode(reply)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
     public func handle(_ request: AlasCLIRequest) async -> AlasCLIResponse {
         if isHeadless, Self.isScreenBound(request.command) { return Self.headlessRefusal }
         let service = self.service
@@ -191,6 +209,17 @@ public struct AlasCLICommandRouter {
                 return .text([Self.visualShowReply(id: visual.id, presentation: resolved)])
             } catch {
                 return .error("This session can't show visuals right now.")
+            }
+        case .artifactPublish(let path, let title, let note, let toolCallId):
+            guard let sessionId = request.sessionId else { return .error("artifact_publish needs an Alas session") }
+            do {
+                let publication = try await host.artifacts.publish(
+                    path: path, title: title, note: note, toolCallId: toolCallId, sessionID: sessionId, caller: caller)
+                return .text([Self.artifactPublishReply(publication)])
+            } catch let error as ArtifactPublishError {
+                return .error(error.reply)
+            } catch {
+                return .error(ArtifactPublishError.storeFailed(error.localizedDescription).reply)
             }
         case .agentList, .sessionList, .sessionNew, .sessionSend, .sessionAction:
             guard let sessionId = request.sessionId,
@@ -362,6 +391,8 @@ public struct AlasCLICommandRouter {
             preconditionFailure("Session commands are handled before generic origin resolution")
         case .visualShow:
             preconditionFailure("visual_show is handled before generic origin resolution")
+        case .artifactPublish:
+            preconditionFailure("artifact_publish is handled before generic origin resolution")
         case .prCreate(let params):
             guard let sessionId = request.sessionId, callers.acpOrigin(ofSession: sessionId) != nil else {
                 return .error("pr_create is only available to ACP agent sessions.")

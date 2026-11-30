@@ -648,4 +648,36 @@ struct AlasCLIRequestTests {
             try AlasCLIRequest.decodeParamsIfPresent(ProbeParams.self, from: Data(json.utf8))
         }
     }
+
+    @Test func decodeArtifactPublishRequest() throws {
+        let full = #"{"v":1,"kind":"cli","command":"artifact_publish","session_id":"acp-1","params":{"path":" status.html ","title":" Migration ","note":"skips","tool_call_id":"t1"}}"#
+        let bare = #"{"v":1,"kind":"cli","command":"artifact_publish","session_id":"acp-1","params":{"path":"status.html"}}"#
+
+        #expect(try AlasCLIRequest.decode(from: Data(full.utf8)).command
+            == .artifactPublish(path: "status.html", title: "Migration", note: "skips", toolCallId: "t1"))
+        #expect(try AlasCLIRequest.decode(from: Data(bare.utf8)).command
+            == .artifactPublish(path: "status.html", title: nil, note: nil, toolCallId: nil))
+    }
+
+    @Test("artifact_publish outside its contract is malformed", arguments: [
+        #"{}"#,
+        #"{"path":"  "}"#,
+        #"{"path":"a.html","title":"\#(String(repeating: "é", count: 121))"}"#,
+        #"{"path":"a.html","note":"\#(String(repeating: "é", count: 501))"}"#,
+    ])
+    func artifactPublishOutsideTheContractIsMalformed(params: String) throws {
+        let json = #"{"v":1,"kind":"cli","command":"artifact_publish","session_id":"acp-1","params":\#(params)}"#
+
+        #expect(throws: AlasCLIRequestError.malformed) {
+            try AlasCLIRequest.decode(from: Data(json.utf8))
+        }
+    }
+
+    @Test func artifactPublishDropsAnOverlongToolCallId() throws {
+        let id = String(repeating: "x", count: 257)
+        let json = #"{"v":1,"kind":"cli","command":"artifact_publish","session_id":"acp-1","params":{"path":"a.html","tool_call_id":"\#(id)"}}"#
+
+        #expect(try AlasCLIRequest.decode(from: Data(json.utf8)).command
+            == .artifactPublish(path: "a.html", title: nil, note: nil, toolCallId: nil))
+    }
 }
