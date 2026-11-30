@@ -338,6 +338,10 @@ a:hover { color: var(--accent-hover); }
 /* Count badge, mirroring native's warn-colored pill offset off the capsule corner. */
 #send-badge, #queue-badge { position: absolute; top: -5px; right: -6px; min-width: 16px; height: 15px; padding: 0 4px; border-radius: 999px; background: var(--mod); border: 1px solid var(--bg); color: var(--on-accent); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 13px; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .option-btn.is-destructive { color: var(--del); }
+/* The session's actions button shows with its title, so opening a session needs no extra toggle. */
+#detail-title-block.hidden ~ #detail-more { display: none; }
+#session-actions-body .sheet-note { margin: 0 0 10px; color: var(--fg-muted); font-size: 14px; line-height: 1.4; }
+#session-actions-body .option-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* Config sheet (⚙) — reuses .option-btn / .is-selected for the radio lists. */
 #cfg .sheet-card { max-height: min(85vh, 640px); display: flex; flex-direction: column; }
@@ -821,6 +825,11 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 #terminal-status { padding: 0 16px 6px; }
 #terminal-screen { flex: 1; min-height: 0; overflow: auto; background: var(--term-bg); padding: 6px; }
 #notify-section { margin-top: 18px; }
+#projects-section { margin-top: 18px; }
+.project-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 6px 0; border-radius: 12px; background: var(--bg-2); box-shadow: inset 0 0 0 0.5px var(--ring); font-size: 15px; }
+.project-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#project-add-row { margin-top: 10px; }
+#project-add-row .sheet-input { margin: 0; }
 .notify-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--bg-2); box-shadow: inset 0 0 0 0.5px var(--ring); font-size: 15px; cursor: pointer; }
 .notify-row input { margin: 0; accent-color: var(--accent); }
 #notify-note { margin: 8px 4px 0; }
