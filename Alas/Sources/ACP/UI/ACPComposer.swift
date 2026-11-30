@@ -69,6 +69,9 @@ struct ACPInputField: NSViewRepresentable {
     /// Sessions that can be attached by `@` or by a drop. `nil` offers none.
     var sessionMentions: ACPSessionMentionSource? = nil
     var symbolMentions: ACPSymbolMentionSource? = nil
+    /// What `#` (and on GitLab `!`) offers for the store's repository;
+    /// `nil` keeps the reference picker closed.
+    var referenceCandidates: (@MainActor (CodeHostRemote) -> [UpstreamReferenceCandidate])? = nil
     /// Slash commands Alas handles itself, offered ahead of the agent's.
     var alasCommands: [ACPPromptSuggestion] = []
     /// The session's live config options, for commands whose negotiated
@@ -107,6 +110,7 @@ struct ACPInputField: NSViewRepresentable {
         textView.registerForDraggedTypes([.fileURL, .URL, .png, .tiff])
         context.coordinator.sessionMentions = sessionMentions
         context.coordinator.symbolMentions = symbolMentions
+        context.coordinator.referenceCandidates = referenceCandidates
         context.coordinator.configOptions = configOptions
         context.coordinator.onCommandAction = onCommandAction
         context.coordinator.onOpenSkill = onOpenSkill
@@ -186,6 +190,7 @@ struct ACPInputField: NSViewRepresentable {
         context.coordinator.typography = typography
         context.coordinator.sessionMentions = sessionMentions
         context.coordinator.symbolMentions = symbolMentions
+        context.coordinator.referenceCandidates = referenceCandidates
         context.coordinator.configOptions = configOptions
         context.coordinator.onCommandAction = onCommandAction
         context.coordinator.onOpenSkill = onOpenSkill
@@ -372,6 +377,7 @@ struct ACPInputField: NSViewRepresentable {
         var onContentHeightChange: (CGFloat) -> Void = { _ in }
         var onSelectionChange: () -> Void = {}
         private(set) var upstreamReferences: ACPUpstreamReferenceStore?
+        var referenceCandidates: (@MainActor (CodeHostRemote) -> [UpstreamReferenceCandidate])?
         private var upstreamObservations: Set<AnyCancellable> = []
         private var presenceObservers: [NSObjectProtocol] = []
 
@@ -486,7 +492,7 @@ struct ACPInputField: NSViewRepresentable {
 
         func textDidEndEditing(_ notification: Notification) {
             if let tv = notification.object as? ACPNSTextView {
-                tv.dismissSlashPanel()
+                tv.dismissPickerPanels()
             }
             isFocused.wrappedValue = false
         }
@@ -500,8 +506,8 @@ struct ACPInputField: NSViewRepresentable {
             if selector == #selector(NSResponder.cancelOperation(_:)) {
                 // Harmless no-op when dictation isn't active.
                 onStopDictation()
-                if let tv = textView as? ACPNSTextView, tv.isSlashPanelOpen {
-                    tv.dismissSlashPanel()
+                if let tv = textView as? ACPNSTextView, tv.isPickerPanelOpen {
+                    tv.dismissPickerPanels()
                     return true
                 }
             }
@@ -561,6 +567,7 @@ struct ACPInputField: NSViewRepresentable {
             }
             if let tv = tv as? ACPNSTextView {
                 tv.reconcileSlashPanel()
+                tv.reconcileReferencePanel()
             }
             remeasure(tv)
             let draft = Self.draft(from: storage)
@@ -618,7 +625,7 @@ struct ACPInputField: NSViewRepresentable {
             guard pendingScheduledSubmitIDs.isEmpty else { return }
             flushPendingRestyleNow()
             if let tv = textView as? ACPNSTextView {
-                tv.dismissSlashPanel()
+                tv.dismissPickerPanels()
                 // A reference never followed by whitespace (`fix #12⏎`) was
                 // never completed by a keystroke; it is final now.
                 tv.chipUpstreamReferencesIfNeeded(includingCaretToken: true)
@@ -656,7 +663,7 @@ struct ACPInputField: NSViewRepresentable {
             guard textView.isEditable else { return }
             guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
             if let textView = textView as? ACPNSTextView {
-                textView.dismissSlashPanel()
+                textView.dismissPickerPanels()
             }
 
             let selection = textView.selectedRange()
@@ -743,7 +750,7 @@ struct ACPInputField: NSViewRepresentable {
             guard let storage = textView.textStorage else { return }
             if let tv = textView as? ACPNSTextView {
                 tv.invalidateNextPromptSuggestion()
-                tv.dismissSlashPanel()
+                tv.dismissPickerPanels()
                 // Direct storage replacement below never routes through
                 // `didChangeText`, so dismiss the hover preview here.
                 tv.dismissImageChipHover()
@@ -797,8 +804,9 @@ struct ACPInputField: NSViewRepresentable {
 
         /// Swaps the reference-chip store. Chips existing text once the
         /// remote resolves. `$remote` replays its current value, so an
-        /// already-resolved store chips right away. Repaints chips whenever
-        /// a lookup lands. Both hops go through the main queue so they never
+        /// already-resolved store chips right away. Repaints chips, and lets
+        /// a reference picker waiting on titles try again, whenever a lookup
+        /// lands. Both hops go through the main queue so they never
         /// run nested inside another edit. Combine sink closures are
         /// nonisolated, so each hops back with `MainActor.assumeIsolated`,
         /// which holds because delivery is on `DispatchQueue.main`.
@@ -822,7 +830,10 @@ struct ACPInputField: NSViewRepresentable {
                 .dropFirst()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
-                    MainActor.assumeIsolated { self?.textView?.needsDisplay = true }
+                    MainActor.assumeIsolated {
+                        self?.textView?.needsDisplay = true
+                        (self?.textView as? ACPNSTextView)?.referenceLookupsLanded()
+                    }
                 }
                 .store(in: &upstreamObservations)
         }
@@ -839,7 +850,7 @@ struct ACPInputField: NSViewRepresentable {
             isClearingSubmittedDraft = true
             defer { isClearingSubmittedDraft = false }
             if let tv = textView as? ACPNSTextView {
-                tv.dismissSlashPanel()
+                tv.dismissPickerPanels()
                 tv.dismissImageChipHover()
             }
             invalidatePendingImageFileInsertions()
@@ -1151,7 +1162,8 @@ final class ACPNSTextView: PairedDelimiterTextView {
             && (selectedRanges.count != 1 || selectedRange() != NSRange(location: 0, length: 0))
         state.hasMarkedText = hasMarkedText()
         state.isDictating = nextPromptIsDictating() || dictationRange != nil || isApplyingDictationUpdate
-        state.isPickerPresented = slashPanel != nil || mentionPanel != nil || attachmentPickerPresented
+        state.isPickerPresented = slashPanel != nil || mentionPanel != nil || referencePanel != nil
+            || attachmentPickerPresented
         state.hasPendingInput = dropPending || coordinator?.hasPendingNextPromptInput == true
         state.isInputBlocked = nextPromptInputBlocked() || coordinator?.hasInFlightSubmit == true
         return state
@@ -1433,6 +1445,10 @@ final class ACPNSTextView: PairedDelimiterTextView {
     private var slashStart: Int = -1
     private var mentionPanel: ACPMentionPanel?
     private var mentionStart: Int = -1
+    private var referencePanel: ACPReferencePickerPanel?
+    /// The live token matched nothing, possibly only because its titles were
+    /// still loading. Cleared by anything else that closes the picker.
+    private var referencePanelAwaitsLookups = false
     private var symbolPresenceTask: Task<Void, Never>?
 
     private var baseTypingAttributes: [NSAttributedString.Key: Any] {
@@ -1748,6 +1764,7 @@ final class ACPNSTextView: PairedDelimiterTextView {
         onNextPromptStateChange(nextPromptInputState)
         if window != nil {
             reconcileSlashPanel()
+            reconcileReferencePanel()
         }
         refreshScrollBoundsObserver()
     }
@@ -1759,7 +1776,7 @@ final class ACPNSTextView: PairedDelimiterTextView {
     /// `dismantleNSView` calls this when the SwiftUI representable is
     /// torn down (tab switch, window close).
     func dismissFloatingPanels() {
-        dismissSlashPanel()
+        dismissPickerPanels()
         closeMentionPanel()
         dismissImageChipHover()
     }
@@ -1786,6 +1803,27 @@ final class ACPNSTextView: PairedDelimiterTextView {
            pasteboardHasAttachment {
             paste(nil)
             return
+        }
+
+        if let panel = referencePanel {
+            switch event.keyCode {
+            case 126: panel.model.moveUp()
+            return    // up
+            case 125: panel.model.moveDown()
+            return    // down
+            case 36, 76, 48:                            // return / enter / tab
+                // As in the slash picker: ⌘⏎ still sends.
+                if !event.modifierFlags.contains(.command),
+                   let pick = panel.model.selected() {
+                    insertReference(pick)
+                    return
+                }
+            case 53:                                    // escape
+                coordinator?.onStopDictation()
+                closeReferencePanel()
+                return
+            default: break
+            }
         }
 
         // Slash-picker keyboard handling — runs BEFORE super so the
@@ -1865,6 +1903,7 @@ final class ACPNSTextView: PairedDelimiterTextView {
         // the picker reactive — every keystroke either opens, updates,
         // or closes the panel.
         reconcileSlashPanel()
+        reconcileReferencePanel()
     }
 
     override func mouseDown(with event: NSEvent) {
@@ -1897,6 +1936,7 @@ final class ACPNSTextView: PairedDelimiterTextView {
         }
         super.mouseDown(with: event)
         reconcileSlashPanel()
+        reconcileReferencePanel()
     }
 
     private func presentMentionPopover() {
@@ -1995,7 +2035,84 @@ final class ACPNSTextView: PairedDelimiterTextView {
     /// the Esc / `cancelOperation:` selector can dismiss the panel
     /// without reaching across private state.
     var isSlashPanelOpen: Bool { slashPanel != nil }
-    func dismissSlashPanel() { closeSlashPanel() }
+    var isPickerPanelOpen: Bool { slashPanel != nil || referencePanel != nil }
+    func dismissPickerPanels() {
+        closeSlashPanel()
+        closeReferencePanel()
+    }
+
+    /// Opens, updates or closes the `#`/`!` picker for the token under the
+    /// caret, like `reconcileSlashPanel` does for `/`. The candidates are
+    /// gathered when it opens and kept while the token lives.
+    func reconcileReferencePanel() {
+        guard let coord = coordinator, let source = coord.referenceCandidates,
+              let store = coord.upstreamReferences, let remote = store.remote,
+              !hasMarkedText(), selectedRange().length == 0,
+              let token = UpstreamReferenceText.activeToken(
+                  in: string as NSString, caret: selectedRange().location, host: remote.kind)
+        else {
+            closeReferencePanel()
+            return
+        }
+        if let panel = referencePanel {
+            panel.model.setToken(token)
+            if panel.model.rows.isEmpty {
+                closeReferencePanel()
+                referencePanelAwaitsLookups = true
+            }
+            return
+        }
+        guard window != nil, let theme = coord.theme else { return }
+        let model = ACPReferencePickerModel(candidates: source(remote), token: token, store: store)
+        // A word query can match nothing until the titles it opened lookups
+        // for land; `referenceLookupsLanded` tries again then.
+        guard !model.rows.isEmpty else {
+            referencePanelAwaitsLookups = true
+            return
+        }
+        invalidateNextPromptSuggestion()
+        let panel = ACPReferencePickerPanel(model: model, theme: theme) { [weak self] pick in
+            self?.insertReference(pick)
+        }
+        referencePanel = panel
+        referencePanelAwaitsLookups = false
+        onNextPromptStateChange(nextPromptInputState)
+        positionAndShow(panel, makeKey: false)
+    }
+
+    /// A reference lookup finished. The picker that closed for lack of
+    /// matches gets another look, since the title it needed may be in now;
+    /// one the user dismissed stays closed.
+    func referenceLookupsLanded() {
+        guard referencePanel == nil, referencePanelAwaitsLookups else { return }
+        reconcileReferencePanel()
+    }
+
+    private func closeReferencePanel() {
+        referencePanelAwaitsLookups = false
+        guard let panel = referencePanel else { return }
+        panel.close()
+        referencePanel = nil
+        onNextPromptStateChange(nextPromptInputState)
+    }
+
+    /// Replaces the live token with the picked reference's chip and a
+    /// space, the same edit typing `#123 ` makes.
+    private func insertReference(_ candidate: UpstreamReferenceCandidate) {
+        guard isEditable, let panel = referencePanel, let textStorage,
+              let store = coordinator?.upstreamReferences, let host = store.hostKind,
+              NSMaxRange(panel.model.token.range) <= textStorage.length
+        else { return }
+        let range = panel.model.token.range
+        closeReferencePanel()
+        let attributes = textStorage.attributes(at: range.location, effectiveRange: nil)
+        let chip = NSMutableAttributedString(attributedString: ACPUpstreamReferenceChip.chip(
+            for: candidate.reference, host: host, store: store, attributes: attributes
+        ))
+        chip.append(NSAttributedString(string: " ", attributes: baseTypingAttributes))
+        store.ensureLoaded(candidate.reference)
+        replaceUndoably(range: range, with: chip)
+    }
 
     var worktreeIdForStaging: String {
         coordinator?.worktreeRoot.lastPathComponent ?? "default"

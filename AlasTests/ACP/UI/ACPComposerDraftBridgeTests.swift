@@ -2589,7 +2589,7 @@ struct ACPComposerDraftBridgeTests {
         textView.setSelectedRange(NSRange(location: 18, length: 0))
         #expect(textView.argumentGhostHint == nil)
 
-        textView.dismissSlashPanel()
+        textView.dismissPickerPanels()
         #expect(textView.argumentGhostHint == "<CPCL-XXXX>")
     }
 
@@ -2825,7 +2825,7 @@ struct ACPComposerDraftBridgeTests {
         textView.setSelectedRange(NSRange(location: 5, length: 0))
         textView.reconcileSlashPanel()
         #expect(textView.isSlashPanelOpen)
-        textView.dismissSlashPanel()
+        textView.dismissPickerPanels()
     }
 
     @Test("drawing the ghost hint never touches the text storage")

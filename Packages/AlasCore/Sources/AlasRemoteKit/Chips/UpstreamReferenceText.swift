@@ -174,6 +174,52 @@ public enum UpstreamReferenceText {
         )
     }
 
+    /// A reference the caret is typing, for the composer's `#`/`!` picker.
+    /// `range` runs from the sigil to the end of the token, which can reach
+    /// past the caret; `query` is what sits between the sigil and the caret.
+    public struct ActiveToken: Equatable, Sendable {
+        public let range: NSRange
+        public let sigil: CodeHostReference.Sigil
+        public let query: String
+
+        public init(range: NSRange, sigil: CodeHostReference.Sigil, query: String) {
+            self.range = range
+            self.sigil = sigil
+            self.query = query
+        }
+    }
+
+    /// The `#…` (or on GitLab `!…`) token the caret is in: a sigil with a
+    /// leading boundary, then letters, digits, `-` or `_` up to the caret,
+    /// outside code. Digits search numbers and words search titles, so
+    /// `#` alone, `#12` and `#auth` all qualify; `##` and `# ` do not.
+    public static func activeToken(in text: NSString, caret: Int, host: CodeHostKind) -> ActiveToken? {
+        guard caret > 0, caret <= text.length else { return nil }
+        var queryStart = caret
+        while queryStart > 0, isQueryCharacter(text.character(at: queryStart - 1)) { queryStart -= 1 }
+        let sigilIndex = queryStart - 1
+        guard sigilIndex >= 0, let sigil = sigil(for: text.character(at: sigilIndex), host: host),
+              isLeadingBoundary(sigilIndex > 0 ? text.character(at: sigilIndex - 1) : nil)
+        else { return nil }
+        let prefix = text.substring(to: caret) as NSString
+        guard !codeRanges(in: prefix, unclosedRunsExtendToEnd: true)
+            .contains(where: { NSLocationInRange(sigilIndex, $0) })
+        else { return nil }
+        var end = caret
+        while end < text.length, isQueryCharacter(text.character(at: end)) { end += 1 }
+        return ActiveToken(
+            range: NSRange(location: sigilIndex, length: end - sigilIndex),
+            sigil: sigil,
+            query: text.substring(with: NSRange(location: queryStart, length: caret - queryStart))
+        )
+    }
+
+    private static func isQueryCharacter(_ character: unichar) -> Bool {
+        guard character != 0x2D, character != 0x5F else { return true } // "-", "_"
+        guard let scalar = Unicode.Scalar(character) else { return false }
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
     /// Ranges enclosed by matching backtick runs. This covers inline code
     /// and fenced blocks alike, since a fence is a run of three closed by
     /// another run of three. An unclosed run is literal text in CommonMark,

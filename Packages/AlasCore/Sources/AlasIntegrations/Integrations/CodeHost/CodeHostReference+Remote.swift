@@ -26,6 +26,14 @@ extension CodeHostKind {
         case .gitlab: "glab"
         }
     }
+
+    /// The sigil prose names this host's pull or merge requests with.
+    public var reviewRequestSigil: CodeHostReference.Sigil {
+        switch self {
+        case .github: .hash
+        case .gitlab: .bang
+        }
+    }
 }
 
 extension CodeHostRemote {
@@ -39,5 +47,28 @@ extension CodeHostRemote {
         guard parts.count >= 2, let repository = parts.last else { return nil }
         self.init(kind: codeHost.kind, host: codeHost.host, owner: parts.dropLast().joined(separator: "/"),
                   repository: repository, remoteName: "origin", webURL: codeHost.webURL)
+    }
+
+    /// Whether `other` names this repository, whichever git remote it came through.
+    public func isSameRepository(as other: CodeHostRemote) -> Bool {
+        kind == other.kind
+            && host.caseInsensitiveCompare(other.host) == .orderedSame
+            && repositorySlug.caseInsensitiveCompare(other.repositorySlug) == .orderedSame
+    }
+}
+
+extension UpstreamReferenceCandidate {
+    public init(reviewRequest request: ReviewRequest) {
+        let state: CodeHostReferenceSummary.State = switch request.state {
+        case .open: request.isDraft ? .draft : .open
+        case .merged: .merged
+        case .closed: .closed
+        }
+        self.init(
+            reference: CodeHostReference(sigil: request.provider.reviewRequestSigil, number: request.number),
+            title: request.title,
+            kind: .reviewRequest,
+            state: state
+        )
     }
 }

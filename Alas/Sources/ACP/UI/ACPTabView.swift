@@ -1262,6 +1262,10 @@ private struct ACPSessionView: View {
             // A checkout's runner resolves symbol paths against the checkout
             // root, but `worktree` is the focused member repo.
             symbolMentions: isWorkspaceCheckoutOwner ? nil : symbolMentions,
+            referenceCandidates: { [state, worktree, session] remote in
+                state.core.upstreamReferenceCandidates(
+                    worktreeId: worktree.id, remote: remote, transcript: session.transcript)
+            },
             nextPromptOffer: shipGhostOffer != nil ? ACPAlasSlashCommand.shipSuggestion.command : recapGhostOffer ?? nextPromptOffer,
             nextPromptAction: shipGhostOffer?.action,
             takeNextPromptOffer: {
