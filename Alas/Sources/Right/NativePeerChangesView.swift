@@ -50,6 +50,9 @@ struct NativePeerChangesView: View {
     /// Each scrolls with the changes, in the local tab's order.
     var checkpoints: AnyView? = nil
     var reviews: AnyView? = nil
+    /// The Commits header's trailing chips and menu, as the local header's.
+    /// The section shows for them even with no commits to list.
+    var commitsAccessory: AnyView? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -113,11 +116,11 @@ struct NativePeerChangesView: View {
                         git: git,
                         truncated: changes.truncated
                     )
-                    commitSection(changes.commits, truncated: changes.commitsTruncated)
                     checkpoints
                     if let git {
                         stashSection(git)
                     }
+                    commitSection(changes.commits, truncated: changes.commitsTruncated)
                     reviews
                     if changes.truncated {
                         NativePeerRailMessage(text: "The peer shortened these lists.")
@@ -242,16 +245,17 @@ struct NativePeerChangesView: View {
 
     @ViewBuilder
     private func commitSection(_ commits: [RemoteCommit], truncated: Bool) -> some View {
-        if !commits.isEmpty {
+        if !commits.isEmpty || commitsAccessory != nil {
             let title = "Commits"
             let expanded = !collapsedSections.contains(title)
+            Divider().opacity(0.4)
             SectionHeader(
                 role: .commits,
                 title: title,
-                count: commits.count,
+                count: commits.isEmpty ? nil : commits.count,
                 expanded: expanded,
                 onToggle: { toggle(title) }
-            ) { EmptyView() }
+            ) { commitsAccessory }
             if expanded {
                 ForEach(commits, id: \.revision) { commit in
                     let sha = commit.revision

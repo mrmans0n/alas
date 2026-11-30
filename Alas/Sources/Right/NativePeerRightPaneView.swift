@@ -306,6 +306,21 @@ struct NativePeerRightPaneView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .layoutPriority(1)
+            WindowDragHandle()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(.leading, scale.space[2])
+        .padding(.trailing, scale.space[1])
+        .frame(height: 34)
+        .background(theme.color("bg-2"))
+        .overlay(Divider().opacity(0.5), alignment: .bottom)
+    }
+
+    /// The Commits header's chips: behind upstream with its pull, then the
+    /// branch operations, where the local Changes tab keeps them.
+    private var commitsAccessory: AnyView? {
+        guard gitTarget != nil else { return nil }
+        return AnyView(HStack(spacing: 6) {
             if let gitTarget, let local = behindUpstream {
                 BehindChip(
                     count: local.upstreamAheadCommitCount,
@@ -345,14 +360,7 @@ struct NativePeerRightPaneView: View {
                     integratePicker(gitTarget)
                 }
             }
-            WindowDragHandle()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .padding(.leading, scale.space[2])
-        .padding(.trailing, scale.space[1])
-        .frame(height: 34)
-        .background(theme.color("bg-2"))
-        .overlay(Divider().opacity(0.5), alignment: .bottom)
+        })
     }
 
     @ViewBuilder
@@ -408,7 +416,8 @@ struct NativePeerRightPaneView: View {
                     },
                     reviews: gitTarget.flatMap { target in
                         reviewsKey != nil && !reviews.isEmpty ? AnyView(reviewsSection(target)) : nil
-                    }
+                    },
+                    commitsAccessory: commitsAccessory
                 )
                 .id(client.selectedSessionId ?? client.selectedWorktree?.worktreeId)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -1448,7 +1457,10 @@ struct NativePeerRightPaneView: View {
     }
 
     private var changesCount: Int {
-        if case .loaded(let changes) = client.workspace.changes { return changes.branchFiles.count }
+        // The working tree's files, as the local badge and the section header count.
+        if case .loaded(let changes) = client.workspace.changes {
+            return WorkingTreeChangeGroup.group(files: changes.staged + changes.unstaged).count
+        }
         return client.selectedWorktreeGroup?.worktree?.changedFileCount ?? 0
     }
 

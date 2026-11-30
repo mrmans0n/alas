@@ -594,6 +594,21 @@ final class NativePeerSessions {
         }
     }
 
+    /// Steps through the selected worktree's tabs, as the local tab shortcuts do.
+    func selectAdjacentTab(_ direction: CenterTabNavigationDirection) {
+        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
+              let tab = NativePeerWorktreeGroup.adjacentTab(to: selectedTab, in: tabs, direction: direction)
+        else { return }
+        selectTab(tab, in: selection)
+    }
+
+    /// Selects the selected worktree's `number`th tab, counting from 1.
+    func selectTab(number: Int) {
+        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
+              tabs.indices.contains(number - 1) else { return }
+        selectTab(tabs[number - 1], in: selection)
+    }
+
     /// Points the worktree selection at whichever worktree holds `tab`.
     private func noteSelected(_ tab: NativePeerTab, serverId: String) {
         let worktree = worktrees(on: serverId).first { group in

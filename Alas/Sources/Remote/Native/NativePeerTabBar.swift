@@ -84,13 +84,27 @@ struct NativePeerTabBar: View {
                 .id(row.id)
             }
         } trailing: {
+            // The local bar's pair: "+" is a terminal, the sparkle an agent.
+            if let peer, let worktreeId = terminalWorktreeId {
+                ToolbarIconButton(iconName: "plus", tooltip: "New terminal on \(peer.name)") {
+                    client.consoles?.openTerminal(serverId: selection.serverId, worktreeId: worktreeId)
+                }
+                .padding(.leading, scale.space[2])
+                .padding(.trailing, scale.space[0])
+            }
             if let target = client.newSessionTarget(in: selection) {
-                ToolbarIconButton(iconName: "plus", tooltip: "New session on \(target.peer.name)") {
+                ToolbarIconButton(iconName: "sparkle", tooltip: "New session on \(target.peer.name)") {
                     client.beginNewSession(in: selection)
                 }
-                .padding(.horizontal, scale.space[2])
+                .padding(.trailing, scale.space[2])
             }
         }
+    }
+
+    /// The selected worktree's host id, when its host opens terminals.
+    private var terminalWorktreeId: String? {
+        guard client.consoles?.canOpen(serverId: selection.serverId) == true else { return nil }
+        return client.selectedWorktreeGroup?.peerWorktreeId
     }
 
     private func item(for row: NativePeerTabRow) -> TabItem {
