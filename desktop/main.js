@@ -1,4 +1,4 @@
-// Alas for Linux desktops: a window on the web client an alas-host serves.
+// Alas Lite, for Linux desktops: a window on the web client an alas-host serves.
 // The page is the same one a browser gets; this shell adds what a browser tab
 // can't: its own window and launcher entry, native menus, a context menu with
 // spelling suggestions, links in the default browser, notifications from a
@@ -13,9 +13,9 @@ const DOCS_URL = "https://github.com/mrmans0n/alas/blob/main/docs/headless-host.
 const ISSUES_URL = "https://github.com/mrmans0n/alas/issues";
 const ALLOWED_PERMISSIONS = new Set(["notifications", "clipboard-sanitized-write", "fullscreen"]);
 
-// Not "Alas": on a Mac that folder belongs to the app, and on Linux the host
+// Its own folder: on a Mac "Alas" belongs to the app, and on Linux the host
 // keeps its data under a folder of that name too.
-app.setPath("userData", path.join(app.getPath("appData"), "alas-desktop"));
+app.setPath("userData", path.join(app.getPath("appData"), "alas-lite"));
 const configPath = path.join(app.getPath("userData"), "config.json");
 let config = {};
 try { config = JSON.parse(fs.readFileSync(configPath, "utf8")); } catch (_) { /* first launch */ }
@@ -81,7 +81,7 @@ function createWindow() {
     ...visibleBounds(config.bounds),
     minWidth: 360,
     minHeight: 480,
-    title: "Alas",
+    title: "Alas Lite",
     icon: path.join(__dirname, "icon.png"),
     autoHideMenuBar: true,
     backgroundColor: "#1e1e1e",

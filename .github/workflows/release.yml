@@ -332,7 +332,7 @@ jobs:
     # The Electron shell around the web client; see desktop/. One x64 runner
     # builds both architectures: electron-builder downloads each Electron
     # build, and neither the AppImage nor the .deb compiles anything.
-    name: Alas for Linux desktops
+    name: Alas Lite for Linux desktops
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -366,10 +366,10 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: alas-desktop-linux
+          name: alas-lite-linux
           path: |
-            desktop/dist/alas-desktop-*.AppImage
-            desktop/dist/alas-desktop-*.deb
+            desktop/dist/alas-lite-*.AppImage
+            desktop/dist/alas-lite-*.deb
 
   whats-new-check:
     name: Validate What's New entries
@@ -444,8 +444,8 @@ jobs:
             release-artifacts/**/Alas-*.dmg
             release-artifacts/**/alas-host-*.zip
             release-artifacts/**/alas-host-*-linux-*.tar.gz
-            release-artifacts/**/alas-desktop-*.AppImage
-            release-artifacts/**/alas-desktop-*.deb
+            release-artifacts/**/alas-lite-*.AppImage
+            release-artifacts/**/alas-lite-*.deb
             scripts/install-alas-host.sh
 
   update-homebrew:
