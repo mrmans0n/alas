@@ -471,6 +471,10 @@ function handle(msg) {
       renderCreateSheet();
       break;
     case "projectList":
+      hostProjects = msg.projects || [];
+      renderProjects();
+      worktreeCreation.receive(msg);
+      break;
     case "branchList":
     case "branchListFailed":
       worktreeCreation.receive(msg);
@@ -2745,7 +2749,7 @@ function showSessions() {
   resetVisualCards(false); visualDrafts.clear(); visualSubmitted.clear(); $("messages").innerHTML = "";   // leaving a session ends its frames, timers, drafts and answered flags
   messages = new Map(); messageNodes = new Map(); transcriptMeta = null; olderFetchInFlight = false; turnCaptions = new Map();
   sessionConfig = null; clearAttachments(); hideConfig(); renderConfigAffordances(); markStopping(false);
-  hidePermission(); hideQuestion(); hidePlan(); hideElicitation(); hideRenameSheet(); hideCreateSheet();   // never leave a sheet over the list
+  hidePermission(); hideQuestion(); hidePlan(); hideElicitation(); hideRenameSheet(); hideCreateSheet(); hideSessionActions(true);   // never leave a sheet over the list
   $("bar").classList.remove("is-detail");
   $("back").classList.add("hidden"); $("nav-title").classList.remove("hidden");   // bar shows app title
   $("detail-title-block").classList.add("hidden"); $("detail-rename").classList.add("hidden"); $("detail-recap").classList.add("hidden");
@@ -2859,7 +2863,70 @@ function showSettings() {
   $("settings").classList.remove("hidden");
   renderServerList();
   renderNotifySetting();
+  hostProjects = null; projectsState = { busy: false, error: "" };
+  renderProjects();
+  if (activeCapabilities().includes("host.v1")) send({ type: "listProjects" });
 }
+
+// ---- Projects on the active server: add one by its path there, or forget one. A Linux host
+// has no app to do it in, only its CLI.
+let hostProjects = null;   // the server's projects, once listed
+let projectsState = { busy: false, error: "" };
+
+function renderProjects() {
+  const section = $("projects-section");
+  section.hidden = !activeCapabilities().includes("host.v1") || hostProjects === null;
+  if (section.hidden) return;
+  const list = $("project-list");
+  list.replaceChildren();
+  for (const project of hostProjects) {
+    const row = el("div", "project-row");
+    row.append(el("span", "project-row-name", project.name));
+    const remove = el("button", "change-action is-danger", "Remove");
+    remove.type = "button";
+    remove.disabled = projectsState.busy;
+    remove.setAttribute("aria-label", `Remove ${project.name}`);
+    remove.onclick = () => {
+      if (confirm(`Remove ${project.name} from this server? Its sessions leave the list; the repository and its worktrees stay on disk.`)) projectRequest({ removeProject: { projectID: project.id } });
+    };
+    row.append(remove);
+    list.append(row);
+  }
+  if (!hostProjects.length) list.append(el("p", "perm-meta", "No projects yet."));
+  $("project-error").textContent = projectsState.error;
+  $("project-error").classList.toggle("hidden", !projectsState.error);
+  $("project-add").disabled = projectsState.busy;
+  $("project-path").disabled = projectsState.busy;
+}
+
+async function projectRequest(request) {
+  if (projectsState.busy) return false;
+  const server = hub.activeId;
+  projectsState = { busy: true, error: "" };
+  renderProjects();
+  const result = await hostRequest(request, 120000);
+  if (server !== hub.activeId) return false;
+  const error = result && result.failure && result.failure.error;
+  const failure = error && error.projectBusy ? "Stop the sessions, runs and terminals in its worktrees first." : hostFailure(result);
+  projectsState = { busy: false, error: failure || "" };
+  renderProjects();
+  send({ type: "listProjects" });
+  return !failure;
+}
+
+async function addProject() {
+  const path = $("project-path").value.trim().replace(/\/+$/, "");
+  if (!path) return;
+  if (!path.startsWith("/")) {
+    projectsState.error = "Enter the repository's full path on the server.";
+    return renderProjects();
+  }
+  const displayName = path.split("/").pop() || path;
+  if (await projectRequest({ addProject: { path, displayName, kind: "git" } })) $("project-path").value = "";
+}
+
+$("project-add").onclick = addProject;
+listen("project-path", "keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addProject(); } });
 
 $("tab-repos").addEventListener("click", showRepos);
 $("tab-settings").addEventListener("click", showSettings);
@@ -3013,6 +3080,7 @@ function paletteCommands() {
     }
     if (tabs && !$("tab-terminal").classList.contains("hidden")) command("New terminal", () => { showTab("terminal"); $("terminal-new").click(); });
     command("Rename session", () => showRenameSheet(currentSession));
+    command("Session actions…", showSessionActions);
   }
   if (wideLayout.matches) {
     const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl ";
@@ -3384,6 +3452,184 @@ function submitRename() {
   if (!title) return;
   send({ type: "renameSession", sessionId: renameTarget, title });
   hideRenameSheet();
+}
+
+// ---- Session actions, as the phone offers them: rename the session or its branch, archive the
+// session, and archive or delete its worktree. The sheet keeps what the user saw when they opened it,
+// so the host refuses a worktree that has changed since.
+let sessionActions = null;   // { sessionId, targets, step, busy, error, overrule }
+
+function sessionActionTargets() {
+  const summary = currentSession && listedSessions.get(currentSession);
+  const caps = activeCapabilities();
+  const own = sessionWorktree();
+  const listed = summary && summary.worktree;
+  return {
+    branch: own && caps.includes("host.worktrees.renameBranch.v1") && !listed.isFolder && listed.branch ? listed.branch : null,
+    worktree: own && own.worktree,
+    // A session a gateway relays lives on another machine.
+    archive: Boolean(summary && !summary.serverId && caps.includes("host.sessions.v1")),
+    // Never the main checkout or a folder, and only one the host can tell apart from a replacement.
+    removal: own && caps.includes("host.worktrees.lifecycle.v1") && !listed.isMain && !listed.isFolder && listed.lineageID && listed.branch
+      ? { worktree: own.worktree, lineageID: listed.lineageID, branch: listed.branch } : null,
+  };
+}
+
+function showSessionActions() {
+  if (!currentSession) return;
+  sessionActions = { sessionId: currentSession, targets: sessionActionTargets(), step: "menu", busy: "", error: "", overrule: null };
+  renderSessionActions();
+  $("session-actions-sheet").classList.remove("hidden");
+}
+
+function hideSessionActions(force) {
+  if (!sessionActions || (sessionActions.busy && !force)) return;
+  $("session-actions-sheet").classList.add("hidden");
+  sessionActions = null;
+}
+
+function renderSessionActions() {
+  const state = sessionActions;
+  if (!state) return;
+  const { targets } = state;
+  const body = $("session-actions-body");
+  body.replaceChildren();
+  $("session-actions-error").textContent = state.error;
+  $("session-actions-error").classList.toggle("hidden", !state.error);
+  $("session-actions-close").textContent = state.step === "menu" ? "Close" : "Cancel";
+  $("session-actions-close").disabled = Boolean(state.busy);
+  const note = (text) => body.append(el("p", "sheet-note", text));
+  const option = (label, run, destructive) => {
+    const button = el("button", "option-btn" + (destructive ? " is-destructive" : ""), label);
+    button.type = "button";
+    button.disabled = Boolean(state.busy);
+    button.onclick = run;
+    body.append(button);
+  };
+  const step = (name) => () => { state.step = name; state.error = ""; renderSessionActions(); };
+  if (state.busy) return note(state.busy);
+  switch (state.step) {
+    case "menu":
+      option("Rename session…", () => { hideSessionActions(); showRenameSheet(state.sessionId); });
+      if (targets.branch) option("Rename branch…", step("branch"));
+      if (targets.archive) option("Archive session…", step("archiveSession"), true);
+      if (targets.removal) {
+        option("Archive worktree", () => removeSessionWorktree("archive", false, false));
+        option("Delete worktree…", step("delete"), true);
+      }
+      break;
+    case "branch": {
+      const input = el("input", "sheet-input");
+      input.type = "text"; input.autocomplete = "off"; input.spellcheck = false;
+      input.setAttribute("autocapitalize", "none"); input.setAttribute("aria-label", "Branch");
+      input.value = targets.branch;
+      const submit = () => renameSessionBranch(input.value.trim());
+      input.onkeydown = (event) => { if (event.key === "Enter") { event.preventDefault(); submit(); } };
+      const rename = el("button", "btn-submit", "Rename");
+      rename.type = "button";
+      rename.onclick = submit;
+      body.append(input, rename);
+      requestAnimationFrame(() => { input.focus(); input.select(); });
+      break;
+    }
+    case "archiveSession":
+      note("The session stops and leaves the session list.");
+      option("Archive session", archiveSessionFromActions, true);
+      break;
+    case "delete":
+      note("Its folder is removed from the machine. The branch is deleted too once it's merged.");
+      option("Delete worktree", () => removeSessionWorktree("delete", false, false), true);
+      break;
+    case "overrule": {
+      const held = state.overrule;
+      note(held.message);
+      option(held.kind === "force" ? "Delete anyway" : "Discard changes",
+        () => removeSessionWorktree(held.removal, held.force || held.kind === "force", held.discard || held.kind === "discard"), true);
+      break;
+    }
+  }
+}
+
+// Sends `request` with the sheet showing `busy`; resolves with the host's result, or null once the sheet has gone.
+async function sessionActionRequest(busy, request, timeoutMs) {
+  const state = sessionActions;
+  state.busy = busy; state.error = "";
+  renderSessionActions();
+  const result = await hostRequest(request, timeoutMs);
+  if (sessionActions !== state) return null;
+  state.busy = "";
+  return result;
+}
+
+// After an archive or delete the session is gone from its list: back to the list.
+function finishSessionActions(sessionId) {
+  hideSessionActions(true);
+  if (currentSession === sessionId) showSessions();
+}
+
+async function renameSessionBranch(branch) {
+  const state = sessionActions;
+  if (!branch || branch === state.targets.branch) return;
+  const result = await sessionActionRequest("Renaming branch…",
+    { renameBranch: { worktree: state.targets.worktree, from: state.targets.branch, to: branch } });
+  if (!result) return;
+  const failure = hostFailure(result);
+  if (failure) { state.error = failure; return renderSessionActions(); }
+  hideSessionActions(true);
+  if (currentSession === state.sessionId) requestChanges();
+}
+
+async function archiveSessionFromActions() {
+  const state = sessionActions;
+  const result = await sessionActionRequest("Archiving session…", { archiveSession: { sessionID: state.sessionId } }, 120000);
+  if (!result) return;
+  const failure = hostFailure(result);
+  if (failure) { state.error = failure; state.step = "menu"; return renderSessionActions(); }
+  finishSessionActions(state.sessionId);
+}
+
+// `force` and `discard` overrule a refusal the user saw. The host stops the worktree's sessions and
+// terminals first, which can take minutes.
+async function removeSessionWorktree(removal, force, discard) {
+  const state = sessionActions;
+  const { worktree, lineageID, branch } = state.targets.removal;
+  const request = removal === "archive"
+    ? { archiveWorktree: { worktree, lineageID, branch, discardUnsavedEdits: discard } }
+    : { deleteWorktree: { worktree, lineageID, branch, force, deleteBranchIfMerged: true, discardUnsavedEdits: discard } };
+  const result = await sessionActionRequest(removal === "archive" ? "Archiving worktree…" : "Deleting worktree…", request, 600000);
+  if (!result) return;
+  const failure = worktreeRemovalFailure(result);
+  if (!failure) return finishSessionActions(state.sessionId);
+  if (failure.kind) {
+    state.step = "overrule";
+    state.overrule = { ...failure, removal, force, discard };
+  } else {
+    state.step = "menu";
+    state.error = failure.message;
+  }
+  renderSessionActions();
+}
+
+// A removal's refusal, worded as the phone words it, and whether asking again with force or
+// discarding unsaved edits overrules it.
+function worktreeRemovalFailure(result) {
+  const error = result && result.failure && result.failure.error;
+  if (!error) return null;
+  const refusal = ((error.worktreeDeletion || error.worktreeArchive) || {}).refusal;
+  if (!refusal) return { message: hostFailure(result), kind: null };
+  // A refusal with a reason (changed, needsForce, failed, ownedByWorkspaceCheckout) carries its words.
+  const worded = Object.values(refusal).map(v => v && typeof v === "object" ? Object.values(v)[0] : null).find(t => typeof t === "string" && t);
+  const fixed = {
+    mainWorktree: "The main checkout can't be archived or deleted.",
+    unsavedEdits: "An editor on the machine has unsaved changes in this worktree.",
+    remoteUnsupported: "Worktrees of remote projects can only be archived or deleted on the Mac.",
+    operationInProgress: "Wait for the current worktree operation to finish.",
+    checkpointRecoveryPending: "Recover the interrupted checkpoint restore on the Mac first.",
+  };
+  return {
+    message: worded || fixed[Object.keys(refusal)[0]] || "The host refused it.",
+    kind: refusal.needsForce ? "force" : refusal.unsavedEdits ? "discard" : null,
+  };
 }
 
 function applySessionRenamed(sessionId, title) {
@@ -7123,6 +7369,10 @@ $("steer-sheet").onclick = (e) => { if (e.target.id === "steer-sheet") hideSteer
 $("cfg-autorun").onchange = (e) => { ensureWriter(); send({ type: "setAutoRun", sessionId: currentSession, enabled: e.target.checked }); };
 $("detail-rename").onclick = () => { if (currentSession) showRenameSheet(currentSession); };
 $("rename-submit").onclick = submitRename;
+$("detail-more").onclick = showSessionActions;
+$("session-actions-close").onclick = () => hideSessionActions();
+$("session-actions-sheet").onclick = (e) => { if (e.target.id === "session-actions-sheet") hideSessionActions(); };
+listen("session-actions-sheet", "keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); hideSessionActions(); } });
 $("rename-cancel").onclick = hideRenameSheet;
 $("rename-sheet").onclick = (e) => { if (e.target.id === "rename-sheet") hideRenameSheet(); };
 listen("rename-input", "keydown", (e) => {

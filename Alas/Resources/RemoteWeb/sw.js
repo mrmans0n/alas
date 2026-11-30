@@ -1,8 +1,8 @@
-const CACHE_NAME = "alas-remote-shell-v155";
+const CACHE_NAME = "alas-remote-shell-v156";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
-  "/style.css?v=89",
+  "/style.css?v=90",
   "/repo-filter.js?v=4",
   "/session-ordering.js?v=4",
   "/worktree-creation.js?v=2",
@@ -20,7 +20,7 @@ const SHELL_ASSETS = [
   "/xterm.min.js?v=1",
   "/xterm-addon-fit.min.js?v=1",
   "/xterm.css?v=1",
-  "/app.js?v=162",
+  "/app.js?v=163",
   "/marked.min.js?v=28",
   "/purify.min.js?v=28",
   "/manifest.webmanifest",
