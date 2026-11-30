@@ -36,6 +36,8 @@ public struct AlasCLIRequest: Equatable, Sendable {
             title: String, html: String, question: ACPVisualAid.Question?, presentation: ACPVisualAid.Presentation?,
             toolCallId: String? = nil
         )
+        /// Publish a file from the owner's artifacts folder as a new Version.
+        case artifactPublish(path: String, title: String?, note: String?, toolCallId: String? = nil)
         /// `session_read`, `session_search`, `session_wait`, `session_interrupt`.
         case sessionAction(ACPDelegatedSessionAction)
         /// MCP-only: push this worktree's branch, open its PR/MR (or adopt the
@@ -358,6 +360,13 @@ public struct AlasCLIRequest: Equatable, Sendable {
             self.session_id = session_id
             self.prompt = prompt
         }
+    }
+
+    private struct ArtifactPublishParams: Decodable {
+        var path: String
+        var title: String?
+        var note: String?
+        var tool_call_id: String?
     }
 
     private struct VisualShowParams: Decodable {
@@ -750,6 +759,20 @@ public struct AlasCLIRequest: Equatable, Sendable {
             }
             command = .visualShow(
                 title: title, html: params.html, question: question, presentation: presentation,
+                toolCallId: params.tool_call_id.flatMap { $0.isEmpty || $0.utf8.count > 256 ? nil : $0 }
+            )
+        case "artifact_publish":
+            let params = try Self.decodeParams(ArtifactPublishParams.self, from: data)
+            let path = params.path.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = params.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let note = params.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !path.isEmpty,
+                  (title?.unicodeScalars.count ?? 0) <= ArtifactTitle.maxScalars,
+                  (note?.unicodeScalars.count ?? 0) <= ArtifactLimits.maxNoteCharacters else {
+                throw AlasCLIRequestError.malformed
+            }
+            command = .artifactPublish(
+                path: path, title: title?.isEmpty == false ? title : nil, note: note?.isEmpty == false ? note : nil,
                 toolCallId: params.tool_call_id.flatMap { $0.isEmpty || $0.utf8.count > 256 ? nil : $0 }
             )
         case "session_read":
