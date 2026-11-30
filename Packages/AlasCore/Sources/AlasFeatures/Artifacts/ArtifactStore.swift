@@ -3,8 +3,9 @@ import AlasRemoteKit
 import AlasModel
 
 public struct ArtifactLimits: Equatable, Sendable {
-    public var maxVersionBytes = 16 * 1024 * 1024
-    public var keptVersions = 20
+    /// Clamped in `init`; `let` so nothing can set a limit that would empty a history.
+    public let maxVersionBytes: Int
+    public let keptVersions: Int
     public static let maxNoteCharacters = 500
 
     public init(maxVersionBytes: Int = 16 * 1024 * 1024, keptVersions: Int = 20) {
