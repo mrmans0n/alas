@@ -1,5 +1,18 @@
 import Foundation
 
+/// How far a branch is from its upstream.
+public struct RemoteWorktreeUpstream: Codable, Equatable, Sendable {
+    public let ref: String
+    public let ahead: Int
+    public let behind: Int
+
+    public init(ref: String, ahead: Int, behind: Int) {
+        self.ref = ref
+        self.ahead = ahead
+        self.behind = behind
+    }
+}
+
 public struct RemoteWorktreeSummary: Codable, Equatable, Sendable {
     public let projectName: String
     public let worktreeName: String
@@ -30,6 +43,10 @@ public struct RemoteWorktreeSummary: Codable, Equatable, Sendable {
     /// The checkout's lineage marker, which an archive or delete names so a
     /// checkout replaced since is refused. Nil without one and from an older host.
     public var lineageID: String? = nil
+    /// The main worktree's branch against its upstream, from the host's
+    /// remote-tracking ref. Nil without an upstream, for other worktrees,
+    /// and from an older host.
+    public var upstream: RemoteWorktreeUpstream? = nil
 
     public init(projectName: String, worktreeName: String, branch: String, path: String, metricsAvailable: Bool, comparisonRef: String?, commitCount: Int, changedFileCount: Int, addedLines: Int, deletedLines: Int, conflictCount: Int, isMain: Bool? = nil, createdAt: Double? = nil, lastActivity: Double? = nil, isFolder: Bool? = nil) {
         self.projectName = projectName

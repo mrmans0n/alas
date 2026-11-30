@@ -134,7 +134,8 @@ struct NativePeerSidebarView: View {
                     isHighlighted: worktree.id == highlightedWorktreeId,
                     selectedTab: isSelected ? client.selectedTab : nil,
                     onSelect: { client.selectWorktree(selection) },
-                    onSelectTab: { client.selectTab($0, in: selection) }
+                    onSelectTab: { client.selectTab($0, in: selection) },
+                    onPullUpstream: pullAction(worktree, serverId: peer.serverId)
                 )
                 .equatable()
                 .contextMenu { worktreeMenu(worktree, peer: peer) }
@@ -186,6 +187,14 @@ struct NativePeerSidebarView: View {
             Divider()
             Button("Unarchive") { hosts.unarchive(worktree, serverId: peer.serverId) }
         }
+    }
+
+    /// A pull of `worktree`'s branch on its host, for a host that serves git.
+    private func pullAction(_ worktree: NativePeerWorktreeGroup, serverId: String) -> (@MainActor () async -> String?)? {
+        guard worktree.upstreamStatus != nil, let hosts = client.hosts, let host = worktree.host,
+              hosts.servesGit(serverId: serverId)
+        else { return nil }
+        return { await hosts.mutate(.pull, in: host, serverId: serverId) }
     }
 
     /// "New Terminal" for a host that opens shells, then the local row's
@@ -448,9 +457,14 @@ private struct NativePeerWorktreeRow: View, Equatable {
     let selectedTab: NativePeerTab?
     let onSelect: () -> Void
     let onSelectTab: (NativePeerTab) -> Void
+    /// Pulls the branch on the host, answering its refusal; nil where the host serves no git.
+    var onPullUpstream: (@MainActor () async -> String?)? = nil
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
     @State private var hovering = false
+    @State private var pullInFlight = false
+    /// The last pull's refusal, shown on the chip until the next try.
+    @State private var pullError: String?
 
     /// Width of the slot that holds the branch icon; the second line starts
     /// where the name does, as in the local row.
@@ -473,6 +487,8 @@ private struct NativePeerWorktreeRow: View, Equatable {
                     // The full name, for when part of it is cut.
                     .help(worktree.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // A pull action is waiting, so this stays through every state.
+                ForEach(WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems), id: \.text) { upstreamView($0) }
                 agentBadges
             }
             .frame(minHeight: HarnessSessionBadge.diameter)
@@ -594,6 +610,8 @@ private struct NativePeerWorktreeRow: View, Equatable {
                       WorktreeRowView.showsCommitCount(harnessState: nil, worktreeStatus: dirty, isMain: worktree.isMain) {
                 commitCount(summary.commitCount, comparisonRef: summary.comparisonRef)
             }
+            let restItems = WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems)
+            ForEach(upstreamItems.filter { !restItems.contains($0) }, id: \.text) { upstreamView($0) }
             if let summary = worktree.worktree, summary.metricsAvailable,
                summary.addedLines > 0 || summary.deletedLines > 0 {
                 HStack(spacing: scale.space[1]) {
@@ -623,6 +641,51 @@ private struct NativePeerWorktreeRow: View, Equatable {
                         .help(Self.relativeDateFormatter.localizedString(for: date, relativeTo: context.date))
                 }
             }
+        }
+    }
+
+    private var upstreamItems: [WorktreeUpstreamStatus.SubtitleItem] {
+        worktree.upstreamStatus?.subtitleItems ?? []
+    }
+
+    /// `WorktreeRowView.upstreamView`: behind is a pull button, ahead a label.
+    @ViewBuilder
+    private func upstreamView(_ item: WorktreeUpstreamStatus.SubtitleItem) -> some View {
+        let label = Text(item.text)
+            .font(scale.metaFont)
+            .monospacedDigit()
+            .foregroundColor(theme.color(item.text.hasPrefix("↓") ? (pullError == nil ? "caution" : "del") : "accent"))
+        if item.text.hasPrefix("↓"), let onPullUpstream, let status = worktree.upstreamStatus {
+            Button {
+                guard !pullInFlight else { return }
+                pullInFlight = true
+                pullError = nil
+                Task { @MainActor in
+                    pullError = await onPullUpstream()
+                    pullInFlight = false
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    if pullInFlight {
+                        Spinner(lineWidth: 1.2, duration: 0.7)
+                            .frame(width: 9, height: 9)
+                            .accessibilityHidden(true)
+                    }
+                    label
+                }
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .disabled(pullInFlight)
+            .help(pullInFlight
+                ? "Pulling from \(status.upstreamRef)…"
+                : pullError.map { "Pull failed: \($0)" }
+                    ?? "Pull \(status.behind) commit\(status.behind == 1 ? "" : "s") from \(status.upstreamRef) (rebase)")
+            .accessibilityLabel(item.accessibilityLabel)
+        } else {
+            label
+                .help(item.accessibilityLabel)
+                .accessibilityLabel(item.accessibilityLabel)
         }
     }
 

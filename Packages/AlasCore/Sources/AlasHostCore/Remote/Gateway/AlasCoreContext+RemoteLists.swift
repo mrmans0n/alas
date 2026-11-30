@@ -114,7 +114,11 @@ extension AlasCoreContext {
         await loadRepositoryKey(of: project)
         let config = environment.configuration()
         let git = GitService()
+        let isMain = projects.isMain(worktree, in: project)
         do {
+            // Only main shows its upstream, as on a local sidebar; this only
+            // reads the remote-tracking ref, which the host fetches itself.
+            async let divergence = isMain ? try? git.upstreamDivergence(worktreePath: worktree.path) : nil
             async let status = git.status(worktreePath: worktree.path)
             async let commits = git.commitsAhead(
                 at: worktree.path,
@@ -122,12 +126,16 @@ extension AlasCoreContext {
                 resolution: GitService.BaseResolution.forCommits(mode: config.changes.comparisonMode, userOverrodeBaseBranch: false)
             )
             let (changes, commitResult) = try await (status, commits)
-            return listed(RemoteWorktreeSummaryBuilder.make(
+            var summary = RemoteWorktreeSummaryBuilder.make(
                 projectName: project.name,
                 worktree: worktree,
-                isMain: projects.isMain(worktree, in: project),
+                isMain: isMain,
                 metrics: .available(comparisonRef: commitResult.comparisonRef, commitCount: commitResult.commits.count, changes: changes)
-            ), project: project)
+            )
+            summary.upstream = await divergence.map {
+                RemoteWorktreeUpstream(ref: $0.upstreamRef, ahead: $0.ahead, behind: $0.behind)
+            }
+            return listed(summary, project: project)
         } catch {
             return remoteWorktreeSummaryWithoutMetrics(project: project, worktree: worktree)
         }
@@ -172,6 +180,7 @@ extension AlasCoreContext {
         listed.linkedProjectId = primaryId
         listed.repositoryKey = summary.repositoryKey
         listed.lineageID = summary.lineageID
+        listed.upstream = summary.upstream
         return listed
     }
 

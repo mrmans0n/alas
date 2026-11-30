@@ -500,6 +500,12 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
             : .clean
     }
 
+    /// The main worktree's upstream as the host last read it, in the local row's shape.
+    var upstreamStatus: WorktreeUpstreamStatus? {
+        guard isMain, let upstream = worktree?.upstream else { return nil }
+        return WorktreeUpstreamStatus(ahead: upstream.ahead, behind: upstream.behind, upstreamRef: upstream.ref)
+    }
+
     /// The host is still working on the worktree, so the row dims as a local one does.
     var isPending: Bool {
         switch host?.snapshot.operation {
