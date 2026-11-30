@@ -6308,28 +6308,30 @@ extension ACPSessionRunner {
 
     /// Record a published artifact Version and report whether its row reached the store. A path
     /// keeps one card per turn: a republish before the next user message replaces that card in
-    /// place (keeping its id), and an unchanged republish of a stored card writes nothing. A failed
-    /// first write of an appended card is handled like a failed visual card.
+    /// place, keeping its id. The row is always written, even when it already holds this
+    /// reference: an earlier write of it may have failed, and only a confirmed write may answer true.
+    /// A failed first write of an appended card is handled like a failed visual card.
     public func recordArtifactAwaitingResult(_ reference: ACPArtifactReference) async -> Bool {
         guard holdsLeaseForWrite() else { return false }
         switch ACPArtifactCardPlacement.of(path: reference.path, in: session.transcript.messages) {
         case .replace(let index, let id):
-            let replacement = ACPMessage.artifact(reference.withID(id))
-            if session.transcript.messages[index] == replacement { return true }
-            session.transcript.replaceMessage(at: index, with: replacement)
+            session.transcript.replaceMessage(at: index, with: .artifact(reference.withID(id)))
             return await awaitingWrite(ofRowAt: index) {
                 persistIndices([index])
             }
         case .append:
             let before = session.transcript.messages.count
             session.appendArtifact(reference)
-            let written = await awaitingWrite(ofRowAt: session.transcript.messages.count - 1) {
+            let index = session.transcript.messages.count - 1
+            let written = await awaitingWrite(ofRowAt: index) {
                 persistFromIndex(before)
             }
-            guard !written, let index = session.transcript.messages.firstIndex(where: {
-                if case .artifact(let existing) = $0 { return existing.id == reference.id }
-                return false
-            }) else { return written }
+            guard !written else { return true }
+            // A republish may have replaced the card (same id) while this write was in flight, and
+            // awaits its own write of that row. Only the exact card appended here is ours to clean up.
+            guard session.transcript.messages.indices.contains(index),
+                  session.transcript.messages[index] == .artifact(reference)
+            else { return false }
             return await resolveFailedFirstWrite(ofRowAt: index) {
                 session.transcript.messages.remove(at: index)
             }

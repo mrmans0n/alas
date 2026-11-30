@@ -1942,6 +1942,76 @@ struct ACPSessionManagerTests {
         #expect(Set(rows.map(\.id)).count == 2)
     }
 
+    /// Makes the store reject every later write of an `artifact` row of `version`, through a second
+    /// connection to the same file.
+    private func rejectArtifactWrites(_ store: ACPSessionStore, version: Int) {
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(store.path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        let sql = """
+        CREATE TRIGGER reject_artifact BEFORE INSERT ON messages
+        WHEN NEW.kind = 'artifact' AND CAST(NEW.payload AS TEXT) LIKE '%"version":\(version)%'
+        BEGIN SELECT RAISE(ABORT, 'rejected'); END
+        """
+        #expect(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
+    }
+
+    private func dropArtifactRejection(_ store: ACPSessionStore) {
+        var handle: OpaquePointer?
+        #expect(sqlite3_open(store.path, &handle) == SQLITE_OK)
+        defer { sqlite3_close(handle) }
+        #expect(sqlite3_exec(handle, "DROP TRIGGER reject_artifact", nil, nil, nil) == SQLITE_OK)
+    }
+
+    @Test("a republish after a failed replacement writes the row again instead of reporting the unstored card")
+    func republishAfterAFailedReplacementWritesTheRow() async throws {
+        let (manager, session, store, _) = try await attachedVisualAidManager()
+        defer { manager.shutdownBackgroundTasks() }
+        let first = statusArtifact(version: 1)
+        let second = statusArtifact(version: 2)
+        #expect(await manager.recordArtifact(first, in: session.id))
+
+        rejectArtifactWrites(store, version: 2)
+        #expect(await manager.recordArtifact(second, in: session.id) == false)
+        dropArtifactRejection(store)
+        // The row in memory already holds version 2; the store still holds version 1.
+        #expect(await manager.recordArtifact(second, in: session.id))
+
+        #expect(try storedArtifacts(store, sessionId: session.id) == [second.withID(first.id)])
+    }
+
+    @Test("a failed first write leaves a card that a republish replaced meanwhile")
+    func failedFirstWriteKeepsTheReplacementThatLandedMeanwhile() async throws {
+        let (manager, session, store, _) = try await attachedVisualAidManager()
+        defer { manager.shutdownBackgroundTasks() }
+        let runner = try #require(manager.runners[session.id])
+        let first = statusArtifact(version: 1)
+        let second = statusArtifact(version: 2)
+        // Hold the first card's write while a republish replaces it in place.
+        let initialWrite = AsyncGate()
+        var held = false
+        runner.beforePersistenceForTesting = {
+            if !held {
+                held = true
+                await initialWrite.enterAndWait()
+            }
+        }
+        let append = Task { @MainActor in await manager.recordArtifact(first, in: session.id) }
+        await initialWrite.waitUntilEntered()
+        let replace = Task { @MainActor in await manager.recordArtifact(second, in: session.id) }
+        while artifactRows(session).first?.version != 2 { await Task.yield() }
+        rejectArtifactWrites(store, version: 1)
+        await initialWrite.release()
+
+        #expect(await append.value == false)
+        #expect(await replace.value)
+        await runner.flushPersistence()
+
+        let expected = second.withID(first.id)
+        #expect(artifactRows(session) == [expected])
+        #expect(try storedArtifacts(store, sessionId: session.id) == [expected])
+    }
+
     @Test("a takeover while showVisualAid confirms the lease appends and persists nothing")
     func showVisualAidRefusesAfterTakeoverDuringConfirmation() async throws {
         let (manager, session, store, _) = try await attachedVisualAidManager()
