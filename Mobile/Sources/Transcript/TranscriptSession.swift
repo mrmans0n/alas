@@ -153,6 +153,12 @@ enum QueueAction {
 @MainActor @Observable
 final class TranscriptSession {
     private(set) var items: [TranscriptItem] = []
+
+    /// The rows from transcript index `start` on; all of them when nil.
+    func items(from start: Int?) -> [TranscriptItem] {
+        guard let start else { return items }
+        return items.filter { $0.message.index >= start }
+    }
     var expanded: Set<String> = [] { didSet { pollTerminals() } }
     /// Terminal tails by terminal id, for expanded tool calls.
     private(set) var toolTerminals: [String: ToolTerminalTail] = [:]
@@ -390,6 +396,9 @@ final class TranscriptSession {
         let requestId = UUID().uuidString
         /// The hidden session that answers, once the host started it.
         var sideSessionId: String?
+        /// The side session's rows below this are the parent's, copied in, and whatever its agent said as it
+        /// attached; nil from older hosts.
+        var answerStart: Int?
         var error: String?
         /// Kept as a regular session; the sheet opens it.
         var kept = false
@@ -891,8 +900,11 @@ final class TranscriptSession {
             // A call can end before its terminal exits; keep reading until the exit lands.
             if tail.isAwaitingExit { pollTerminals() }
             return
-        case .sideQuestionStarted(let id, let requestId, let side) where id == sessionId:
-            if sideQuestion?.requestId == requestId, sideQuestion?.error == nil { sideQuestion?.sideSessionId = side }
+        case .sideQuestionStarted(let id, let requestId, let side, let start) where id == sessionId:
+            if sideQuestion?.requestId == requestId, sideQuestion?.error == nil {
+                sideQuestion?.answerStart = start
+                sideQuestion?.sideSessionId = side
+            }
             return
         case .sideQuestionKept(let id, let requestId, let side) where id == sessionId:
             if sideQuestion?.requestId == requestId, sideQuestion?.sideSessionId == side {

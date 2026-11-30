@@ -908,6 +908,7 @@ enum RemoteWireSamples {
         .nextPromptSuggestion(sessionId: "s1", text: nil),
         .turnCaptions(sessionId: "s1", captions: [RemoteTurnCaption(index: 4, caption: "Retry failed uploads")]),
         .sideQuestionStarted(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
+        .sideQuestionStarted(sessionId: "s1", requestId: "r1", sideSessionId: "side", answerStart: 12),
         .sideQuestionKept(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
         .sideQuestionFailed(sessionId: "s1", requestId: "r1", message: "Take over this session to ask a side question."),
     ]

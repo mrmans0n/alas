@@ -452,8 +452,10 @@ extension SessionsAPI {
 
     /// Asks `question` in a read-only side session forked from the session,
     /// as `/btw` does in the app, replacing its open side question. Returns
-    /// the side session's id once the question went to it.
-    public func askSideQuestion(_ sessionID: String, question: String, id: UUID = UUID(), caller: HostCaller) async throws -> String {
+    /// the side session's id once the question went to it, and the index its
+    /// own rows start at: the ones before are the parent's conversation,
+    /// copied in, and whatever the side agent said as it attached.
+    public func askSideQuestion(_ sessionID: String, question: String, id: UUID = UUID(), caller: HostCaller) async throws -> (id: String, answerStart: Int) {
         caller.log("sessions.askSideQuestion", sessionID)
         let manager = try writerManager(for: sessionID)
         // A side session has no side questions of its own, as in the app.
@@ -461,7 +463,7 @@ extension SessionsAPI {
         let side = try await manager.startSideQuestion(parentID: sessionID, question: question, id: id)
         // A newer question or a dismissal won meanwhile; this side session is gone.
         guard manager.sideQuestions[sessionID]?.sessionID == side.id else { throw SessionRefusal.notPending }
-        return side.id
+        return (side.id, side.transcript.messages.count)
     }
 
     /// Closes the session's side question and deletes its side session. With

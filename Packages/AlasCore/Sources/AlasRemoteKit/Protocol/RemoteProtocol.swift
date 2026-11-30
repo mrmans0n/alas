@@ -1145,8 +1145,11 @@ public enum RemoteServerMessageOf<ServerHost: Codable & Equatable & Sendable, Cl
     /// session as it stands.
     case nextPromptSuggestion(sessionId: String, text: String?)
     /// The answer to `askSideQuestion`: the question went to `sideSessionId`,
-    /// a hidden session the client subscribes to for the answer.
-    case sideQuestionStarted(sessionId: String, requestId: String, sideSessionId: String)
+    /// a hidden session the client subscribes to for the answer. Its rows
+    /// below `answerStart` are the parent's conversation, copied in so the
+    /// side agent knows it, and whatever that agent said as it attached; a
+    /// viewer shows only the rows from there on. Nil from hosts that predate it.
+    case sideQuestionStarted(sessionId: String, requestId: String, sideSessionId: String, answerStart: Int? = nil)
     /// The answer to `keepSideQuestion`: `sideSessionId` is now a regular session.
     case sideQuestionKept(sessionId: String, requestId: String, sideSessionId: String)
     /// `askSideQuestion` or `keepSideQuestion` was refused, and why.
@@ -1201,6 +1204,7 @@ extension RemoteServerMessageOf: Codable {
         case subagentId, found, state
         case captions
         case sideSessionId
+        case answerStart
     }
 
     public init(from decoder: Decoder) throws {
@@ -1488,7 +1492,8 @@ extension RemoteServerMessageOf: Codable {
         case "sideQuestionStarted":
             self = .sideQuestionStarted(sessionId: try c.decode(String.self, forKey: .sessionId),
                                         requestId: try c.decode(String.self, forKey: .requestId),
-                                        sideSessionId: try c.decode(String.self, forKey: .sideSessionId))
+                                        sideSessionId: try c.decode(String.self, forKey: .sideSessionId),
+                                        answerStart: try c.decodeIfPresent(Int.self, forKey: .answerStart))
         case "sideQuestionKept":
             self = .sideQuestionKept(sessionId: try c.decode(String.self, forKey: .sessionId),
                                      requestId: try c.decode(String.self, forKey: .requestId),
@@ -1835,11 +1840,12 @@ extension RemoteServerMessageOf: Codable {
             try c.encode("nextPromptSuggestion", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encodeIfPresent(text, forKey: .text)
-        case .sideQuestionStarted(let s, let requestId, let side):
+        case .sideQuestionStarted(let s, let requestId, let side, let start):
             try c.encode("sideQuestionStarted", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encode(requestId, forKey: .requestId)
             try c.encode(side, forKey: .sideSessionId)
+            try c.encodeIfPresent(start, forKey: .answerStart)
         case .sideQuestionKept(let s, let requestId, let side):
             try c.encode("sideQuestionKept", forKey: .type)
             try c.encode(s, forKey: .sessionId)

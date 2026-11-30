@@ -6388,7 +6388,7 @@ function hideRecapSheet() { recapRequest += 1; $("recap-sheet").classList.add("h
 // The host forks the session into a hidden, read-only side session; its answer streams into a sheet.
 // Close deletes the side session; Keep makes it a regular session and opens it.
 const BTW_COMMAND = { command: "/btw", hint: "question", description: "Ask a side question without interrupting" };
-let sideQuestion = null;   // { parent, question, requestId, sideSessionId, rows, meta, error, keeping }
+let sideQuestion = null;   // { parent, question, requestId, sideSessionId, answerStart, rows, meta, error, keeping }
 
 function supportsSideQuestions() { return activeCapabilities().includes("peerSideQuestion.v1"); }
 
@@ -6432,6 +6432,7 @@ function applySideQuestionReply(msg) {
   if (msg.type === "sideQuestionStarted") {
     if (q.error) return;
     q.sideSessionId = msg.sideSessionId;
+    q.answerStart = typeof msg.answerStart === "number" ? msg.answerStart : null;
     send({ type: "subscribe", sessionId: q.sideSessionId });
   } else if (msg.type === "sideQuestionKept") {
     if (msg.sideSessionId !== q.sideSessionId) return;
@@ -6494,14 +6495,19 @@ function renderSideSheet() {
   body.innerHTML = "";
   if (q.error) body.append(el("p", "sheet-error", q.error));
   else {
-    // The fork copies the session's history ahead of the question, and the host sends no
-    // boundary. The host submits the question before it answers sideQuestionStarted, so
-    // the answer is what follows the last user row asking it; the question is the title.
+    // The fork copies the session's history ahead of the question, and its agent may say
+    // something as it attaches: the rows below the host's answerStart. The question is the title.
     const sorted = [...q.rows.values()].sort((a, b) => a.index - b.index);
-    // Kept once seen: a later snapshot holds only the newest rows, which a long answer can push it out of.
-    const asked = sorted.findLast(m => m.kind === "user" && (m.text || "").trim() === q.question);
-    if (asked) q.askedIndex = asked.index;
-    const rows = q.askedIndex == null ? [] : sorted.filter(m => m.index > q.askedIndex && !m.isHidden && m.kind !== "user");
+    let start = q.answerStart;
+    if (start == null) {
+      // Older hosts send no count. They submit the question before answering sideQuestionStarted, so
+      // the answer follows the last user row asking it, kept once seen: a later snapshot holds only
+      // the newest rows, which a long answer can push it out of.
+      const asked = sorted.findLast(m => m.kind === "user" && (m.text || "").trim() === q.question);
+      if (asked) q.askedIndex = asked.index;
+      start = q.askedIndex == null ? null : q.askedIndex + 1;
+    }
+    const rows = start == null ? [] : sorted.filter(m => m.index >= start && !m.isHidden && m.kind !== "user");
     for (const m of rows) {
       if (m.kind === "agent") { const node = el("div", "msg md m-agent"); setMarkdown(node, m.text); body.append(node); }
       else if (m.kind === "thought" || m.kind === "toolCall") {
