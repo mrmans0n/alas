@@ -176,8 +176,10 @@ The kept area of a scope holds one ordinary store per gone owner, at
 owner and when it was removed. Removing an owner whose key already has a
 kept store (a worktree recreated at the same path) continues that store: a
 Kept Artifact with the same path gets the incoming Versions numbered after
-its own. Owner keys of worktrees are paths, so stores nest; removing an
-owner deletes only its own index, lock and blobs.
+its own. Owner keys of worktrees are paths, so stores nest. Removing an owner
+deletes its blobs and leaves its index as a tombstone with no Artifacts that
+records each path's last Version number, so a worktree recreated at the same
+path continues the numbering and an old card never opens new bytes.
 
 Owner removal runs after a worktree is removed (app, headless host and CLI
 alike) and after a Workspace Checkout is forgotten. A member worktree deleted

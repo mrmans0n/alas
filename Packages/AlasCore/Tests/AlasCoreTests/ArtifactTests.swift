@@ -551,11 +551,40 @@ private struct ArtifactStoreFixture {
         #expect(ArtifactStore.origin(in: area.keptDirectory("/r")) == area.origin("/r"))
         #expect(try area.names(in: area.keptDirectory("/r").appendingPathComponent("blobs")).count == 2)
         let owner = area.ownerDirectory("/r")
-        for name in ["index.json", "index.lock", "blobs"] {
-            #expect(!FileManager.default.fileExists(atPath: owner.appendingPathComponent(name).path))
-        }
+        #expect(try area.names(in: owner).sorted() == ["index.json", "index.lock"])
+        #expect(try await area.store("/r").artifacts().isEmpty)
         #expect(ArtifactStore.origin(in: owner) == nil)
-        #expect(!FileManager.default.fileExists(atPath: owner.path))
+    }
+
+    /// Session databases outlive a worktree: a card of the removed owner must
+    /// never open the bytes of an owner recreated at the same path.
+    @Test func aRecreatedOwnerContinuesTheNumbering() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try area.removeOwner("/r")
+        let tombstone = try Data(contentsOf: area.ownerDirectory("/r").appendingPathComponent("index.json"))
+        try area.removeOwner("/r")
+        #expect(try Data(contentsOf: area.ownerDirectory("/r").appendingPathComponent("index.json")) == tombstone)
+
+        let recreated = ArtifactStore(directory: area.ownerDirectory("/r"))
+        let file = try area.sources.write("again.html", "new")
+        let publication = try await recreated.publish(
+            relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
+        #expect(publication.version.number == 3)
+        let missing = await #expect(throws: ArtifactPublishError.self) {
+            try await recreated.data(path: "a.html", version: 1)
+        }
+        #expect(missing?.code == "not_found")
+    }
+
+    @Test func removingAnOwnerThatNeverPublishedPrunesItsDirectories() throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try FileManager.default.createDirectory(at: area.ownerDirectory("/e/.worktrees/x"), withIntermediateDirectories: true)
+        try area.removeOwner("/e/.worktrees/x")
+        #expect(FileManager.default.fileExists(atPath: area.ownersRoot.path))
         #expect(try area.names(in: area.ownersRoot).isEmpty)
     }
 
@@ -569,12 +598,12 @@ private struct ArtifactStoreFixture {
 
         #expect(try await area.store(nested).artifacts().map(\.path) == ["b.html"])
         #expect(try await area.store(nested).data(path: "b.html", version: 1) == Data("nested".utf8))
-        #expect(try area.names(in: area.ownerDirectory("/r")) == [".worktrees"])
+        #expect(try area.names(in: area.ownerDirectory("/r")).sorted() == [".worktrees", "index.json", "index.lock"])
 
         try area.removeOwner(nested)
-        #expect(!FileManager.default.fileExists(atPath: area.ownerDirectory("/r").path))
-        #expect(FileManager.default.fileExists(atPath: area.ownersRoot.path))
-        #expect(try area.names(in: area.ownersRoot).isEmpty)
+        #expect(try await area.store(nested).artifacts().isEmpty)
+        #expect(try await area.store("/r").artifacts().isEmpty)
+        #expect(try area.names(in: area.ownerDirectory(nested)).sorted() == ["index.json", "index.lock"])
     }
 
     @Test func removingTheSameOwnerAgainContinuesItsKeptHistory() async throws {
@@ -602,9 +631,8 @@ private struct ArtifactStoreFixture {
         try await area.publish("a.html", "one", owner: "/r")
         try await area.store("/r").setKept(path: "a.html", kept: true)
         try area.removeOwner("/r", keeping: false)
-        #expect(!FileManager.default.fileExists(atPath: area.ownerDirectory("/r").path))
+        #expect(try area.names(in: area.ownerDirectory("/r")).sorted() == ["index.json", "index.lock"])
         #expect(!FileManager.default.fileExists(atPath: area.root.url.appendingPathComponent("kept").path))
-        #expect(try area.names(in: area.ownersRoot).isEmpty)
     }
 
     /// A removal that saved the kept store but crashed before deleting the
@@ -618,13 +646,14 @@ private struct ArtifactStoreFixture {
         let backup = area.sources.url.appendingPathComponent("owner-backup")
         try FileManager.default.copyItem(at: area.ownerDirectory("/r"), to: backup)
         try area.removeOwner("/r")
+        try FileManager.default.removeItem(at: area.ownerDirectory("/r"))
         try FileManager.default.copyItem(at: backup, to: area.ownerDirectory("/r"))
         try area.removeOwner("/r")
 
         let kept = ArtifactStore(directory: area.keptDirectory("/r"))
         #expect(try await kept.artifacts().first?.versions.map(\.number) == [1, 2])
         #expect(try await kept.data(path: "a.html", version: 2) == Data("two".utf8))
-        #expect(!FileManager.default.fileExists(atPath: area.ownerDirectory("/r").path))
+        #expect(try await area.store("/r").artifacts().isEmpty)
     }
 
     /// An owner removal unlinks `index.lock` while holding it. A locker that

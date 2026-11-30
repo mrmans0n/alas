@@ -174,22 +174,43 @@ public actor ArtifactStore {
 
     /// Synchronous and lock-holding; call off the main actor. Moves the Kept
     /// artifacts of the store at `directory` into the store at `keptDirectory`
-    /// (with `origin.json`), then deletes the owner's index, lock and blobs and
-    /// prunes empty directories up to `ownersRoot`. With `keptDirectory == nil`,
-    /// nothing is kept. A missing owner store is a no-op.
+    /// (with `origin.json`), then deletes the owner's blobs and leaves its index
+    /// as a tombstone: no artifacts, and the last Version number of each path in
+    /// `retiredNumbers`. Session databases outlive a worktree, so an owner
+    /// recreated at the same path continues the numbering and an old card never
+    /// opens new bytes. A store that never had artifacts is deleted instead and
+    /// empty directories are pruned up to `ownersRoot`. With
+    /// `keptDirectory == nil`, nothing is kept. A missing owner store is a no-op.
     public nonisolated static func removeOwner(directory: URL, ownersRoot: URL, keptDirectory: URL?,
                                                origin: ArtifactOrigin) throws {
         let owner = ArtifactStoreFiles(directory: directory)
+        var deleted = false
         try wrapped {
             guard FileManager.default.fileExists(atPath: directory.path) else { return }
             try owner.withLock(creating: false) {
-                let kept = try owner.loadIndex().artifacts.filter(\.isKept)
+                var index = try owner.loadIndex()
+                let kept = index.artifacts.filter(\.isKept)
                 if let keptDirectory, !kept.isEmpty {
                     try moveKept(kept, from: owner, to: ArtifactStoreFiles(directory: keptDirectory), origin: origin)
                 }
-                try owner.removeStoreFiles()
+                guard !index.artifacts.isEmpty || !(index.retiredNumbers ?? [:]).isEmpty else {
+                    try owner.removeStoreFiles()
+                    deleted = true
+                    return
+                }
+                if !index.artifacts.isEmpty {
+                    index.retiredNumbers = (index.retiredNumbers ?? [:]).merging(
+                        index.artifacts.map { ($0.path, $0.latest.number) }, uniquingKeysWith: max)
+                    index.artifacts = []
+                    // Save before deleting: a crash leaves extra blobs, never an index naming missing ones.
+                    try owner.saveIndex(index)
+                }
+                // The lock file stays: unlinking it while held would split the lock.
+                if FileManager.default.fileExists(atPath: owner.blobsURL.path) {
+                    try FileManager.default.removeItem(at: owner.blobsURL)
+                }
             }
-            removeEmptyDirectories(from: directory, upTo: ownersRoot)
+            if deleted { removeEmptyDirectories(from: directory, upTo: ownersRoot) }
         }
     }
 
