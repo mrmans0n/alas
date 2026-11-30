@@ -107,6 +107,7 @@ struct NativePeerRightPaneView: View {
                     activeTab: shownTab(in: tabs),
                     collapsed: collapsed,
                     changesCount: changesCount,
+                    activeAgentCount: peerAgentRollup.active.count,
                     activeRunCount: activeRunCount,
                     tabs: tabs,
                     onAction: { handle($0, tabs: tabs) }
@@ -1276,10 +1277,7 @@ struct NativePeerRightPaneView: View {
                 NativePeerRailMessage(text: error)
             }
             AgentTabView(
-                rollup: AgentSidebarRollupBuilder.peer(
-                    client.selectedWorktreeGroup?.sessions ?? [],
-                    delegatedFromNames: client.delegatedFromNames(of: client.selectedWorktreeGroup?.sessions ?? [])
-                ),
+                rollup: peerAgentRollup,
                 agentLookup: { agentID in
                     state.agent(id: agentID == AgentKind.cursor.rawValue ? "cursor-agent" : agentID)
                 },
@@ -1456,6 +1454,13 @@ struct NativePeerRightPaneView: View {
         guard let runTarget else { return 0 }
         let worktreeID = runTarget.worktree.snapshot.worktree.id
         return client.hosts?.runs[runTarget.serverId]?.count(where: { $0.worktreeID == worktreeID && $0.status.isActive }) ?? 0
+    }
+
+    /// The worktree's sessions as the Agent tab lists them; its active count
+    /// badges the rail, as the local one does.
+    private var peerAgentRollup: AgentSidebarRollup {
+        let sessions = client.selectedWorktreeGroup?.sessions ?? []
+        return AgentSidebarRollupBuilder.peer(sessions, delegatedFromNames: client.delegatedFromNames(of: sessions))
     }
 
     private var changesCount: Int {
