@@ -3,7 +3,6 @@ import SwiftUI
 struct EditorLSPStatusBadge: View {
     /// Coarse holder-derived status. Live progress is layered on in this view's
     /// own body so only the badge re-renders on indexing updates.
-    let appState: AppState
     let status: EditorLSPStatus
     let serverStatus: LSPServerStatus?
     /// When `false`, the override picker is hidden everywhere in the popover.
@@ -18,6 +17,8 @@ struct EditorLSPStatusBadge: View {
     let onOverride: (String) -> Void
     let onOpenSettings: () -> Void
     let onInstall: () -> Void
+    /// Shown below the actions when this file's server reads a Python environment.
+    var pythonEnvironment: PythonEnvironmentSetting?
 
     @State private var popoverOpen: Bool = false
     @Environment(\.designScale) private var scale
@@ -36,10 +37,9 @@ struct EditorLSPStatusBadge: View {
         .popover(isPresented: $popoverOpen, arrowEdge: .top) {
             VStack(alignment: .leading, spacing: 8) {
                 popoverBody
-                if let serverStatus, serverStatus.language == "python" {
+                if let pythonEnvironment, let serverStatus {
                     Divider()
-                    PythonEnvironmentField(status: serverStatus, appState: appState)
-                        .id(serverStatus.workspacePath)
+                    PythonEnvironmentField(setting: pythonEnvironment).id(serverStatus.id)
                 }
             }
             .padding(scale.space[3]).frame(width: 280)

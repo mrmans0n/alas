@@ -61,49 +61,43 @@ struct LSPServerStatusDetail: View {
     }
 }
 
-/// A personal Pyright setting for the root served by this process.
+/// A project's Pyright virtual environment, as its server's popover shows it.
+struct PythonEnvironmentSetting {
+    let saved: String
+    /// Returns why the folder was refused.
+    let apply: (String) -> String?
+}
+
 struct PythonEnvironmentField: View {
-    let status: LSPServerStatus
-    let appState: AppState
+    let setting: PythonEnvironmentSetting
 
     @State private var draft = ""
     @State private var error: String?
 
-    private var saved: String { appState.config.code.pythonEnvironmentsByWorkspace[status.workspacePath] ?? "" }
     private var path: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Python virtual environment").font(.caption.bold())
-            Text(RemotePath.display(status.workspacePath))
-                .font(.caption).foregroundStyle(.secondary)
-                .lineLimit(1).truncationMode(.middle).help(RemotePath.display(status.workspacePath))
             HStack {
                 TextField("Default", text: $draft)
                     .accessibilityLabel("Virtual environment folder")
                     .onSubmit { apply() }
-                Button("Apply") { apply() }.disabled(path == saved)
+                Button("Apply") { apply() }.disabled(path == setting.saved)
             }
             if let error {
                 Text(error).foregroundStyle(.red).font(.caption)
             } else {
-                Text("Enter a folder such as .venv or an absolute path. Clear to use Pyright’s default.")
+                Text("A folder relative to the worktree, such as .venv, or an absolute path. Applies to every worktree in this project. Clear to use Pyright’s default.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
-        .onAppear { draft = saved }
+        .onAppear { draft = setting.saved }
         .onChange(of: draft) { error = nil }
     }
 
     private func apply() {
-        guard path != saved else { return }
-        if !path.isEmpty, status.remoteHost == nil,
-           !FileManager.default.isExecutableFile(atPath: status.pythonInterpreter(in: path).path) {
-            error = "This folder needs an executable bin/python."
-            return
-        }
-        appState.config.code.pythonEnvironmentsByWorkspace[status.workspacePath] = path.isEmpty ? nil : path
-        appState.saveConfig()
-        Task { await appState.lsp.pythonEnvironmentDidChange(forWorkspace: status.workspacePath) }
+        guard path != setting.saved else { return }
+        error = setting.apply(path)
     }
 }

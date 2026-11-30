@@ -94,10 +94,9 @@ struct LSPServerChipPopoverBody: View {
                     }
                     Button("Open settings", action: openSettings)
                 }
-                if status.language == "python" {
+                if let setting = appState.pythonEnvironmentSetting(for: status) {
                     Divider()
-                    PythonEnvironmentField(status: status, appState: appState)
-                        .id(status.workspacePath)
+                    PythonEnvironmentField(setting: setting).id(status.id)
                 }
             case .unavailable(_, let reason):
                 Text(reason.explanation).font(scale.meta.font)

@@ -84,14 +84,21 @@ struct WorkspaceLSPManagerStatusTests {
         return object["id"] as? Int
     }
 
-    @Test func pythonConfigurationSuppliesTheInterpreterOnlyForItsWorkspaceFolder() async throws {
+    /// The interpreter goes out as a path on the server's host, whether the
+    /// worktree is local or an Alas virtual path for a remote one.
+    @Test(arguments: [
+        (folder: ".my env", worktree: nil, expected: nil),
+        (folder: "/opt/venvs/app", worktree: RemotePath.virtual(host: "build", realPath: "/src/app"), expected: "/opt/venvs/app/bin/python"),
+        (folder: "../.venv", worktree: RemotePath.virtual(host: "build", realPath: "/src/app/pkg"), expected: "/src/app/.venv/bin/python"),
+    ] as [(folder: String, worktree: String?, expected: String?)])
+    func pythonConfigurationSuppliesTheInterpreterOnlyForItsWorkspaceFolder(folder: String, worktree: String?, expected: String?) async throws {
         let transport = Self.replyingTransport()
         defer { transport.finish() }
         let entry = LanguageServerConfig(language: "python", extensions: ["py"], command: "/usr/bin/true",
                                          args: [], env: [:], rootMarkers: [], enabled: true)
         let mgr = WorkspaceLSPManager(
             registry: LanguageServerRegistry(userDefined: [entry]),
-            pythonEnvironment: { $0 == root.path ? ".my env" : nil },
+            pythonEnvironment: { _ in PythonEnvironment(folder: folder, worktree: worktree ?? root.path) },
             makeClient: { _, _, _, language, uri, _ in LSPClient(transport: transport, language: language, rootURI: uri) }
         )
         let file = root.appendingPathComponent("main.py")
@@ -101,7 +108,8 @@ struct WorkspaceLSPManagerStatusTests {
         await client.inbound[.string("config")]?.task.value
         let reply = try #require(transport.sent.last)
         let result = try LSPJSONValue.decode(from: Data(reply.utf8))["result"]
-        #expect(result == .array([.object(["pythonPath": .string(root.appendingPathComponent(".my env/bin/python").path)]), .null]))
+        let interpreter = expected ?? root.appendingPathComponent("\(folder)/bin/python").path
+        #expect(result == .array([.object(["pythonPath": .string(interpreter)]), .null]))
     }
 
     @Test func documentStatusIsNoneBeforeOpen() {

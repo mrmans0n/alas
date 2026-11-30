@@ -177,20 +177,6 @@ struct AppConfigTests {
         #expect(cfg.collapsedProjectIds == [])
     }
 
-    @MainActor @Test func pythonEnvironmentsRoundTripIndependentlyForLocalAndRemoteWorkspaces() throws {
-        var config = AppConfig.defaults
-        let local = LSPServerStatus(language: "python", command: "pyright-langserver", root: "/src/app", remoteHost: nil)
-        let remote = LSPServerStatus(language: "python", command: "pyright-langserver", root: "/src/app", remoteHost: "build")
-        config.code.pythonEnvironmentsByWorkspace[local.workspacePath] = ".venv"
-        config.code.pythonEnvironmentsByWorkspace[remote.workspacePath] = "/opt/venvs/app"
-
-        let saved = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(config))
-        let environments = saved.code.pythonEnvironmentsByWorkspace
-        #expect(environments[local.workspacePath] == ".venv")
-        let remoteFolder = try #require(environments[remote.workspacePath])
-        #expect(remote.pythonInterpreter(in: remoteFolder).path == "/opt/venvs/app/bin/python")
-    }
-
     @Test func collapsedProjectIdsRoundTripIndependently() throws {
         var cfg = AppConfig.defaults
         cfg.collapsedProjectIds = ["project-b", "project-a"]

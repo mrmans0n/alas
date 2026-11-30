@@ -677,10 +677,10 @@ struct EditorTabView: View {
             ? 0
             : appState.lsp.openFilesUsing(forFile: URL(fileURLWithPath: absolutePath), worktreeRoot: worktreePath)
 
+        let serverStatus = appState.lsp.serverStatus(forFile: URL(fileURLWithPath: absolutePath), worktreeRoot: worktreePath)
         return EditorLSPStatusBadge(
-            appState: appState,
             status: status,
-            serverStatus: appState.lsp.serverStatus(forFile: URL(fileURLWithPath: absolutePath), worktreeRoot: worktreePath),
+            serverStatus: serverStatus,
             supportsOverride: !isExternal,
             availableLanguages: availableLanguagesProvider,
             openFilesUsingLanguage: openFilesUsingLanguage,
@@ -708,7 +708,8 @@ struct EditorTabView: View {
                 // surface the install entry via Settings → Code.
                 appState.pendingSettingsSection = .code
                 openWindow(id: "settings")
-            }
+            },
+            pythonEnvironment: serverStatus.flatMap { appState.pythonEnvironmentSetting(for: $0) }
         )
     }
 }
