@@ -568,6 +568,47 @@ private final class HashCounter: @unchecked Sendable {
     }
 }
 
+@Suite struct ArtifactRailModelTests {
+    private static let published = artifact("a.html", latest: "one")
+    private static let fileEntry = ArtifactFolderEntry(
+        path: "a.html", kind: .html, byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 5))
+    private static let notes = ArtifactFolderEntry(
+        path: "reports/notes.md", kind: .markdown, byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9))
+
+    private static func publishedRow(edited: Bool, fileMissing: Bool) -> ArtifactRailRow {
+        ArtifactRailRow(
+            path: "a.html", title: "a.html", kind: .html,
+            status: .published(
+                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing))
+    }
+
+    private static let notesRow = ArtifactRailRow(
+        path: "reports/notes.md", title: "notes.md", kind: .markdown,
+        status: .unpublished(byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9)))
+
+    @Test(arguments: [
+        ([published], [fileEntry], ["a.html": .same], false,
+         [publishedRow(edited: false, fileMissing: false)], []),
+        ([published], [fileEntry], ["a.html": .edited], false,
+         [publishedRow(edited: true, fileMissing: false)], []),
+        ([published], [], ["a.html": .missing], false,
+         [publishedRow(edited: false, fileMissing: true)], []),
+        ([], [notes], [:], false, [], [notesRow]),
+        ([published], [notes, fileEntry], ["a.html": .same], true,
+         [publishedRow(edited: false, fileMissing: false)], [notesRow]),
+    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactRailRow], [ArtifactRailRow])])
+    func railRows(artifacts: [Artifact], entries: [ArtifactFolderEntry], states: [String: ArtifactWorkingCopyState],
+                  truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
+        let model = ArtifactRailModel.make(
+            artifacts: artifacts, folder: ArtifactFolderListing(entries: entries, isTruncated: truncated),
+            workingCopies: states)
+        #expect(model.published == published)
+        #expect(model.unpublished == unpublished)
+        #expect(model.isTruncated == truncated)
+        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty))
+    }
+}
+
 @Suite struct ACPArtifactCardPlacementTests {
     private static let cardA = ACPArtifactReference(
         id: UUID(), path: "a.html", version: 1, title: "A", kind: .html,
