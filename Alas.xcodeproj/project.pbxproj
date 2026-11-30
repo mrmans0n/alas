@@ -1283,6 +1283,7 @@
 		A2E0A755C2854FE489530FE3 /* ImageDiffDifferenceComputer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 881B46F8FCAF830239357372 /* ImageDiffDifferenceComputer.swift */; };
 		A2E1FD8035E30CF785E9CF44 /* RightPaneCheckpointStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A99D2B248B372F47870C5AE /* RightPaneCheckpointStateTests.swift */; };
 		A3330B4FEA9E45978CC2F9D2 /* RightPaneCardChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC96C3C3BB39C7372DEEC3D5 /* RightPaneCardChrome.swift */; };
+		A3446761709985CF98B59C0F /* ACPArtifactCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48D7F16269E345B9A19AF8D3 /* ACPArtifactCard.swift */; };
 		A3655FEDF6C5E3C128401DA7 /* AppKitDiffScrollerReconciler.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC2967A37F842D09F43063F3 /* AppKitDiffScrollerReconciler.swift */; };
 		A36FB6F46DF0DFEBE9FA5E0C /* PluginCatalogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AC6C264ED843EB84702106E /* PluginCatalogTests.swift */; };
 		A376933929049D190A12FCAF /* PaneCollapseMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA92DF8763DF7CC38F321E8A /* PaneCollapseMotion.swift */; };
@@ -2072,10 +2073,10 @@
 		2712E12EE8A4AD5B52367A67 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-vm-guest";
+			dstPath = "alas-host";
 			dstSubfolderSpec = 7;
 			files = (
-				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
+				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2093,10 +2094,10 @@
 		DF16EBE2557E441D41DDC075 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-host";
+			dstPath = "alas-vm-guest";
 			dstSubfolderSpec = 7;
 			files = (
-				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
+				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2683,6 +2684,7 @@
 		4836677A0E66A8ADD2D9E89A /* GGConfigCodableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GGConfigCodableTests.swift; sourceTree = "<group>"; };
 		48594A1746139E9C11B175FF /* GitHubCLIProviderVerdictTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHubCLIProviderVerdictTests.swift; sourceTree = "<group>"; };
 		489C9B383554D7DAB170C2F8 /* Seg.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Seg.swift; sourceTree = "<group>"; };
+		48D7F16269E345B9A19AF8D3 /* ACPArtifactCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPArtifactCard.swift; sourceTree = "<group>"; };
 		48DCA64C204884FE22083647 /* RunScriptWritingHelpDialog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunScriptWritingHelpDialog.swift; sourceTree = "<group>"; };
 		490AFAD12616D61858A19A31 /* ACPSetupCheckerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPSetupCheckerTests.swift; sourceTree = "<group>"; };
 		4941BFBEEEAF9DE9E1752548 /* OperationCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OperationCard.swift; sourceTree = "<group>"; };
@@ -6073,6 +6075,7 @@
 			isa = PBXGroup;
 			children = (
 				02D54F829B479A9F4F36E5E4 /* ACPAbsolutePathDetector.swift */,
+				48D7F16269E345B9A19AF8D3 /* ACPArtifactCard.swift */,
 				CE2AD8D0539591C434F51418 /* ACPAuthNudgeBanner.swift */,
 				98303857AFDAAD4074500742 /* ACPBackgroundTaskList.swift */,
 				6D8E02BB3FEB3C71AEEBBE6F /* ACPChatLayout.swift */,
@@ -7920,6 +7923,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E7D6C5F9D2874C940351C942 /* ACPAbsolutePathDetector.swift in Sources */,
+				A3446761709985CF98B59C0F /* ACPArtifactCard.swift in Sources */,
 				6E66AD13D1763D61F619F3D1 /* ACPAuthNudgeBanner.swift in Sources */,
 				5D3100D880E00DF9D7037FE2 /* ACPBackgroundTaskList.swift in Sources */,
 				25311FAD068B5590F459CED9 /* ACPChatLayout.swift in Sources */,

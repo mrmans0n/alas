@@ -61,6 +61,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
     var upstreamReferences: ACPUpstreamReferenceStore? = nil
     var promptCardContext: ACPPromptCardContext? = nil
     var visualAidActions: ACPVisualAidActions = .readOnly
+    var openArtifact: ((ACPArtifactReference) -> Void)? = nil
     var failureIncidentActions: ACPFailureIncidentActions = .readOnly
     var delegatedChildActions: ACPDelegatedChildActions?
     /// Opens a plan's file by its path on the session's host.
@@ -1279,6 +1280,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 delegationAction: delegationAction,
                 reviewedPlanId: reviewedPlanId(host: host, message: message),
                 visualAidActions: host.visualAidActions,
+                openArtifact: host.openArtifact,
                 failureIncidentActions: host.failureIncidentActions,
                 delegatedChildActions: host.delegatedChildActions,
                 isExpanded: isExpanded,

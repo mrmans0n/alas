@@ -3500,6 +3500,15 @@ public final class ACPSession: ChangeTracking, Identifiable {
         transcript.completedOutputBoundaryMessageIds.removeAll()
     }
 
+    public func appendArtifact(_ reference: ACPArtifactReference) {
+        clearRestoredContextRecoveryStatus()
+        // Like a visual, an artifact card closes the current output run.
+        flushPendingReplayCandidates()
+        transcript.appendMessage(.artifact(reference))
+        didAppendTranscriptMessage()
+        transcript.completedOutputBoundaryMessageIds.removeAll()
+    }
+
     /// Drop a visual aid whose first write failed, with the per-card state the
     /// UI kept for it. Returns the index it occupied, or nil when it is not in
     /// the transcript. The removal is a direct `messages` mutation: the

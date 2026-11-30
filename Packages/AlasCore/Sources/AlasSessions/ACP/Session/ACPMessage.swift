@@ -20,6 +20,8 @@ public enum ACPMessage: Equatable, Sendable {
     /// Persisted under the `"system"` kind, with the title as its text.
     case failureIncident(id: UUID, ACPFailureIncident)
     case visualAid(ACPVisualAid)
+    /// A published artifact Version. Holds a reference, never the content.
+    case artifact(ACPArtifactReference)
     case questionAnswer(ACPAnsweredQuestion)
     /// Persisted under the `"system"` kind, with its text as the notice text.
     case outcomeCard(ACPOutcomeCard)
@@ -48,6 +50,7 @@ public enum ACPMessage: Equatable, Sendable {
         case systemNotice(UUID)
         case failureIncident(UUID)
         case visualAid(UUID)
+        case artifact(UUID)
         case questionAnswer(UUID)
         case outcomeCard(UUID)
         case toolCall(String)
@@ -75,6 +78,8 @@ public enum ACPMessage: Equatable, Sendable {
             .outcomeCard(card.id)
         case .visualAid(let visual):
             .visualAid(visual.id)
+        case .artifact(let reference):
+            .artifact(reference.id)
         case .toolCall(let tc):
             .toolCall(tc.toolCallId)
         }
@@ -92,7 +97,7 @@ public enum ACPMessage: Equatable, Sendable {
     /// Mirrors `ACPMessageWire.isAgentSideProgress`.
     public var isAgentSideProgress: Bool {
         switch self {
-        case .agent, .thought, .toolCall, .fileEdit, .plan, .planDocument, .visualAid:
+        case .agent, .thought, .toolCall, .fileEdit, .plan, .planDocument, .visualAid, .artifact:
             true
         case .user, .systemNotice, .failureIncident, .questionAnswer, .outcomeCard:
             false
@@ -108,7 +113,7 @@ public enum ACPMessage: Equatable, Sendable {
         case .thoughtMessageId(let messageId):
             "acp-thought:\(messageId)"
         case .userUUID(let id), .agentUUID(let id), .thoughtUUID(let id),
-             .fileEdit(let id), .plan(let id), .systemNotice(let id), .failureIncident(let id), .visualAid(let id), .questionAnswer(let id),
+             .fileEdit(let id), .plan(let id), .systemNotice(let id), .failureIncident(let id), .visualAid(let id), .artifact(let id), .questionAnswer(let id),
              .outcomeCard(let id):
             id.uuidString
         case .toolCall(let toolCallId):
@@ -135,6 +140,8 @@ public enum ACPMessage: Equatable, Sendable {
             card.text.utf8.count
         case .visualAid(let visual):
             visual.title.utf8.count + visual.html.utf8.count
+        case .artifact(let reference):
+            reference.title.utf8.count + reference.path.utf8.count
         case .fileEdit, .plan, .planDocument:
             0
         }
@@ -150,6 +157,7 @@ public enum ACPMessage: Equatable, Sendable {
         case .plan, .planDocument: "plan"
         case .systemNotice, .failureIncident, .questionAnswer, .outcomeCard: "system"
         case .visualAid: "visual_aid"
+        case .artifact: "artifact"
         }
     }
 
@@ -365,6 +373,7 @@ public enum ACPMessageCodec: Sendable {
         case .systemNotice(_, let text):    return try encoder.encode(ACPSystemRowPayload(text: text))
         case .failureIncident(_, let incident): return try encoder.encode(ACPSystemRowPayload(failureIncident: incident))
         case .visualAid(let visual):        return try encoder.encode(visual)
+        case .artifact(let reference):      return try encoder.encode(reference)
         case .questionAnswer(let answer):   return try encoder.encode(ACPSystemRowPayload(questionAnswer: answer))
         case .outcomeCard(let card):        return try encoder.encode(ACPSystemRowPayload(outcomeCard: card))
         }
@@ -391,6 +400,8 @@ public enum ACPMessageCodec: Sendable {
             return p.document.map { .planDocument(id: UUID(), $0) } ?? .plan(id: UUID(), p.items)
         case "visual_aid":
             return .visualAid(try JSONDecoder().decode(ACPVisualAid.self, from: payload))
+        case "artifact":
+            return .artifact(try JSONDecoder().decode(ACPArtifactReference.self, from: payload))
         case "system":
             let p = try JSONDecoder().decode(ACPSystemRowPayload.self, from: payload)
             if let answer = p.questionAnswer { return .questionAnswer(answer) }

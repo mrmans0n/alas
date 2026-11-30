@@ -22,12 +22,13 @@ public enum ACPMessageWire: Sendable, Equatable {
     case systemNotice(text: String)
     case failureIncident(ACPFailureIncident)
     case visualAid(ACPVisualAid)
+    case artifact(ACPArtifactReference)
     case questionAnswer(ACPAnsweredQuestion)
     case outcomeCard(ACPOutcomeCard)
 
     public var isAgentSideProgress: Bool {
         switch self {
-        case .agent, .thought, .toolCall, .fileEdit, .plan, .planDocument, .visualAid:
+        case .agent, .thought, .toolCall, .fileEdit, .plan, .planDocument, .visualAid, .artifact:
             return true
         case .user, .systemNotice, .failureIncident, .questionAnswer, .outcomeCard:
             return false
@@ -66,6 +67,8 @@ public enum ACPMessageWire: Sendable, Equatable {
             return p.document.map(ACPMessageWire.planDocument) ?? .plan(p.items)
         case "visual_aid":
             return .visualAid(try decoder.decode(ACPVisualAid.self, from: payload))
+        case "artifact":
+            return .artifact(try decoder.decode(ACPArtifactReference.self, from: payload))
         case "system":
             let p = try decoder.decode(ACPSystemRowPayload.self, from: payload)
             if let answer = p.questionAnswer { return .questionAnswer(answer) }
@@ -105,6 +108,8 @@ public enum ACPMessageWire: Sendable, Equatable {
             return .outcomeCard(card)
         case .visualAid(let visual):
             return .visualAid(visual)
+        case .artifact(let reference):
+            return .artifact(reference)
         }
     }
 
@@ -172,6 +177,8 @@ public enum ACPMessageWire: Sendable, Equatable {
             return card == existingCard ? existing : .outcomeCard(card)
         case let (.visualAid(visual), .visualAid(existingVisual)):
             return visual == existingVisual ? existing : .visualAid(visual)
+        case let (.artifact(reference), .artifact(existingReference)):
+            return reference == existingReference ? existing : .artifact(reference)
         default:
             return toMessage()
         }

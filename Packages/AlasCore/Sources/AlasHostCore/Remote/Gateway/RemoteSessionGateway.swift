@@ -1744,6 +1744,11 @@ public final class RemoteSessionGateway {
             return .init(
                 stableId: sid, kind: "visualAid", text: visual.title,
                 json: Self.encodeJSON(RemoteVisualAid(visual)), index: index)
+        case .artifact(let reference):
+            // Today's phone and web clients show `text` for a kind they do not know.
+            return .init(
+                stableId: sid, kind: "artifact", text: reference.fallbackText,
+                json: Self.encodeJSON(reference), index: index)
         }
     }
 

@@ -54,6 +54,7 @@ struct ACPMessageList: View {
     var upstreamReferences: ACPUpstreamReferenceStore? = nil
     var promptCardContext: ACPPromptCardContext? = nil
     var visualAidActions: ACPVisualAidActions = .readOnly
+    var openArtifact: ((ACPArtifactReference) -> Void)? = nil
     var failureIncidentActions: ACPFailureIncidentActions = .readOnly
     var delegatedChildActions: ACPDelegatedChildActions?
     /// Opens a plan's file by its path on the session's host.
@@ -117,6 +118,7 @@ struct ACPMessageList: View {
                 upstreamReferences: upstreamReferences,
                 promptCardContext: promptCardContext,
                 visualAidActions: visualAidActions,
+                openArtifact: openArtifact,
                 failureIncidentActions: failureIncidentActions,
                 delegatedChildActions: delegatedChildActions,
                 onOpenPlanFile: onOpenPlanFile,
