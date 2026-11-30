@@ -23,6 +23,22 @@ public final class AlasCoreContext {
     public var projects: ProjectsManager
     /// One session manager per owner (worktree or workspace checkout).
     public var sessionManagers: [SessionOwnerID: ACPSessionManager] = [:]
+    /// Where artifact stores live. Tests point it at a scratch directory.
+    @ObservationIgnored public var artifactsRoot: URL = Paths.artifactsRoot
+    /// One artifact library per Session Owner key, created on first use.
+    @ObservationIgnored private var artifactLibraries: [String: ArtifactLibrary] = [:]
+
+    /// The artifact library of one Session Owner, created and loaded on first use.
+    public func artifactLibrary(forOwnerKey key: String) -> ArtifactLibrary {
+        if let library = artifactLibraries[key] { return library }
+        let library = ArtifactLibrary(
+            ownerKey: key,
+            store: ArtifactStore(directory: Paths.artifactsDir(forOwnerKey: key, root: artifactsRoot)))
+        artifactLibraries[key] = library
+        Task { await library.load() }
+        return library
+    }
+
     /// Observed command lifecycles, keyed by worktree then script. A run's
     /// outcome outlives whatever shell ran it.
     public var runRecords = RunRecordStore()

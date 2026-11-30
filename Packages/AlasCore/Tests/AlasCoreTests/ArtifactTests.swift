@@ -155,3 +155,163 @@ private struct ArtifactFolderFixture {
         #expect(ArtifactTitle.derive(from: bytes, kind: kind, fileName: fileName) == title)
     }
 }
+
+/// A store on a fresh temporary directory, and a way to write source files
+/// into a second one.
+private struct ArtifactStoreFixture {
+    let directory: URL
+    let sources: URL
+    let store: ArtifactStore
+
+    init(limits: ArtifactLimits = ArtifactLimits()) throws {
+        let temporary = FileManager.default.temporaryDirectory
+        directory = temporary.appendingPathComponent("alas-artifact-store-\(UUID().uuidString)")
+        sources = temporary.appendingPathComponent("alas-artifact-sources-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        store = ArtifactStore(directory: directory, limits: limits)
+    }
+
+    func write(_ name: String, _ text: String) throws -> URL {
+        let url = sources.appendingPathComponent(UUID().uuidString + "-" + name)
+        try Data(text.utf8).write(to: url)
+        return url
+    }
+
+    func publish(_ path: String, _ text: String, title: String? = nil, note: String? = nil) async throws
+        -> ArtifactPublication
+    {
+        try await store.publish(
+            relativePath: path, file: write((path as NSString).lastPathComponent, text),
+            title: title, note: note, sessionId: "s1", at: Date())
+    }
+
+    var blobs: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: directory.appendingPathComponent("blobs").path)) ?? []
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: directory)
+        try? FileManager.default.removeItem(at: sources)
+    }
+}
+
+@Suite struct ArtifactStoreTests {
+    @Test func publishingNumbersVersionsAndKeepsTheirBytes() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        let first = try await fixture.publish("status.html", "one")
+        let second = try await fixture.publish("status.html", "two")
+        #expect(first.version.number == 1)
+        #expect(second.version.number == 2)
+        #expect(!first.unchanged && !second.unchanged)
+        #expect(try await fixture.store.data(path: "status.html", version: 1) == Data("one".utf8))
+        #expect(try await fixture.store.data(path: "status.html", version: 2) == Data("two".utf8))
+        let artifacts = try await fixture.store.artifacts()
+        #expect(artifacts.count == 1)
+        #expect(artifacts.first?.versions.map(\.number) == [1, 2])
+        #expect(artifacts.first?.kind == .html)
+    }
+
+    @Test func unchangedContentAddsNoVersion() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("status.html", "one")
+        let again = try await fixture.publish("status.html", "one")
+        #expect(again.unchanged)
+        #expect(again.version.number == 1)
+        #expect(try await fixture.store.artifacts().first?.versions.count == 1)
+        let renamed = try await fixture.publish("status.html", "one", title: "Renamed")
+        #expect(renamed.unchanged)
+        let artifact = try #require(try await fixture.store.artifacts().first)
+        #expect(artifact.versions.count == 1)
+        #expect(artifact.title == "Renamed")
+    }
+
+    @Test func aDerivedTitleFollowsTheContentAndAnExplicitOneStays() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("status.html", "<title>A</title>")
+        #expect(try await fixture.publish("status.html", "<title>B</title>").artifact.title == "B")
+        _ = try await fixture.publish("status.html", "<title>X</title>", title: "Mine")
+        #expect(try await fixture.publish("status.html", "<title>C</title>").artifact.title == "Mine")
+    }
+
+    @Test func retentionKeepsTheNewestAndNumberingGoesOn() async throws {
+        let fixture = try ArtifactStoreFixture(limits: ArtifactLimits(keptVersions: 3))
+        defer { fixture.remove() }
+        for text in ["1", "2", "3", "4", "5"] {
+            _ = try await fixture.publish("status.html", text)
+        }
+        #expect(try await fixture.store.artifacts().first?.versions.map(\.number) == [3, 4, 5])
+        await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.store.data(path: "status.html", version: 1)
+        }
+        do {
+            _ = try await fixture.store.data(path: "status.html", version: 1)
+        } catch let error as ArtifactPublishError {
+            #expect(error.code == "not_found")
+        }
+        #expect(fixture.blobs.count == 3)
+        #expect(try await fixture.publish("status.html", "6").version.number == 6)
+    }
+
+    @Test func equalContentIsStoredOnce() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("a.html", "same")
+        _ = try await fixture.publish("b.html", "same")
+        #expect(fixture.blobs.count == 1)
+        #expect(try await fixture.store.artifacts().count == 2)
+    }
+
+    @Test func oversizedFilesAreRefusedWithoutReadingThem() async throws {
+        let fixture = try ArtifactStoreFixture(limits: ArtifactLimits(maxVersionBytes: 8))
+        defer { fixture.remove() }
+        await #expect(throws: ArtifactPublishError.tooLarge(limit: 8, actual: 9)) {
+            try await fixture.publish("big.html", "123456789")
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
+        #expect(try await fixture.publish("big.html", "12345678").version.number == 1)
+    }
+
+    @Test func aDamagedIndexFailsThePublish() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("status.html", "one")
+        let index = fixture.directory.appendingPathComponent("index.json")
+        try Data("{".utf8).write(to: index)
+        do {
+            _ = try await fixture.publish("status.html", "two")
+            Issue.record("the publish succeeded over a damaged index")
+        } catch let error as ArtifactPublishError {
+            #expect(error.code == "store_failed")
+        }
+        #expect(try Data(contentsOf: index) == Data("{".utf8))
+        let names = try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)
+        #expect(!names.contains { $0.hasPrefix("index.json.broken-") })
+    }
+
+    @Test func concurrentPublishesNumberInOrder() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        let one = try fixture.write("status.html", "one")
+        let two = try fixture.write("status.html", "two")
+        let store = fixture.store
+        async let first = store.publish(
+            relativePath: "status.html", file: one, title: nil, note: nil, sessionId: "a", at: Date())
+        async let second = store.publish(
+            relativePath: "status.html", file: two, title: nil, note: nil, sessionId: "b", at: Date())
+        let numbers = try await [first.version.number, second.version.number].sorted()
+        #expect(numbers == [1, 2])
+        #expect(try await store.artifacts().first?.versions.map(\.number) == [1, 2])
+    }
+
+    @Test func aLongNoteIsCut() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        let note = String(repeating: "a", count: 300) + String(repeating: "b", count: 300)
+        let publication = try await fixture.publish("status.html", "one", note: note)
+        #expect(publication.version.note == String(note.prefix(500)))
+        #expect(try await fixture.store.artifacts().first?.latest.note?.count == 500)
+    }
+}

@@ -1,0 +1,217 @@
+import Foundation
+import AlasRemoteKit
+import AlasModel
+
+public struct ArtifactLimits: Equatable, Sendable {
+    public var maxVersionBytes = 16 * 1024 * 1024
+    public var keptVersions = 20
+    public static let maxNoteCharacters = 500
+
+    public init(maxVersionBytes: Int = 16 * 1024 * 1024, keptVersions: Int = 20) {
+        self.maxVersionBytes = maxVersionBytes
+        self.keptVersions = keptVersions
+    }
+}
+
+public struct ArtifactVersion: Codable, Equatable, Sendable, Identifiable {
+    public let number: Int
+    public let sha256: String
+    public let byteSize: Int
+    public let publishedAt: Date
+    public let sessionId: String?
+    public let note: String?
+    public var id: Int { number }
+}
+
+public struct Artifact: Codable, Equatable, Sendable, Identifiable {
+    public let path: String
+    public var title: String
+    /// True once a publish named the title; a derived title follows the content.
+    public var titleIsExplicit: Bool
+    public let kind: ArtifactKind
+    /// Oldest first, never empty.
+    public var versions: [ArtifactVersion]
+    public var id: String { path }
+    public var latest: ArtifactVersion { versions[versions.count - 1] }
+
+    public func version(_ number: Int) -> ArtifactVersion? {
+        versions.first { $0.number == number }
+    }
+}
+
+public struct ArtifactPublication: Equatable, Sendable {
+    public let artifact: Artifact
+    public let version: ArtifactVersion
+    public let unchanged: Bool
+}
+
+/// The published Versions of one Session Owner: `index.json` plus
+/// content-addressed blobs under `blobs/<sha256>`.
+public actor ArtifactStore {
+    private struct Index: Codable {
+        var schema = 1
+        var artifacts: [Artifact] = []
+    }
+
+    private let directory: URL
+    private let limits: ArtifactLimits
+    private let persistence = PersistenceStore()
+
+    private var indexURL: URL { directory.appendingPathComponent("index.json") }
+    private var blobsURL: URL { directory.appendingPathComponent("blobs", isDirectory: true) }
+
+    public init(directory: URL, limits: ArtifactLimits = ArtifactLimits()) {
+        self.directory = directory
+        self.limits = limits
+    }
+
+    /// Throws `ArtifactPublishError`.
+    public func publish(relativePath: String, file: URL, title: String?, note: String?,
+                        sessionId: String?, at date: Date) throws -> ArtifactPublication {
+        do {
+            return try publishUnwrapped(
+                relativePath: relativePath, file: file, title: title, note: note, sessionId: sessionId, at: date)
+        } catch let error as ArtifactPublishError {
+            throw error
+        } catch {
+            throw ArtifactPublishError.storeFailed(error.localizedDescription)
+        }
+    }
+
+    /// Newest publish first.
+    public func artifacts() throws -> [Artifact] {
+        try wrapped {
+            try loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
+        }
+    }
+
+    public func data(path: String, version: Int) throws -> Data {
+        let index = try wrapped { try loadIndex() }
+        guard let artifact = index.artifacts.first(where: { $0.path == path }) else {
+            throw ArtifactPublishError.notFound("no artifact at \(path)")
+        }
+        guard let found = artifact.version(version) else {
+            throw ArtifactPublishError.notFound("\(path) has no version \(version)")
+        }
+        guard let data = try? Data(contentsOf: blobsURL.appendingPathComponent(found.sha256)) else {
+            throw ArtifactPublishError.notFound("the bytes of \(path) version \(version) are missing")
+        }
+        return data
+    }
+
+    private func publishUnwrapped(relativePath: String, file: URL, title: String?, note: String?,
+                                  sessionId: String?, at date: Date) throws -> ArtifactPublication {
+        var index = try loadIndex()
+        let bytes = try readBounded(file)
+        let hash = WorktreeFileVersion.contentHash(of: bytes)
+        let position = index.artifacts.firstIndex { $0.path == relativePath }
+        let clampedTitle = title.map(ArtifactTitle.clamp)
+
+        if let position, index.artifacts[position].latest.sha256 == hash {
+            var artifact = index.artifacts[position]
+            if let clampedTitle, clampedTitle != artifact.title || !artifact.titleIsExplicit {
+                artifact.title = clampedTitle
+                artifact.titleIsExplicit = true
+                index.artifacts[position] = artifact
+                try saveIndex(index)
+            }
+            return ArtifactPublication(artifact: artifact, version: artifact.latest, unchanged: true)
+        }
+
+        let blob = blobsURL.appendingPathComponent(hash)
+        if !FileManager.default.fileExists(atPath: blob.path) {
+            try FileManager.default.createDirectory(at: blobsURL, withIntermediateDirectories: true)
+            try bytes.write(to: blob, options: .atomic)
+        }
+
+        let existing = position.map { index.artifacts[$0] }
+        let version = ArtifactVersion(
+            number: (existing?.latest.number ?? 0) + 1,
+            sha256: hash,
+            byteSize: bytes.count,
+            publishedAt: date,
+            sessionId: sessionId,
+            note: note.map { String($0.prefix(ArtifactLimits.maxNoteCharacters)) })
+        let kind = existing?.kind ?? ArtifactKind.of(path: relativePath)
+        let resolvedTitle: String
+        let explicit: Bool
+        if let clampedTitle {
+            (resolvedTitle, explicit) = (clampedTitle, true)
+        } else if let existing, existing.titleIsExplicit {
+            (resolvedTitle, explicit) = (existing.title, true)
+        } else {
+            let fileName = (relativePath as NSString).lastPathComponent
+            (resolvedTitle, explicit) = (ArtifactTitle.derive(from: bytes, kind: kind, fileName: fileName), false)
+        }
+        var versions = (existing?.versions ?? []) + [version]
+        if versions.count > limits.keptVersions {
+            versions.removeFirst(versions.count - limits.keptVersions)
+        }
+        let artifact = Artifact(
+            path: relativePath, title: resolvedTitle, titleIsExplicit: explicit, kind: kind, versions: versions)
+        if let position {
+            index.artifacts[position] = artifact
+        } else {
+            index.artifacts.append(artifact)
+        }
+        // Save before deleting: a crash leaves an extra blob, never a missing one.
+        try saveIndex(index)
+        removeUnreferencedBlobs(index)
+        return ArtifactPublication(artifact: artifact, version: version, unchanged: false)
+    }
+
+    /// Reads at most one byte past the limit, so an oversized or growing file
+    /// is never read whole.
+    private func readBounded(_ file: URL) throws -> Data {
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: file)
+        } catch {
+            throw ArtifactPublishError.unreadable("cannot open \(file.path): \(error.localizedDescription)")
+        }
+        defer { try? handle.close() }
+        let bytes: Data
+        do {
+            bytes = try handle.read(upToCount: limits.maxVersionBytes + 1) ?? Data()
+        } catch {
+            throw ArtifactPublishError.unreadable("cannot read \(file.path): \(error.localizedDescription)")
+        }
+        if bytes.count > limits.maxVersionBytes {
+            let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? nil
+            throw ArtifactPublishError.tooLarge(limit: limits.maxVersionBytes, actual: size ?? bytes.count)
+        }
+        return bytes
+    }
+
+    private func loadIndex() throws -> Index {
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return Index() }
+        do {
+            return try persistence.read(Index.self, from: indexURL)
+        } catch {
+            throw ArtifactPublishError.storeFailed("the artifact index at \(indexURL.path) is unreadable")
+        }
+    }
+
+    private func saveIndex(_ index: Index) throws {
+        try persistence.write(index, to: indexURL)
+    }
+
+    private func removeUnreferencedBlobs(_ index: Index) {
+        let named = Set(index.artifacts.flatMap { $0.versions.map(\.sha256) })
+        let fileManager = FileManager.default
+        guard let names = try? fileManager.contentsOfDirectory(atPath: blobsURL.path) else { return }
+        for name in names where !named.contains(name) {
+            try? fileManager.removeItem(at: blobsURL.appendingPathComponent(name))
+        }
+    }
+
+    private func wrapped<T>(_ body: () throws -> T) throws -> T {
+        do {
+            return try body()
+        } catch let error as ArtifactPublishError {
+            throw error
+        } catch {
+            throw ArtifactPublishError.storeFailed(error.localizedDescription)
+        }
+    }
+}

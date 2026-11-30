@@ -323,6 +323,14 @@ extension Paths {
 }
 
 extension Paths {
+    public static var artifactsRoot: URL { appSupportRoot.appendingPathComponent("artifacts", isDirectory: true) }
+
+    public static func artifactsDir(forOwnerKey key: String, root: URL = artifactsRoot) -> URL {
+        root.appendingPathComponent("owners", isDirectory: true).appendingPathComponent(key, isDirectory: true)
+    }
+}
+
+extension Paths {
     public static var projectIconsRoot: URL { appSupportRoot.appendingPathComponent("project-icons", isDirectory: true) }
 
     public static func projectIconsDir(forProjectId id: String) -> URL {
