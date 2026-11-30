@@ -804,8 +804,9 @@ struct ACPInputField: NSViewRepresentable {
 
         /// Swaps the reference-chip store. Chips existing text once the
         /// remote resolves. `$remote` replays its current value, so an
-        /// already-resolved store chips right away. Repaints chips whenever
-        /// a lookup lands. Both hops go through the main queue so they never
+        /// already-resolved store chips right away. Repaints chips, and lets
+        /// a reference picker waiting on titles try again, whenever a lookup
+        /// lands. Both hops go through the main queue so they never
         /// run nested inside another edit. Combine sink closures are
         /// nonisolated, so each hops back with `MainActor.assumeIsolated`,
         /// which holds because delivery is on `DispatchQueue.main`.
@@ -829,7 +830,10 @@ struct ACPInputField: NSViewRepresentable {
                 .dropFirst()
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in
-                    MainActor.assumeIsolated { self?.textView?.needsDisplay = true }
+                    MainActor.assumeIsolated {
+                        self?.textView?.needsDisplay = true
+                        (self?.textView as? ACPNSTextView)?.referenceLookupsLanded()
+                    }
                 }
                 .store(in: &upstreamObservations)
         }
@@ -1442,6 +1446,9 @@ final class ACPNSTextView: PairedDelimiterTextView {
     private var mentionPanel: ACPMentionPanel?
     private var mentionStart: Int = -1
     private var referencePanel: ACPReferencePickerPanel?
+    /// The live token matched nothing, possibly only because its titles were
+    /// still loading. Cleared by anything else that closes the picker.
+    private var referencePanelAwaitsLookups = false
     private var symbolPresenceTask: Task<Void, Never>?
 
     private var baseTypingAttributes: [NSAttributedString.Key: Any] {
@@ -2049,23 +2056,40 @@ final class ACPNSTextView: PairedDelimiterTextView {
         }
         if let panel = referencePanel {
             panel.model.setToken(token)
-        } else {
-            guard window != nil, let theme = coord.theme else { return }
-            invalidateNextPromptSuggestion()
-            let model = ACPReferencePickerModel(candidates: source(remote), token: token, store: store)
-            let panel = ACPReferencePickerPanel(model: model, theme: theme) { [weak self] pick in
-                self?.insertReference(pick)
+            if panel.model.rows.isEmpty {
+                closeReferencePanel()
+                referencePanelAwaitsLookups = true
             }
-            referencePanel = panel
-            onNextPromptStateChange(nextPromptInputState)
-            positionAndShow(panel, makeKey: false)
+            return
         }
-        if referencePanel?.model.rows.isEmpty == true {
-            closeReferencePanel()
+        guard window != nil, let theme = coord.theme else { return }
+        let model = ACPReferencePickerModel(candidates: source(remote), token: token, store: store)
+        // A word query can match nothing until the titles it opened lookups
+        // for land; `referenceLookupsLanded` tries again then.
+        guard !model.rows.isEmpty else {
+            referencePanelAwaitsLookups = true
+            return
         }
+        invalidateNextPromptSuggestion()
+        let panel = ACPReferencePickerPanel(model: model, theme: theme) { [weak self] pick in
+            self?.insertReference(pick)
+        }
+        referencePanel = panel
+        referencePanelAwaitsLookups = false
+        onNextPromptStateChange(nextPromptInputState)
+        positionAndShow(panel, makeKey: false)
+    }
+
+    /// A reference lookup finished. The picker that closed for lack of
+    /// matches gets another look, since the title it needed may be in now;
+    /// one the user dismissed stays closed.
+    func referenceLookupsLanded() {
+        guard referencePanel == nil, referencePanelAwaitsLookups else { return }
+        reconcileReferencePanel()
     }
 
     private func closeReferencePanel() {
+        referencePanelAwaitsLookups = false
         guard let panel = referencePanel else { return }
         panel.close()
         referencePanel = nil

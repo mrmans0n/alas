@@ -149,6 +149,26 @@ struct ACPUpstreamReferenceComposerTests {
         #expect(wireText(textView) == "fix #42 ")
     }
 
+    @Test("a word query no title matches yet opens the picker once a lookup brings a matching title")
+    func referencePickerOpensWhenTitlesLand() async throws {
+        let store = await UpstreamReferenceFixtures.store()
+        let (textView, coordinator, window) = makeTextView(store: store)
+        defer { withExtendedLifetime((coordinator, window)) {} }
+        coordinator.attachUpstreamReferences(store)
+        coordinator.theme = Theme(id: "test", name: "Test", tokens: ["fg": "#ffffff", "accent": "#5fb7c4"])
+        // Untitled, as a transcript mention is; the stub provider titles it "Title 12".
+        coordinator.referenceCandidates = { _ in [UpstreamReferenceCandidate(reference: CodeHostReference(sigil: .hash, number: 12))] }
+
+        type("fix #title", into: textView)
+        #expect(!textView.isPickerPanelOpen)
+
+        let deadline = Date().addingTimeInterval(2)
+        while !textView.isPickerPanelOpen, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(textView.isPickerPanelOpen)
+    }
+
     @Test("punctuation typed before the space is kept, and auto-paired parens are not doubled")
     func punctuationCarriedOver() async {
         let store = await UpstreamReferenceFixtures.store()
