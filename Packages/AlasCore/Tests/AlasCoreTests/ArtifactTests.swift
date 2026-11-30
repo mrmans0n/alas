@@ -424,20 +424,24 @@ private struct ArtifactStoreFixture {
     @MainActor
     @Test func aLibraryFollowsPublishesFromAnotherInstance() async throws {
         let fixture = try ArtifactStoreFixture()
-        defer { fixture.remove() }
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        let file = try folder.write("status.html", "one")
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         await library.load()
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
         library.followStore()
         let other = ArtifactStore(directory: fixture.directory)
         _ = try await other.publish(
-            relativePath: "status.html", file: fixture.write("status.html", "one"), title: nil, note: nil,
-            sessionId: nil, at: Date())
+            relativePath: "status.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
         let deadline = ContinuousClock.now + .seconds(60)
-        while library.artifact(path: "status.html") == nil {
-            try #require(ContinuousClock.now < deadline, "the library never saw the other instance's publish")
+        while library.workingCopyStates["status.html"] == nil {
+            try #require(ContinuousClock.now < deadline, "the library never compared the other instance's publish")
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(library.artifact(path: "status.html")?.latest.number == 1)
+        #expect(library.workingCopyStates["status.html"] == .same)
     }
 
     @Test func aLongNoteIsCut() async throws {
@@ -565,6 +569,42 @@ private final class HashCounter: @unchecked Sendable {
             }
             #expect(error?.code == code)
         }
+    }
+
+    @Test func aRefreshReturnsWhileOthersKeepAsking() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        try folder.write("a.html", "one")
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        library.attachFolder(folder.url)
+        let storm = Task {
+            for _ in 0..<200 { await library.refreshFolder() }
+        }
+        let finished = Task {
+            await library.refreshFolder()
+            return ContinuousClock.now
+        }
+        let started = ContinuousClock.now
+        let end = await finished.value
+        #expect(end - started < .seconds(30))
+        await storm.value
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+    }
+
+    @Test func aPublishedFileOutsideATruncatedListingIsCompared() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer { fixture.remove(); folder.remove() }
+        let old = try folder.write("old.html", "one", at: 1)
+        try folder.write("new.html", "two", at: 2)
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, listingLimit: 1)
+        _ = try await library.publish(relativePath: "old.html", file: old, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["new.html"])
+        #expect(library.folder.isTruncated)
+        #expect(library.workingCopyStates["old.html"] == .same)
     }
 }
 

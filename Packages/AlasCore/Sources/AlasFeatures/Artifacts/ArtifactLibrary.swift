@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import AlasPlatform
+import AlasRemoteKit
 
 /// The artifacts of one Session Owner, as the views read them.
 @MainActor
@@ -20,12 +21,16 @@ public final class ArtifactLibrary {
     @ObservationIgnored private let store: ArtifactStore
     @ObservationIgnored private var storeWatcher: WorktreeWatcher?
     @ObservationIgnored private var workingCopies = ArtifactWorkingCopies()
+    /// The pass running now, or the last one queued; a new call chains after it.
     @ObservationIgnored private var runningRefresh: Task<Void, Never>?
-    @ObservationIgnored private var needsAnotherRefresh = false
+    /// A pass queued behind the running one that has not started; later calls share it.
+    @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
+    @ObservationIgnored private let listingLimit: Int
 
-    public init(ownerKey: String, store: ArtifactStore) {
+    public init(ownerKey: String, store: ArtifactStore, listingLimit: Int = ArtifactFolderScan.limit) {
         self.ownerKey = ownerKey
         self.store = store
+        self.listingLimit = listingLimit
     }
 
     /// Reads the index once; a failed read leaves the list empty.
@@ -57,8 +62,13 @@ public final class ArtifactLibrary {
             free(real)
         }
         let watcher = WorktreeWatcher(path: store.directory, watchesGitDir: false, ignoredPathPrefixes: ignored)
+        // Another instance's publish may name a file already in the folder, which
+        // raises no folder event, so its working copy is compared here.
         watcher.onChange = { [weak self] in
-            Task { await self?.reload() }
+            Task {
+                await self?.reload()
+                await self?.refreshFolder()
+            }
         }
         watcher.start()
         storeWatcher = watcher
@@ -73,24 +83,25 @@ public final class ArtifactLibrary {
     }
 
     /// Scans the folder and compares working copies off the main actor, then
-    /// publishes the result. A call during a refresh asks for one more pass
-    /// and waits for it, so a burst of events never stacks scans.
+    /// publishes the result. A call waits for at most the running pass and
+    /// one pass that starts after it; calls arriving before that pass starts
+    /// share it, so a burst of events never stacks scans.
     public func refreshFolder() async {
-        if let runningRefresh {
-            needsAnotherRefresh = true
-            await runningRefresh.value
+        if let pendingRefresh {
+            await pendingRefresh.value
             return
         }
+        let previous = runningRefresh
         let refresh = Task {
-            repeat {
-                needsAnotherRefresh = false
-                await refreshFolderOnce()
-            } while needsAnotherRefresh
-            // Cleared in the same main-actor step as the last check, so a later call starts a new pass.
-            runningRefresh = nil
+            await previous?.value
+            // Started: a later call queues a new pass behind this one.
+            if previous != nil { pendingRefresh = nil }
+            await refreshFolderOnce()
         }
+        if previous != nil { pendingRefresh = refresh }
         runningRefresh = refresh
         await refresh.value
+        if runningRefresh == refresh { runningRefresh = nil }
     }
 
     private func refreshFolderOnce() async {
@@ -98,14 +109,16 @@ public final class ArtifactLibrary {
         let artifacts = artifacts
         let limit = store.limits.maxVersionBytes
         let cached = workingCopies
+        let listingLimit = listingLimit
         let (listing, states, updated) = await Task.detached {
             var copies = cached
-            let listing = ArtifactFolderScan.scan(folder: folderURL)
+            let listing = ArtifactFolderScan.scan(folder: folderURL, limit: listingLimit)
             let entries = Dictionary(listing.entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
             var states: [String: ArtifactWorkingCopyState] = [:]
             for artifact in artifacts {
-                states[artifact.path] = copies.state(
-                    of: artifact, entry: entries[artifact.path], folder: folderURL, limit: limit)
+                // A truncated listing may leave a published file out; it is missing only if it is not on disk.
+                let entry = entries[artifact.path] ?? Self.entry(path: artifact.path, folder: folderURL)
+                states[artifact.path] = copies.state(of: artifact, entry: entry, folder: folderURL, limit: limit)
             }
             return (listing, states, copies)
         }.value
@@ -116,6 +129,17 @@ public final class ArtifactLibrary {
         folder = listing
         workingCopyStates = states
         folderRevision += 1
+    }
+
+    /// The published file as the scan would list it, by the same rules as publishing:
+    /// a visible regular file inside the folder, not a symlink.
+    private nonisolated static func entry(path: String, folder: URL) -> ArtifactFolderEntry? {
+        guard case .success(let resolved) = ArtifactPathPolicy.resolve(path, folder: folder),
+              let values = try? resolved.file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
+        else { return nil }
+        return ArtifactFolderEntry(
+            path: path, kind: ArtifactKind.of(path: path), byteSize: values.fileSize ?? 0,
+            modifiedAt: values.contentModificationDate ?? .distantPast)
     }
 
     public func publish(relativePath: String, file: URL, title: String?, note: String?,
