@@ -237,6 +237,7 @@ private struct ArtifactScratchFolder {
         let listing = ArtifactFolderScan.scan(folder: folder.url, limit: 2)
         #expect(listing.entries.map(\.path) == ["c.html", "b.html"])
         #expect(listing.isTruncated)
+        #expect(listing.contains(path: "a.html"))
     }
 
     @Test func aMissingFolderScansEmpty() {
@@ -689,7 +690,8 @@ private final class HashCounter: @unchecked Sendable {
     func railRows(artifacts: [Artifact], entries: [ArtifactFolderEntry], states: [String: ArtifactWorkingCopyState],
                   truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
         let model = ArtifactRailModel.make(
-            artifacts: artifacts, folder: ArtifactFolderListing(entries: entries, isTruncated: truncated),
+            artifacts: artifacts,
+            folder: ArtifactFolderListing(entries: entries, unlistedPaths: truncated ? ["old.html"] : []),
             workingCopies: states)
         #expect(model.published == published)
         #expect(model.unpublished == unpublished)

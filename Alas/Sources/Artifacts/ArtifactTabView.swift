@@ -31,9 +31,10 @@ struct ArtifactTabView: View {
 
     @ViewBuilder private func content(library: ArtifactLibrary, watchesFolder: Bool) -> some View {
         let artifact = library.artifact(path: tab.path)
+        // An unpublished file past the rail's cap still counts: the listing keeps its path.
         let workingCopyExists = watchesFolder && (artifact != nil
             ? (library.workingCopyStates[tab.path] ?? .missing) != .missing
-            : library.folder.entries.contains { $0.path == tab.path })
+            : library.folder.contains(path: tab.path))
         if !library.isLoaded {
             ProgressView()
                 .controlSize(.small)

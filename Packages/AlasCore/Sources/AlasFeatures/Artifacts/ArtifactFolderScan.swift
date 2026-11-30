@@ -19,15 +19,22 @@ public struct ArtifactFolderEntry: Equatable, Sendable, Identifiable {
 }
 
 public struct ArtifactFolderListing: Equatable, Sendable {
-    /// Newest first.
+    /// Newest first, at most `limit`.
     public let entries: [ArtifactFolderEntry]
+    /// Files past `limit`: not listed, but an open tab can still tell they exist.
+    public let unlistedPaths: Set<String>
     /// True when the folder held more than `limit` files.
-    public let isTruncated: Bool
-    public static let empty = ArtifactFolderListing(entries: [], isTruncated: false)
+    public var isTruncated: Bool { !unlistedPaths.isEmpty }
+    public static let empty = ArtifactFolderListing(entries: [], unlistedPaths: [])
 
-    public init(entries: [ArtifactFolderEntry], isTruncated: Bool) {
+    public init(entries: [ArtifactFolderEntry], unlistedPaths: Set<String>) {
         self.entries = entries
-        self.isTruncated = isTruncated
+        self.unlistedPaths = unlistedPaths
+    }
+
+    /// Whether the scan found `path`, listed or not.
+    public func contains(path: String) -> Bool {
+        unlistedPaths.contains(path) || entries.contains { $0.path == path }
     }
 }
 
@@ -65,6 +72,7 @@ public enum ArtifactFolderScan {
         }
         entries.sort { $0.modifiedAt != $1.modifiedAt ? $0.modifiedAt > $1.modifiedAt : $0.path < $1.path }
         let limit = max(0, limit)
-        return ArtifactFolderListing(entries: Array(entries.prefix(limit)), isTruncated: entries.count > limit)
+        return ArtifactFolderListing(
+            entries: Array(entries.prefix(limit)), unlistedPaths: Set(entries.dropFirst(limit).map(\.path)))
     }
 }
