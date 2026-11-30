@@ -256,7 +256,9 @@ private struct ArtifactContentView: View {
     private func exportMenu(kind: ArtifactKind) -> some View {
         ToolbarMenuButton(iconName: "square.and.arrow.up", help: "Export") {
             Button("Save a Copy…", action: saveCopy)
-            Button("Open in Browser", action: openInBrowser)
+            // HTML goes to the browser whatever its file association; other kinds
+            // open in the app that owns them, so the label says that.
+            Button(kind == .html ? "Open in Browser" : "Open in Default App") { openExternally(inBrowser: kind == .html) }
             if kind == .html || kind == .markdown {
                 Button("Copy Source", action: copySource)
             }
@@ -296,12 +298,16 @@ private struct ArtifactContentView: View {
         return worktree.path
     }
 
-    private func openInBrowser() {
+    private func openExternally(inBrowser: Bool) {
         guard let content else { return }
         let name = exportName
         run {
             let file = try await Task.detached { try Self.writeForBrowser(content, name: name) }.value
-            FileSystemOpen.open(url: file)
+            if inBrowser {
+                FileSystemOpen.openInDefaultBrowser(url: file)
+            } else {
+                FileSystemOpen.open(url: file)
+            }
         }
     }
 

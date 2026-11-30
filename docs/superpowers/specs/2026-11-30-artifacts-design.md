@@ -258,9 +258,10 @@ Rendering reuses what exists:
 
 - **Save a copy…**: a save panel that writes the shown Version. It starts in
   the worktree for a local owner and in Downloads otherwise.
-- **Open in browser**: writes the shown Version to a temporary file and opens
-  it with the default app. For HTML this leaves the sandbox, on the user's
-  click.
+- **Open in Browser** (HTML) or **Open in Default App** (other kinds):
+  writes the shown Version to a temporary file and opens it. HTML goes to
+  the app that handles `https` links, whatever `.html` is associated with;
+  this leaves the sandbox, on the user's click.
 - **Copy source**, for text kinds.
 
 ## Phone and paired Macs
