@@ -32,11 +32,47 @@ public struct Artifact: Codable, Equatable, Sendable, Identifiable {
     public let kind: ArtifactKind
     /// Oldest first, never empty.
     public var versions: [ArtifactVersion]
+    /// Marked by the user to outlive its Session Owner.
+    public var isKept: Bool
     public var id: String { path }
     public var latest: ArtifactVersion { versions[versions.count - 1] }
 
+    public init(path: String, title: String, titleIsExplicit: Bool, kind: ArtifactKind, versions: [ArtifactVersion],
+                isKept: Bool = false) {
+        self.path = path
+        self.title = title
+        self.titleIsExplicit = titleIsExplicit
+        self.kind = kind
+        self.versions = versions
+        self.isKept = isKept
+    }
+
+    /// Indexes written before Keep existed have no `isKept`.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        path = try container.decode(String.self, forKey: .path)
+        title = try container.decode(String.self, forKey: .title)
+        titleIsExplicit = try container.decode(Bool.self, forKey: .titleIsExplicit)
+        kind = try container.decode(ArtifactKind.self, forKey: .kind)
+        versions = try container.decode([ArtifactVersion].self, forKey: .versions)
+        isKept = try container.decodeIfPresent(Bool.self, forKey: .isKept) ?? false
+    }
+
     public func version(_ number: Int) -> ArtifactVersion? {
         versions.first { $0.number == number }
+    }
+}
+
+/// Where a kept store came from: written as `origin.json` next to its index.
+public struct ArtifactOrigin: Codable, Equatable, Sendable {
+    public let ownerKey: String
+    public let displayName: String
+    public let removedAt: Date
+
+    public init(ownerKey: String, displayName: String, removedAt: Date) {
+        self.ownerKey = ownerKey
+        self.displayName = displayName
+        self.removedAt = removedAt
     }
 }
 
@@ -49,26 +85,15 @@ public struct ArtifactPublication: Equatable, Sendable {
 /// The published Versions of one Session Owner: `index.json` plus
 /// content-addressed blobs under `blobs/<sha256>`.
 public actor ArtifactStore {
-    private struct Index: Codable {
-        var schema = 1
-        var artifacts: [Artifact] = []
-        /// The last Version number of each deleted path. A path published again
-        /// continues after it, so a card for a deleted Version never opens
-        /// another file's bytes. Optional so older indexes decode.
-        var retiredNumbers: [String: Int]?
-    }
-
     /// The store's own directory; a library follows it to see other processes' publishes.
     public let directory: URL
     public let limits: ArtifactLimits
-    private let persistence = PersistenceStore()
-
-    private var indexURL: URL { directory.appendingPathComponent("index.json") }
-    private var blobsURL: URL { directory.appendingPathComponent("blobs", isDirectory: true) }
+    private let files: ArtifactStoreFiles
 
     public init(directory: URL, limits: ArtifactLimits = ArtifactLimits()) {
         self.directory = directory
         self.limits = limits
+        files = ArtifactStoreFiles(directory: directory)
     }
 
     /// Throws `ArtifactPublishError`.
@@ -78,7 +103,7 @@ public actor ArtifactStore {
             // Read and size the source before locking: a refused file never
             // creates the store, and the lock is held only for the index.
             let bytes = try readBounded(file)
-            return try withStoreLock {
+            return try files.withLock {
                 try publishUnwrapped(
                     relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: date)
             }
@@ -92,8 +117,8 @@ public actor ArtifactStore {
     /// Newest publish first.
     public func artifacts() throws -> [Artifact] {
         try wrapped {
-            try withStoreLock(creating: false) {
-                try loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
+            try files.withLock(creating: false) {
+                try files.loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
             }
         }
     }
@@ -102,8 +127,8 @@ public actor ArtifactStore {
     /// `ArtifactPublishError.notFound` for an unknown path.
     public func delete(path: String) throws {
         try wrapped {
-            try withStoreLock(creating: false) {
-                var index = try loadIndex()
+            try files.withLock(creating: false) {
+                var index = try files.loadIndex()
                 guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
                     throw ArtifactPublishError.notFound("no artifact at \(path)")
                 }
@@ -111,8 +136,23 @@ public actor ArtifactStore {
                 index.retiredNumbers = (index.retiredNumbers ?? [:]).merging(
                     [path: removed.latest.number], uniquingKeysWith: max)
                 // Save before deleting: a crash leaves an extra blob, never a missing one.
-                try saveIndex(index)
-                removeUnreferencedBlobs(index)
+                try files.saveIndex(index)
+                files.removeUnreferencedBlobs(index)
+            }
+        }
+    }
+
+    /// Throws `ArtifactPublishError.notFound` for an unknown path.
+    public func setKept(path: String, kept: Bool) throws {
+        try wrapped {
+            try files.withLock(creating: false) {
+                var index = try files.loadIndex()
+                guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
+                    throw ArtifactPublishError.notFound("no artifact at \(path)")
+                }
+                guard index.artifacts[position].isKept != kept else { return }
+                index.artifacts[position].isKept = kept
+                try files.saveIndex(index)
             }
         }
     }
@@ -120,15 +160,15 @@ public actor ArtifactStore {
     public func data(path: String, version: Int) throws -> Data {
         // Under the lock, so another process's garbage collection cannot remove the blob between reads.
         try wrapped {
-            try withStoreLock(creating: false) {
-                let index = try loadIndex()
+            try files.withLock(creating: false) {
+                let index = try files.loadIndex()
                 guard let artifact = index.artifacts.first(where: { $0.path == path }) else {
                     throw ArtifactPublishError.notFound("no artifact at \(path)")
                 }
                 guard let found = artifact.version(version) else {
                     throw ArtifactPublishError.notFound("\(path) has no version \(version)")
                 }
-                guard let data = try? Data(contentsOf: blobsURL.appendingPathComponent(found.sha256)) else {
+                guard let data = try? Data(contentsOf: files.blobsURL.appendingPathComponent(found.sha256)) else {
                     throw ArtifactPublishError.notFound("the bytes of \(path) version \(version) are missing")
                 }
                 return data
@@ -136,41 +176,98 @@ public actor ArtifactStore {
         }
     }
 
-    /// Runs `body` holding an exclusive `flock` on `index.lock`, so a load,
-    /// change, save and garbage collection never interleave with another
-    /// process using this store: Alas Dev and the release app share the data
-    /// directory. Reads pass `creating: false` and skip the lock while the
-    /// store does not exist, so looking never creates one.
-    private func withStoreLock<T>(creating: Bool = true, _ body: () throws -> T) throws -> T {
-        let fileManager = FileManager.default
-        let exists = fileManager.fileExists(atPath: directory.path)
-        guard creating || exists else { return try body() }
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        // `open` with O_CREAT and no O_TRUNC: every process locks the same
-        // inode. `FileManager.createFile` replaces the file, so two racers
-        // could each lock a different one. Read-only, because `flock` needs no
-        // write access and closing a writable descriptor raises inotify's
-        // IN_CLOSE_WRITE, which would wake the library watching this directory.
-        let lock = open(Self.lockURL(in: directory).path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
-        guard lock >= 0 else {
-            throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
-        }
-        defer { close(lock) }
-        guard flock(lock, LOCK_EX) == 0 else {
-            throw ArtifactPublishError.storeFailed("cannot lock the artifact store at \(directory.path)")
-        }
-        defer { _ = flock(lock, LOCK_UN) }
-        return try body()
-    }
-
     /// The file every process locks around a change to the store in `directory`.
     public static func lockURL(in directory: URL) -> URL {
         directory.appendingPathComponent("index.lock")
     }
 
+    /// Synchronous and lock-holding; call off the main actor. Moves the Kept
+    /// artifacts of the store at `directory` into the store at `keptDirectory`
+    /// (with `origin.json`), then deletes the owner's index, lock and blobs and
+    /// prunes empty directories up to `ownersRoot`. With `keptDirectory == nil`,
+    /// nothing is kept. A missing owner store is a no-op.
+    public nonisolated static func removeOwner(directory: URL, ownersRoot: URL, keptDirectory: URL?,
+                                               origin: ArtifactOrigin) throws {
+        let owner = ArtifactStoreFiles(directory: directory)
+        try wrapped {
+            guard FileManager.default.fileExists(atPath: directory.path) else { return }
+            try owner.withLock(creating: false) {
+                let kept = try owner.loadIndex().artifacts.filter(\.isKept)
+                if let keptDirectory, !kept.isEmpty {
+                    try moveKept(kept, from: owner, to: ArtifactStoreFiles(directory: keptDirectory), origin: origin)
+                }
+                try owner.removeStoreFiles()
+            }
+            removeEmptyDirectories(from: directory, upTo: ownersRoot)
+        }
+    }
+
+    /// The origin of a kept store, or nil for an owner store.
+    public nonisolated static func origin(in directory: URL) -> ArtifactOrigin? {
+        try? PersistenceStore().read(ArtifactOrigin.self, from: originURL(in: directory))
+    }
+
+    private static func originURL(in directory: URL) -> URL {
+        directory.appendingPathComponent("origin.json")
+    }
+
+    /// Runs inside the owner's lock and takes the kept store's. Blobs, then the
+    /// origin, then the index: a crash leaves extra files, never a Kept artifact
+    /// without its bytes, and the owner's files go only after this returns.
+    private static func moveKept(_ artifacts: [Artifact], from owner: ArtifactStoreFiles, to kept: ArtifactStoreFiles,
+                                 origin: ArtifactOrigin) throws {
+        try kept.withLock {
+            var index = try kept.loadIndex()
+            let fileManager = FileManager.default
+            try fileManager.createDirectory(at: kept.blobsURL, withIntermediateDirectories: true)
+            for hash in Set(artifacts.flatMap { $0.versions.map(\.sha256) }) {
+                let target = kept.blobsURL.appendingPathComponent(hash)
+                guard !fileManager.fileExists(atPath: target.path) else { continue }
+                try Data(contentsOf: owner.blobsURL.appendingPathComponent(hash)).write(to: target, options: .atomic)
+            }
+            let keptVersions = ArtifactLimits().keptVersions
+            for incoming in artifacts {
+                guard let position = index.artifacts.firstIndex(where: { $0.path == incoming.path }) else {
+                    var artifact = incoming
+                    if let retired = index.retiredNumbers?[incoming.path] {
+                        artifact.versions = incoming.versions.numbered(after: retired)
+                    }
+                    index.artifacts.append(artifact)
+                    index.retiredNumbers?[incoming.path] = nil
+                    continue
+                }
+                // The same owner key removed again: its history continues the kept one.
+                let existing = index.artifacts[position]
+                var versions = existing.versions + incoming.versions.numbered(after: existing.latest.number)
+                if versions.count > keptVersions {
+                    versions.removeFirst(versions.count - keptVersions)
+                }
+                index.artifacts[position] = Artifact(
+                    path: existing.path, title: incoming.title, titleIsExplicit: incoming.titleIsExplicit,
+                    kind: existing.kind, versions: versions, isKept: true)
+            }
+            try PersistenceStore().write(origin, to: originURL(in: kept.directory))
+            try kept.saveIndex(index)
+            kept.removeUnreferencedBlobs(index)
+        }
+    }
+
+    /// Removes `directory` and its ancestors while they are empty, stopping at
+    /// `root`. `rmdir` refuses a directory that is not empty, so a nested
+    /// owner's store, or one created meanwhile, stays.
+    private static func removeEmptyDirectories(from directory: URL, upTo root: URL) {
+        let rootComponents = root.standardizedFileURL.pathComponents
+        var current = directory.standardizedFileURL
+        while current.pathComponents.count > rootComponents.count,
+              current.pathComponents.starts(with: rootComponents),
+              rmdir(current.path) == 0 {
+            current = current.deletingLastPathComponent()
+        }
+    }
+
     private func publishUnwrapped(relativePath: String, bytes: Data, title: String?, note: String?,
                                   sessionId: String?, at date: Date) throws -> ArtifactPublication {
-        var index = try loadIndex()
+        var index = try files.loadIndex()
         let hash = WorktreeFileVersion.contentHash(of: bytes)
         let position = index.artifacts.firstIndex { $0.path == relativePath }
         let clampedTitle = title.map(ArtifactTitle.clamp)
@@ -181,14 +278,14 @@ public actor ArtifactStore {
                 artifact.title = clampedTitle
                 artifact.titleIsExplicit = true
                 index.artifacts[position] = artifact
-                try saveIndex(index)
+                try files.saveIndex(index)
             }
             return ArtifactPublication(artifact: artifact, version: artifact.latest, unchanged: true)
         }
 
-        let blob = blobsURL.appendingPathComponent(hash)
+        let blob = files.blobsURL.appendingPathComponent(hash)
         if !FileManager.default.fileExists(atPath: blob.path) {
-            try FileManager.default.createDirectory(at: blobsURL, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: files.blobsURL, withIntermediateDirectories: true)
             try bytes.write(to: blob, options: .atomic)
         }
 
@@ -216,7 +313,8 @@ public actor ArtifactStore {
             versions.removeFirst(versions.count - limits.keptVersions)
         }
         let artifact = Artifact(
-            path: relativePath, title: resolvedTitle, titleIsExplicit: explicit, kind: kind, versions: versions)
+            path: relativePath, title: resolvedTitle, titleIsExplicit: explicit, kind: kind, versions: versions,
+            isKept: existing?.isKept ?? false)
         if let position {
             index.artifacts[position] = artifact
         } else {
@@ -225,8 +323,8 @@ public actor ArtifactStore {
             index.retiredNumbers?[relativePath] = nil
         }
         // Save before deleting: a crash leaves an extra blob, never a missing one.
-        try saveIndex(index)
-        removeUnreferencedBlobs(index)
+        try files.saveIndex(index)
+        files.removeUnreferencedBlobs(index)
         return ArtifactPublication(artifact: artifact, version: version, unchanged: false)
     }
 
@@ -252,8 +350,58 @@ public actor ArtifactStore {
         }
         return bytes
     }
+}
 
-    private func loadIndex() throws -> Index {
+/// The files of one store directory, shared by the actor and the static owner
+/// removal, which works on two stores at once.
+struct ArtifactStoreFiles: Sendable {
+    struct Index: Codable {
+        var schema = 1
+        var artifacts: [Artifact] = []
+        /// The last Version number of each deleted path. A path published again
+        /// continues after it, so a card for a deleted Version never opens
+        /// another file's bytes. Optional so older indexes decode.
+        var retiredNumbers: [String: Int]?
+    }
+
+    let directory: URL
+    private let persistence = PersistenceStore()
+
+    var indexURL: URL { directory.appendingPathComponent("index.json") }
+    var blobsURL: URL { directory.appendingPathComponent("blobs", isDirectory: true) }
+
+    init(directory: URL) {
+        self.directory = directory
+    }
+
+    /// Runs `body` holding an exclusive `flock` on `index.lock`, so a load,
+    /// change, save and garbage collection never interleave with another
+    /// process using this store: Alas Dev and the release app share the data
+    /// directory. Reads pass `creating: false` and skip the lock while the
+    /// store does not exist, so looking never creates one.
+    func withLock<T>(creating: Bool = true, _ body: () throws -> T) throws -> T {
+        let fileManager = FileManager.default
+        let exists = fileManager.fileExists(atPath: directory.path)
+        guard creating || exists else { return try body() }
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        // `open` with O_CREAT and no O_TRUNC: every process locks the same
+        // inode. `FileManager.createFile` replaces the file, so two racers
+        // could each lock a different one. Read-only, because `flock` needs no
+        // write access and closing a writable descriptor raises inotify's
+        // IN_CLOSE_WRITE, which would wake the library watching this directory.
+        let lock = open(ArtifactStore.lockURL(in: directory).path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
+        guard lock >= 0 else {
+            throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
+        }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else {
+            throw ArtifactPublishError.storeFailed("cannot lock the artifact store at \(directory.path)")
+        }
+        defer { _ = flock(lock, LOCK_UN) }
+        return try body()
+    }
+
+    func loadIndex() throws -> Index {
         guard FileManager.default.fileExists(atPath: indexURL.path) else { return Index() }
         let unreadable = ArtifactPublishError.storeFailed("the artifact index at \(indexURL.path) is unreadable")
         guard let index = try? persistence.read(Index.self, from: indexURL) else { throw unreadable }
@@ -267,11 +415,11 @@ public actor ArtifactStore {
         return index
     }
 
-    private func saveIndex(_ index: Index) throws {
+    func saveIndex(_ index: Index) throws {
         try persistence.write(index, to: indexURL)
     }
 
-    private func removeUnreferencedBlobs(_ index: Index) {
+    func removeUnreferencedBlobs(_ index: Index) {
         let named = Set(index.artifacts.flatMap { $0.versions.map(\.sha256) })
         let fileManager = FileManager.default
         guard let names = try? fileManager.contentsOfDirectory(atPath: blobsURL.path) else { return }
@@ -280,13 +428,36 @@ public actor ArtifactStore {
         }
     }
 
-    private func wrapped<T>(_ body: () throws -> T) throws -> T {
-        do {
-            return try body()
-        } catch let error as ArtifactPublishError {
-            throw error
-        } catch {
-            throw ArtifactPublishError.storeFailed(error.localizedDescription)
+    /// The index goes first, so a crash midway leaves unnamed blobs, never an
+    /// index naming missing ones.
+    func removeStoreFiles() throws {
+        let fileManager = FileManager.default
+        for url in [indexURL, blobsURL, ArtifactStore.lockURL(in: directory)]
+            where fileManager.fileExists(atPath: url.path) {
+            try fileManager.removeItem(at: url)
         }
+    }
+}
+
+private extension [ArtifactVersion] {
+    /// Renumbered from `base + 1` unless they already come after it, so a
+    /// history appended to another never repeats a number.
+    func numbered(after base: Int) -> [ArtifactVersion] {
+        guard let first, first.number <= base else { return self }
+        return enumerated().map { offset, version in
+            ArtifactVersion(
+                number: base + 1 + offset, sha256: version.sha256, byteSize: version.byteSize,
+                publishedAt: version.publishedAt, sessionId: version.sessionId, note: version.note)
+        }
+    }
+}
+
+private func wrapped<T>(_ body: () throws -> T) throws -> T {
+    do {
+        return try body()
+    } catch let error as ArtifactPublishError {
+        throw error
+    } catch {
+        throw ArtifactPublishError.storeFailed(error.localizedDescription)
     }
 }
