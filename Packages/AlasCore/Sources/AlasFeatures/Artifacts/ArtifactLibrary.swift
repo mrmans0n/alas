@@ -156,6 +156,12 @@ public final class ArtifactLibrary {
         return publication
     }
 
+    /// Throws `ArtifactPublishError.notFound` for an unknown path.
+    public func setKept(path: String, kept: Bool) async throws {
+        try await store.setKept(path: path, kept: kept)
+        await reload()
+    }
+
     /// Removes the Artifact's Versions from the store; the file stays.
     public func delete(path: String) async throws {
         try await store.delete(path: path)

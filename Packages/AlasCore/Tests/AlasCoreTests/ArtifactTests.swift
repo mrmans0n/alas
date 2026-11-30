@@ -898,3 +898,119 @@ private final class HashCounter: @unchecked Sendable {
         #expect(ACPArtifactCardPlacement.of(path: path, in: messages) == expected)
     }
 }
+
+@Suite struct ArtifactScopeTests {
+    enum Owner: CaseIterable {
+        case project, linkedProject, checkoutWithAWorkspace, checkoutWithoutOne
+    }
+
+    static let workspaceID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+    static let checkoutID = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
+
+    @Test(arguments: Owner.allCases)
+    func scopes(_ owner: Owner) {
+        func checkout(workspaceID: UUID?) -> WorkspaceCheckout {
+            WorkspaceCheckout(
+                id: Self.checkoutID, workspaceID: workspaceID, fallbackWorkspaceName: "w", executionLocation: .local,
+                branch: "b", rootPath: "/srv/w", members: [])
+        }
+        var project = ProjectConfig(id: "p2", name: "p2", path: "/srv/p2", color: "blue", addedAt: .distantPast)
+        let (scope, expected, name): (ArtifactScope, ArtifactScope, String) = switch owner {
+        case .project:
+            (.of(project: project), .project("p2"), "project-p2")
+        case .linkedProject:
+            {
+                project.linkedProjectId = "p1"
+                return (.of(project: project), .project("p1"), "project-p1")
+            }()
+        case .checkoutWithAWorkspace:
+            (.of(checkout: checkout(workspaceID: Self.workspaceID)), .workspace(Self.workspaceID),
+             "workspace-aaaaaaaa-0000-0000-0000-000000000001")
+        case .checkoutWithoutOne:
+            (.of(checkout: checkout(workspaceID: nil)), .checkout(Self.checkoutID),
+             "checkout-bbbbbbbb-0000-0000-0000-000000000002")
+        }
+        #expect(scope == expected)
+        #expect(scope.directoryName == name)
+    }
+}
+
+/// A host core whose artifacts live in a scratch directory, with one local
+/// Project `p` and the worktrees a test adds to it.
+@MainActor
+private struct ArtifactsAPIFixture {
+    let root: ArtifactScratchFolder
+    let sources: ArtifactScratchFolder
+    let core: AlasCoreContext
+    var api: ArtifactsAPI { AlasHost(core: core).artifacts }
+
+    init() throws {
+        root = try ArtifactScratchFolder()
+        sources = try ArtifactScratchFolder()
+        let project = ProjectConfig(id: "p", name: "p", path: "/srv/repo", color: "blue", addedAt: .distantPast)
+        core = AlasCoreContext(
+            projects: ProjectsManager(persistedProjects: [project]), runHistoryStore: nil, attentionStore: .scratch())
+        core.artifactsRoot = root.url
+    }
+
+    @discardableResult
+    func addWorktree(_ name: String) -> Worktree {
+        let path = URL(fileURLWithPath: "/srv/repo/.worktrees/\(name)")
+        let worktree = Worktree(
+            id: Worktree.makeId(path: path), projectId: "p", name: name, branch: name, path: path, status: .clean,
+            lastActivity: .distantPast)
+        core.projects.insertOptimisticWorktree(worktree)
+        return worktree
+    }
+
+    func publish(_ path: String, _ text: String, owner key: String) async throws {
+        let file = try sources.write(UUID().uuidString, text)
+        _ = try await api.library(forOwnerKey: key).publish(
+            relativePath: path, file: file, title: nil, note: nil, sessionId: nil)
+    }
+
+    func remove() {
+        root.remove()
+        sources.remove()
+    }
+}
+
+@MainActor
+@Suite struct ArtifactsAPIKeepTests {
+    @Test func removedOwnersKeepWhatWasKept() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let owner = SessionOwnerID.worktree(Worktree.makeId(path: URL(fileURLWithPath: "/srv/repo/.worktrees/feature")))
+        try await fixture.publish("a.html", "one", owner: owner.storageKey)
+        try await fixture.publish("b.html", "two", owner: owner.storageKey)
+        try await fixture.api.setKept(ownerKey: owner.storageKey, path: "a.html", kept: true)
+
+        await fixture.api.removeOwner(owner, scope: .project("p"), displayName: "feature")
+
+        let items = await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: nil)
+        #expect(items.map(\.artifact.path) == ["a.html"])
+        guard case .removed(let scope, let origin) = items.first?.source else {
+            Issue.record("expected a removed owner's item, got \(String(describing: items.first?.source))")
+            return
+        }
+        #expect(scope == "project-p")
+        #expect(origin.ownerKey == owner.storageKey)
+        #expect(origin.displayName == "feature")
+        #expect(fixture.api.library(forOwnerKey: owner.storageKey).artifacts.isEmpty)
+    }
+
+    @Test func liveOwnersOfTheScopeShareTheirKeptArtifacts() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let keeping = fixture.addWorktree("keeping")
+        let other = fixture.addWorktree("other")
+        try await fixture.publish("a.html", "one", owner: keeping.id)
+        try await fixture.publish("b.html", "two", owner: keeping.id)
+        try await fixture.api.setKept(ownerKey: keeping.id, path: "a.html", kept: true)
+
+        let seenByOther = await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: other.id)
+        #expect(seenByOther.map(\.artifact.path) == ["a.html"])
+        #expect(seenByOther.first?.source == .owner(key: keeping.id, displayName: "keeping"))
+        #expect(await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: keeping.id).isEmpty)
+    }
+}

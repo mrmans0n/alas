@@ -4822,6 +4822,8 @@ final class AppState {
     private func cleanupDeletedWorkspaceMemberRuntime(_ worktree: Worktree, claimed: [(worktree: Worktree, claim: UUID)]) async {
         cleanupWorktreeState(worktreeId: worktree.id)
         removePersistedGGWorktreeMode(projectId: worktree.projectId, worktreeId: worktree.id)
+        // A session may have run in the member directly and published there.
+        await host.artifacts.removeOwner(of: worktree)
         // The claim outlives the refresh: until then the removed row is still
         // listed and must not admit new work.
         _ = try? await refreshProjectWorktrees(projectId: worktree.projectId)

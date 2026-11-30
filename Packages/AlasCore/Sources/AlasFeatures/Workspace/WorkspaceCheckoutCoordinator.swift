@@ -279,6 +279,7 @@ public actor WorkspaceCheckoutCoordinator {
     private let lifecycle: any WorkspaceCheckoutLifecycleOperating
     private let resolveRepoHook: WorkspaceRepoHookResolving
     private let memberAdmitsWork: WorkspaceMemberAdmission
+    private let checkoutForgotten: (@Sendable (WorkspaceCheckout) async -> Void)?
     private let manifests: any WorkspaceCheckoutManifestWriting
     private let observer: any WorkspaceCheckoutObserving
     private var creationTasks: [UUID: Task<Void, Never>] = [:]
@@ -301,9 +302,11 @@ public actor WorkspaceCheckoutCoordinator {
         observer: any WorkspaceCheckoutObserving = WorkspaceCheckoutObserver(),
         manifests: (any WorkspaceCheckoutManifestWriting)? = nil,
         resolveRepoHook: @escaping WorkspaceRepoHookResolving = { _ in nil },
-        memberAdmitsWork: @escaping WorkspaceMemberAdmission = { _, _ in true }
+        memberAdmitsWork: @escaping WorkspaceMemberAdmission = { _, _ in true },
+        checkoutForgotten: (@Sendable (WorkspaceCheckout) async -> Void)? = nil
     ) {
         self.memberAdmitsWork = memberAdmitsWork
+        self.checkoutForgotten = checkoutForgotten
         self.store = store
         self.git = git
         self.scripts = scripts
@@ -860,6 +863,8 @@ public actor WorkspaceCheckoutCoordinator {
         try await sessions.stopSessions(for: checkoutID)
         try await lifecycle.removeCheckoutRootArtifacts(for: checkout)
         try await store.mutate { state in state.checkouts.removeAll { $0.id == checkoutID } }
+        // The record is gone; the checkout's artifacts go with it.
+        await checkoutForgotten?(checkout)
     }
 
     /// Surviving snapshots retain their source identity/name and become a
