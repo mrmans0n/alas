@@ -6711,6 +6711,19 @@ function liveMentions(text) {
 
 let mentionState = null;   // { start, query, items, selected } while an @ token is typed
 let mentionTimer = null;
+// The phone's scopes, by mention kind; Symbols only where the host lists symbols. Agents show under All.
+const MENTION_SCOPES = [["all", "All"], ["file", "Files"], ["symbol", "Symbols"], ["session", "Sessions"]];
+let mentionScope = "all";
+
+function mentionScopes() {
+  const symbols = activeCapabilities().includes("host.mentions.symbols.v1");
+  return MENTION_SCOPES.filter(([kind]) => symbols || kind !== "symbol");
+}
+
+function shownMentions() {
+  if (!mentionScopes().some(([kind]) => kind === mentionScope)) mentionScope = "all";
+  return mentionState.items.filter(m => mentionScope === "all" || m.kind === mentionScope);
+}
 
 // Asks the host about the token at the caret, debounced so typing a path
 // doesn't send a search per keystroke.
@@ -6757,7 +6770,17 @@ function renderMention() {
     return;
   }
   box.innerHTML = "";
-  mentionState.items.forEach((m, idx) => {
+  const scopes = el("div", "tabs mention-scopes");
+  mentionScopes().forEach(([kind, label]) => {
+    const tab = el("button", "tab" + (kind === mentionScope ? " is-active" : ""), label);
+    tab.type = "button";
+    tab.onmousedown = (e) => { e.preventDefault(); mentionScope = kind; mentionState.selected = 0; renderMention(); };
+    scopes.appendChild(tab);
+  });
+  box.appendChild(scopes);
+  const shown = shownMentions();
+  if (!shown.length) box.appendChild(el("div", "slash-row mention-empty", mentionState.itemsQuery !== mentionState.query ? "Searching…" : "No matches"));
+  shown.forEach((m, idx) => {
     const row = el("button", "slash-row");
     row.type = "button";
     row.setAttribute("role", "option");
@@ -6771,7 +6794,7 @@ function renderMention() {
   });
   box.classList.remove("hidden");
   box.classList.toggle("is-stale", mentionState.itemsQuery !== mentionState.query);
-  const selected = box.children[mentionState.selected];
+  const selected = box.querySelector(".slash-row.is-selected");
   if (selected && selected.scrollIntoView) selected.scrollIntoView({ block: "nearest" });
 }
 
@@ -6805,18 +6828,25 @@ function pickMention(m) {
 function closeMention() {
   clearTimeout(mentionTimer);
   mentionState = null;
+  mentionScope = "all";
   $("mention").classList.add("hidden");
 }
 
 // Arrow keys move, Enter/Tab accept, Escape closes. True when consumed.
 function handleMentionKey(e) {
   if (!mentionState || mentionState.items.length === 0) return false;
-  const n = mentionState.items.length;
+  const shown = shownMentions();
+  const n = shown.length;
+  // An empty scope still holds Enter/Tab, so the draft isn't sent while the picker is up.
+  if (!n && e.key !== "Escape") {
+    if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); return true; }
+    return false;
+  }
   if (e.key === "ArrowUp") mentionState.selected = (mentionState.selected - 1 + n) % n;
   else if (e.key === "ArrowDown") mentionState.selected = (mentionState.selected + 1) % n;
   else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
     e.preventDefault();
-    pickMention(mentionState.items[mentionState.selected]);
+    pickMention(shown[mentionState.selected]);
     return true;
   } else if (e.key === "Escape") {
     e.preventDefault();

@@ -314,6 +314,9 @@ a:hover { color: var(--accent-hover); }
 .slash-row.is-selected { background: color-mix(in oklab, var(--accent) 25%, transparent); }
 .slash-command { flex: 0 0 auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
 #mention.is-stale { opacity: 0.55; }
+.mention-scopes { position: sticky; top: -4px; z-index: 1; margin: -4px -4px 4px; border-radius: 12px 12px 0 0; }
+.mention-scopes .tab { height: 28px; font-size: 12px; }
+.mention-empty { color: var(--fg-faint); font-size: 13px; cursor: default; }
 .mention-icon { flex: 0 0 auto; width: 20px; color: var(--fg-muted); font-size: 12px; text-align: center; }
 .slash-hint, .slash-description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-faint); font-size: 13px; }
 .action-btn { flex-shrink: 0; width: 46px; height: 46px; padding: 0; border: none; border-radius: 14px; display: grid; place-items: center; cursor: pointer; transition: transform .08s; position: relative; overflow: visible; }
