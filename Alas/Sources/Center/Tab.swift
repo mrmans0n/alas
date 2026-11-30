@@ -245,13 +245,31 @@ struct ArtifactTabState: Codable, Equatable, Identifiable {
     var title: String
     /// Nil follows the latest Version.
     var version: Int?
+    /// True while the tab shows the file on disk instead of a Version.
+    var showsWorkingCopy: Bool
 
-    init(ownerKey: String, path: String, title: String, version: Int?) {
+    init(ownerKey: String, path: String, title: String, version: Int?, showsWorkingCopy: Bool = false) {
         self.ownerKey = ownerKey
         self.path = path
         self.title = title
         self.version = version
+        self.showsWorkingCopy = showsWorkingCopy
         self.id = "artifact:\(ownerKey):\(path)"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, ownerKey, path, title, version, showsWorkingCopy
+    }
+
+    /// Tabs saved before Working copy existed have no `showsWorkingCopy`.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(TabID.self, forKey: .id)
+        ownerKey = try container.decode(String.self, forKey: .ownerKey)
+        path = try container.decode(String.self, forKey: .path)
+        title = try container.decode(String.self, forKey: .title)
+        version = try container.decodeIfPresent(Int.self, forKey: .version)
+        showsWorkingCopy = try container.decodeIfPresent(Bool.self, forKey: .showsWorkingCopy) ?? false
     }
 }
 

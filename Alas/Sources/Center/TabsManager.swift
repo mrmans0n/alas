@@ -1385,11 +1385,13 @@ final class TabsManager {
         return tab
     }
 
-    func setArtifactVersion(ownerKey: String, tabId: TabID, version: Int?) {
+    func setArtifactSelection(ownerKey: String, tabId: TabID, version: Int?, showsWorkingCopy: Bool) {
         guard var file = byWorktree[ownerKey], let index = file.tabs.firstIndex(where: { $0.id == tabId }),
-              case .artifact(var state) = file.tabs[index], state.version != version
+              case .artifact(var state) = file.tabs[index],
+              state.version != version || state.showsWorkingCopy != showsWorkingCopy
         else { return }
         state.version = version
+        state.showsWorkingCopy = showsWorkingCopy
         file.tabs[index] = .artifact(state)
         byWorktree[ownerKey] = file
         persist(ownerKey)
