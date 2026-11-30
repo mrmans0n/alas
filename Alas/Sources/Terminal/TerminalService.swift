@@ -80,6 +80,7 @@ final class TerminalService {
                 "ALAS_WORKSPACE_CHECKOUT_ROOT": context.rootPath,
                 "ALAS_WORKSPACE_BRANCH": context.branch,
                 "ALAS_WORKSPACE_MANIFEST": context.manifestPath,
+                "ALAS_ARTIFACTS_DIR": ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: context.rootPath)).path,
             ],
             startupScript: context.startupScript
         )
@@ -265,6 +266,10 @@ final class TerminalService {
         // Alas restarts, so zmx-persisted shells keep delivering hooks
         // to the live socket on the next launch.
         let perSessionSocket = remoteHost == nil ? socketPathProvider?(sessionId) : nil
+        if remoteHost == nil {
+            let worktreeURL = worktree.path
+            Task { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
+        }
         var env = EnvBuilder.build(
             project: project, worktree: worktree, sessionId: sessionId,
             socketPath: perSessionSocket, inheritParent: cfg.inheritParentEnv,

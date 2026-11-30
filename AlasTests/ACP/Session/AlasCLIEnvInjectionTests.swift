@@ -11,6 +11,7 @@ struct AlasCLIEnvInjectionTests {
             parentSessionId: nil, basePATH: "/usr/bin"))
         #expect(env["ALAS_SOCKET_PATH"] == "/tmp/a.sock")
         #expect(env["ALAS_WORKTREE_DIR"] == "/repos/p/wt")
+        #expect(env["ALAS_ARTIFACTS_DIR"] == "/repos/p/wt/.alas/artifacts")
         #expect(env["ALAS_SESSION_ID"] == "s1")
         #expect(env["ALAS_PARENT_SESSION_ID"] == nil)
         #expect(env["PATH"] == "/managed/bin:/usr/bin")

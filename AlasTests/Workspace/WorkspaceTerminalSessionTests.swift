@@ -43,6 +43,7 @@ struct WorkspaceTerminalSessionTests {
         #expect(launch.environment["ALAS_WORKSPACE_CHECKOUT_ROOT"] == "/work/checkout")
         #expect(launch.environment["ALAS_WORKSPACE_BRANCH"] == "feature/shared")
         #expect(launch.environment["ALAS_WORKSPACE_MANIFEST"] == "/work/checkout/.alas-workspace-checkout.json")
+        #expect(launch.environment["ALAS_ARTIFACTS_DIR"] == "/work/checkout/.alas/artifacts")
         #expect(launch.environment["ALAS_REPO"] == nil)
         #expect(launch.environment["ALAS_BRANCH"] == nil)
         #expect(launch.environment["ALAS_WORKTREE"] == nil)

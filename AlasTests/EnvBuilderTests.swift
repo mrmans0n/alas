@@ -16,6 +16,7 @@ struct EnvBuilderTests {
         #expect(env["ALAS_BRANCH"] == "main")
         #expect(env["ALAS_WORKTREE"] == "/tmp/wt")
         #expect(env["ALAS_SESSION_ID"] == "s-1")
+        #expect(env["ALAS_ARTIFACTS_DIR"] == "/tmp/wt/.alas/artifacts")
         #expect(env["ALAS_SOCKET_PATH"] == "/tmp/alas.sock")
         #expect(env["PATH"] == nil)
     }

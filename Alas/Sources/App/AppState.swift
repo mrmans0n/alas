@@ -13604,8 +13604,12 @@ final class AppState {
             if self.config.remote.ensureServerId() { self.saveConfig() }
             return self.config.remote.serverId
         }
+        let mgrRemoteHost = mgr.remoteHost
         mgr.alasCLIEnvProvider = { [weak self] worktreePath, sessionId in
             guard let self else { return nil }
+            if mgrRemoteHost == nil {
+                await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: URL(fileURLWithPath: worktreePath))
+            }
             let binDirPath = (try? TerminalCLIInjection.installExecutables())?.path
             let parentSessionId = await self.delegatedParentSessionID(for: sessionId)
             return AlasCLIEnvInjection.environment(
