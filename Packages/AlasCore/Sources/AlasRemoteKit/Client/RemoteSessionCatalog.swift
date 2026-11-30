@@ -62,6 +62,13 @@ public enum RemoteSessionCatalog {
         public var worktreeCount: Int { sections.reduce(0) { $0 + $1.worktrees.count } }
 
         public func route(for sessionID: String) -> Route? { routes[sessionID] }
+
+        /// Whether none of its sessions can be reached: every connection
+        /// carrying them is offline, so one relayed through a live Mac is not.
+        /// With no sessions to route, its own pairing's state decides.
+        public func isUnreachable(pairingOffline: Bool, isOffline: (UUID) -> Bool) -> Bool {
+            routes.isEmpty ? pairingOffline : routes.values.allSatisfy { isOffline($0.hostID) }
+        }
     }
 
     public static func hosts(from sources: [Source]) -> [Host] {

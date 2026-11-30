@@ -223,3 +223,12 @@ extension RemoteSessionSummary {
     /// The agent is parked on a permission prompt or a question.
     public var isAwaitingUser: Bool { status == "awaitingPermission" || status == "awaitingInput" }
 }
+
+public extension RemoteSessionSummary {
+    /// The Mac to name for this session: the one a relay reports it running on,
+    /// else the paired one it came from, once there is more than one to tell apart.
+    func machineName(pairedName: String?, pairedCount: Int) -> String? {
+        if serverId?.isEmpty == false { return serverName ?? "Machine" }
+        return pairedCount > 1 ? pairedName : nil
+    }
+}
