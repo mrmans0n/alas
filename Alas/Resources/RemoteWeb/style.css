@@ -508,6 +508,12 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 #git-bar.hidden, #git-commit.hidden { display: none; }
 #git-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 #git-actions .sheet-error { flex-basis: 100%; margin: 0; }
+.git-integrate, .git-operation { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.git-integrate select { min-width: 0; max-width: 100%; padding: 4px 6px; border-radius: 6px; border: none; background: var(--fill); color: var(--fg); font: inherit; font-size: 13px; }
+.git-integrate-label { font-size: 13px; color: var(--fg-muted); }
+.git-operation { flex-direction: column; align-items: stretch; padding: 8px 10px; border-radius: 8px; background: color-mix(in oklab, var(--del) 12%, transparent); }
+.git-operation-title { font-size: 13px; font-weight: 600; }
+.git-operation-actions { display: flex; gap: 6px; }
 #git-commit { display: flex; flex-direction: column; gap: 6px; }
 #git-commit input, #git-commit textarea { box-sizing: border-box; width: 100%; padding: 7px 9px; border: none; border-radius: 8px; background: var(--bg); box-shadow: inset 0 0 0 0.5px var(--ring); color: var(--fg); font: inherit; resize: vertical; }
 #git-commit input[readonly], #git-commit textarea[readonly] { opacity: .7; }
