@@ -78,6 +78,18 @@ private struct ArtifactFolderFixture {
         }
     }
 
+    /// The folder is named through a symlinked parent and the file through the
+    /// real one, as `/tmp` and `/private/tmp` name one directory.
+    @Test func acceptsAFolderSpelledThroughASymlinkedParent() throws {
+        let fixture = try ArtifactFolderFixture()
+        defer { fixture.remove() }
+        let alias = fixture.root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: fixture.root)
+        let folder = ArtifactPathPolicy.folder(ownerRoot: alias)
+        let resolved = try ArtifactPathPolicy.resolve(fixture.spell("$ROOT/.alas/artifacts/status.html"), folder: folder).get()
+        #expect(resolved.relativePath == "status.html")
+    }
+
     @Test(arguments: [
         ("missing.html", "not_found"),
         ("link.html", "symlink"),

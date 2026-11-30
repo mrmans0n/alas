@@ -64,7 +64,12 @@ public enum ArtifactPathPolicy {
         let candidate = (trimmed.hasPrefix("/")
             ? URL(fileURLWithPath: trimmed)
             : folder.appendingPathComponent(trimmed)).standardizedFileURL
-        guard candidate.path.hasPrefix(folderPath + "/") else { return .failure(.outsideArtifactsFolder(folderPath)) }
+        // The lexical check only classifies a path whose file does not exist. An existing
+        // file may name the folder through another spelling of a parent, as `/private/tmp`
+        // names `/tmp`, so it is judged by its real path.
+        guard candidate.path.hasPrefix(folderPath + "/") || isInside(candidate.path, folder: folderPath) else {
+            return .failure(.outsideArtifactsFolder(folderPath))
+        }
         // `attributesOfItem` does not follow a symlink in the last component.
         guard let type = (try? fileManager.attributesOfItem(atPath: candidate.path))?[.type] as? FileAttributeType else {
             return .failure(.notFound(candidate.path))
@@ -80,6 +85,11 @@ public enum ArtifactPathPolicy {
             return .failure(.notFound("\(relative): names starting with '.' are ignored"))
         }
         return .success(Resolved(relativePath: relative, file: URL(fileURLWithPath: realFile)))
+    }
+
+    private static func isInside(_ path: String, folder: String) -> Bool {
+        guard let realFile = realPath(path), let realFolder = realPath(folder) else { return false }
+        return realFile.hasPrefix(realFolder + "/")
     }
 
     private static func realPath(_ path: String) -> String? {
