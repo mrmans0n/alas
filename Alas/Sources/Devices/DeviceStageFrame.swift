@@ -7,10 +7,19 @@ enum DeviceStageMetrics {
     static let margin: CGFloat = 12
     static let gutterWidth: CGFloat = 44
     static let bezel: CGFloat = 4
+    static let gutterButton: CGFloat = 28
+    static let gutterSpacing: CGFloat = 2
+    static let gutterInset: CGFloat = 4
+
+    /// The least stage height that holds a gutter of `buttons` within its margins.
+    static func minimumHeight(gutterButtons buttons: Int) -> CGFloat {
+        let gutter = CGFloat(buttons) * gutterButton + CGFloat(max(buttons - 1, 0)) * gutterSpacing + gutterInset * 2
+        return gutter + margin * 2
+    }
 }
 
-/// A device's screen framed at its shape, turned for landscape, with a
-/// gutter of hardware buttons on its right.
+/// A device's screen framed at its shape, turned for landscape, under the
+/// top of its stage, with a gutter of hardware buttons on its right.
 struct DeviceStageFrame<Screen: View, Gutter: View>: View {
     let shape: DeviceScreenShape?
     let landscape: Bool
@@ -33,7 +42,7 @@ struct DeviceStageFrame<Screen: View, Gutter: View>: View {
             let size = Self.fit(shape, landscape: landscape, in: area)
             // The radius scales with the device's short side, which is its width in portrait.
             let radius = shape?.cornerRadius(forFittedWidth: landscape ? size.height : size.width) ?? 0
-            HStack(spacing: 0) {
+            HStack(alignment: .top, spacing: 0) {
                 screen()
                     .frame(width: size.width, height: size.height)
                     .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
@@ -48,9 +57,11 @@ struct DeviceStageFrame<Screen: View, Gutter: View>: View {
                             .fill(Color(white: 0.067))
                             .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
                     )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity)
+                // Centered beside the screen; from its top when it's taller than the screen.
                 gutter()
                     .frame(width: Self.gutterWidth)
+                    .frame(minHeight: size.height + Self.bezel * 2)
             }
             .padding(Self.margin)
         }
@@ -74,13 +85,12 @@ struct DeviceGutter<Content: View>: View {
     @Environment(\.designScale) private var scale
 
     var body: some View {
-        VStack(spacing: 2, content: content)
-            .padding(scale.space[1])
+        VStack(spacing: DeviceStageMetrics.gutterSpacing, content: content)
+            .padding(DeviceStageMetrics.gutterInset)
             .background(theme.color("bg-2"), in: Capsule())
             .overlay(Capsule().strokeBorder(theme.color("line"), lineWidth: 0.5))
             .disabled(!enabled)
             .opacity(enabled ? 1 : 0.5)
-            .frame(maxHeight: .infinity)
     }
 }
 
@@ -90,8 +100,9 @@ struct DeviceGutterButton: View {
     let action: () -> Void
 
     var body: some View {
+        let side = DeviceStageMetrics.gutterButton
         ToolbarBtn(
-            icon: icon, tooltip: help, metrics: ToolbarControlMetrics(width: 28, height: 28, cornerRadius: 14) // design-literal: pill-shaped hardware button, half its 28pt frame
+            icon: icon, tooltip: help, metrics: ToolbarControlMetrics(width: side, height: side, cornerRadius: side / 2)
         ) {
             action()
         }

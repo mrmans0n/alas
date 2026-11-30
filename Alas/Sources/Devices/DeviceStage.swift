@@ -125,6 +125,9 @@ struct DeviceStage: View {
         }
     }
 
+    /// The buttons in `controls`; the rail keeps the stage tall enough for them.
+    static let gutterButtons = 6
+
     private func controls(enabled: Bool) -> some View {
         DeviceGutter(enabled: enabled) {
             hardwareButton("house", help: "Home", name: "home")

@@ -74,6 +74,10 @@ struct DevicesRailTests {
                    chrome: .init(horizontal: 24, vertical: 24), height: 272),
         LayoutCase(name: "a narrow fit keeps the minimum", visibleHeight: 800, expanded: 2, aspect: 0.625,
                    chrome: .init(horizontal: 24, vertical: 24), height: 200),
+        LayoutCase(name: "a landscape screen leaves room for its buttons", visibleHeight: 800, expanded: 2,
+                   aspect: 0.5625, chrome: .init(horizontal: 76, vertical: 32, minimumHeight: 270), height: 270),
+        LayoutCase(name: "a short pane leaves room for the buttons", visibleHeight: 200, expanded: 1, aspect: 2.17,
+                   chrome: .init(horizontal: 76, vertical: 32, minimumHeight: 270), height: 270),
         LayoutCase(name: "no frame yet fills the stage", visibleHeight: 800, expanded: 2, height: 360),
         LayoutCase(name: "a short pane keeps screens usable", visibleHeight: 400, expanded: 2, aspect: 2.17, height: 200),
     ])
