@@ -14,7 +14,7 @@
 
 - **Scope.** Local owners only: a worktree of a local Project, or a Workspace Checkout whose Execution Location is this Mac. A Machine owner is refused with `unreadable`. Not in this slice: the folder watcher, Working copy in the tab, the right-rail list, Keep, deletion, export, phone viewers, SSH relay. Also not here: treating a checkout root's `.alas/artifacts` as Alas-managed on cleanup. Until slice 3, forgetting a checkout that used artifacts lists `.alas` as a leftover and asks, which is the safe side.
 - **Folder.** `<owner root>/.alas/artifacts`. Exclude pattern `.alas/artifacts/`. Env var `ALAS_ARTIFACTS_DIR`.
-- **Limits.** 16 MiB (`16 * 1024 * 1024`) per Version. Newest 20 Versions kept. Title at most 120 Unicode scalars. Note at most 500 characters. Title derivation reads the first 64 KiB.
+- **Limits.** 16 MiB (`16 * 1024 * 1024`) per Version. Newest 20 Versions kept. Title at most 120 Unicode scalars. Note at most 500 Unicode scalars (Rust's `chars().count()`). Title derivation reads the first 64 KiB.
 - **Error codes,** exactly: `outside_artifacts_folder`, `not_found`, `symlink`, `too_large`, `unreadable`, `store_failed`. A reply is `<code>: <message>`.
 - **Storage.** `Paths.appSupportRoot/artifacts/owners/<owner.storageKey>/index.json` and `…/blobs/<sha256>`.
 - **Package rules.** AlasCore must not import SwiftUI, AppKit or WebKit. `AlasRemoteKit` is Foundation, Crypto and Observation only. Anything the app uses from the package is `public`. Hash with `WorktreeFileVersion.contentHash(of:)`.
