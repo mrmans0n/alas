@@ -1212,7 +1212,7 @@ public final class RemoteSessionGateway {
     private static func hiddenRows(in messages: [Int: ACPMessage]) -> Set<Int> {
         let ordered = messages.sorted(by: { $0.key < $1.key })
         return supersededBackgroundRows(in: ordered)
-            .union(embeddedVisualShowRows(in: ordered))
+            .union(replacedToolCallRows(in: ordered))
     }
 
     private static func supersededBackgroundRows(in ordered: [(key: Int, value: ACPMessage)]) -> Set<Int> {
@@ -1230,10 +1230,11 @@ public final class RemoteSessionGateway {
         })
     }
 
-    /// The local transcript hides these chips the same way; the phone and peer
-    /// Macs drop a hidden row.
-    private static func embeddedVisualShowRows(in ordered: [(key: Int, value: ACPMessage)]) -> Set<Int> {
-        let ids = ACPToolCallPresentation.hiddenVisualShowToolCallIds(in: ordered.map(\.value))
+    /// Chips an embedded visual or an artifact card stands in for. The local
+    /// transcript hides them the same way; the phone and peer Macs drop a
+    /// hidden row.
+    private static func replacedToolCallRows(in ordered: [(key: Int, value: ACPMessage)]) -> Set<Int> {
+        let ids = ACPToolCallPresentation.hiddenToolCallIds(in: ordered.map(\.value))
         guard !ids.isEmpty else { return [] }
         return Set(ordered.compactMap { index, message in
             guard case .toolCall(let call) = message, ids.contains(call.toolCallId) else { return nil }
