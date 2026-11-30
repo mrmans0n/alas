@@ -63,8 +63,12 @@ public enum RemoteSessionCatalog {
 
         public func route(for sessionID: String) -> Route? { routes[sessionID] }
 
-        /// The paired connections its sessions are reached through.
-        public var connectionIDs: Set<UUID> { Set(routes.values.map(\.hostID)) }
+        /// Whether none of its sessions can be reached: every connection
+        /// carrying them is offline, so one relayed through a live Mac is not.
+        /// With no sessions to route, its own pairing's state decides.
+        public func isUnreachable(pairingOffline: Bool, isOffline: (UUID) -> Bool) -> Bool {
+            routes.isEmpty ? pairingOffline : routes.values.allSatisfy { isOffline($0.hostID) }
+        }
     }
 
     public static func hosts(from sources: [Source]) -> [Host] {

@@ -286,6 +286,21 @@ import Testing
         #expect(host.sections.first?.worktrees.first?.activeSessions.first?.title == (expected == 1 ? "Direct" : "Relayed"))
     }
 
+    @Test(arguments: [(false, false), (true, false), (true, true)])
+    func machineIsUnreachableOnlyWhenEveryRouteIsOffline(directOffline: Bool, relayOffline: Bool) throws {
+        let direct = source(1, live: !directOffline, sessions: [session("s1")])
+        let relay = source(2, serverId: "relay", live: !relayOffline, sessions: [session("owner:s1", serverId: "owner")])
+        let offline = Set([directOffline ? direct.id : nil, relayOffline ? relay.id : nil].compactMap(\.self))
+        let host = try #require(RemoteSessionCatalog.hosts(from: [direct, relay]).first { $0.id == .server("owner") })
+        #expect(host.isUnreachable(pairingOffline: directOffline, isOffline: offline.contains) == (directOffline && relayOffline))
+    }
+
+    @Test(arguments: [true, false])
+    func machineWithoutSessionsFollowsItsPairing(pairingOffline: Bool) throws {
+        let host = try #require(RemoteSessionCatalog.hosts(from: [source(1, live: false, sessions: [])]).first)
+        #expect(host.isUnreachable(pairingOffline: pairingOffline, isOffline: { _ in true }) == pairingOffline)
+    }
+
     @Test(arguments: [true, false])
     func liveOwnerCatalogRemovesSessionsOnlyRelaysStillReport(ownerLive: Bool) throws {
         let owner = source(1, live: ownerLive, sessions: [])

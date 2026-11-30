@@ -448,14 +448,9 @@ struct WorktreesView: View {
         host.serverId.map { .server($0) } ?? .pairing(host.id)
     }
 
-    /// Whether every connection carrying the machine's sessions is offline: one
-    /// relayed through a live Mac stays reachable while its own pairing is down.
     private func isOffline(_ host: RemoteSessionCatalog.Host) -> Bool {
-        let via = host.connectionIDs
-        if via.isEmpty {
-            return hub.hosts.contains { catalogID($0) == host.id && hub.state(of: $0.id) == .offline }
-        }
-        return via.allSatisfy { hub.state(of: $0) == .offline }
+        host.isUnreachable(pairingOffline: hub.hosts.contains { catalogID($0) == host.id && hub.state(of: $0.id) == .offline },
+                           isOffline: { hub.state(of: $0) == .offline })
     }
 
     /// Paired machines whose connection is down, other than those whose own
