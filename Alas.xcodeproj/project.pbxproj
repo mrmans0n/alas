@@ -872,6 +872,7 @@
 		6C9F1225A275FD666AAE6978 /* RepoHookTrustPersistenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88740172B08C21080AF9057A /* RepoHookTrustPersistenceTests.swift */; };
 		6CB3985B512DAA4D52962460 /* PluginManifestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB38D8D6F083286B45A3F35D /* PluginManifestTests.swift */; };
 		6D36FB409AC435A311C29CBC /* ACPCommandPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C89B8741C76649CE6296663B /* ACPCommandPresentationTests.swift */; };
+		6D3FF51CAA060910C9D72510 /* ZoomButtonActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 821A6F995181958F5BD86D6A /* ZoomButtonActionTests.swift */; };
 		6D5DF06E64DA191F1EE4B057 /* RightPaneStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 795056B6AD803D2B555FC866 /* RightPaneStore.swift */; };
 		6DB690F830F4F1F4DE66A077 /* MCPLogo-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = F1A58F7A93F1809B98179ABB /* MCPLogo-LICENSE.txt */; };
 		6DC696B193EF145D42506CC6 /* tool-call-content-diff-stats.json in Resources */ = {isa = PBXBuildFile; fileRef = 6103EF9C21F7F07ACA0F39CB /* tool-call-content-diff-stats.json */; };
@@ -3131,6 +3132,7 @@
 		81D94695C26A2270165EC820 /* ACPTranscriptScrollerReconciler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPTranscriptScrollerReconciler.swift; sourceTree = "<group>"; };
 		81DED7ED6303BC43BD5CEC75 /* DesignCaptureVM.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignCaptureVM.swift; sourceTree = "<group>"; };
 		82039F3E8B66F3574504C276 /* EditorDisplayDocumentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorDisplayDocumentTests.swift; sourceTree = "<group>"; };
+		821A6F995181958F5BD86D6A /* ZoomButtonActionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ZoomButtonActionTests.swift; sourceTree = "<group>"; };
 		822D37F962CC1C97981533A3 /* RepoSelectorModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepoSelectorModel.swift; sourceTree = "<group>"; };
 		8233D58F8A76CFFA25EE8D22 /* RightPaneStateContentFingerprintTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RightPaneStateContentFingerprintTests.swift; sourceTree = "<group>"; };
 		82387CFDFFBF52E639095C65 /* GitServiceBehindStatusTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitServiceBehindStatusTests.swift; sourceTree = "<group>"; };
@@ -6316,6 +6318,7 @@
 				5B40A20BB651C706C9C6FAAA /* PairedDelimiterFenceBoxTests.swift */,
 				06241E3F5DD1D1E06E57813A /* PairedDelimiterFenceTests.swift */,
 				F2C55C7FEAEBBB60A829C248 /* PairedTextEditorMarkdownStylingTests.swift */,
+				821A6F995181958F5BD86D6A /* ZoomButtonActionTests.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -9878,6 +9881,7 @@
 				5332F007C78B16A9950DDDAA /* ZmxPassiveClientTests.swift in Sources */,
 				89A3BEAA64625C766E73F58E /* ZmxSessionNameTests.swift in Sources */,
 				F6C5274BCA0B3068C6C2D36A /* ZmxSunPathBudgetTests.swift in Sources */,
+				6D3FF51CAA060910C9D72510 /* ZoomButtonActionTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

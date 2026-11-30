@@ -18,7 +18,17 @@ struct TrafficLights: View {
     }
     private func closeWindow()       { currentWindow()?.performClose(nil) }
     private func miniaturizeWindow() { currentWindow()?.miniaturize(nil) }
-    private func zoomWindow()        { currentWindow()?.performZoom(nil) }
+    private func zoomWindow() {
+        guard let window = currentWindow() else { return }
+        switch ZoomButtonAction.resolve(
+            isFullScreen: window.styleMask.contains(.fullScreen),
+            canEnterFullScreen: ZoomButtonAction.canEnterFullScreen(window),
+            optionPressed: NSEvent.modifierFlags.contains(.option)
+        ) {
+        case .toggleFullScreen: window.toggleFullScreen(nil)
+        case .zoom: window.performZoom(nil)
+        }
+    }
 
     private struct Dot: View {
         let color: Color
@@ -41,5 +51,26 @@ struct TrafficLights: View {
             }
             .buttonStyle(.plain)
         }
+    }
+}
+
+/// What a click on the green traffic light does, matching the native button:
+/// full screen by default, Option-click zooms, and a window that cannot go
+/// full screen zooms instead.
+enum ZoomButtonAction: Equatable {
+    case toggleFullScreen
+    case zoom
+
+    static func resolve(isFullScreen: Bool, canEnterFullScreen: Bool, optionPressed: Bool) -> ZoomButtonAction {
+        if isFullScreen { return .toggleFullScreen }
+        return canEnterFullScreen && !optionPressed ? .toggleFullScreen : .zoom
+    }
+
+    /// AppKit makes a resizable window full-screen capable unless its
+    /// collection behavior opts it out or marks it auxiliary.
+    static func canEnterFullScreen(_ window: NSWindow) -> Bool {
+        let behavior = window.collectionBehavior
+        if behavior.contains(.fullScreenNone) || behavior.contains(.fullScreenAuxiliary) { return false }
+        return behavior.contains(.fullScreenPrimary) || window.styleMask.contains(.resizable)
     }
 }
