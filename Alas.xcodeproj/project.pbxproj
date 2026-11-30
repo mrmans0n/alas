@@ -255,6 +255,7 @@
 		1ED78A36E993D85D0DD1E3CC /* ACPSessionUsageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF05DF16587C5A48A9E04B2A /* ACPSessionUsageTests.swift */; };
 		1EF33F9EACAC1DF02E9C46B9 /* ProjectVMBaseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50A401DABD833448CDE2EBCA /* ProjectVMBaseStore.swift */; };
 		1F03C2FCED1744FDFE70C6DF /* DeviceAgentControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F842CE67C55EFE458F9F8F89 /* DeviceAgentControlTests.swift */; };
+		1F065A67D2C15B2CABF0C01D /* ArtifactHTMLView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E72D9200665AD746EEFC6F0 /* ArtifactHTMLView.swift */; };
 		1F29EE84D3AAA72F8421FADA /* ACPSessionSummaryPresentation.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD1CBDD0A508F1D74F2C8738 /* ACPSessionSummaryPresentation.swift */; };
 		1F3AA3B31A896A0608970906 /* AppConfigHarnessMCPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B9261D66BAD364C3EEAB4DA /* AppConfigHarnessMCPTests.swift */; };
 		1F4F5A763FCCF8EBA443D6F6 /* CodeReviewPromptEditorWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1963A462127524595914170A /* CodeReviewPromptEditorWindow.swift */; };
@@ -998,6 +999,7 @@
 		7EB64E55CE27886D660C5D0C /* DefinitionSnippetCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D6BC5CC26EC6A242C2FDDDA /* DefinitionSnippetCacheTests.swift */; };
 		7ECDA20F51EF83DDC32FC58D /* RemoteDiscoveredInstanceResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF6280BD9B7BF9BDF765B8C6 /* RemoteDiscoveredInstanceResolverTests.swift */; };
 		7F2D2A9180110871CFF58192 /* ProjectIconTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 141C4CAF1B49032EDF0FF404 /* ProjectIconTests.swift */; };
+		7F5D36F88F381F56D7A69152 /* ArtifactTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A21B3E138A352FE8BC1867B7 /* ArtifactTabView.swift */; };
 		7FAE267C86ED245054D1EC65 /* WorktreesPaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 783BF39E4E31679C16C6746B /* WorktreesPaneTests.swift */; };
 		7FC2A96DE87638A594DD8B61 /* ProcessGitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5210D5B1E2FD2EF68139506E /* ProcessGitTests.swift */; };
 		7FDDA8178EF6708893F264A3 /* SignatureHelpFeatureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2190157100FFDD8F17EBBFF0 /* SignatureHelpFeatureTests.swift */; };
@@ -2063,27 +2065,6 @@
 		1A51DA06B445C208E5F643EF /* CopyFiles */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
-			dstSubfolderSpec = 16;
-			files = (
-				8E7C4F7DFA7D3E2D74767C2B /* AlasSimService.xpc in CopyFiles */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		2712E12EE8A4AD5B52367A67 /* Embed Dependencies */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
-			dstPath = "alas-host";
-			dstSubfolderSpec = 7;
-			files = (
-				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
-			);
-			name = "Embed Dependencies";
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		AF4AF5D7242A7B87F7C9E278 /* CopyFiles */ = {
-			isa = PBXCopyFilesBuildPhase;
-			buildActionMask = 2147483647;
 			dstPath = "alas-vm-guest";
 			dstSubfolderSpec = 7;
 			files = (
@@ -2091,13 +2072,34 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		DF16EBE2557E441D41DDC075 /* Embed Dependencies */ = {
+		2712E12EE8A4AD5B52367A67 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
 			dstPath = "alas-vm-guest";
 			dstSubfolderSpec = 7;
 			files = (
 				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
+			);
+			name = "Embed Dependencies";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AF4AF5D7242A7B87F7C9E278 /* CopyFiles */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				8E7C4F7DFA7D3E2D74767C2B /* AlasSimService.xpc in CopyFiles */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DF16EBE2557E441D41DDC075 /* Embed Dependencies */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "alas-host";
+			dstSubfolderSpec = 7;
+			files = (
+				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2349,6 +2351,7 @@
 		1E410585102A601ACED1E8B5 /* AppKitDiffScrollerStressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppKitDiffScrollerStressTests.swift; sourceTree = "<group>"; };
 		1E66D42CC183484DCB15ADF4 /* AttentionNavigationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionNavigationTests.swift; sourceTree = "<group>"; };
 		1E717BE5BA723ADB74DB856C /* WorkspaceCheckoutLocalIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceCheckoutLocalIntegrationTests.swift; sourceTree = "<group>"; };
+		1E72D9200665AD746EEFC6F0 /* ArtifactHTMLView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactHTMLView.swift; sourceTree = "<group>"; };
 		1F28FA9BC3F5FC98D0A64747 /* GGFollowEntrySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GGFollowEntrySheet.swift; sourceTree = "<group>"; };
 		1F39797E4232BDC0F49F21BF /* ACPClipboardImageWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPClipboardImageWatcherTests.swift; sourceTree = "<group>"; };
 		1F46BB1AD2465E4DF056BD0E /* ACPSessionSummaryControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPSessionSummaryControl.swift; sourceTree = "<group>"; };
@@ -3354,6 +3357,7 @@
 		A1BC298112812E38C99E0B71 /* ACPAdapterUpdateStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPAdapterUpdateStoreTests.swift; sourceTree = "<group>"; };
 		A203964F9055BEF3F6142684 /* CodexACPInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexACPInstallerTests.swift; sourceTree = "<group>"; };
 		A218B5125FC963339E40605E /* TabsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabsManager.swift; sourceTree = "<group>"; };
+		A21B3E138A352FE8BC1867B7 /* ArtifactTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactTabView.swift; sourceTree = "<group>"; };
 		A2345B9578E57D570FDB058B /* InlineErrorStripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineErrorStripTests.swift; sourceTree = "<group>"; };
 		A2506BDBA9F67B6516CE2BEF /* ReviewTargetPaletteModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewTargetPaletteModelTests.swift; sourceTree = "<group>"; };
 		A2943FBB1D6371EFAC9BBE68 /* PaneTree.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneTree.swift; sourceTree = "<group>"; };
@@ -5248,6 +5252,7 @@
 				3FEAE3661475B1EF994B8D45 /* ACP */,
 				4518CA2539993A6F1D093E00 /* Agents */,
 				FAE46B7EB9FF647CE1B2E166 /* App */,
+				F9201F36F0BB9B550DBE4E46 /* Artifacts */,
 				3D07C587920AEB3910329603 /* Attention */,
 				5E838E5E31D2C1A333F73943 /* Center */,
 				4884B807E1962E6CAE50F20D /* Code */,
@@ -7293,6 +7298,15 @@
 			path = GG;
 			sourceTree = "<group>";
 		};
+		F9201F36F0BB9B550DBE4E46 /* Artifacts */ = {
+			isa = PBXGroup;
+			children = (
+				1E72D9200665AD746EEFC6F0 /* ArtifactHTMLView.swift */,
+				A21B3E138A352FE8BC1867B7 /* ArtifactTabView.swift */,
+			);
+			path = Artifacts;
+			sourceTree = "<group>";
+		};
 		F96AD5C7794128224DD2020B /* Icons */ = {
 			isa = PBXGroup;
 			children = (
@@ -8154,6 +8168,8 @@
 				33DA30A13B15E23387FDCD13 /* AppState+WorktreeCleanupReminders.swift in Sources */,
 				8FE765355607C57A9D3D6CEE /* AppState.swift in Sources */,
 				3B0629E55CC38A713F763AA8 /* AppearancePane.swift in Sources */,
+				1F065A67D2C15B2CABF0C01D /* ArtifactHTMLView.swift in Sources */,
+				7F5D36F88F381F56D7A69152 /* ArtifactTabView.swift in Sources */,
 				17EA736FA0386E75D8D42B2E /* AttachIssueDialog.swift in Sources */,
 				4DE075F8DA19958C4D55D671 /* AttachIssueDialogModel.swift in Sources */,
 				597B1697EFF3B1CE03D538A3 /* AttentionInboxView.swift in Sources */,

@@ -381,6 +381,35 @@ struct TabsManagerTests {
         #expect(manager.activeTabId(forWorktree: worktreeID) == (existing ?? console).id)
     }
 
+    @Test func artifactTabRoundTripsWithItsOwnerScopedIdentity() throws {
+        let tab = Tab.artifact(ArtifactTabState(ownerKey: "owner-a", path: "reports/q3.md", title: "Q3", version: 2))
+        let decoded = try JSONDecoder().decode(Tab.self, from: JSONEncoder().encode(tab))
+        #expect(decoded == tab)
+        #expect(decoded.id == "artifact:owner-a:reports/q3.md")
+        #expect(decoded.title == "Q3")
+        #expect(decoded.isRestorable)
+    }
+
+    @Test func openingAnArtifactAgainFocusesItsTabAtTheRequestedVersion() {
+        let owner = SessionOwnerID.worktree("tabs-manager-artifact")
+        defer { try? FileManager.default.removeItem(at: Paths.tabsFile(forWorktreeId: owner.storageKey)) }
+        let mgr = TabsManager()
+        let key = owner.storageKey
+        mgr.openOrFocusArtifact(owner: owner, state: ArtifactTabState(ownerKey: key, path: "a.html", title: "A", version: 1))
+        mgr.openOrFocusArtifact(owner: owner, state: ArtifactTabState(ownerKey: key, path: "b.html", title: "B", version: 1))
+        let reopened = mgr.openOrFocusArtifact(
+            owner: owner, state: ArtifactTabState(ownerKey: key, path: "a.html", title: "A", version: 3))
+        let tabs = mgr.tabs(forWorktree: key)
+        #expect(tabs.count == 2)
+        #expect(mgr.activeTabId(forWorktree: key) == reopened.id)
+        guard case .artifact(let state) = tabs.first(where: { $0.id == reopened.id }) else {
+            Issue.record("No artifact tab for a.html")
+            return
+        }
+        #expect(state.path == "a.html")
+        #expect(state.version == 3)
+    }
+
     @Test func newTerminalAppendsAndActivates() {
         let worktreeId = "tabs-manager-new-terminal"
         defer { try? FileManager.default.removeItem(at: Paths.tabsFile(forWorktreeId: worktreeId)) }

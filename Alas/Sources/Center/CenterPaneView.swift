@@ -75,7 +75,7 @@ struct CenterTabComposition {
 private extension Tab {
     var isSharedSessionTab: Bool {
         switch self {
-        case .terminal, .acpSession, .webPreview, .visualAid, .turnDiff:
+        case .terminal, .acpSession, .webPreview, .visualAid, .turnDiff, .artifact:
             true
         default:
             false
@@ -743,6 +743,10 @@ struct CenterPaneView: View {
                             .onAppear { completeStartupRecoveryIfActive(s.id) }
                     case .visualAid(let s):
                         VisualAidTabView(state: state, tab: s)
+                            .id(s.id)
+                            .onAppear { completeStartupRecoveryIfActive(s.id) }
+                    case .artifact(let s):
+                        ArtifactTabView(state: state, tab: s)
                             .id(s.id)
                             .onAppear { completeStartupRecoveryIfActive(s.id) }
                     case .plugin(let s):

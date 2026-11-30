@@ -32,6 +32,7 @@ enum Tab: Codable, Equatable, Identifiable {
     case device(DeviceTabState)
     case plugin(PluginTabState)
     case visualAid(VisualAidTabState)
+    case artifact(ArtifactTabState)
 
     var id: TabID {
         switch self {
@@ -64,6 +65,7 @@ enum Tab: Codable, Equatable, Identifiable {
         case .device(let s):       return s.id
         case .plugin(let s):       return s.id
         case .visualAid(let s):    return s.id
+        case .artifact(let s):     return s.id
         }
     }
 
@@ -98,6 +100,7 @@ enum Tab: Codable, Equatable, Identifiable {
         case .device(let s):       return s.title
         case .plugin(let s):       return s.title
         case .visualAid(let s):    return s.title
+        case .artifact(let s):     return s.title
         }
     }
 
@@ -132,6 +135,7 @@ enum Tab: Codable, Equatable, Identifiable {
         case .device:       return "iphone"
         case .plugin:       return "puzzlepiece.extension"
         case .visualAid:    return "rectangle.on.rectangle"
+        case .artifact:     return "doc.richtext"
         }
     }
 
@@ -230,6 +234,24 @@ struct VisualAidTabState: Codable, Equatable, Identifiable {
         self.visualId = visualId
         self.title = title
         self.id = "visual-aid:\(visualId.uuidString)"
+    }
+}
+
+struct ArtifactTabState: Codable, Equatable, Identifiable {
+    let id: TabID
+    /// `SessionOwnerID.storageKey` of the owner whose library holds the artifact.
+    let ownerKey: String
+    let path: String
+    var title: String
+    /// Nil follows the latest Version.
+    var version: Int?
+
+    init(ownerKey: String, path: String, title: String, version: Int?) {
+        self.ownerKey = ownerKey
+        self.path = path
+        self.title = title
+        self.version = version
+        self.id = "artifact:\(ownerKey):\(path)"
     }
 }
 

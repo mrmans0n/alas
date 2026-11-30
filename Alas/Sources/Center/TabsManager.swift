@@ -1371,6 +1371,31 @@ final class TabsManager {
     }
 
     @discardableResult
+    func openOrFocusArtifact(owner: SessionOwnerID, state: ArtifactTabState) -> Tab {
+        let key = owner.storageKey
+        let tab = Tab.artifact(state)
+        if var file = byWorktree[key], let index = file.tabs.firstIndex(where: { $0.id == state.id }) {
+            // The card that was clicked decides the Version, not the one the tab last showed.
+            file.tabs[index] = tab
+            byWorktree[key] = file
+            activate(worktreeId: key, tabId: state.id)
+            return tab
+        }
+        append(tab, to: key)
+        return tab
+    }
+
+    func setArtifactVersion(ownerKey: String, tabId: TabID, version: Int?) {
+        guard var file = byWorktree[ownerKey], let index = file.tabs.firstIndex(where: { $0.id == tabId }),
+              case .artifact(var state) = file.tabs[index], state.version != version
+        else { return }
+        state.version = version
+        file.tabs[index] = .artifact(state)
+        byWorktree[ownerKey] = file
+        persist(ownerKey)
+    }
+
+    @discardableResult
     func openOrFocusTurnDiff(owner: SessionOwnerID, state: ACPTurnDiffTabState) -> Tab {
         let key = owner.storageKey
         if let existing = tabs(forWorktree: key).first(where: { $0.id == state.id }) {

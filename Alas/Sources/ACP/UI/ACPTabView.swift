@@ -1078,6 +1078,15 @@ private struct ACPSessionView: View {
                         title: visual.title)
                 )
             }),
+            openArtifact: { reference in
+                let resolvedOwner = owner ?? .worktree(worktree.id)
+                state.tabs.openOrFocusArtifact(
+                    owner: resolvedOwner,
+                    state: ArtifactTabState(
+                        ownerKey: resolvedOwner.storageKey, path: reference.path,
+                        title: reference.title, version: reference.version)
+                )
+            },
             failureIncidentActions: .driven(by: manager, session: session, newSession: {
                 if let checkout = state.workspaceCheckout(for: owner) {
                     Task { _ = await state.openWorkspaceCheckoutACPSession(checkout: checkout, agentID: session.agentId) }
