@@ -44,11 +44,13 @@ private struct ArtifactsRailList: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if !model.published.isEmpty {
                             RunScopeHeader(title: "Published", count: model.published.count)
-                            ForEach(model.published) { row(for: $0) }
+                            // Ids carry the section: a row moving from Unpublished to Published must
+                            // get a new view, or the lazy stack keeps drawing the old one.
+                            ForEach(model.published) { row(for: $0).id("published:\($0.path)") }
                         }
                         if !model.unpublished.isEmpty {
                             RunScopeHeader(title: "Unpublished", count: model.unpublished.count)
-                            ForEach(model.unpublished) { row(for: $0) }
+                            ForEach(model.unpublished) { row(for: $0).id("unpublished:\($0.path)") }
                         }
                         if model.isTruncated {
                             Text("Showing the \(ArtifactFolderScan.limit) most recently changed files.")
@@ -79,15 +81,20 @@ private struct ArtifactsRailList: View {
             row: row,
             versionCount: library.artifact(path: row.path)?.versions.count ?? 0,
             onOpen: { open(row) },
-            onPublish: { run { _ = try await library.publish(
-                relativePath: row.path, file: file(row), title: nil, note: nil, sessionId: nil) } },
-            onReveal: { FileSystemOpen.reveal(url: file(row)) },
+            onPublish: { run {
+                // Resolved now, not when the folder was last scanned: a symlink swapped in since
+                // must not let the rail publish a file outside the folder.
+                let resolved = try resolve(row)
+                _ = try await library.publish(
+                    relativePath: resolved.relativePath, file: resolved.file, title: nil, note: nil, sessionId: nil)
+            } },
+            onReveal: { if let resolved = try? resolve(row) { FileSystemOpen.reveal(url: resolved.file) } },
             onDelete: { delete(row) }
         )
     }
 
-    private func file(_ row: ArtifactRailRow) -> URL {
-        owner.folder.appendingPathComponent(row.path)
+    private func resolve(_ row: ArtifactRailRow) throws -> ArtifactPathPolicy.Resolved {
+        try ArtifactPathPolicy.resolve(row.path, folder: owner.folder).get()
     }
 
     private func open(_ row: ArtifactRailRow) {
@@ -100,16 +107,23 @@ private struct ArtifactsRailList: View {
     }
 
     /// Removes a published artifact's Versions, then moves its file to the
-    /// Trash so a mistaken delete can be undone from Finder.
+    /// Trash so a mistaken delete can be undone from Finder. The file is
+    /// resolved through the path policy first, so only a plain file inside
+    /// the folder is ever trashed.
     private func delete(_ row: ArtifactRailRow) {
-        let url = file(row)
         run {
-            if case .published = row.status {
+            let published = if case .published = row.status { true } else { false }
+            if published {
                 try await library.delete(path: row.path)
             }
-            if FileManager.default.fileExists(atPath: url.path) {
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            switch ArtifactPathPolicy.resolve(row.path, folder: owner.folder) {
+            case .success(let resolved):
+                try FileManager.default.trashItem(at: resolved.file, resultingItemURL: nil)
                 await library.refreshFolder()
+            case .failure(.notFound) where published:
+                break  // its file was already gone
+            case .failure(let error):
+                throw error
             }
         }
     }
@@ -154,7 +168,7 @@ private struct ArtifactRailRowView: View {
                     .truncationMode(.middle)
                 detail
                     .font(scale.metaFont)
-                    .lineLimit(1)
+                    .lineLimit(2)
             }
             Spacer(minLength: 8)
             if case .unpublished = row.status {
@@ -198,25 +212,23 @@ private struct ArtifactRailRowView: View {
         isUnpublished ? "Move \(row.title) to the Trash?" : "Delete \(row.title)?"
     }
 
-    @ViewBuilder private var detail: some View {
+    /// One `Text`, so a narrow rail wraps it instead of cutting the version short.
+    private var detail: Text {
         let muted = theme.color("fg-muted")
         switch row.status {
         case let .published(latest, publishedAt, edited, missing):
-            HStack(spacing: 0) {
-                Text("\(row.kind.displayName) · v\(latest) · ").foregroundColor(muted)
-                Text(publishedAt, style: .relative).foregroundColor(muted)
-                if edited {
-                    Text(" · Edited").foregroundColor(theme.color("warn"))
-                } else if missing {
-                    Text(" · File deleted").foregroundColor(theme.color("fg-faint"))
-                }
+            var text = Text("\(row.kind.displayName) · v\(latest) · ").foregroundColor(muted)
+                + Text(publishedAt, style: .relative).foregroundColor(muted)
+            if edited {
+                text = text + Text(" · Edited").foregroundColor(theme.color("warn"))
+            } else if missing {
+                text = text + Text(" · File deleted").foregroundColor(theme.color("fg-faint"))
             }
+            return text
         case let .unpublished(byteSize, modifiedAt):
-            HStack(spacing: 0) {
-                Text(ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file) + " · ")
-                Text(modifiedAt, style: .relative)
-            }
-            .foregroundColor(muted)
+            return (Text(ByteCountFormatter.string(fromByteCount: Int64(byteSize), countStyle: .file) + " · ")
+                + Text(modifiedAt, style: .relative))
+                .foregroundColor(muted)
         }
     }
 
