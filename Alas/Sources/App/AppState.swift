@@ -13608,7 +13608,9 @@ final class AppState {
         mgr.alasCLIEnvProvider = { [weak self] worktreePath, sessionId in
             guard let self else { return nil }
             if mgrRemoteHost == nil {
-                await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: URL(fileURLWithPath: worktreePath))
+                // Best effort: never hold the session launch on git.
+                let worktreeURL = URL(fileURLWithPath: worktreePath)
+                Task.detached { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
             }
             let binDirPath = (try? TerminalCLIInjection.installExecutables())?.path
             let parentSessionId = await self.delegatedParentSessionID(for: sessionId)

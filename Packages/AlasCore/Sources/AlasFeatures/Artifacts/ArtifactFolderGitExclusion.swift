@@ -7,27 +7,36 @@ public actor ArtifactFolderGitExclusion {
     public static let shared = ArtifactFolderGitExclusion()
     public static let entryPath = ".alas/artifacts"
 
+    /// Paths whose exclude entry is in place, and paths with an attempt running.
     private var handled: Set<String> = []
+    private var inFlight: Set<String> = []
 
-    /// Adds `.alas/artifacts/` to the worktree's info/exclude, once per path per launch. Failures are ignored.
+    /// Adds `.alas/artifacts/` to the worktree's info/exclude, once per path per launch.
+    /// A failed attempt is retried by the next call. Failures are otherwise ignored.
     public func ensure(worktreeURL: URL) async {
         let key = worktreeURL.standardizedFileURL.path
-        guard handled.insert(key).inserted else { return }
-        // A folder project has no git; a failure only leaves the folder untracked.
+        guard !handled.contains(key), inFlight.insert(key).inserted else { return }
+        defer { inFlight.remove(key) }
+        if await Self.exclude(worktreeURL: worktreeURL) { handled.insert(key) }
+    }
+
+    /// True once the entry is in the exclude file. A folder project has no
+    /// git, and a failure only leaves the folder untracked.
+    private static func exclude(worktreeURL: URL) async -> Bool {
         guard let result = try? await Process.git(
             ["rev-parse", "--git-path", "info/exclude"], cwd: worktreeURL
-        ), result.exitCode == 0 else { return }
+        ), result.exitCode == 0 else { return false }
         let answer = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !answer.isEmpty else { return }
+        guard !answer.isEmpty else { return false }
         let excludeURL = answer.hasPrefix("/")
             ? URL(fileURLWithPath: answer)
             : worktreeURL.appendingPathComponent(answer)
-        _ = try? GitIgnoreService.appendIgnore(
+        return (try? GitIgnoreService.appendIgnore(
             entryPath: Self.entryPath,
             isDirectory: true,
             destination: .infoExclude,
             repoURL: worktreeURL,
             infoExcludeURL: excludeURL
-        )
+        )) != nil
     }
 }
