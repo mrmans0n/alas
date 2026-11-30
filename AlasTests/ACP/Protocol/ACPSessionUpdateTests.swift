@@ -24,7 +24,10 @@ struct ACPSessionUpdateTests {
         """.utf8)
         guard case .asyncTask(let update) = try JSONDecoder().decode(ACPSessionUpdate.self, from: data),
               let workflow = update.workflow
-        else { Issue.record("expected a workflow progress"); return }
+        else {
+            Issue.record("expected a workflow progress")
+            return
+        }
         #expect(workflow.sections.map(\.title) == [nil, "Count", "Sum"])
         #expect(workflow.sections.map { $0.agents.map(\.label) } == [["lead", "stray"], ["two", "three"], []])
     }
