@@ -358,10 +358,14 @@ struct ACPMCPPromptPreambleTests {
         #expect(text.contains("alas review"))
         #expect(text.contains("alas session"))
         #expect(!text.contains("MCP server \"alas\""))
-        for command in ["alas pr create", "alas stack ship", "alas visual show", "alas tool call", "alas vm run"] {
+        for command in [
+            "alas pr create", "alas stack ship", "alas visual show", "alas artifact publish", "alas tool call",
+            "alas vm run",
+        ] {
             #expect(text.contains(command), "\(command)")
         }
         #expect(!text.contains("pr_create"))
+        #expect(!text.contains("artifact_publish"))
         // no adapter → no tool-search hint
         #expect(!text.contains("tool search"))
     }

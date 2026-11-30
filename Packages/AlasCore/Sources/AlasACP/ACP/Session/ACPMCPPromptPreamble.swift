@@ -426,7 +426,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "visual_show"))
-                lines.append(artifactPolicy())
+                lines.append(artifactPolicy(tool: "artifact_publish"))
             }
             lines.append(
                 "If these MCP tools do not appear in your inventory (some harnesses "
@@ -508,6 +508,8 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "`alas stack ship` does the same for a gg stack (same consent rule), "
                 + "`alas visual show --title <title> --html-file <path>` shows an HTML visual inline in this "
                 + "transcript, before your final reply, "
+                + "`alas artifact publish <path>` publishes a file from $ALAS_ARTIFACTS_DIR as an artifact the "
+                + "user can reopen (publishing the same path again adds a version), "
                 + "and `\(sessionCLI)` manages delegated sessions."
             if isPeerChild {
                 line += " " + peerChildReportSentence + " It cannot create descendants."
@@ -577,6 +579,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "`alas visual show`"))
+                lines.append(artifactPolicy(tool: "`alas artifact publish`"))
             }
         }
         if !userServerNames.isEmpty {
@@ -647,11 +650,11 @@ public enum ACPMCPPromptPreamble: Sendable {
 
     /// When to reach for an artifact instead of a visual. Mirrors the
     /// artifact_publish description in AlasCLI/crates/alas/src/mcp.rs.
-    private static func artifactPolicy() -> String {
+    private static func artifactPolicy(tool: String) -> String {
         "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
             + "changes while work goes on: a report, a status page, a prototype. Write it as one "
             + "self-contained file under $ALAS_ARTIFACTS_DIR (create the folder with mkdir -p), then call "
-            + "artifact_publish with its path; edit the file and publish again to add a version instead of "
+            + "\(tool) with its path; edit the file and publish again to add a version instead of "
             + "rewriting it in a message."
     }
 
