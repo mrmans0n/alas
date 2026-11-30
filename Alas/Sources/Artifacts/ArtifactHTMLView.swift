@@ -51,9 +51,13 @@ struct ArtifactHTMLView: View {
 
     private func open() {
         guard page == nil else { return }
+        // A fragment gets the card frame's themed body. A full document has no
+        // frame, so the page is drawn over the tab's theme background instead
+        // of WebKit's white, where `--alas-text` would be unreadable in a dark theme.
+        let presentation: ACPVisualAid.Presentation = RemoteVisualAidWebPolicy.isFullDocument(html) ? .embedded : .card
         page = VisualAidWebPage(
             visualID: UUID(), html: html, theme: theme, layoutVariables: layoutVariables,
-            locksNetworkAfterLoad: false, presentation: .card)
+            locksNetworkAfterLoad: false, presentation: presentation)
         evicted = false
         let pageBinding = $page
         let evictedBinding = $evicted
