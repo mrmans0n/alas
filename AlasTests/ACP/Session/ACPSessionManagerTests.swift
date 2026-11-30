@@ -1999,7 +1999,11 @@ struct ACPSessionManagerTests {
         let append = Task { @MainActor in await manager.recordArtifact(first, in: session.id) }
         await initialWrite.waitUntilEntered()
         let replace = Task { @MainActor in await manager.recordArtifact(second, in: session.id) }
-        while artifactRows(session).first?.version != 2 { await Task.yield() }
+        let deadline = ContinuousClock.now + .seconds(60)
+        while artifactRows(session).first?.version != 2 {
+            try #require(ContinuousClock.now < deadline, "the republish never replaced the held card")
+            await Task.yield()
+        }
         rejectArtifactWrites(store, version: 1)
         await initialWrite.release()
 
