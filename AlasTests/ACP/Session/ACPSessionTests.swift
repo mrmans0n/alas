@@ -1067,6 +1067,28 @@ struct ACPSessionTests {
         #expect(agentTexts == ["OK done.", "OK", "OK"])
     }
 
+    @Test("an artifact card closes the output run, so later id-less text starts a new row", arguments: [false, true])
+    func artifactCardClosesTheOutputRun(thought: Bool) async {
+        let session = ACPSession(id: "s", agentId: "codex", worktreeId: "w", title: "t")
+        func chunk(_ text: String) -> ACPSessionUpdate {
+            thought ? .agentThoughtChunk(.text(text)) : .agentMessageChunk(.text(text))
+        }
+        session.apply(chunk("before"))
+        session.appendArtifact(ACPArtifactReference(
+            id: UUID(), path: "status.html", version: 1, title: "Status", kind: .html,
+            byteSize: 10, publishedAt: Date(timeIntervalSince1970: 0)))
+        session.apply(chunk("after"))
+
+        let rows: [String] = session.transcript.messages.compactMap {
+            switch $0 {
+            case .agent(_, _, let text), .thought(_, _, let text): text.value
+            case .artifact: "artifact"
+            default: nil
+            }
+        }
+        #expect(rows == ["before", "artifact", "after"])
+    }
+
     /// The file edit always starts as `a\n` -> `a\nb\n` with heuristic
     /// counts 1/1; each row varies the completed tool call's diff block.
     @Test("adapter diffStats overwrite a file edit's counts only when the diff block matches it",

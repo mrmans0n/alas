@@ -4882,6 +4882,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
             if case .toolCall = transcript.messages[i] { return nil }
             if case .fileEdit = transcript.messages[i] { return nil }
             if case .visualAid = transcript.messages[i] { return nil }
+            if case .artifact = transcript.messages[i] { return nil }
             if case .questionAnswer = transcript.messages[i] { return nil }
             if case .outcomeCard = transcript.messages[i] { return nil }
         }
@@ -4900,6 +4901,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
             // via this index) must not extend the pre-edit thought.
             if case .fileEdit = transcript.messages[i] { return nil }
             if case .visualAid = transcript.messages[i] { return nil }
+            if case .artifact = transcript.messages[i] { return nil }
             if case .questionAnswer = transcript.messages[i] { return nil }
             if case .outcomeCard = transcript.messages[i] { return nil }
         }
