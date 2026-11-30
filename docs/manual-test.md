@@ -219,6 +219,11 @@ for other macOS versions, rebuilds, signing identities, or apps.
 10. Click Publish on the row. Confirm it moves to Published as `v1` and no transcript card appears.
 11. Edit a published file on disk. Confirm its row says "Edited" and its tab's picker offers Working copy.
 12. Delete a published artifact from its row menu while its tab is open. Confirm the tab shows "Artifact unavailable" and the file is in the Trash.
+13. Keep a published artifact from its row menu. Confirm the row gets a pin and the tab's Keep button shows "Kept".
+14. In a git project with a linked worktree, publish two artifacts in the linked worktree and Keep one. Delete the worktree. In the main worktree's rail, confirm the Kept section lists the kept one as "<worktree name> · deleted" and that it opens with its versions and no Working copy. Confirm the other artifact is gone.
+15. Remove it from Kept and confirm. Confirm the row disappears and an open tab shows "Artifact unavailable".
+16. Forget a Workspace Checkout whose root holds only the checkout files and `.alas/artifacts`. Confirm no leftover-files question appears and the root is removed.
+17. From an artifact tab, use Save a Copy… (the name ends in `-v<N>` for a version), Open in Browser, and Copy Source. Confirm each writes, opens or copies the version shown.
 
 ## ACP Provider Auto-Discovery
 

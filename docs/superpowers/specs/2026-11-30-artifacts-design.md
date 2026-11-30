@@ -167,8 +167,21 @@ ones to the kept area of their scope:
 
 - a worktree's scope is its Project, or the primary Project when the
   worktree's Project is a Linked Project;
-- a Workspace Checkout's scope is its Workspace, which a Former Workspace
-  retains.
+- a Workspace Checkout's scope is its Workspace. A checkout whose Workspace
+  was deleted no longer records the Workspace id, so its scope is the
+  checkout itself until a Former Workspace retains that id.
+
+The kept area of a scope holds one ordinary store per gone owner, at
+`artifacts/kept/<scope>/<owner key>/`, with an `origin.json` naming the
+owner and when it was removed. Removing an owner whose key already has a
+kept store (a worktree recreated at the same path) continues that store: a
+Kept Artifact with the same path gets the incoming Versions numbered after
+its own. Owner keys of worktrees are paths, so stores nest; removing an
+owner deletes only its own index, lock and blobs.
+
+Owner removal runs after a worktree is removed (app, headless host and CLI
+alike) and after a Workspace Checkout is forgotten. A member worktree deleted
+through its checkout is cleaned up by the app only.
 
 A Kept Artifact whose owner is gone is read-only and identified by its origin
 owner key and path, so two worktrees can each keep a `report.html`. Removing

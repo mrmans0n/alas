@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Artifacts.** An agent can publish a file from its session's artifacts folder (`$ALAS_ARTIFACTS_DIR`, the `.alas/artifacts` folder of the worktree or Workspace Checkout) with `artifact_publish` or `alas artifact publish`. Publishing the same file again with changed content adds a version (unchanged content keeps the current one), shown as a transcript card that opens a tab with a version picker and a source view.
 - **Artifacts rail.** A new Artifacts tab in the right rail lists the published and unpublished files of a local worktree's or Workspace Checkout's artifacts folder as agents write them, marks published files edited on disk, and can publish, reveal or delete them (deleted files go to the Trash). The artifact tab can also show the file as it is on disk.
+- **Keep artifacts.** Keep an artifact from its rail row or its tab so it outlives its worktree or Workspace Checkout. Deleting a worktree or forgetting a checkout now deletes its other artifacts, and the rail's Kept section lists the kept artifacts of the whole Project or Workspace, including ones from worktrees that are gone. The artifact tab can save a copy of what it shows, open it in the default app, or copy its source.
 
 ## [0.24.12] - 2026-11-30
 
