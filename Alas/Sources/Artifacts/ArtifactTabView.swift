@@ -63,8 +63,12 @@ private struct ArtifactContentView: View {
                 content = nil
                 loadFailed = false
                 do {
-                    content = try await library.data(path: tab.path, version: shown.number)
+                    let data = try await library.data(path: tab.path, version: shown.number)
+                    // A superseded load must not overwrite the Version picked since.
+                    guard !Task.isCancelled else { return }
+                    content = data
                 } catch {
+                    guard !Task.isCancelled else { return }
                     loadFailed = true
                 }
             }
@@ -118,14 +122,8 @@ private struct ArtifactContentView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 case .image:
-                    if let image = NSImage(data: content) {
-                        ScrollView([.horizontal, .vertical]) {
-                            Image(nsImage: image)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxWidth: image.size.width, maxHeight: image.size.height)
-                                .padding(scale.space[4])
-                        }
+                    if let info = ImagePreviewInfo(data: content) {
+                        ImagePreviewBody(info: info, name: tab.path)
                     } else {
                         ContentUnavailableView("This image can't be shown.", systemImage: "photo")
                     }
