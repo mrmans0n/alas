@@ -136,7 +136,7 @@ extension RemoteServerMessage {
              .referenceSummaries(let id, _),
              .toolTerminal(let id, _, _, _, _, _, _), .subagentTranscript(let id, _, _, _, _), .nextPromptSuggestion(let id, _),
              .turnCaptions(let id, _),
-             .sideQuestionStarted(let id, _, _), .sideQuestionKept(let id, _, _), .sideQuestionFailed(let id, _, _),
+             .sideQuestionStarted(let id, _, _, _), .sideQuestionKept(let id, _, _), .sideQuestionFailed(let id, _, _),
              .fileHistory(let id, _, _, _), .fileHistoryFailed(let id, _, _, _):
             return id
         case .sessionConfig(let cfg):
@@ -233,8 +233,8 @@ extension RemoteServerMessage {
             return .turnCaptions(sessionId: new, captions: captions)
         // The side session keeps its id: only the provider knows the peer's
         // namespace, and it re-addresses that one itself.
-        case .sideQuestionStarted(_, let requestId, let side):
-            return .sideQuestionStarted(sessionId: new, requestId: requestId, sideSessionId: side)
+        case .sideQuestionStarted(_, let requestId, let side, let start):
+            return .sideQuestionStarted(sessionId: new, requestId: requestId, sideSessionId: side, answerStart: start)
         case .sideQuestionKept(_, let requestId, let side):
             return .sideQuestionKept(sessionId: new, requestId: requestId, sideSessionId: side)
         case .sideQuestionFailed(_, let requestId, let message):

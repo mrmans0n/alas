@@ -290,7 +290,8 @@ public final class RemoteSessionGateway {
                     // The client's token names the question on the host too, so its Close can't remove another.
                     guard let questionID = UUID(uuidString: requestId) else { throw SessionRefusal.invalidAnswer }
                     let side = try await sessions.askSideQuestion(id, question: question, id: questionID, caller: caller)
-                    self?.send(.sideQuestionStarted(sessionId: id, requestId: requestId, sideSessionId: side))
+                    self?.send(.sideQuestionStarted(sessionId: id, requestId: requestId, sideSessionId: side.id,
+                                                    answerStart: side.answerStart))
                 } catch {
                     self?.send(.sideQuestionFailed(sessionId: id, requestId: requestId, message: Self.sideQuestionRefusal(error)))
                 }

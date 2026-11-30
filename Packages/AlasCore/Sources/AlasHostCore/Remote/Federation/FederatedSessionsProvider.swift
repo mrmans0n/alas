@@ -445,10 +445,11 @@ public final class FederatedSessionsProvider {
                 }
                 var routed = message.replacingSessionId(namespaced)
                 switch message {
-                case .sideQuestionStarted(_, let requestId, let side):
+                case .sideQuestionStarted(_, let requestId, let side, let start):
                     routed = .sideQuestionStarted(
                         sessionId: namespaced, requestId: requestId,
-                        sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side))
+                        sideSessionId: RemoteFederatedSessionID.compose(serverId: serverId, sessionId: side),
+                        answerStart: start)
                 case .sideQuestionKept(_, let requestId, let side):
                     routed = .sideQuestionKept(
                         sessionId: namespaced, requestId: requestId,

@@ -437,18 +437,24 @@ struct TranscriptScreen: View {
 /// Its own view so a streamed delta re-evaluates only the scroller, not the screen around it.
 private struct TranscriptContent: View {
     @Bindable var session: TranscriptSession
+    /// Shows only the rows from this transcript index on, as a side question's answer does.
+    var from: Int? = nil
     let openSubagent: (RemoteWireMessage.Subagent) -> Void
 
     var body: some View {
+        let items = session.items(from: from)
+        // Older pages below `from` hold nothing to show.
+        let canLoadOlder = session.canLoadOlder && from.map { $0 < (session.items.first?.message.index ?? 0) } ?? true
         // Rows scroll on under the glass tab picker and composer.
         ScrollsUnderBars { insets in
             TranscriptCollectionView(
-                items: session.items, expanded: $session.expanded, canLoadOlder: session.canLoadOlder,
+                items: items, expanded: $session.expanded, canLoadOlder: canLoadOlder,
                 loadOlder: session.loadOlder, image: session.image(for:), session: session,
                 sendCount: session.sendCount, openSubagent: openSubagent, insets: insets)
         }
         .overlay {
-            if session.items.isEmpty, !session.hasEnded {
+            // A side answer's sheet shows its own progress until its first row.
+            if items.isEmpty, !session.hasEnded, from == nil {
                 if session.hasSnapshot {
                     ContentUnavailableView("No messages yet", systemImage: "bubble.left.and.bubble.right")
                 } else if session.hostState != .online {
@@ -478,13 +484,15 @@ private struct SideQuestionSheet: View {
                 if let error = entry?.error {
                     ContentUnavailableView("Couldn't Ask", systemImage: "exclamationmark.bubble", description: Text(error))
                 } else if let side = held?.session {
-                    TranscriptContent(session: side, openSubagent: { _ in })
+                    // The parent's conversation, copied in for the side agent, stays out of the answer.
+                    // Older hosts don't say where it ends, and show it all.
+                    TranscriptContent(session: side, from: entry?.answerStart, openSubagent: { _ in })
                         // No tab picker under the bar here, so the first row needs its own gap
                         // below the Close and Keep buttons.
                         .safeAreaPadding(.top, 12)
                         // The side session is hidden from the host's list, so the transcript's own
                         // waiting states don't apply.
-                        .overlay { if side.items.isEmpty { ProgressView() } }
+                        .overlay { if side.items(from: entry?.answerStart).isEmpty { ProgressView() } }
                         .safeAreaInset(edge: .bottom) {
                             RequestCard(session: side).padding(.horizontal, 12).padding(.bottom, 4)
                         }
