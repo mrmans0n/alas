@@ -106,24 +106,27 @@ private struct ArtifactsRailList: View {
                 showsWorkingCopy: isUnpublished))
     }
 
-    /// Removes a published artifact's Versions, then moves its file to the
-    /// Trash so a mistaken delete can be undone from Finder. The file is
-    /// resolved through the path policy first, so only a plain file inside
+    /// Moves the file to the Trash, so a mistaken delete can be undone from
+    /// Finder, then removes a published artifact's Versions. The file goes
+    /// first: a Trash or path check that fails must leave the Versions alone.
+    /// It is resolved through the path policy, so only a plain file inside
     /// the folder is ever trashed.
     private func delete(_ row: ArtifactRailRow) {
         run {
             let published = if case .published = row.status { true } else { false }
-            if published {
-                try await library.delete(path: row.path)
-            }
             switch ArtifactPathPolicy.resolve(row.path, folder: owner.folder) {
             case .success(let resolved):
                 try FileManager.default.trashItem(at: resolved.file, resultingItemURL: nil)
-                await library.refreshFolder()
             case .failure(.notFound) where published:
                 break  // its file was already gone
             case .failure(let error):
                 throw error
+            }
+            if published {
+                // Reloading the changed index refreshes the folder too.
+                try await library.delete(path: row.path)
+            } else {
+                await library.refreshFolder()
             }
         }
     }
