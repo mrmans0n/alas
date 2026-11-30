@@ -306,7 +306,7 @@ struct WorktreesView: View {
         // One Mac needs no header of its own; with several, each gets a
         // collapsible one above its repos.
         let showsHosts = allHosts.count > 1
-        let down = offline(besides: showsHosts ? Set(visible.map(\.id)) : [])
+        let down = offline(besides: showsHosts ? Set(visible.map(\.host).filter(isOffline).map(\.id)) : [])
         return List {
             if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(visible) { group in
@@ -324,7 +324,7 @@ struct WorktreesView: View {
                                     guard let target = group.host.route(for: session.id) else { return }
                                     open(SessionRoute(hostID: target.hostID, sessionId: target.sessionId))
                                 }
-                                .opacity(isOffline(group.host.id) ? 0.5 : 1)
+                                .opacity(isOffline(group.host) ? 0.5 : 1)
                             }
                         } header: {
                             repoHeader(section, presets: presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
@@ -359,7 +359,7 @@ struct WorktreesView: View {
                             guard let target = host?.route(for: session.id) else { return }
                             open(SessionRoute(hostID: target.hostID, sessionId: target.sessionId))
                         }
-                        .opacity(isOffline(row.hostID) ? 0.5 : 1)
+                        .opacity(hosts[row.hostID].map(isOffline) == true ? 0.5 : 1)
                     }
                 } header: {
                     repoHeader(group.title, count: group.rows.count,
@@ -448,11 +448,18 @@ struct WorktreesView: View {
         host.serverId.map { .server($0) } ?? .pairing(host.id)
     }
 
-    private func isOffline(_ id: RemoteSessionCatalog.HostID) -> Bool {
-        hub.hosts.contains { catalogID($0) == id && hub.state(of: $0.id) == .offline }
+    /// Whether every connection carrying the machine's sessions is offline: one
+    /// relayed through a live Mac stays reachable while its own pairing is down.
+    private func isOffline(_ host: RemoteSessionCatalog.Host) -> Bool {
+        let via = host.connectionIDs
+        if via.isEmpty {
+            return hub.hosts.contains { catalogID($0) == host.id && hub.state(of: $0.id) == .offline }
+        }
+        return via.allSatisfy { hub.state(of: $0) == .offline }
     }
 
-    /// Offline machines other than those whose own header already says so.
+    /// Paired machines whose connection is down, other than those whose own
+    /// header already says so; a relayed one's pairing is still worth flagging.
     private func offline(besides headed: Set<RemoteSessionCatalog.HostID>) -> [PairedHost] {
         hub.hosts.filter { hub.state(of: $0.id) == .offline && !headed.contains(catalogID($0)) }
     }
@@ -463,7 +470,7 @@ struct WorktreesView: View {
     }
 
     private func hostHeader(_ group: HostGroup) -> some View {
-        let offline = isOffline(group.host.id)
+        let offline = isOffline(group.host)
         return HStack(spacing: 8) {
             Button {
                 if !model.collapsedHosts.insert(group.id).inserted {

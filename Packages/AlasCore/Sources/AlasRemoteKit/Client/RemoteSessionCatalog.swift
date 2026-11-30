@@ -62,6 +62,9 @@ public enum RemoteSessionCatalog {
         public var worktreeCount: Int { sections.reduce(0) { $0 + $1.worktrees.count } }
 
         public func route(for sessionID: String) -> Route? { routes[sessionID] }
+
+        /// The paired connections its sessions are reached through.
+        public var connectionIDs: Set<UUID> { Set(routes.values.map(\.hostID)) }
     }
 
     public static func hosts(from sources: [Source]) -> [Host] {
