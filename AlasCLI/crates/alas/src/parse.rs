@@ -45,6 +45,7 @@ usage: alas pr create --title <title> --body <body> [--draft] [--base <ref>]
 usage: alas pr status
 usage: alas stack ship
 usage: alas visual show --title <title> (--html <html> | --html-file <path>) [--presentation embedded|card] [--question <prompt> --option <id>=<label>... [--multiple]]
+usage: alas artifact publish <path> [--title <text>] [--note <text>]
 usage: alas tool list | alas tool schema <name> | alas tool call <name> [<json-arguments> | -]  (every built-in MCP tool, devices included)
 usage: alas skill guide [topic] | alas skill install|remove|status [--dir <skills-dir>]...  (agent skills that teach the CLI)";
 
@@ -70,6 +71,10 @@ pub fn parse(args: &[String], base: &std::path::Path) -> Result<Command, String>
         Some("visual") => {
             let rest: Vec<&str> = it.map(String::as_str).collect();
             parse_visual(&rest, base)
+        }
+        Some("artifact") => {
+            let rest: Vec<&str> = it.map(String::as_str).collect();
+            parse_artifact(&rest, base)
         }
         Some("review") => {
             let rest: Vec<&str> = it.map(String::as_str).collect();
@@ -1558,10 +1563,43 @@ fn parse_visual(args: &[&str], base: &std::path::Path) -> Result<Command, String
     tool_command("visual_show", arguments, VISUAL_USAGE)
 }
 
+const ARTIFACT_USAGE: &str = "usage: alas artifact publish <path> [--title <text>] [--note <text>]";
+
+/// The path absolutizes against the caller's directory, so a relative path
+/// means the shell's working directory rather than the artifacts folder.
+fn parse_artifact(args: &[&str], base: &std::path::Path) -> Result<Command, String> {
+    let ["publish", path, rest @ ..] = args else {
+        return Err(ARTIFACT_USAGE.into());
+    };
+    if path.starts_with("--") {
+        return Err(ARTIFACT_USAGE.into());
+    }
+    let spec = [("--title", "title", Arg::Text), ("--note", "note", Arg::Text)];
+    let mut arguments = tool_arguments(rest, &spec, ARTIFACT_USAGE)?;
+    arguments.insert("path".into(), serde_json::Value::from(alas_client::absolutize(base, path)));
+    tool_command("artifact_publish", arguments, ARTIFACT_USAGE)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn artifact_publish_absolutizes_its_path() {
+        assert_eq!(
+            parse(&s(&["artifact", "publish", "out/a.html", "--title", "T"]), Path::new("/wt")).unwrap(),
+            Command::ArtifactPublish {
+                path: "/wt/out/a.html".into(),
+                title: Some("T".into()),
+                note: None,
+                tool_call_id: None,
+            }
+        );
+        for args in [&["artifact"][..], &["artifact", "publish"], &["artifact", "publish", "a.html", "--bogus", "x"]] {
+            assert_eq!(parse(&s(args), Path::new("/wt")), Err(ARTIFACT_USAGE.to_string()), "{args:?}");
+        }
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

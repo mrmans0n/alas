@@ -176,6 +176,7 @@ struct ACPMCPPromptPreambleTests {
         )
         #expect(text?.contains("`alas` CLI") == true)
         #expect(text?.contains("alas tool call <name>") == true)
+        #expect(text?.contains("`alas artifact publish`") == true)
     }
 
     @Test("delegated preamble omits child-only session tools and explains delegation")
@@ -301,7 +302,7 @@ struct ACPMCPPromptPreambleTests {
         // The Rust unit test asserting name order is the authority; update
         // BOTH when tools change.
         #expect(ACPMCPPromptPreamble.builtInToolNames == [
-            "open", "notify", "visual_show",
+            "open", "notify", "visual_show", "artifact_publish",
             "agent_list", "session_list", "session_new", "session_send",
             "session_read", "session_search", "session_wait", "session_interrupt",
             "worktree_list", "worktree_switch", "worktree_new", "worktree_delete",
