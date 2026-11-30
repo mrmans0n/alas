@@ -111,13 +111,20 @@ struct DevicesRailList<Stage: View, Actions: View>: View {
         )
     }
 
-    /// Around a phone screen: the stage's margins, bezel and button gutter. Around a VM: its padding.
+    /// Around a phone screen: the stage's margins, bezel and button gutter, which
+    /// also sets its least height. Around a VM: its padding.
     static func chrome(_ device: DevicesTabState.Running) -> DevicesRailLayout.Chrome {
-        if case .vm = device.screen { return .init(horizontal: 24, vertical: 24) }
+        let buttons: Int
+        switch device.screen {
+        case .vm: return .init(horizontal: 24, vertical: 24)
+        case .simulator: buttons = DeviceStage.gutterButtons
+        case .android: buttons = AndroidDeviceStage.gutterButtons
+        }
         let margin = Double(DeviceStageMetrics.margin), bezel = Double(DeviceStageMetrics.bezel)
         return .init(
             horizontal: margin * 2 + Double(DeviceStageMetrics.gutterWidth) + bezel * 2,
-            vertical: margin * 2 + bezel * 2
+            vertical: margin * 2 + bezel * 2,
+            minimumHeight: Double(DeviceStageMetrics.minimumHeight(gutterButtons: buttons))
         )
     }
 }

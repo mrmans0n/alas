@@ -54,14 +54,17 @@ public struct DevicesRailLayout: Equatable, Sendable {
     public static let gap: Double = 8
     public static let minimumStageHeight: Double = 200
 
-    /// The space a stage adds around its screen.
+    /// The space a stage adds around its screen, and the least height it
+    /// needs whatever the screen's shape, such as for a column of buttons beside it.
     public struct Chrome: Equatable, Sendable {
         public let horizontal: Double
         public let vertical: Double
+        public let minimumHeight: Double
 
-        public init(horizontal: Double, vertical: Double) {
+        public init(horizontal: Double, vertical: Double, minimumHeight: Double = 0) {
             self.horizontal = horizontal
             self.vertical = vertical
+            self.minimumHeight = minimumHeight
         }
     }
 
@@ -83,10 +86,10 @@ public struct DevicesRailLayout: Equatable, Sendable {
 
     /// The stage's height for a screen of `aspect` (height over width, as
     /// shown) in a rail `width` wide; the whole stage height without one.
-    /// Never under `minimumStageHeight`.
+    /// Never under `minimumStageHeight` or the chrome's minimum.
     public func height(width: Double, aspect: Double?, chrome: Chrome) -> Double {
-        guard fitsScreens, let aspect, aspect > 0 else { return stageHeight }
+        guard fitsScreens, let aspect, aspect > 0 else { return max(stageHeight, chrome.minimumHeight) }
         let fitted = ((width - chrome.horizontal) * aspect + chrome.vertical).rounded(.up)
-        return max(Self.minimumStageHeight, min(stageHeight, fitted))
+        return max(Self.minimumStageHeight, chrome.minimumHeight, min(stageHeight, fitted))
     }
 }

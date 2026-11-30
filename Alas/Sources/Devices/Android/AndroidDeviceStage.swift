@@ -24,6 +24,9 @@ struct AndroidDeviceStage: View {
     @State private var dropTargeted = false
     @State private var pulse = false
 
+    /// The buttons in the gutter; the rail keeps the stage tall enough for them.
+    static let gutterButtons = 8
+
     var body: some View {
         let driver = control.driver(udid: device.serial, at: now)
         let remoteInputReserved = control.remoteInputOwner(udid: device.serial) != nil
