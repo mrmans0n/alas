@@ -286,19 +286,29 @@ private struct ArtifactStoreFixture {
         #expect(try await fixture.publish("big.html", "12345678").version.number == 1)
     }
 
-    @Test func aDamagedIndexFailsThePublish() async throws {
+    private static func versionJSON(_ number: Int) -> String {
+        #"{"number":\#(number),"sha256":"x","byteSize":1,"publishedAt":"2026-11-30T00:00:00Z"}"#
+    }
+
+    @Test(arguments: [
+        "{",
+        #"{"schema":1,"artifacts":[{"path":"status.html","title":"S","titleIsExplicit":false,"kind":"html","versions":[]}]}"#,
+        #"{"schema":1,"artifacts":[{"path":"status.html","title":"S","titleIsExplicit":false,"kind":"html","versions":["#
+            + versionJSON(2) + "," + versionJSON(1) + "]}]}",
+    ])
+    func aDamagedIndexFailsThePublish(contents: String) async throws {
         let fixture = try ArtifactStoreFixture()
         defer { fixture.remove() }
         _ = try await fixture.publish("status.html", "one")
         let index = fixture.directory.appendingPathComponent("index.json")
-        try Data("{".utf8).write(to: index)
+        try Data(contents.utf8).write(to: index)
         do {
             _ = try await fixture.publish("status.html", "two")
             Issue.record("the publish succeeded over a damaged index")
         } catch let error as ArtifactPublishError {
             #expect(error.code == "store_failed")
         }
-        #expect(try Data(contentsOf: index) == Data("{".utf8))
+        #expect(try Data(contentsOf: index) == Data(contents.utf8))
         let names = try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)
         #expect(!names.contains { $0.hasPrefix("index.json.broken-") })
     }
@@ -321,9 +331,9 @@ private struct ArtifactStoreFixture {
     @Test func aLongNoteIsCut() async throws {
         let fixture = try ArtifactStoreFixture()
         defer { fixture.remove() }
-        let note = String(repeating: "a", count: 300) + String(repeating: "b", count: 300)
+        let note = String(repeating: "e\u{301}", count: 300)
         let publication = try await fixture.publish("status.html", "one", note: note)
-        #expect(publication.version.note == String(note.prefix(500)))
-        #expect(try await fixture.store.artifacts().first?.latest.note?.count == 500)
+        #expect(publication.version.note?.unicodeScalars.count == 500)
+        #expect(try await fixture.store.artifacts().first?.latest.note?.unicodeScalars.count == 500)
     }
 }

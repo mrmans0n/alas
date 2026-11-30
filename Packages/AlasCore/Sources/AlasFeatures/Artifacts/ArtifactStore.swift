@@ -8,8 +8,8 @@ public struct ArtifactLimits: Equatable, Sendable {
     public static let maxNoteCharacters = 500
 
     public init(maxVersionBytes: Int = 16 * 1024 * 1024, keptVersions: Int = 20) {
-        self.maxVersionBytes = maxVersionBytes
-        self.keptVersions = keptVersions
+        self.maxVersionBytes = max(0, maxVersionBytes)
+        self.keptVersions = max(1, keptVersions)
     }
 }
 
@@ -131,7 +131,7 @@ public actor ArtifactStore {
             byteSize: bytes.count,
             publishedAt: date,
             sessionId: sessionId,
-            note: note.map { String($0.prefix(ArtifactLimits.maxNoteCharacters)) })
+            note: note.map { String(String.UnicodeScalarView($0.unicodeScalars.prefix(ArtifactLimits.maxNoteCharacters))) })
         let kind = existing?.kind ?? ArtifactKind.of(path: relativePath)
         let resolvedTitle: String
         let explicit: Bool
@@ -185,11 +185,16 @@ public actor ArtifactStore {
 
     private func loadIndex() throws -> Index {
         guard FileManager.default.fileExists(atPath: indexURL.path) else { return Index() }
-        do {
-            return try persistence.read(Index.self, from: indexURL)
-        } catch {
-            throw ArtifactPublishError.storeFailed("the artifact index at \(indexURL.path) is unreadable")
+        let unreadable = ArtifactPublishError.storeFailed("the artifact index at \(indexURL.path) is unreadable")
+        guard let index = try? persistence.read(Index.self, from: indexURL) else { throw unreadable }
+        // Every history must be non-empty and strictly increasing, and paths unique,
+        // or `latest` traps and numbering repeats.
+        let historiesHold = index.artifacts.allSatisfy { artifact in
+            !artifact.versions.isEmpty
+                && zip(artifact.versions, artifact.versions.dropFirst()).allSatisfy { $0.number < $1.number }
         }
+        guard historiesHold, Set(index.artifacts.map(\.path)).count == index.artifacts.count else { throw unreadable }
+        return index
     }
 
     private func saveIndex(_ index: Index) throws {
