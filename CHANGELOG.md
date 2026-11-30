@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Artifacts.** An agent can publish a file from its worktree's `.alas/artifacts` folder with `artifact_publish` or `alas artifact publish`. Each publish of the same file adds a version, shown as a transcript card that opens a tab with a version picker and a source view.
+
 ## [0.24.12] - 2026-11-30
 
 ### ✨ Features

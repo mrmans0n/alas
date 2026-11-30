@@ -2026,7 +2026,7 @@ extension WorkspaceCheckoutCoordinatorError: LocalizedError {
         case .cleanupIdentityConflict:
             "The worktree on disk is not the one this checkout created."
         case .cleanupIncomplete:
-            "Cleanup left artifacts behind that need to be acknowledged."
+            "Cleanup left files behind that need to be acknowledged."
         case .cleanupConfirmationRequired:
             "The worktree has changes that need to be confirmed before it can be removed."
         case .lockedStaleRegistration:

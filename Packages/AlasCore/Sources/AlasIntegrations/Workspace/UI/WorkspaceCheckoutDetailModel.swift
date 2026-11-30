@@ -408,7 +408,7 @@ public struct WorkspaceLifecycleConfirmationModel: Equatable, Sendable {
             risks.append("\(unverifiedMemberCount) \(unverifiedMemberCount == 1 ? "member was" : "members were") never verified as removed")
         }
         return WorkspaceLifecycleConfirmationModel(
-            title: risks.isEmpty ? "Forget Workspace Checkout?" : "Forget Workspace Checkout and Preserve Artifacts?",
+            title: risks.isEmpty ? "Forget Workspace Checkout?" : "Forget Workspace Checkout and Keep Leftover Files?",
             risks: risks,
             confirmAction: .forgetCheckout(confirmedPreserveArtifacts: confirmedPreserveArtifacts || !risks.isEmpty),
             canForceDelete: false
