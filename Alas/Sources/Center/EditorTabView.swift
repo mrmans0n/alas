@@ -678,6 +678,7 @@ struct EditorTabView: View {
             : appState.lsp.openFilesUsing(forFile: URL(fileURLWithPath: absolutePath), worktreeRoot: worktreePath)
 
         return EditorLSPStatusBadge(
+            appState: appState,
             status: status,
             serverStatus: appState.lsp.serverStatus(forFile: URL(fileURLWithPath: absolutePath), worktreeRoot: worktreePath),
             supportsOverride: !isExternal,

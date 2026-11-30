@@ -1923,7 +1923,10 @@ final class AppState {
 
     var lsp: WorkspaceLSPManager {
         if let lspManager { return lspManager }
-        let manager = WorkspaceLSPManager(registry: LanguageServerRegistry(userDefined: config.code.languageServers))
+        let manager = WorkspaceLSPManager(
+            registry: LanguageServerRegistry(userDefined: config.code.languageServers),
+            pythonEnvironment: { [weak self] root in self?.config.code.pythonEnvironmentsByWorkspace[root] }
+        )
         lspManager = manager
         return manager
     }

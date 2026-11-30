@@ -534,6 +534,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
         public var showWarningCharacters: Bool = true
         public var warningCharacters: [WarningCharacter] = WarningCharacter.defaults
         public var inlayHints = InlayHintSettings()
+        public var pythonEnvironmentsByWorkspace: [String: String] = [:]
         public var inlayHintsByLanguage: [String: InlayHintSettings] = [:]
         public var codeThemeFamily: String = "default"
 
@@ -552,7 +553,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
                  languageServers, dismissedInstallNudges, userDefinedRecipes,
                  showInvisibleCharacters, showSpaces, showTabs, showLineEndings,
                  showWarningCharacters, warningCharacters, inlayHints, inlayHintsByLanguage,
-                 codeThemeFamily
+                 codeThemeFamily, pythonEnvironmentsByWorkspace
         }
 
         public init(fontFamily: String, fontSize: Int, formatOnSave: Bool, showLineNumbers: Bool, languageServers: [LanguageServerConfig], dismissedInstallNudges: [String], userDefinedRecipes: [String: [InstallRecipe]], showMinimap: Bool = true, showInvisibleCharacters: Bool = false, showSpaces: Bool = true, showTabs: Bool = true, showLineEndings: Bool = true, showWarningCharacters: Bool = true, warningCharacters: [WarningCharacter] = WarningCharacter.defaults, inlayHints: InlayHintSettings = InlayHintSettings(), inlayHintsByLanguage: [String: InlayHintSettings] = [:], codeThemeFamily: String = "default") {
@@ -1102,6 +1103,7 @@ extension AppConfig {
                 inlayHintsByLanguage: (try? codeContainer.decode([String: InlayHintSettings].self, forKey: .inlayHintsByLanguage)) ?? [:],
                 codeThemeFamily: (try? codeContainer.decode(String.self, forKey: .codeThemeFamily)) ?? "default"
             )
+            code.pythonEnvironmentsByWorkspace = (try? codeContainer.decode([String: String].self, forKey: .pythonEnvironmentsByWorkspace)) ?? [:]
             code.migrateLegacyYAMLNudgeState()
         } else {
             code = Code(

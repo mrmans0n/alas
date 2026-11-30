@@ -84,6 +84,26 @@ struct WorkspaceLSPManagerStatusTests {
         return object["id"] as? Int
     }
 
+    @Test func pythonConfigurationSuppliesTheInterpreterOnlyForItsWorkspaceFolder() async throws {
+        let transport = Self.replyingTransport()
+        defer { transport.finish() }
+        let entry = LanguageServerConfig(language: "python", extensions: ["py"], command: "/usr/bin/true",
+                                         args: [], env: [:], rootMarkers: [], enabled: true)
+        let mgr = WorkspaceLSPManager(
+            registry: LanguageServerRegistry(userDefined: [entry]),
+            pythonEnvironment: { $0 == root.path ? ".my env" : nil },
+            makeClient: { _, _, _, language, uri, _ in LSPClient(transport: transport, language: language, rootURI: uri) }
+        )
+        let file = root.appendingPathComponent("main.py")
+        let client = try #require(await mgr.openDocument(worktreeRoot: root, fileURL: file, languageId: "python", text: ""))
+        let request = #"{"id":"config","method":"workspace/configuration","params":{"items":[{"section":"python","scopeUri":"\#(root.lspURI)"},{"section":"python","scopeUri":"file:///other"}]}}"#
+        await client.handle(frame: Data(request.utf8))
+        await client.inbound[.string("config")]?.task.value
+        let reply = try #require(transport.sent.last)
+        let result = try LSPJSONValue.decode(from: Data(reply.utf8))["result"]
+        #expect(result == .array([.object(["pythonPath": .string(root.appendingPathComponent(".my env/bin/python").path)]), .null]))
+    }
+
     @Test func documentStatusIsNoneBeforeOpen() {
         let mgr = manager()
         #expect(mgr.documentStatus(forFile: fileURL, worktreeRoot: root) == .none)

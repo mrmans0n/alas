@@ -60,3 +60,50 @@ struct LSPServerStatusDetail: View {
         }
     }
 }
+
+/// A personal Pyright setting for the root served by this process.
+struct PythonEnvironmentField: View {
+    let status: LSPServerStatus
+    let appState: AppState
+
+    @State private var draft = ""
+    @State private var error: String?
+
+    private var saved: String { appState.config.code.pythonEnvironmentsByWorkspace[status.workspacePath] ?? "" }
+    private var path: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Python virtual environment").font(.caption.bold())
+            Text(RemotePath.display(status.workspacePath))
+                .font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).help(RemotePath.display(status.workspacePath))
+            HStack {
+                TextField("Default", text: $draft)
+                    .accessibilityLabel("Virtual environment folder")
+                    .onSubmit { apply() }
+                Button("Apply") { apply() }.disabled(path == saved)
+            }
+            if let error {
+                Text(error).foregroundStyle(.red).font(.caption)
+            } else {
+                Text("Enter a folder such as .venv or an absolute path. Clear to use Pyright’s default.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .onAppear { draft = saved }
+        .onChange(of: draft) { error = nil }
+    }
+
+    private func apply() {
+        guard path != saved else { return }
+        if !path.isEmpty, status.remoteHost == nil,
+           !FileManager.default.isExecutableFile(atPath: status.pythonInterpreter(in: path).path) {
+            error = "This folder needs an executable bin/python."
+            return
+        }
+        appState.config.code.pythonEnvironmentsByWorkspace[status.workspacePath] = path.isEmpty ? nil : path
+        appState.saveConfig()
+        Task { await appState.lsp.pythonEnvironmentDidChange(forWorkspace: status.workspacePath) }
+    }
+}

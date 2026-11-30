@@ -55,6 +55,17 @@ public final class LSPServerStatus {
         self.remoteHost = remoteHost
     }
 
+    /// Remote marker discovery can return a path on the host or an Alas virtual path.
+    public var workspacePath: String {
+        remoteHost.map { RemotePath.virtual(host: $0, realPath: RemotePath.realPath(root)) } ?? root
+    }
+
+    public func pythonInterpreter(in environment: String) -> URL {
+        let workspace = URL(fileURLWithPath: RemotePath.realPath(root), isDirectory: true)
+        return URL(fileURLWithPath: environment, isDirectory: true, relativeTo: workspace)
+            .appendingPathComponent("bin/python", isDirectory: false)
+    }
+
     /// A fresh process for this server is starting (spawn or restart).
     public func reset() {
         initialized = false

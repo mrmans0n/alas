@@ -300,6 +300,7 @@ enum DesignCaptureCode {
                     LSPServerChipStrip(chips: Array(chips.prefix(3)), appState: appState)
                     LSPServerChipStrip(chips: chips + chips, appState: appState)
                     EditorLSPStatusBadge(
+                        appState: appState,
                         status: .ready(language: "swift", command: "sourcekit-lsp"), serverStatus: nil,
                         availableLanguages: { [] }, openFilesUsingLanguage: 2,
                         onRestart: {}, onOverride: { _ in }, onOpenSettings: {}, onInstall: {}

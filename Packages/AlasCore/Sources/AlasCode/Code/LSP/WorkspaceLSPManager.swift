@@ -173,6 +173,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
 
     private var registry: LanguageServerRegistry
     private let makeClient: (_ executable: URL, _ arguments: [String], _ environment: [String: String], _ language: String, _ rootURI: String, _ remoteHost: String?) -> LSPClient
+    private let pythonEnvironment: (_ workspacePath: String) -> String?
     private let remoteLSPAvailable: (_ command: String, _ host: String, _ environment: [String: String]) async -> Bool
 
     /// Cached per-language availability so the status badge doesn't re-run
@@ -187,6 +188,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
 
     public init(
         registry: LanguageServerRegistry,
+        pythonEnvironment: @escaping (_ workspacePath: String) -> String? = { _ in nil },
         makeAvailability: @escaping () -> LanguageServerAvailability = { LanguageServerAvailability() },
         remoteLSPAvailable: @escaping (_ command: String, _ host: String, _ environment: [String: String]) async -> Bool = { command, host, environment in
             await RemoteLSPLauncher.isAvailable(command: command, host: host, env: environment)
@@ -202,6 +204,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.registry = registry
+        self.pythonEnvironment = pythonEnvironment
         self.makeAvailability = makeAvailability
         self.cachedAvailability = makeAvailability()
         self.remoteLSPAvailable = remoteLSPAvailable
@@ -1024,6 +1027,11 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// Indentation uses the same document-derived options as explicit formatting.
     /// Unknown sections and scopes never borrow configuration from another holder.
     private func configurationValue(scope: String?, section: String?, key: Key) -> LSPJSONValue {
+        if section == "python", let status = statuses[key], status.language == "python",
+           let scope, let folder = URL(string: scope), folder.isFileURL, folder.path == status.workspacePath,
+           let environment = pythonEnvironment(status.workspacePath), !environment.isEmpty {
+            return .object(["pythonPath": .string(status.pythonInterpreter(in: environment).path)])
+        }
         guard let scope, let holder = holders[key], holder.openedURIs.contains(scope),
               let text = holder.texts[scope] else { return .null }
         let options = LSPFormattingOptions.inferred(from: text)
@@ -1087,6 +1095,14 @@ public final class WorkspaceLSPManager: DocumentFormatter {
             return .unavailable(language: entry.language, reason: reason)
         case .abandoned:
             preconditionFailure("lease claims are never abandoned")
+        }
+    }
+
+    /// Pyright pulls the new interpreter through workspace/configuration after this notification.
+    public func pythonEnvironmentDidChange(forWorkspace workspacePath: String) async {
+        for (key, status) in statuses where status.language == "python" && status.workspacePath == workspacePath {
+            guard let holder = holders[key], await holder.ready.value else { continue }
+            try? await holder.client.didChangeConfiguration()
         }
     }
 
