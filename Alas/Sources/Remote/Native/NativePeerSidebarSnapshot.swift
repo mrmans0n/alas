@@ -514,6 +514,14 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
         }
     }
 
+    /// The host's message for a create, launch or delete that failed.
+    var operationError: String? {
+        switch host?.snapshot.operation {
+        case .createFailed(let message), .launchFailed(let message), .deleteFailed(let message): message
+        case .creating, .preparingDelete, .deleting, .archiving, nil: nil
+        }
+    }
+
     /// The newer of the worktree's own activity and its sessions', in seconds.
     var lastActivity: Double? {
         let latest = max(worktree?.lastActivity ?? 0, Double(updatedAt))
