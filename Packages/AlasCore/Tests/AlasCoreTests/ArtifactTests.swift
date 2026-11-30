@@ -571,24 +571,28 @@ private final class HashCounter: @unchecked Sendable {
         }
     }
 
-    @Test func aRefreshReturnsWhileOthersKeepAsking() async throws {
+    /// Requests keep arriving while scans run; a call still returns after at
+    /// most the pass in flight and one more.
+    @Test(.timeLimit(.minutes(5)))
+    func aRefreshReturnsWhileOthersKeepAsking() async throws {
+        @MainActor final class Storm { var isOver = false }
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
         defer { fixture.remove(); folder.remove() }
         try folder.write("a.html", "one")
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         library.attachFolder(folder.url)
-        let storm = Task {
-            for _ in 0..<200 { await library.refreshFolder() }
+        let storm = Storm()
+        let producer = Task {
+            // Fired without awaiting, so requests land during successive scans.
+            while !storm.isOver {
+                Task { await library.refreshFolder() }
+                await Task.yield()
+            }
         }
-        let finished = Task {
-            await library.refreshFolder()
-            return ContinuousClock.now
-        }
-        let started = ContinuousClock.now
-        let end = await finished.value
-        #expect(end - started < .seconds(30))
-        await storm.value
+        await library.refreshFolder()
+        storm.isOver = true
+        await producer.value
         #expect(library.folder.entries.map(\.path) == ["a.html"])
     }
 

@@ -132,9 +132,12 @@ public final class ArtifactLibrary {
     }
 
     /// The published file as the scan would list it, by the same rules as publishing:
-    /// a visible regular file inside the folder, not a symlink.
+    /// a visible regular file inside the folder, not a symlink, under the
+    /// published spelling. After a case-only rename it is missing, and the
+    /// renamed file is listed as its own entry.
     private nonisolated static func entry(path: String, folder: URL) -> ArtifactFolderEntry? {
         guard case .success(let resolved) = ArtifactPathPolicy.resolve(path, folder: folder),
+              resolved.relativePath == path,
               let values = try? resolved.file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         else { return nil }
         return ArtifactFolderEntry(
