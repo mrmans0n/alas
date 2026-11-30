@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.12] - 2026-11-30
+
+### ✨ Features
+
+- **Review and ship from the web.** A full-scope browser can now comment on local diffs and send feedback to an agent; inspect pull request checks, shepherd status, threads, and diffs; reply, resolve, draft line comments, and submit reviews; stage or discard files and individual hunks; and commit, fetch, pull, or push worktree changes ([#2796](https://github.com/mrmans0n/alas/pull/2796), [#2804](https://github.com/mrmans0n/alas/pull/2804), [#2806](https://github.com/mrmans0n/alas/pull/2806), [#2814](https://github.com/mrmans0n/alas/pull/2814), [#2818](https://github.com/mrmans0n/alas/pull/2818), [#2820](https://github.com/mrmans0n/alas/pull/2820)).
+- **More web tools.** On supported Mac app hosts, the web client can ask `/btw` side questions, request an on-device recap for an idle session when summaries are enabled, and have the configured AI tool draft a commit message ([#2821](https://github.com/mrmans0n/alas/pull/2821), [#2822](https://github.com/mrmans0n/alas/pull/2822), [#2825](https://github.com/mrmans0n/alas/pull/2825)).
+- **More from iPhone.** On hosts that advertise support, iPhone can ask `/btw` side questions and use the host's configured AI tool to draft staged commit messages ([#2815](https://github.com/mrmans0n/alas/pull/2815), [#2819](https://github.com/mrmans0n/alas/pull/2819)).
+- **Symbols in remote mentions.** With the app host's symbol index, phone and paired Mac viewers now get project functions and types in `@` suggestions and a dedicated Symbols scope ([#2823](https://github.com/mrmans0n/alas/pull/2823), [#2831](https://github.com/mrmans0n/alas/pull/2831)).
+- **Plugin workspace footer.** Plugin API 19 can publish labels, meters, reset countdowns, and commands to a compact native footer that follows the selected project ([#2812](https://github.com/mrmans0n/alas/pull/2812)).
+- **Richer agent feedback.** Claude command cards stream output while foreground commands run, supported tool calls link to their child sessions, and supported adapters can show each model's effort levels while keeping a compatible effort across a model switch ([#2805](https://github.com/mrmans0n/alas/pull/2805), [#2811](https://github.com/mrmans0n/alas/pull/2811), [#2816](https://github.com/mrmans0n/alas/pull/2816)).
+- **Clearer policy and rate-limit states.** When a compatible Claude adapter reports a managed sideload refusal, MCP status explains the policy instead of offering an ineffective transport switch. Rejected limits with a structured reset time can hold the turn until that reset ([#2803](https://github.com/mrmans0n/alas/pull/2803), [#2813](https://github.com/mrmans0n/alas/pull/2813)).
+- **Safer rewinds.** For an earlier message with a checkpoint, the edit confirmation can continue into the existing selective file-restore flow after the rewind succeeds ([#2824](https://github.com/mrmans0n/alas/pull/2824)).
+- **Smoother composer.** The Mac composer now animates its height as a draft gains or loses lines ([#2829](https://github.com/mrmans0n/alas/pull/2829)).
+- **Optional home-folder workspace.** A new off-by-default debug setting can pin a No project entry that starts terminals and agent sessions in the home folder ([#2827](https://github.com/mrmans0n/alas/pull/2827)).
+
+### 🐛 Fixes
+
+- **Review anchors.** Quoted local-diff comments on the Mac follow uniquely matching code after it moves, and Mac and iPhone labels show the relocated line ([#2794](https://github.com/mrmans0n/alas/pull/2794), [#2807](https://github.com/mrmans0n/alas/pull/2807)).
+- **Subagent lifecycle.** A stop received while a child starts is applied before the child reads as ready, a child state sent after a load response stays live, and the short idle gap before a follow-up no longer emits an early extra finish ([#2799](https://github.com/mrmans0n/alas/pull/2799), [#2808](https://github.com/mrmans0n/alas/pull/2808), [#2809](https://github.com/mrmans0n/alas/pull/2809)).
+- **Remote mentions.** SSH worktrees now list their files and reconstructed folders in the `@` picker ([#2810](https://github.com/mrmans0n/alas/pull/2810)).
+- **Diff parsing.** Real hunk content beginning with `++` or `--` is no longer mistaken for file headers, so those lines stay visible and later line numbers remain aligned ([#2826](https://github.com/mrmans0n/alas/pull/2826)).
+- **iPhone navigation and layout.** The tab bar stays hidden on pages pushed from a compact-width session, long list items show their final line, and the `/btw` sheet keeps its first row clear of the Close and Keep controls ([#2800](https://github.com/mrmans0n/alas/pull/2800), [#2828](https://github.com/mrmans0n/alas/pull/2828), [#2830](https://github.com/mrmans0n/alas/pull/2830)).
+- **Visual hierarchy.** The turn card's Review changes button now uses the quieter secondary style ([#2817](https://github.com/mrmans0n/alas/pull/2817)).
+
+### 🏗️ Internal
+
+- Claude turn settling is inferred from the adapter version instead of the retired fork advertisement ([#2798](https://github.com/mrmans0n/alas/pull/2798)).
+- CI runs AlasCore tests, the iOS build, and script harnesses alongside the main build path while keeping them in the Swift success gate ([#2802](https://github.com/mrmans0n/alas/pull/2802)).
+- Both generated Homebrew casks now require macOS 15, with an isolated generator harness enforcing the requirement ([#2832](https://github.com/mrmans0n/alas/pull/2832)).
+
 ## [0.24.11] - 2026-11-28
 
 ### ✨ Features

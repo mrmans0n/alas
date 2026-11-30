@@ -1,0 +1,16 @@
+{
+  "version": "0.24.12",
+  "headline": {
+    "title": "Review and Ship from the Web",
+    "body": "On a compatible host, review pull requests, comment on diffs, and stage, commit, push, or pull changes from the web client.",
+    "media": "media/0.24.12-review-and-ship-web.png"
+  },
+  "also": [
+    {
+      "title": "Ask /btw on iPhone and Web"
+    },
+    {
+      "title": "Plugin Workspace Footer"
+    }
+  ]
+}
