@@ -125,8 +125,10 @@ public actor ArtifactStore {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         // `open` with O_CREAT and no O_TRUNC: every process locks the same
         // inode. `FileManager.createFile` replaces the file, so two racers
-        // could each lock a different one.
-        let lock = open(directory.appendingPathComponent("index.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        // could each lock a different one. Read-only, because `flock` needs no
+        // write access and closing a writable descriptor raises inotify's
+        // IN_CLOSE_WRITE, which would wake the library watching this directory.
+        let lock = open(Self.lockURL(in: directory).path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
         guard lock >= 0 else {
             throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
         }
@@ -136,6 +138,11 @@ public actor ArtifactStore {
         }
         defer { _ = flock(lock, LOCK_UN) }
         return try body()
+    }
+
+    /// The file every process locks around a change to the store in `directory`.
+    public static func lockURL(in directory: URL) -> URL {
+        directory.appendingPathComponent("index.lock")
     }
 
     private func publishUnwrapped(relativePath: String, bytes: Data, title: String?, note: String?,
