@@ -69,8 +69,8 @@ dialog to "leftover files". The `confirmedPreserveArtifacts` identifiers stay.
 
 | Concern | Decision |
 | --- | --- |
-| Identity | The relative path, case-sensitive, without `.` or `..` components. Subfolders are allowed. Entries whose name starts with `.` are ignored. |
-| Kind | From the extension: HTML (`.html`, `.htm`), Markdown (`MarkdownFileType`), image (`ImageFileType`), other. |
+| Identity | The relative path as the volume spells it, without `.` or `..` components. Subfolders are allowed. Entries whose name starts with `.` are ignored. |
+| Kind | From the extension: HTML (`.html`, `.htm`), Markdown (`.md`, `.markdown`, `.mdx`), image (`ImageFileType`), other. |
 | Title | The `title` given at publish, else the HTML `<title>`, else the first Markdown `#` heading, else the file name. At most 120 Unicode scalars. Derivation reads the first 64 KiB. |
 | Version | Numbered from 1. Records the SHA-256, byte size, publish time, publishing session id when there is one, and an optional note of at most 500 characters. |
 | Unchanged content | Publishing bytes whose hash equals the latest Version adds nothing and returns that Version with `unchanged: true`. A new `title` is still stored. |
@@ -78,7 +78,7 @@ dialog to "leftover files". The `confirmedPreserveArtifacts` identifiers stay.
 | Retention | The newest 20 Versions of each Artifact. Blobs no Version references are deleted. |
 | Listing | At most 500 files per folder, most recently modified first. The list says when it is cut. |
 | Owner | The Session Owner. All its sessions and terminals see and publish the same Artifacts. |
-| Lifetime | When the owner's persisted session history is deleted, its Artifacts go with it, except Kept ones. |
+| Lifetime | When the worktree is deleted or the Workspace Checkout is forgotten, its Artifacts are deleted, except Kept ones. Alas keeps the session database past that point, so a card whose Artifact is gone says it is no longer available. |
 | Deleted file | A Published Artifact whose file is gone stays, with its Versions and no working copy. |
 | HTML policy | The non-question policy of `RemoteVisualAidWebPolicy`: scripts run, HTTPS static resources load, `connect-src 'none'`. |
 
@@ -87,9 +87,10 @@ dialog to "leftover files". The `confirmedPreserveArtifacts` identifiers stay.
 ### Folder
 
 Alas sets `ALAS_ARTIFACTS_DIR` to the Artifacts Folder for ACP agents
-(`AlasCLIEnvInjection.environment`) and for terminals (`EnvBuilder.build`). On
-a Machine it is the path on that host. Alas does not create the folder; the
-agent does, with `mkdir -p`.
+(`AlasCLIEnvInjection.environment`), for worktree terminals
+(`EnvBuilder.build`) and for a Workspace Checkout's shared terminal
+(`TerminalService.checkoutLaunchContext`). On a Machine it is the path on that
+host. Alas does not create the folder; the agent does, with `mkdir -p`.
 
 For a git owner, Alas appends `.alas/artifacts/` to the worktree's
 `info/exclude` when a session or terminal starts, with
@@ -146,8 +147,8 @@ A UI-free `ArtifactStore` in `Packages/AlasCore`, so the headless host can use
 it. It lives in the data directory of the host that owns the session:
 
 ```
-artifacts/<owner.storageKey>/        index and blobs for one Session Owner
-artifacts/kept/<scope id>/           Kept Artifacts whose owner is gone
+artifacts/owners/<owner.storageKey>/   index and blobs for one Session Owner
+artifacts/kept/<scope id>/             Kept Artifacts whose owner is gone
 ```
 
 Blobs are named by SHA-256, so equal content is stored once per owner. One
@@ -224,9 +225,12 @@ Rendering reuses what exists:
   is; a fragment is wrapped in `frame.html` so theme variables apply. The 512
   KiB check belongs to `ACPVisualAid` and does not apply. The page counts
   against `VisualAidPageBudget`.
-- Markdown: the read-only preview from `MarkdownPreviewController`.
-- Image: the view behind `ImagePreviewTabView`.
-- Other: `BinaryPreviewTabView`.
+- Markdown: the transcript's renderer, `ACPMarkdownText`, in a scroll view,
+  so `visual` and `chart` fences draw too.
+- Image: an `NSImage` made from the Version's bytes. `ImagePreviewTabView`
+  reads a worktree file, which a Version is not.
+- Other: a placeholder with the kind and size. `BinaryPreviewTabView` also
+  needs a worktree file.
 
 ### Export
 
@@ -282,8 +286,10 @@ the session shown as working.
 ## Left to the builder
 
 - The index format of `ArtifactStore`.
-- Where owner deletion calls the store: the point that removes an owner's
-  session database.
+- Where owner deletion calls the store. Alas does not delete an owner's
+  session database today, so the store needs its own calls: where a deleted
+  worktree's state is cleaned up, and where a Workspace Checkout is
+  forgotten.
 - How the working copy is compared with the latest Version without hashing
   on every file event.
 - How the rail and an open Working copy refresh for a Machine. Refreshing
@@ -295,10 +301,13 @@ the session shown as working.
 
 ## Slices
 
-1. Store, `artifact_publish` and the CLI, the transcript card, and the tab,
-   for local owners.
-2. The folder watcher, the right-rail list, and Publish and Delete from it.
-3. Keep and the export menu.
+1. Store, `artifact_publish` and the CLI, the transcript card, and the tab
+   with its Version picker, for local owners.
+2. The folder watcher, Working copy in the tab, the right-rail list, and
+   Publish and Delete from it.
+3. Keep, deleting Artifacts with their owner, the checkout root cleanup, and
+   the export menu. Until this slice, deleting a worktree leaves its
+   Artifacts in the store.
 4. Machines and SSH sessions.
 5. Phone and paired Macs.
 6. Claude Code's Artifact tool, independent of the others.
