@@ -54,6 +54,11 @@ public struct ArtifactKeptItem: Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The same while the owner lives and after it is gone.
-    public var id: String { "\(ownerKey)\u{0}\(artifact.path)" }
+    /// Carries the source: a live owner and a gone one can share a key and a path.
+    public var id: String {
+        switch source {
+        case .owner(let key, _): "owner\u{0}\(key)\u{0}\(artifact.path)"
+        case .removed(let scope, let origin): "kept\u{0}\(scope)\u{0}\(origin.ownerKey)\u{0}\(artifact.path)"
+        }
+    }
 }

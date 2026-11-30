@@ -97,25 +97,16 @@ extension ArtifactsAPI {
     /// Deletes a kept artifact of a gone owner (Unkeep there means delete).
     /// The last one takes its kept store with it. Throws `ArtifactPublishError`.
     public func deleteKept(scope: String, ownerKey: String, path: String) async throws {
-        let library = keptLibrary(scope: scope, ownerKey: ownerKey)
-        try await library.delete(path: path)
-        core.artifactKeptRevision += 1
-        guard library.artifacts.isEmpty else { return }
-        core.forgetKeptArtifactLibrary(scope: scope, ownerKey: ownerKey)
         let root = core.artifactsRoot
         let directory = Paths.artifactsKeptDir(scope: scope, ownerKey: ownerKey, root: root)
         let scopeDirectory = Paths.artifactsKeptScopeDir(scope: scope, root: root)
-        let origin = ArtifactOrigin(ownerKey: ownerKey, displayName: ownerKey, removedAt: Date())
         try await Task.detached {
-            // The origin first: removing the store's own files then leaves its
-            // directories empty, so they are pruned up to the scope's.
-            let originURL = directory.appendingPathComponent("origin.json")
-            if FileManager.default.fileExists(atPath: originURL.path) {
-                try FileManager.default.removeItem(at: originURL)
-            }
-            try ArtifactStore.removeOwner(
-                directory: directory, ownersRoot: scopeDirectory, keptDirectory: nil, origin: origin)
+            try ArtifactStore.deleteKept(path: path, directory: directory, keptScopeRoot: scopeDirectory)
         }.value
+        core.artifactKeptRevision += 1
+        guard let library = core.cachedKeptArtifactLibrary(scope: scope, ownerKey: ownerKey) else { return }
+        await library.reload()
+        if library.artifacts.isEmpty { core.forgetKeptArtifactLibrary(scope: scope, ownerKey: ownerKey) }
     }
 
     /// Kept artifacts of every live local owner in the scope, except

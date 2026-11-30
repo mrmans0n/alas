@@ -1125,4 +1125,34 @@ private struct ArtifactsAPIFixture {
         #expect(seenByOther.first?.source == .owner(key: keeping.id, displayName: "keeping"))
         #expect(await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: keeping.id).isEmpty)
     }
+
+    @Test func deletingTheLastKeptArtifactRemovesItsKeptStore() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let key = Worktree.makeId(path: URL(fileURLWithPath: "/srv/repo/.worktrees/feature"))
+        try await fixture.publish("a.html", "one", owner: key)
+        try await fixture.publish("b.html", "two", owner: key)
+        try await fixture.api.setKept(ownerKey: key, path: "a.html", kept: true)
+        try await fixture.api.setKept(ownerKey: key, path: "b.html", kept: true)
+        await fixture.api.removeOwner(.worktree(key), scope: .project("p"), displayName: "feature")
+        let scopeDirectory = Paths.artifactsKeptScopeDir(scope: "project-p", root: fixture.root.url)
+        let keptDirectory = Paths.artifactsKeptDir(scope: "project-p", ownerKey: key, root: fixture.root.url)
+
+        try await fixture.api.deleteKept(scope: "project-p", ownerKey: key, path: "a.html")
+        let left = ArtifactStore(directory: keptDirectory)
+        #expect(try await left.artifacts().map(\.path) == ["b.html"])
+        #expect(try await left.data(path: "b.html", version: 1) == Data("two".utf8))
+
+        try await fixture.api.deleteKept(scope: "project-p", ownerKey: key, path: "b.html")
+        #expect(!FileManager.default.fileExists(atPath: keptDirectory.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scopeDirectory.path).isEmpty)
+    }
+
+    @Test func aLiveAndAGoneOwnerWithTheSameKeyListDistinctItems() {
+        let kept = artifact("a.html", latest: "one")
+        let origin = ArtifactOrigin(ownerKey: "/srv/w", displayName: "w", removedAt: .distantPast)
+        let live = ArtifactKeptItem(source: .owner(key: "/srv/w", displayName: "w"), artifact: kept)
+        let gone = ArtifactKeptItem(source: .removed(scope: "project-p", origin: origin), artifact: kept)
+        #expect(live.id != gone.id)
+    }
 }

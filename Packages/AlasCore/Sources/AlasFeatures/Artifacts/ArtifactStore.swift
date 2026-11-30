@@ -128,16 +128,7 @@ public actor ArtifactStore {
     public func delete(path: String) throws {
         try wrapped {
             try files.withLock(creating: false) {
-                var index = try files.loadIndex()
-                guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
-                    throw ArtifactPublishError.notFound("no artifact at \(path)")
-                }
-                let removed = index.artifacts.remove(at: position)
-                index.retiredNumbers = (index.retiredNumbers ?? [:]).merging(
-                    [path: removed.latest.number], uniquingKeysWith: max)
-                // Save before deleting: a crash leaves an extra blob, never a missing one.
-                try files.saveIndex(index)
-                files.removeUnreferencedBlobs(index)
+                _ = try files.deleteArtifact(path: path)
             }
         }
     }
@@ -202,12 +193,31 @@ public actor ArtifactStore {
         }
     }
 
+    /// Synchronous and lock-holding; call off the main actor. Deletes the
+    /// artifact at `path` from the kept store at `directory`; when it was the
+    /// last one, deletes the store's files under the same lock and prunes
+    /// empty directories up to `keptScopeRoot`. One lock session, so a merge
+    /// from another process is either deleted from or kept whole. Throws
+    /// `ArtifactPublishError.notFound` for an unknown path.
+    public nonisolated static func deleteKept(path: String, directory: URL, keptScopeRoot: URL) throws {
+        let kept = ArtifactStoreFiles(directory: directory)
+        var emptied = false
+        try wrapped {
+            try kept.withLock(creating: false) {
+                guard try kept.deleteArtifact(path: path).artifacts.isEmpty else { return }
+                try kept.removeStoreFiles()
+                emptied = true
+            }
+            if emptied { removeEmptyDirectories(from: directory, upTo: keptScopeRoot) }
+        }
+    }
+
     /// The origin of a kept store, or nil for an owner store.
     public nonisolated static func origin(in directory: URL) -> ArtifactOrigin? {
         try? PersistenceStore().read(ArtifactOrigin.self, from: originURL(in: directory))
     }
 
-    private static func originURL(in directory: URL) -> URL {
+    static func originURL(in directory: URL) -> URL {
         directory.appendingPathComponent("origin.json")
     }
 
@@ -457,11 +467,28 @@ struct ArtifactStoreFiles: Sendable {
         }
     }
 
+    /// Removes the artifact at `path` and every blob no other Version names,
+    /// and returns the saved index. Call under the lock. Throws
+    /// `ArtifactPublishError.notFound` for an unknown path.
+    func deleteArtifact(path: String) throws -> Index {
+        var index = try loadIndex()
+        guard let position = index.artifacts.firstIndex(where: { $0.path == path }) else {
+            throw ArtifactPublishError.notFound("no artifact at \(path)")
+        }
+        let removed = index.artifacts.remove(at: position)
+        index.retiredNumbers = (index.retiredNumbers ?? [:]).merging(
+            [path: removed.latest.number], uniquingKeysWith: max)
+        // Save before deleting: a crash leaves an extra blob, never a missing one.
+        try saveIndex(index)
+        removeUnreferencedBlobs(index)
+        return index
+    }
+
     /// The index goes first, so a crash midway leaves unnamed blobs, never an
-    /// index naming missing ones.
+    /// index naming missing ones. The lock goes last.
     func removeStoreFiles() throws {
         let fileManager = FileManager.default
-        for url in [indexURL, blobsURL, ArtifactStore.lockURL(in: directory)]
+        for url in [indexURL, blobsURL, ArtifactStore.originURL(in: directory), ArtifactStore.lockURL(in: directory)]
             where fileManager.fileExists(atPath: url.path) {
             try fileManager.removeItem(at: url)
         }
