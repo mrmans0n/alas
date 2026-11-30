@@ -8,7 +8,7 @@ struct QueueBadge: View {
     @Binding var open: Bool
 
     var body: some View {
-        let count = RemoteQueueRules.waiting(session.queue).count
+        let count = RemoteQueueRules.waiting(session.queue).count + session.pendingQueue.count
         if count > 0 {
             Button { withAnimation(.snappy) { open.toggle() } } label: {
                 Label("\(count)", systemImage: "list.bullet")
@@ -27,7 +27,7 @@ struct QueueTray: View {
     let session: TranscriptSession
 
     var body: some View {
-        let waiting = RemoteQueueRules.waiting(session.queue)
+        let waiting = RemoteQueueRules.waiting(session.queue) + session.pendingQueue
         let targets = RemoteQueueRules.moveTargets(session.queue)
         let reorder = session.config?.supportsQueueReorder == true
         if !waiting.isEmpty { tray(waiting, targets, reorder) }
@@ -58,7 +58,20 @@ struct QueueTray: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
+    @ViewBuilder
     private func row(_ item: RemoteQueuedPrompt, targets: RemoteQueueMoveTargets?, reorder: Bool) -> some View {
+        if item.id.hasPrefix(TranscriptItem.pendingPrefix) {
+            // Sent, not yet listed by the host: nothing to act on until it is.
+            Text(RemoteQueueRules.displayText(for: item)).font(.subheadline).lineLimit(3)
+                .opacity(0.6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16).padding(.vertical, 8)
+        } else {
+            actionableRow(item, targets: targets, reorder: reorder)
+        }
+    }
+
+    private func actionableRow(_ item: RemoteQueuedPrompt, targets: RemoteQueueMoveTargets?, reorder: Bool) -> some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(RemoteQueueRules.displayText(for: item)).font(.subheadline).lineLimit(3)

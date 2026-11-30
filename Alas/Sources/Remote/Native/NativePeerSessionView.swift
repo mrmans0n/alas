@@ -112,19 +112,35 @@ struct NativePeerSessionView: View {
 
     /// The prompt just sent, dimmed, so it shows before the host's row arrives.
     private func pendingPromptRows(contentMaxWidth: CGFloat) -> [NativePeerTranscriptExtraRow] {
-        guard let pending = client.pendingPrompt, pending.showsInTranscript, !pending.text.isEmpty else { return [] }
+        guard let pending = client.pendingPrompt, pending.showsInTranscript else { return [] }
         let typography = typography
         return [NativePeerTranscriptExtraRow(
             id: "__peer_pending_prompt__",
-            token: ACPRowEqualityToken([pending.text]),
+            token: ACPRowEqualityToken(pending.id),
             content: {
                 AnyView(HStack {
                     Spacer(minLength: 40)
-                    ACPUserMessageText(
-                        text: pending.text, attachments: [], pastedSpans: pending.pastedSpans, typography: typography,
-                        commands: .fixed([]), chipsAbsolutePaths: false, symbolMentions: nil)
-                        .acpUserBubble()
-                        .frame(maxWidth: contentMaxWidth * 0.75, alignment: .trailing)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        if !pending.attachments.isEmpty {
+                            HStack(spacing: 6) {
+                                ForEach(pending.attachments) { attachment in
+                                    if let image = NSImage(data: attachment.data) {
+                                        Image(nsImage: image).resizable().scaledToFill()
+                                            .frame(width: 64, height: 64)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                }
+                            }
+                        }
+                        if !pending.text.isEmpty {
+                            ACPUserMessageText(
+                                text: pending.text, attachments: [], pastedSpans: pending.pastedSpans,
+                                typography: typography, commands: .fixed([]), chipsAbsolutePaths: false,
+                                symbolMentions: nil)
+                                .acpUserBubble()
+                        }
+                    }
+                    .frame(maxWidth: contentMaxWidth * 0.75, alignment: .trailing)
                 }
                 .opacity(0.6))
             }
@@ -151,7 +167,10 @@ struct NativePeerSessionView: View {
         let typography = typography
         let items = transcript.queue.compactMap(NativePeerComposerState.queuedPrompt)
             .filter { ACPTranscriptQueuePolicy.shouldRenderQueueBubble($0) }
-        guard !items.isEmpty else { return [] }
+        // A prompt sent to a busy session, until the host lists it.
+        let pending = client.pendingPrompt.flatMap { $0.showsInTranscript ? nil : $0.queued }
+        let count = items.count + (pending == nil ? 0 : 1)
+        guard count > 0 else { return [] }
         let wireById = Dictionary(
             transcript.queue.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let canClear = online
@@ -160,9 +179,9 @@ struct NativePeerSessionView: View {
         let moveTargets = reorder ? NativePeerComposerState.moveTargets(transcript.queue) : [:]
         var rows: [NativePeerTranscriptExtraRow] = [NativePeerTranscriptExtraRow(
             id: "__peer_queue_header__",
-            token: ACPRowEqualityToken([items.count, canClear ? 1 : 0]),
+            token: ACPRowEqualityToken([count, canClear ? 1 : 0]),
             content: {
-                AnyView(ACPQueueHeader(count: items.count, canClear: canClear, onClear: { client.queueClear() }))
+                AnyView(ACPQueueHeader(count: count, canClear: canClear, onClear: { client.queueClear() }))
             })]
         for (index, item) in items.enumerated() {
             let id = item.id.uuidString
@@ -196,6 +215,21 @@ struct NativePeerSessionView: View {
                         return true
                     }
                     .disabled(!online))
+                }))
+        }
+        if let pending {
+            rows.append(NativePeerTranscriptExtraRow(
+                id: "__peer_queue_pending__",
+                token: ACPRowEqualityToken([pending.id.uuidString, String(count)]),
+                content: {
+                    AnyView(ACPQueueItemRow(
+                        item: pending, position: count, contentMaxWidth: contentMaxWidth, typography: typography,
+                        canMoveUp: false, canMoveDown: false, isHeldByUsageLimit: false,
+                        allowsReordering: false, canRemove: false, canEdit: false,
+                        onPromote: {}, onSendNow: {}, onEdit: {}, onRemove: {}, onRetry: {},
+                        onMoveUp: {}, onMoveDown: {})
+                    .disabled(true)
+                    .opacity(0.6))
                 }))
         }
         return rows

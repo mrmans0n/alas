@@ -235,6 +235,7 @@ final class NativePeerSessions {
     /// A sent prompt awaiting the host's confirmation, as the host will
     /// echo it back in a queue item or a transcript user row.
     struct PendingPrompt: Equatable {
+        let id = UUID()
         let text: String
         let attachments: [NativePeerAttachment]
         let composerDraft: ACPComposerDraft
@@ -243,8 +244,17 @@ final class NativePeerSessions {
         var mentions: [RemoteMention] = []
         var pastedSpans: [ACPPastedTextSpan] = []
         /// Sent to an idle session, so the host runs it at once rather than queue it:
-        /// the transcript shows it as a pending row until the host's row lands.
+        /// the transcript shows it as a pending row until the host's row lands. Otherwise
+        /// it shows as a pending queue row until the host lists it.
         var showsInTranscript = false
+
+        /// The queue row it shows as until the host lists it.
+        var queued: QueuedPrompt {
+            let wire = RemoteQueuedPrompt(id: id.uuidString, text: text, imageCount: attachments.count,
+                                          resourceCount: mentions.count, status: "pending", lastError: nil, scheduledAt: nil)
+            return QueuedPrompt(id: id, blocks: [.text(RemoteQueueRules.displayText(for: wire))],
+                                scheduledAt: nil, status: .pending, lastError: nil)
+        }
 
         func matches(_ item: RemoteQueuedPrompt) -> Bool {
             item.text == text && item.imageCount == attachments.count && item.resourceCount == mentions.count
