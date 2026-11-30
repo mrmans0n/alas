@@ -259,12 +259,22 @@ final class TranscriptSession {
     /// Sent prompts the host has not shown yet, as dimmed user rows, so a send shows at once.
     /// ponytail: a prompt lost with a dropped link and never refused stays pending until the session reopens.
     private var pendingItems: [TranscriptItem] {
-        unsettled.filter { $0.showsInTranscript && !$0.draft.text.isEmpty }.enumerated().map { offset, sent in
+        unsettled.filter(\.showsInTranscript).enumerated().map { offset, sent in
             TranscriptItem(message: RemoteWireMessage(
                 stableId: TranscriptItem.pendingPrefix + sent.id.uuidString, kind: "user", text: sent.draft.text,
-                json: nil, index: state.totalCount + offset, pastedSpans: sent.draft.content.pastedSpans))
+                json: nil, index: state.totalCount + offset,
+                images: sent.draft.images.indices.map { .init(uri: Self.pendingImagePath(sent.id, $0), name: nil) },
+                pastedSpans: sent.draft.content.pastedSpans))
         }
     }
+
+    /// Where a pending row's staged image sits in `images`, so the row draws it without asking the host.
+    private static func pendingImagePath(_ id: UUID, _ index: Int) -> String {
+        TranscriptItem.pendingPrefix + "\(id.uuidString):\(index)"
+    }
+
+    /// Sent prompts headed for the busy session's queue that the host has not listed yet, for the tray.
+    private(set) var pendingQueue: [RemoteQueuedPrompt] = []
     @ObservationIgnored private var lastMentionQuery: String?
     @ObservationIgnored private var lastSummary: RemoteSessionSummary?
 
@@ -393,8 +403,12 @@ final class TranscriptSession {
                          offline: "Your message wasn't sent.")
         guard sent else { return }
         // An idle session runs the prompt at once, so its row is coming; a busy one queues it.
-        unsettled.append(Unsettled(draft: draft, rowFloor: state.totalCount, priorQueue: Set(state.queue.map(\.id)),
-                                   showsInTranscript: state.streamingState == "idle"))
+        let entry = Unsettled(draft: draft, rowFloor: state.totalCount, priorQueue: Set(state.queue.map(\.id)),
+                              showsInTranscript: state.streamingState == "idle")
+        for (index, staged) in draft.images.enumerated() {
+            images[Self.pendingImagePath(entry.id, index)] = .image(staged.thumbnail)
+        }
+        unsettled.append(entry)
         draft = ComposerDraft()
         publish()
         sendCount += 1
@@ -1037,6 +1051,12 @@ final class TranscriptSession {
         }
         if config != state.config { config = state.config }
         if queue != state.queue { queue = state.queue }
+        let pendingQueue = unsettled.filter { !$0.showsInTranscript }.map {
+            RemoteQueuedPrompt(id: TranscriptItem.pendingPrefix + $0.id.uuidString, text: $0.draft.text,
+                               imageCount: $0.draft.images.count, resourceCount: 0, status: "pending",
+                               lastError: nil, scheduledAt: nil, canRemove: false)
+        }
+        if self.pendingQueue != pendingQueue { self.pendingQueue = pendingQueue }
         if canDrive != state.canDrive { canDrive = state.canDrive }
         var holding = settle(\.permission, state.pendingPermission, .permission)
         holding = settle(\.question, state.pendingQuestion, .question) || holding
