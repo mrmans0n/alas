@@ -1,0 +1,38 @@
+{
+  "name": "alas-desktop",
+  "productName": "Alas",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Alas for Linux desktops: a window on the web client an alas-host serves",
+  "homepage": "https://github.com/mrmans0n/alas",
+  "author": "mrmans0n",
+  "license": "MIT",
+  "main": "main.js",
+  "desktopName": "alas-desktop.desktop",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "dist": "electron-builder --linux AppImage deb --x64 --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "io.nlopez.alas.desktop",
+    "files": ["main.js", "preload.js", "target.js", "setup.html", "icon.png"],
+    "directories": { "output": "dist" },
+    "linux": {
+      "executableName": "alas-desktop",
+      "syncDesktopName": true,
+      "icon": "icon.png",
+      "category": "Development",
+      "synopsis": "Agents, worktrees and terminals from an Alas host",
+      "maintainer": "mrmans0n <mrmans0n@users.noreply.github.com>",
+      "artifactName": "alas-desktop-${version}-${arch}.${ext}"
+    },
+    "deb": {
+      "depends": ["libgtk-3-0", "libnotify4", "libnss3", "libxss1", "libxtst6", "xdg-utils", "libatspi2.0-0", "libuuid1", "libsecret-1-0", "libasound2 | libasound2t64"]
+    }
+  }
+}

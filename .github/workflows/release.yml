@@ -328,6 +328,49 @@ jobs:
           name: alas-linux-${{ matrix.arch }}
           path: build/linux/alas-host-*-linux-${{ matrix.arch }}.tar.gz
 
+  linux-desktop:
+    # The Electron shell around the web client; see desktop/. One x64 runner
+    # builds both architectures: electron-builder downloads each Electron
+    # build, and neither the AppImage nor the .deb compiles anything.
+    name: Alas for Linux desktops
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Compute version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "VERSION=${{ inputs.version }}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build AppImage and .deb
+        working-directory: desktop
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm version "$VERSION" --no-git-tag-version
+          npm run dist
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: alas-desktop-linux
+          path: |
+            desktop/dist/alas-desktop-*.AppImage
+            desktop/dist/alas-desktop-*.deb
+
   whats-new-check:
     name: Validate What's New entries
     runs-on: xcode-27
@@ -357,7 +400,7 @@ jobs:
   publish:
     name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [macos-app, linux-host, whats-new-check]
+    needs: [macos-app, linux-host, linux-desktop, whats-new-check]
     timeout-minutes: 10
     steps:
       - name: Checkout (for CHANGELOG.md)
@@ -401,6 +444,8 @@ jobs:
             release-artifacts/**/Alas-*.dmg
             release-artifacts/**/alas-host-*.zip
             release-artifacts/**/alas-host-*-linux-*.tar.gz
+            release-artifacts/**/alas-desktop-*.AppImage
+            release-artifacts/**/alas-desktop-*.deb
             scripts/install-alas-host.sh
 
   update-homebrew:
