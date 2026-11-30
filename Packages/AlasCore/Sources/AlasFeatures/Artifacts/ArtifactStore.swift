@@ -236,9 +236,13 @@ public actor ArtifactStore {
                     index.retiredNumbers?[incoming.path] = nil
                     continue
                 }
-                // The same owner key removed again: its history continues the kept one.
+                // The same owner key removed again: its history continues the kept one. Versions
+                // already there came from an earlier removal that crashed before deleting the owner.
                 let existing = index.artifacts[position]
-                var versions = existing.versions + incoming.versions.numbered(after: existing.latest.number)
+                let fresh = incoming.versions.filter { version in
+                    !existing.versions.contains { $0.sha256 == version.sha256 && $0.publishedAt == version.publishedAt }
+                }
+                var versions = existing.versions + fresh.numbered(after: existing.latest.number)
                 if versions.count > keptVersions {
                     versions.removeFirst(versions.count - keptVersions)
                 }
@@ -380,25 +384,50 @@ struct ArtifactStoreFiles: Sendable {
     /// directory. Reads pass `creating: false` and skip the lock while the
     /// store does not exist, so looking never creates one.
     func withLock<T>(creating: Bool = true, _ body: () throws -> T) throws -> T {
-        let fileManager = FileManager.default
-        let exists = fileManager.fileExists(atPath: directory.path)
-        guard creating || exists else { return try body() }
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        // `open` with O_CREAT and no O_TRUNC: every process locks the same
-        // inode. `FileManager.createFile` replaces the file, so two racers
-        // could each lock a different one. Read-only, because `flock` needs no
-        // write access and closing a writable descriptor raises inotify's
-        // IN_CLOSE_WRITE, which would wake the library watching this directory.
-        let lock = open(ArtifactStore.lockURL(in: directory).path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
-        guard lock >= 0 else {
-            throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
+        guard let lock = try lockDescriptor(creating: creating) else { return try body() }
+        defer {
+            _ = flock(lock, LOCK_UN)
+            close(lock)
         }
-        defer { close(lock) }
-        guard flock(lock, LOCK_EX) == 0 else {
-            throw ArtifactPublishError.storeFailed("cannot lock the artifact store at \(directory.path)")
-        }
-        defer { _ = flock(lock, LOCK_UN) }
         return try body()
+    }
+
+    /// The locked descriptor of `index.lock`, or nil for a read of a store that
+    /// does not exist. An owner removal unlinks the file while holding it, so a
+    /// process that waited on that inode retries on the current file: a lock on
+    /// an unlinked inode excludes nobody who opens the new one.
+    private func lockDescriptor(creating: Bool) throws -> Int32? {
+        let fileManager = FileManager.default
+        let path = ArtifactStore.lockURL(in: directory).path
+        while true {
+            guard creating || fileManager.fileExists(atPath: directory.path) else { return nil }
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            // `open` with O_CREAT and no O_TRUNC: every process locks the same
+            // inode. `FileManager.createFile` replaces the file, so two racers
+            // could each lock a different one. Read-only, because `flock` needs no
+            // write access and closing a writable descriptor raises inotify's
+            // IN_CLOSE_WRITE, which would wake the library watching this directory.
+            let lock = open(path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
+            guard lock >= 0 else {
+                throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
+            }
+            guard flock(lock, LOCK_EX) == 0 else {
+                close(lock)
+                throw ArtifactPublishError.storeFailed("cannot lock the artifact store at \(directory.path)")
+            }
+            var held = stat()
+            var current = stat()
+            guard fstat(lock, &held) == 0 else {
+                _ = flock(lock, LOCK_UN)
+                close(lock)
+                throw ArtifactPublishError.storeFailed("cannot inspect the lock of the artifact store at \(directory.path)")
+            }
+            if stat(path, &current) == 0, current.st_dev == held.st_dev, current.st_ino == held.st_ino {
+                return lock
+            }
+            _ = flock(lock, LOCK_UN)
+            close(lock)
+        }
     }
 
     func loadIndex() throws -> Index {

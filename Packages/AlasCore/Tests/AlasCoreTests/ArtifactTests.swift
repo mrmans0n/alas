@@ -594,6 +594,118 @@ private struct ArtifactStoreFixture {
         #expect(!FileManager.default.fileExists(atPath: area.root.url.appendingPathComponent("kept").path))
         #expect(try area.names(in: area.ownersRoot).isEmpty)
     }
+
+    /// A removal that saved the kept store but crashed before deleting the
+    /// owner's files runs again on the next removal.
+    @Test func removingAnOwnerAgainAfterACrashAddsNothing() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        let backup = area.sources.url.appendingPathComponent("owner-backup")
+        try FileManager.default.copyItem(at: area.ownerDirectory("/r"), to: backup)
+        try area.removeOwner("/r")
+        try FileManager.default.copyItem(at: backup, to: area.ownerDirectory("/r"))
+        try area.removeOwner("/r")
+
+        let kept = ArtifactStore(directory: area.keptDirectory("/r"))
+        #expect(try await kept.artifacts().first?.versions.map(\.number) == [1, 2])
+        #expect(try await kept.data(path: "a.html", version: 2) == Data("two".utf8))
+        #expect(!FileManager.default.fileExists(atPath: area.ownerDirectory("/r").path))
+    }
+
+    /// An owner removal unlinks `index.lock` while holding it. A locker that
+    /// opened that file and waits on it must not enter when it is released while
+    /// a newcomer holds the recreated file. Every step waits on an observed
+    /// state, never on time.
+    @Test func aLockerWaitingOnAnUnlinkedLockWaitsForItsReplacement() throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        let files = ArtifactStoreFiles(directory: fixture.directory)
+        let path = ArtifactStore.lockURL(in: fixture.directory).path
+        let stale = try Self.lockFile(path)
+        let staleInode = try Self.inode(of: stale)
+        let race = LockRace()
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            race.finish(sawNewcomer: try? files.withLock { race.newcomerHolds })
+            finished.signal()
+        }
+
+        try Self.waitUntil { Self.isOpen(staleInode, except: stale) }
+        #expect(unlink(path) == 0)
+        let newcomer = try Self.lockFile(path)
+        let newInode = try Self.inode(of: newcomer)
+        race.newcomerHolds = true
+        Self.release(stale)
+        // The waiter either entered (the race) or reopened the new file to wait on it.
+        try Self.waitUntil { race.isFinished || Self.isOpen(newInode, except: newcomer) }
+        race.newcomerHolds = false
+        Self.release(newcomer)
+        finished.wait()
+        #expect(race.result == .some(false))
+    }
+
+    private final class LockRace: @unchecked Sendable {
+        private let lock = NSLock()
+        private var holds = false
+        private var outcome: Bool??
+
+        var newcomerHolds: Bool {
+            get { lock.withLock { holds } }
+            set { lock.withLock { holds = newValue } }
+        }
+
+        var isFinished: Bool { lock.withLock { outcome != nil } }
+        var result: Bool? { lock.withLock { outcome ?? nil } }
+
+        func finish(sawNewcomer: Bool?) {
+            lock.withLock { outcome = .some(sawNewcomer) }
+        }
+    }
+
+    private struct Inode: Equatable {
+        let device: dev_t
+        let number: ino_t
+    }
+
+    private static func lockFile(_ path: String) throws -> Int32 {
+        let descriptor = open(path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(descriptor >= 0)
+        try #require(flock(descriptor, LOCK_EX) == 0)
+        return descriptor
+    }
+
+    private static func release(_ descriptor: Int32) {
+        _ = flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
+
+    private static func inode(of descriptor: Int32) throws -> Inode {
+        var info = stat()
+        try #require(fstat(descriptor, &info) == 0)
+        return Inode(device: info.st_dev, number: info.st_ino)
+    }
+
+    /// Whether a descriptor of this process other than `except` names `inode`.
+    private static func isOpen(_ inode: Inode, except: Int32) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? []
+        return names.compactMap(Int32.init).contains { descriptor in
+            guard descriptor != except else { return false }
+            var info = stat()
+            return fstat(descriptor, &info) == 0 && Inode(device: info.st_dev, number: info.st_ino) == inode
+        }
+    }
+
+    private static func waitUntil(_ condition: () -> Bool) throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "the waiting locker never reached the expected state")
+            sched_yield()
+        }
+    }
 }
 
 /// An artifacts root whose owner stores are keyed like worktree paths, and
