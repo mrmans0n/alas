@@ -261,6 +261,7 @@ function onActiveOpen() {
 function onActiveClose() {
   failCreateOnDisconnect();
   sideQuestionDisconnected();
+  staleSends();
   terminals.disconnected();
   if (closeState(everConnected) === "loading") {
     // Initial load still in progress — keep the neutral loading overlay up
@@ -3751,6 +3752,7 @@ function applySnapshot(msg) {
   requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
   syncStreamingState(msg.streamingState);
   refreshTurnChanges();
+  settleSends(msg.messages);
 }
 
 function applyDelta(msg) {
@@ -3766,6 +3768,7 @@ function applyDelta(msg) {
   const box = $("messages");
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 120;
   msg.upserts.forEach(m => upsertMessage(m));
+  settleSends(msg.upserts);
   syncStreamingState(msg.streamingState);
   refreshTurnChanges();
   if (atBottom) requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
@@ -3781,6 +3784,7 @@ function applyTurnCaptions(msg) {
 function applyQueueState(msg) {
   if (msg.sessionId !== currentSession) return;
   queueItems = msg.items || [];
+  settleSends([]);
   renderQueue();
   renderDriveBar(lastStreamingState);
 }
@@ -3858,7 +3862,7 @@ function renderQueue() {
   // one, for the entire duration of the turn.
   const visible = queueItems.filter(i => i.status !== "sending");
   box.classList.toggle("hidden", visible.length === 0);
-  if (visible.length === 0) return;
+  if (visible.length === 0) return appendPendingQueueRows(box);
 
   const waiting = queueBadgeCount();
   if (waiting > 1) {
@@ -3873,6 +3877,7 @@ function renderQueue() {
   }
 
   visible.forEach(item => box.appendChild(queuedRow(item)));
+  appendPendingQueueRows(box);
 }
 
 // Only ever called with a `.pending` item — renderQueue() filters `.sending`
@@ -6149,7 +6154,7 @@ function composerAction(streamingState, hasText, backgroundWork = false) {
 // Mirrors ACPSession.visibleQueueCount: the in-flight .sending head gets its
 // own bubble but is not part of the "still waiting" count.
 function queueBadgeCount() {
-  return queueItems.filter(i => i.status !== "sending").length;
+  return queueItems.filter(i => i.status !== "sending").length + shownSends(false).length;
 }
 
 function renderDriveBar(streamingState) {
@@ -6239,6 +6244,7 @@ function submitPrompt(intent) {
   };
   if (mentions.length) message.mentions = mentions;
   send(message);
+  noteSent(text, pendingAttachments);
   lastSentText = text;                               // keep until the server accepts (or rejects) it
   lastSentAttachments = pendingAttachments;          // ditto for the staged images
   lastSentMentions = mentions;
@@ -6248,12 +6254,88 @@ function submitPrompt(intent) {
   renderDriveBar(lastStreamingState);
 }
 
+// Prompts sent to the open session that the host hasn't shown yet, drawn dimmed at once so a send
+// doesn't seem to lag: a user row at the transcript's tail when the session was idle, a queue row when
+// it was busy, since the host queues it. { id, sessionId, text, attachments, rowFloor, priorQueue,
+// inTranscript, stale }
+let unsettledSends = [];
+
+function noteSent(text, attachments) {
+  let rowFloor = transcriptMeta ? transcriptMeta.totalCount : 0;
+  for (const m of messages.values()) if (m.index >= rowFloor) rowFloor = m.index + 1;
+  unsettledSends.push({ id: newUUID(), sessionId: currentSession, text, attachments, rowFloor,
+                        priorQueue: new Set(queueItems.map(i => i.id)), inTranscript: lastStreamingState === "idle", stale: false });
+  renderPendingSends();
+  renderQueue();
+  const box = $("messages");
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; });
+}
+
+// Drops each send the host now shows in a user row or queue item added since it was sent; a user row
+// appends attachment labels after the text. Sends to another session are dropped with it.
+function settleSends(rows) {
+  unsettledSends = unsettledSends.filter(s => s.sessionId === currentSession && !(
+    rows.some(m => m.kind === "user" && m.index >= s.rowFloor && (m.text || "").startsWith(s.text))
+    || queueItems.some(i => !s.priorQueue.has(i.id) && (i.text || "") === s.text && (i.imageCount || 0) === s.attachments.length)));
+  renderPendingSends();
+}
+
+// A send from before a dropped link stops drawing: the fresh snapshot shows it if the host got it.
+// It still settles, and a refusal still restores it.
+function staleSends() { unsettledSends.forEach(s => { s.stale = true; }); }
+
+function shownSends(inTranscript) {
+  return unsettledSends.filter(s => s.sessionId === currentSession && !s.stale && s.inTranscript === inTranscript);
+}
+
+function renderPendingSends() {
+  const box = $("messages");
+  box.querySelectorAll(".is-pending-send").forEach(n => n.remove());
+  for (const s of shownSends(true)) {
+    const node = el("div", "msg md m-user is-pending-send");
+    node.innerHTML = md(s.text);
+    if (s.attachments.length) {
+      const strip = el("div", "user-images");
+      for (const a of s.attachments) {
+        const frame = el("span", "user-image-frame is-loaded");
+        const thumbnail = document.createElement("img");
+        thumbnail.className = "user-image";
+        thumbnail.alt = a.name || "Image";
+        thumbnail.src = "data:" + a.mimeType + ";base64," + a.dataBase64;
+        frame.append(thumbnail);
+        strip.append(frame);
+      }
+      node.append(strip);
+    }
+    node.dataset.index = "Infinity";   // stays below every host row insertMessage places
+    box.append(node);
+  }
+}
+
+// Queue rows for sends the host hasn't listed yet: nothing to act on until it does.
+function appendPendingQueueRows(box) {
+  for (const s of shownSends(false)) {
+    const row = el("div", "queued-row");
+    const stack = el("div", "queued-stack");
+    stack.appendChild(el("div", "queued-status", "Sending…"));
+    const bubble = el("div", "queued-bubble is-pending-send");
+    if (s.attachments.length) bubble.appendChild(el("span", "queued-images", "🖼 ×" + s.attachments.length));
+    bubble.appendChild(document.createTextNode(s.text));
+    stack.appendChild(bubble);
+    row.appendChild(stack);
+    box.appendChild(row);
+    box.classList.remove("hidden");
+  }
+}
+
 function sendPrompt() { submitPrompt("auto"); }
 
 // The server dropped our prompt (lease went stale, materialize failed, etc.).
 // Put the text AND staged images back so the message isn't silently lost — but
 // only if the user hasn't started composing a new one.
 function restoreRejectedPrompt() {
+  const rejected = unsettledSends.findIndex(s => s.sessionId === currentSession);
+  if (rejected >= 0) { unsettledSends.splice(rejected, 1); renderPendingSends(); }
   const ta = $("prompt");
   // Only restore if the user hasn't started a new message — no new text AND no
   // newly-staged images — otherwise we'd splice the failed prompt's content
