@@ -337,3 +337,25 @@ private struct ArtifactStoreFixture {
         #expect(try await fixture.store.artifacts().first?.latest.note?.unicodeScalars.count == 500)
     }
 }
+
+@Suite struct ACPArtifactCardPlacementTests {
+    private static let cardA = ACPArtifactReference(
+        id: UUID(), path: "a.html", version: 1, title: "A", kind: .html,
+        byteSize: 1, publishedAt: Date(timeIntervalSince1970: 0))
+    private static let cardB = ACPArtifactReference(
+        id: UUID(), path: "b.html", version: 1, title: "B", kind: .html,
+        byteSize: 1, publishedAt: Date(timeIntervalSince1970: 0))
+    private static let user = ACPMessage.user(id: UUID(), text: "Go", attachments: [])
+    private static let notice = ACPMessage.systemNotice(id: UUID(), text: "Note")
+
+    @Test(arguments: [
+        ([], "a.html", .append),
+        ([user, .artifact(cardA)], "a.html", .replace(index: 1, id: cardA.id)),
+        ([user, .artifact(cardA)], "b.html", .append),
+        ([user, .artifact(cardA), user], "a.html", .append),
+        ([user, .artifact(cardA), notice, .artifact(cardB)], "a.html", .replace(index: 1, id: cardA.id)),
+    ] as [([ACPMessage], String, ACPArtifactCardPlacement)])
+    func placement(messages: [ACPMessage], path: String, expected: ACPArtifactCardPlacement) {
+        #expect(ACPArtifactCardPlacement.of(path: path, in: messages) == expected)
+    }
+}
