@@ -961,16 +961,28 @@ private final class HashCounter: @unchecked Sendable {
 
 @Suite struct ArtifactRailModelTests {
     private static let published = artifact("a.html", latest: "one")
+    private static let keptPublished: Artifact = {
+        var kept = artifact("a.html", latest: "one")
+        kept.isKept = true
+        return kept
+    }()
+    private static let keptElsewhere = ArtifactKeptItem(
+        source: .removed(
+            scope: "project-p",
+            origin: ArtifactOrigin(
+                ownerKey: "/repo/feature", displayName: "feature", removedAt: Date(timeIntervalSince1970: 1))),
+        artifact: keptPublished)
     private static let fileEntry = ArtifactFolderEntry(
         path: "a.html", kind: .html, byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 5))
     private static let notes = ArtifactFolderEntry(
         path: "reports/notes.md", kind: .markdown, byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9))
 
-    private static func publishedRow(edited: Bool, fileMissing: Bool) -> ArtifactRailRow {
+    private static func publishedRow(edited: Bool, fileMissing: Bool, isKept: Bool = false) -> ArtifactRailRow {
         ArtifactRailRow(
             path: "a.html", title: "a.html", kind: .html,
             status: .published(
-                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing))
+                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing),
+            isKept: isKept)
     }
 
     private static let notesRow = ArtifactRailRow(
@@ -978,26 +990,32 @@ private final class HashCounter: @unchecked Sendable {
         status: .unpublished(byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9)))
 
     @Test(arguments: [
-        ([published], [fileEntry], ["a.html": .same], false,
+        ([published], [fileEntry], ["a.html": .same], false, [],
          [publishedRow(edited: false, fileMissing: false)], []),
-        ([published], [fileEntry], ["a.html": .edited], false,
+        ([published], [fileEntry], ["a.html": .edited], false, [],
          [publishedRow(edited: true, fileMissing: false)], []),
-        ([published], [], ["a.html": .missing], false,
+        ([published], [], ["a.html": .missing], false, [],
          [publishedRow(edited: false, fileMissing: true)], []),
-        ([], [notes], [:], false, [], [notesRow]),
-        ([published], [notes, fileEntry], ["a.html": .same], true,
+        ([], [notes], [:], false, [], [], [notesRow]),
+        ([published], [notes, fileEntry], ["a.html": .same], true, [],
          [publishedRow(edited: false, fileMissing: false)], [notesRow]),
-    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactRailRow], [ArtifactRailRow])])
+        ([keptPublished], [fileEntry], ["a.html": .same], false, [],
+         [publishedRow(edited: false, fileMissing: false, isKept: true)], []),
+        ([], [], [:], false, [keptElsewhere], [], []),
+    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactKeptItem],
+           [ArtifactRailRow], [ArtifactRailRow])])
     func railRows(artifacts: [Artifact], entries: [ArtifactFolderEntry], states: [String: ArtifactWorkingCopyState],
-                  truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
+                  truncated: Bool, kept: [ArtifactKeptItem], published: [ArtifactRailRow],
+                  unpublished: [ArtifactRailRow]) {
         let model = ArtifactRailModel.make(
             artifacts: artifacts,
             folder: ArtifactFolderListing(entries: entries, unlisted: truncated ? ["old.html": Self.fileEntry] : [:]),
-            workingCopies: states)
+            workingCopies: states, kept: kept)
         #expect(model.published == published)
         #expect(model.unpublished == unpublished)
+        #expect(model.kept == kept)
         #expect(model.isTruncated == truncated)
-        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty))
+        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty && kept.isEmpty))
     }
 }
 

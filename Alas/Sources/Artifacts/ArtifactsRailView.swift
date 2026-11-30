@@ -1,8 +1,9 @@
 import AlasCore
 import SwiftUI
 
-/// The right rail's Artifacts tab: an owner's published artifacts and the
-/// files in its Artifacts Folder that are not published yet.
+/// The right rail's Artifacts tab: an owner's published artifacts, the files
+/// in its Artifacts Folder that are not published yet, and the Kept
+/// artifacts of its Project or Workspace.
 struct ArtifactsRailView: View {
     let state: AppState
     let worktree: Worktree
@@ -25,13 +26,26 @@ private struct ArtifactsRailList: View {
     let state: AppState
     let owner: ArtifactFolderOwner
     let library: ArtifactLibrary
+    @State private var kept: [ArtifactKeptItem] = []
     @State private var failure: String?
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
+    /// What the Kept list depends on: the scope, the owner's own Keep changes
+    /// and every Keep, Unkeep or owner removal elsewhere.
+    private struct KeptListKey: Equatable {
+        let scope: ArtifactScope?
+        let artifacts: [Artifact]
+        let revision: Int
+    }
+
     var body: some View {
         let model = ArtifactRailModel.make(
-            artifacts: library.artifacts, folder: library.folder, workingCopies: library.workingCopyStates)
+            artifacts: library.artifacts, folder: library.folder, workingCopies: library.workingCopyStates,
+            kept: kept)
+        let keptKey = KeptListKey(
+            scope: state.host.artifacts.scope(of: owner.owner), artifacts: library.artifacts,
+            revision: state.core.artifactKeptRevision)
         Group {
             if !library.isLoaded {
                 RightPaneLoadingSkeletonView(activeTab: .artifacts)
@@ -59,11 +73,31 @@ private struct ArtifactsRailList: View {
                                 .padding(.horizontal, scale.space[3])
                                 .padding(.vertical, scale.space[2])
                         }
+                        if !model.kept.isEmpty {
+                            RunScopeHeader(title: "Kept", count: model.kept.count)
+                            ForEach(model.kept) { item in
+                                ArtifactKeptRowView(
+                                    item: item,
+                                    onOpen: { open(item) },
+                                    onRemove: { removeFromKept(item) }
+                                )
+                                .id("kept:\(item.id)")
+                            }
+                        }
                     }
                 }
             }
         }
         .task { if !library.isLoaded { await library.reload() } }
+        // A scope-wide read of every owner's index: only when something it depends on changes.
+        .task(id: keptKey) {
+            guard let scope = keptKey.scope else {
+                kept = []
+                return
+            }
+            let items = await state.host.artifacts.keptArtifacts(in: scope, excludingOwnerKey: owner.ownerKey)
+            if !Task.isCancelled { kept = items }
+        }
         .onAppear { state.retainArtifactFolder(owner) }
         .onDisappear { state.releaseArtifactFolder(owner) }
         .alert(
@@ -89,6 +123,9 @@ private struct ArtifactsRailList: View {
                 _ = try await library.publish(
                     relativePath: resolved.relativePath, file: resolved.file, title: nil, note: nil, sessionId: nil)
             } },
+            onToggleKeep: { run {
+                try await state.host.artifacts.setKept(ownerKey: owner.ownerKey, path: row.path, kept: !row.isKept)
+            } },
             onReveal: { if let resolved = try? resolve(row) { FileSystemOpen.reveal(url: resolved.file) } },
             onDelete: { delete(row) }
         )
@@ -105,6 +142,33 @@ private struct ArtifactsRailList: View {
             state: ArtifactTabState(
                 ownerKey: owner.ownerKey, path: row.path, title: row.title, version: nil,
                 showsWorkingCopy: isUnpublished))
+    }
+
+    /// Opens in this owner's tabs: a live owner's artifact from its own store,
+    /// a gone owner's from its kept store.
+    private func open(_ item: ArtifactKeptItem) {
+        let keptScope: String? = switch item.source {
+        case .owner: nil
+        case .removed(let scope, _): scope
+        }
+        state.tabs.openOrFocusArtifact(
+            owner: owner.owner,
+            state: ArtifactTabState(
+                ownerKey: item.ownerKey, path: item.artifact.path, title: item.artifact.title, version: nil,
+                keptScope: keptScope))
+    }
+
+    /// A live owner's artifact only loses its Keep; a gone owner's is deleted.
+    private func removeFromKept(_ item: ArtifactKeptItem) {
+        run {
+            switch item.source {
+            case .owner(let key, _):
+                try await state.host.artifacts.setKept(ownerKey: key, path: item.artifact.path, kept: false)
+            case .removed(let scope, let origin):
+                try await state.host.artifacts.deleteKept(
+                    scope: scope, ownerKey: origin.ownerKey, path: item.artifact.path)
+            }
+        }
     }
 
     /// Moves the file to the Trash, so a mistaken delete can be undone from
@@ -150,26 +214,29 @@ private struct ArtifactRailRowView: View {
     let versionCount: Int
     let onOpen: () -> Void
     let onPublish: () -> Void
+    let onToggleKeep: () -> Void
     let onReveal: () -> Void
     let onDelete: () -> Void
-    @State private var hovering = false
-    @State private var menuHovered = false
     @State private var isConfirmingDelete = false
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
     var body: some View {
         HStack(alignment: .top, spacing: scale.space[2]) {
-            Image(systemName: row.kind.iconName)
-                .font(scale.meta.font(weight: .semibold))
-                .foregroundStyle(theme.color("accent"))
-                .frame(width: 18, height: 18)
+            ArtifactKindIcon(kind: row.kind)
             VStack(alignment: .leading, spacing: scale.space[0]) {
-                Text(row.title)
-                    .font(scale.emphasisFont)
-                    .foregroundColor(theme.color("fg"))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                HStack(spacing: scale.space[1]) {
+                    Text(row.title)
+                        .font(scale.emphasisFont)
+                        .foregroundColor(theme.color("fg"))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if row.isKept {
+                        Icon(name: "pin.fill", size: 10, color: theme.color("accent"))
+                            .help("Kept")
+                            .accessibilityLabel("Kept")
+                    }
+                }
                 detail
                     .font(scale.metaFont)
                     .lineLimit(2)
@@ -182,14 +249,7 @@ private struct ArtifactRailRowView: View {
             }
             actionMenu
         }
-        .padding(scale.space[3])
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onOpen)
-        .rightPaneCardChrome(accent: theme.color(isUnpublished ? "fg-faint" : "accent"), isHovering: hovering)
-        .padding(.horizontal, scale.space[2])
-        .padding(.vertical, scale.space[1])
-        .onHover { hovering = $0 }
-        .help(row.path)
+        .artifactRailRowChrome(accent: isUnpublished ? "fg-faint" : "accent", help: row.path, onOpen: onOpen)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifact-row-\(row.path)")
         .confirmationDialog(confirmationTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
@@ -237,21 +297,140 @@ private struct ArtifactRailRowView: View {
     }
 
     private var actionMenu: some View {
-        Menu {
+        ArtifactRailRowMenu(title: row.title) {
+            if !isUnpublished {
+                Button(row.isKept ? "Remove from Kept" : "Keep", action: onToggleKeep)
+            }
             if !fileMissing {
                 Button("Reveal in Finder", action: onReveal)
-                Divider()
             }
+            Divider()
             Button("Delete…", role: .destructive) { isConfirmingDelete = true }
+        }
+    }
+}
+
+/// A Kept artifact of another owner of the scope, live or gone.
+private struct ArtifactKeptRowView: View {
+    let item: ArtifactKeptItem
+    let onOpen: () -> Void
+    let onRemove: () -> Void
+    @State private var isConfirmingRemoval = false
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        HStack(alignment: .top, spacing: scale.space[2]) {
+            ArtifactKindIcon(kind: item.artifact.kind)
+            VStack(alignment: .leading, spacing: scale.space[0]) {
+                Text(item.artifact.title)
+                    .font(scale.emphasisFont)
+                    .foregroundColor(theme.color("fg"))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                // One `Text`, so a narrow rail wraps it instead of cutting the origin short.
+                Text("\(item.artifact.kind.displayName) · v\(item.artifact.latest.number) · \(origin)")
+                    .foregroundColor(theme.color("fg-muted"))
+                    .font(scale.metaFont)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            ArtifactRailRowMenu(title: item.artifact.title) {
+                Button("Remove from Kept", role: isRemoved ? .destructive : nil) {
+                    if isRemoved {
+                        isConfirmingRemoval = true
+                    } else {
+                        onRemove()
+                    }
+                }
+            }
+        }
+        .artifactRailRowChrome(accent: "accent", help: item.artifact.path, onOpen: onOpen)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("artifact-kept-row-\(item.ownerKey):\(item.artifact.path)")
+        .confirmationDialog(
+            "Remove \(item.artifact.title) from Kept?", isPresented: $isConfirmingRemoval, titleVisibility: .visible
+        ) {
+            Button("Remove from Kept", role: .destructive, action: onRemove)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its versions are deleted.")
+        }
+    }
+
+    /// Removing a gone owner's artifact from Kept deletes it.
+    private var isRemoved: Bool {
+        if case .removed = item.source { true } else { false }
+    }
+
+    private var origin: String {
+        switch item.source {
+        case .owner(_, let displayName): displayName
+        case .removed(_, let origin): "\(origin.displayName) · deleted"
+        }
+    }
+}
+
+private struct ArtifactKindIcon: View {
+    let kind: ArtifactKind
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        Image(systemName: kind.iconName)
+            .font(scale.meta.font(weight: .semibold))
+            .foregroundStyle(theme.color("accent"))
+            .frame(width: 18, height: 18)
+    }
+}
+
+/// A row's "More actions" menu.
+private struct ArtifactRailRowMenu<Items: View>: View {
+    let title: String
+    @ViewBuilder let items: () -> Items
+    @State private var hovered = false
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Menu {
+            items()
         } label: {
             Icon(name: "ellipsis", size: 12, color: theme.color("fg-muted"))
-                .toolbarControlSurface(isLit: menuHovered)
+                .toolbarControlSurface(isLit: hovered)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .onHover { menuHovered = $0 }
-        .help("More actions for \(row.title)")
-        .accessibilityLabel("More actions for \(row.title)")
+        .onHover { hovered = $0 }
+        .help("More actions for \(title)")
+        .accessibilityLabel("More actions for \(title)")
+    }
+}
+
+/// The card every rail row sits in; the whole card opens the artifact.
+private struct ArtifactRailRowChrome: ViewModifier {
+    let accent: String
+    let help: String
+    let onOpen: () -> Void
+    @State private var hovering = false
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    func body(content: Content) -> some View {
+        content
+            .padding(scale.space[3])
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onOpen)
+            .rightPaneCardChrome(accent: theme.color(accent), isHovering: hovering)
+            .padding(.horizontal, scale.space[2])
+            .padding(.vertical, scale.space[1])
+            .onHover { hovering = $0 }
+            .help(help)
+    }
+}
+
+private extension View {
+    func artifactRailRowChrome(accent: String, help: String, onOpen: @escaping () -> Void) -> some View {
+        modifier(ArtifactRailRowChrome(accent: accent, help: help, onOpen: onOpen))
     }
 }
