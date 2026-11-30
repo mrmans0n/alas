@@ -271,7 +271,10 @@ extension ACPChipState {
         return .standard
     }
 
+    /// Fast mode is the option in ACP's `speed` category, or one an adapter
+    /// that predates the category names fast mode.
     public static func isFastModeConfigOption(_ option: ACPConfigOption) -> Bool {
+        if option.category?.lowercased() == "speed" { return true }
         let id = normalizedFastModeToken(option.id)
         let name = normalizedFastModeToken(option.name)
         return id == "fast" || id == "fastmode" || name == "fast" || name == "fastmode"

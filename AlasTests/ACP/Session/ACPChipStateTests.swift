@@ -405,21 +405,22 @@ extension ACPChipStateTests {
         #expect(state.parameters.first?.presentation == .standard)
     }
 
-    @Test("fast mode detection recognizes boolean options")
-    func fastModeDetectionRecognizesBooleanOptions() {
-        let fastMode = ACPConfigOption(
-            id: "fast-mode",
-            name: "Fast mode",
+    @Test("fast mode detection matches the speed category or a fast mode id or name", arguments: [
+        ("fast-mode", "Fast mode", nil, true),
+        ("turbo", "Turbo", "speed", true),
+        ("turbo", "Turbo", "Speed", true),
+        ("fast_model", "Fast model", nil, false),
+        ("fast_model", "Fast model", "model", false),
+    ] as [(String, String, String?, Bool)])
+    func fastModeDetection(id: String, name: String, category: String?, isFastMode: Bool) {
+        let option = ACPConfigOption(
+            id: id,
+            name: name,
             type: "boolean",
-            currentValue: .boolean(false))
-        let fastModel = ACPConfigOption(
-            id: "fast_model",
-            name: "Fast model",
-            type: "boolean",
+            category: category,
             currentValue: .boolean(false))
 
-        #expect(ACPChipState.isFastModeConfigOption(fastMode))
-        #expect(!ACPChipState.isFastModeConfigOption(fastModel))
+        #expect(ACPChipState.isFastModeConfigOption(option) == isFastMode)
     }
 
     @Test("composer fast and auto-run controls use distinct icon semantics")
