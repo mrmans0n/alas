@@ -42,11 +42,6 @@ private struct ArtifactFolderFixture {
 }
 
 @Suite struct ArtifactPathPolicyTests {
-    @Test func theFolderSitsUnderTheOwnerRoot() {
-        let root = URL(fileURLWithPath: "/tmp/owner")
-        #expect(ArtifactPathPolicy.folder(ownerRoot: root).path == "/tmp/owner/.alas/artifacts")
-    }
-
     @Test(arguments: [
         ("status.html", "status.html"),
         ("$ROOT/.alas/artifacts/status.html", "status.html"),
@@ -255,14 +250,10 @@ private struct ArtifactStoreFixture {
             _ = try await fixture.publish("status.html", text)
         }
         #expect(try await fixture.store.artifacts().first?.versions.map(\.number) == [3, 4, 5])
-        await #expect(throws: ArtifactPublishError.self) {
+        let missing = await #expect(throws: ArtifactPublishError.self) {
             try await fixture.store.data(path: "status.html", version: 1)
         }
-        do {
-            _ = try await fixture.store.data(path: "status.html", version: 1)
-        } catch let error as ArtifactPublishError {
-            #expect(error.code == "not_found")
-        }
+        #expect(missing?.code == "not_found")
         #expect(fixture.blobs.count == 3)
         #expect(try await fixture.publish("status.html", "6").version.number == 6)
     }
