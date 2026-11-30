@@ -746,7 +746,7 @@ struct CenterPaneView: View {
                             .id(s.id)
                             .onAppear { completeStartupRecoveryIfActive(s.id) }
                     case .artifact(let s):
-                        ArtifactTabView(state: state, tab: s)
+                        ArtifactTabView(state: state, worktree: worktree, tab: s)
                             .id(s.id)
                             .onAppear { completeStartupRecoveryIfActive(s.id) }
                     case .plugin(let s):

@@ -191,8 +191,8 @@ adds no row.
 
 ### Right rail
 
-A new `RightPaneTab.artifacts`, available for local owners and Machines, not
-for peer worktrees. Three sections:
+A new `RightPaneTab.artifacts` for local owners, not for peer worktrees.
+Machines get it in slice 4. Three sections:
 
 - **Published**: title, kind, latest Version, time, and a mark when the
   working copy differs from the latest Version.
@@ -201,10 +201,17 @@ for peer worktrees. Three sections:
 - **Kept**: every Kept Artifact of the scope, including ones from other
   worktrees and from owners that are gone.
 
-A row's menu has Keep, Reveal in Finder (local owners), and Delete. Delete
-asks first, then removes the Artifact's Versions and its file.
+A row's menu has Keep, Reveal in Finder, and Delete. Delete asks first,
+then moves the file to the Trash, so a mistaken delete can be undone from
+Finder, and only then removes the Artifact's Versions. For an Unpublished
+file it only moves the file. The store remembers a deleted path's last
+Version number, and publishing that path again continues after it, so a
+card for a deleted Version never opens another file's bytes. A publish
+from the rail adds no transcript card.
 
-The list follows the folder through `WorktreeWatcher` for local owners.
+The list follows the folder through a `WorktreeWatcher` on the owner root
+while the rail or an artifact tab is shown, so it also sees the folder being
+created.
 
 ### Tab
 

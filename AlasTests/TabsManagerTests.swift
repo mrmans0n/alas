@@ -408,6 +408,24 @@ struct TabsManagerTests {
         }
         #expect(state.path == "a.html")
         #expect(state.version == 3)
+        #expect(!state.showsWorkingCopy)
+
+        mgr.openOrFocusArtifact(
+            owner: owner, state: ArtifactTabState(ownerKey: key, path: "a.html", title: "A", version: nil, showsWorkingCopy: true))
+        guard case .artifact(let workingCopy) = mgr.tabs(forWorktree: key).first(where: { $0.id == reopened.id }) else {
+            Issue.record("No artifact tab for a.html")
+            return
+        }
+        #expect(workingCopy.showsWorkingCopy)
+        #expect(workingCopy.version == nil)
+    }
+
+    @Test func anArtifactTabSavedBeforeWorkingCopiesStillDecodes() throws {
+        let json = #"{"id":"artifact:wt:a.html","ownerKey":"wt","path":"a.html","title":"A","version":2}"#
+        let state = try JSONDecoder().decode(ArtifactTabState.self, from: Data(json.utf8))
+        #expect(!state.showsWorkingCopy)
+        #expect(state.version == 2)
+        #expect(state.path == "a.html")
     }
 
     @Test func newTerminalAppendsAndActivates() {

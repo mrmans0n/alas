@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 @testable import AlasCore
+@testable import AlasFeatures
 
 /// An owner root under the temporary directory with an Artifacts Folder that
 /// holds every case the path policy tests need.
@@ -118,6 +119,19 @@ private struct ArtifactFolderFixture {
         defer { fixture.remove() }
         #expect(try fixture.resolve("STATUS.html").get().relativePath == "status.html")
     }
+
+    /// A name the scan listed acts on that file, never on the one its trimmed spelling names.
+    @Test func exactResolutionKeepsTheListedName() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write(" report.md", "spaced")
+        try folder.write("report.md", "plain")
+        #expect(try ArtifactPathPolicy.resolveExact(" report.md", folder: folder.url).get().relativePath == " report.md")
+        try FileManager.default.removeItem(at: folder.url.appendingPathComponent(" report.md"))
+        #expect(throws: ArtifactPublishError.self) {
+            try ArtifactPathPolicy.resolveExact(" report.md", folder: folder.url).get()
+        }
+    }
 }
 
 @Suite struct ArtifactPublishErrorTests {
@@ -160,6 +174,88 @@ private struct ArtifactFolderFixture {
     ])
     func derivesATitle(bytes: Data, kind: ArtifactKind, fileName: String, title: String) {
         #expect(ArtifactTitle.derive(from: bytes, kind: kind, fileName: fileName) == title)
+    }
+}
+
+/// A fresh temporary folder with helpers to write files at chosen times.
+private struct ArtifactScratchFolder {
+    let url: URL
+
+    init() throws {
+        url = FileManager.default.temporaryDirectory.appendingPathComponent("alas-artifact-folder-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    }
+
+    @discardableResult
+    func write(_ path: String, _ text: String, at seconds: TimeInterval = 0) throws -> URL {
+        let file = url.appendingPathComponent(path)
+        try FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: file)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_000_000 + seconds)], ofItemAtPath: file.path)
+        return file
+    }
+
+    func remove() {
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
+@Suite struct ArtifactFolderScanTests {
+    @Test func listsVisibleFilesNewestFirst() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("reports/q3.md", "# Q3", at: 3)
+        try folder.write("img.png", "png!", at: 2)
+        let listing = ArtifactFolderScan.scan(folder: folder.url)
+        #expect(listing.entries.map(\.path) == ["reports/q3.md", "img.png", "a.html"])
+        #expect(listing.entries.map(\.kind) == [.markdown, .image, .html])
+        #expect(listing.entries.map(\.byteSize) == [4, 4, 1])
+        #expect(!listing.isTruncated)
+    }
+
+    @Test(arguments: [".hidden.html", ".cache/a.html", "link.html", "dir-link", "empty/"])
+    func skipsWhatCannotBePublished(name: String) throws {
+        let folder = try ArtifactScratchFolder()
+        let outside = try ArtifactScratchFolder()
+        defer {
+            folder.remove()
+            outside.remove()
+        }
+        try folder.write("a.html", "a")
+        let fileManager = FileManager.default
+        switch name {
+        case "link.html":
+            try fileManager.createSymbolicLink(
+                at: folder.url.appendingPathComponent(name), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        case "dir-link":
+            try outside.write("x.html", "x")
+            try fileManager.createSymbolicLink(at: folder.url.appendingPathComponent(name), withDestinationURL: outside.url)
+        case "empty/":
+            try fileManager.createDirectory(at: folder.url.appendingPathComponent(name), withIntermediateDirectories: true)
+        default:
+            try folder.write(name, "hidden")
+        }
+        #expect(ArtifactFolderScan.scan(folder: folder.url).entries.map(\.path) == ["a.html"])
+    }
+
+    @Test func cutsAtTheLimitAndSaysSo() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("b.html", "b", at: 2)
+        try folder.write("c.html", "c", at: 3)
+        let listing = ArtifactFolderScan.scan(folder: folder.url, limit: 2)
+        #expect(listing.entries.map(\.path) == ["c.html", "b.html"])
+        #expect(listing.isTruncated)
+        #expect(listing.contains(path: "a.html"))
+    }
+
+    @Test func aMissingFolderScansEmpty() {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("alas-missing-\(UUID().uuidString)")
+        #expect(ArtifactFolderScan.scan(folder: missing) == .empty)
     }
 }
 
@@ -345,20 +441,27 @@ private struct ArtifactStoreFixture {
     @MainActor
     @Test func aLibraryFollowsPublishesFromAnotherInstance() async throws {
         let fixture = try ArtifactStoreFixture()
-        defer { fixture.remove() }
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let file = try folder.write("status.html", "one")
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         await library.load()
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
         library.followStore()
         let other = ArtifactStore(directory: fixture.directory)
         _ = try await other.publish(
-            relativePath: "status.html", file: fixture.write("status.html", "one"), title: nil, note: nil,
-            sessionId: nil, at: Date())
+            relativePath: "status.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
         let deadline = ContinuousClock.now + .seconds(60)
-        while library.artifact(path: "status.html") == nil {
-            try #require(ContinuousClock.now < deadline, "the library never saw the other instance's publish")
+        while library.workingCopyStates["status.html"] == nil {
+            try #require(ContinuousClock.now < deadline, "the library never compared the other instance's publish")
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(library.artifact(path: "status.html")?.latest.number == 1)
+        #expect(library.workingCopyStates["status.html"] == .same)
     }
 
     @Test func aLongNoteIsCut() async throws {
@@ -368,6 +471,256 @@ private struct ArtifactStoreFixture {
         let publication = try await fixture.publish("status.html", "one", note: note)
         #expect(publication.version.note?.unicodeScalars.count == 500)
         #expect(try await fixture.store.artifacts().first?.latest.note?.unicodeScalars.count == 500)
+    }
+
+    @Test func deleteRemovesVersionsAndUnusedBlobs() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("a.html", "first")
+        _ = try await fixture.publish("a.html", "shared")
+        _ = try await fixture.publish("b.html", "shared")
+        #expect(fixture.blobs.count == 2)
+        try await fixture.store.delete(path: "a.html")
+        #expect(try await fixture.store.artifacts().map(\.path) == ["b.html"])
+        #expect(fixture.blobs == [WorktreeFileVersion.contentHash(of: Data("shared".utf8))])
+        let missing = await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.store.delete(path: "a.html")
+        }
+        #expect(missing?.code == "not_found")
+        // Published again, the path continues after its deleted Versions: an old
+        // card asking for v2 must not open the new file's bytes.
+        let republished = try await fixture.publish("a.html", "new")
+        #expect(republished.version.number == 3)
+    }
+}
+
+private func artifact(_ path: String, latest text: String) -> Artifact {
+    let data = Data(text.utf8)
+    let version = ArtifactVersion(
+        number: 1, sha256: WorktreeFileVersion.contentHash(of: data), byteSize: data.count,
+        publishedAt: Date(timeIntervalSince1970: 0), sessionId: nil, note: nil)
+    return Artifact(path: path, title: path, titleIsExplicit: false, kind: ArtifactKind.of(path: path), versions: [version])
+}
+
+private func entry(_ folder: ArtifactScratchFolder, _ path: String) throws -> ArtifactFolderEntry {
+    let attributes = try FileManager.default.attributesOfItem(atPath: folder.url.appendingPathComponent(path).path)
+    return ArtifactFolderEntry(
+        path: path, kind: ArtifactKind.of(path: path), byteSize: try #require(attributes[.size] as? Int),
+        modifiedAt: try #require(attributes[.modificationDate] as? Date))
+}
+
+/// Counts calls to the default hash, from any thread.
+private final class HashCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    var count: Int { lock.withLock { value } }
+
+    func hash(_ file: URL, limit: Int) -> String? {
+        lock.withLock { value += 1 }
+        return ArtifactWorkingCopies.boundedHash(file, limit: limit)
+    }
+}
+
+@Suite struct ArtifactWorkingCopiesTests {
+    @Test(arguments: [
+        ("one", 100, ArtifactWorkingCopyState.same),
+        ("two", 100, .edited),
+        (nil, 100, .missing),
+        ("three", 2, .unreadable),
+    ] as [(String?, Int, ArtifactWorkingCopyState)])
+    func workingCopyState(contents: String?, limit: Int, expected: ArtifactWorkingCopyState) throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        var copies = ArtifactWorkingCopies()
+        let found = try contents.map { text -> ArtifactFolderEntry in
+            try folder.write("a.html", text)
+            return try entry(folder, "a.html")
+        }
+        let state = copies.state(of: artifact("a.html", latest: "one"), entry: found, folder: folder.url, limit: limit)
+        #expect(state == expected)
+    }
+
+    @Test func unchangedStatsSkipTheHash() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        let counter = HashCounter()
+        var copies = ArtifactWorkingCopies(hash: { counter.hash($0, limit: $1) })
+        let published = artifact("a.html", latest: "one")
+        try folder.write("a.html", "one", at: 1)
+        let first = try entry(folder, "a.html")
+        #expect(copies.state(of: published, entry: first, folder: folder.url, limit: 100) == .same)
+        #expect(copies.state(of: published, entry: first, folder: folder.url, limit: 100) == .same)
+        #expect(counter.count == 1)
+        try folder.write("a.html", "two", at: 2)
+        let second = try entry(folder, "a.html")
+        #expect(copies.state(of: published, entry: second, folder: folder.url, limit: 100) == .edited)
+        #expect(counter.count == 2)
+    }
+}
+
+@MainActor
+@Suite struct ArtifactLibraryTests {
+    @Test func refreshListsTheFolderAndMarksEditedCopies() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        let file = try folder.write("a.html", "one", at: 1)
+        _ = try await library.publish(relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(folder.url)
+        try folder.write("a.html", "two", at: 2)
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+        #expect(library.workingCopyStates["a.html"] == .edited)
+        let revision = library.folderRevision
+        await library.refreshFolder()
+        #expect(library.folderRevision == revision)
+    }
+
+    /// A surface shown at launch attaches the folder before the index has loaded.
+    @Test func loadingTheIndexAfterAttachingComparesWorkingCopies() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let file = try folder.write("a.html", "one")
+        _ = try await fixture.store.publish(
+            relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
+        await library.load()
+        #expect(library.workingCopyStates["a.html"] == .same)
+    }
+
+    @Test func workingCopyDataRefusesWhatPublishingRefuses() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        try folder.write("a.html", "one")
+        try FileManager.default.createSymbolicLink(
+            at: folder.url.appendingPathComponent("link.html"), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        library.attachFolder(folder.url)
+        #expect(try await library.workingCopyData(path: "a.html") == Data("one".utf8))
+        for (path, code) in [("../x", "outside_artifacts_folder"), ("link.html", "symlink")] {
+            let error = await #expect(throws: ArtifactPublishError.self) {
+                try await library.workingCopyData(path: path)
+            }
+            #expect(error?.code == code)
+        }
+    }
+
+    /// Requests keep arriving while scans run; a call still returns after at
+    /// most the pass in flight and one more.
+    @Test(.timeLimit(.minutes(5)))
+    func aRefreshReturnsWhileOthersKeepAsking() async throws {
+        @MainActor final class Storm { var isOver = false }
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        try folder.write("a.html", "one")
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        library.attachFolder(folder.url)
+        let storm = Storm()
+        let producer = Task {
+            // Fired without awaiting, so requests land during successive scans.
+            while !storm.isOver {
+                Task { await library.refreshFolder() }
+                await Task.yield()
+            }
+        }
+        await library.refreshFolder()
+        storm.isOver = true
+        await producer.value
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+    }
+
+    @Test func aPublishedFileOutsideATruncatedListingIsCompared() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let old = try folder.write("old.html", "one", at: 1)
+        try folder.write("new.html", "two", at: 2)
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, listingLimit: 1)
+        _ = try await library.publish(relativePath: "old.html", file: old, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(folder.url)
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["new.html"])
+        #expect(library.folder.isTruncated)
+        #expect(library.workingCopyStates["old.html"] == .same)
+        // Edited twice while still outside the listing: the state stays `.edited`, but
+        // the revision an open tab loads by must move with the second edit too.
+        try folder.write("old.html", "edit", at: 1)
+        await library.refreshFolder()
+        #expect(library.workingCopyStates["old.html"] == .edited)
+        let revision = library.folderRevision
+        try folder.write("old.html", "edited again", at: 1)
+        await library.refreshFolder()
+        #expect(library.folderRevision > revision)
+        // An unpublished file outside the listing, edited without becoming newer.
+        try folder.write("draft.md", "one", at: 0)
+        await library.refreshFolder()
+        let draftRevision = library.folderRevision
+        try folder.write("draft.md", "one more", at: 0)
+        await library.refreshFolder()
+        #expect(library.folderRevision > draftRevision)
+    }
+}
+
+@Suite struct ArtifactRailModelTests {
+    private static let published = artifact("a.html", latest: "one")
+    private static let fileEntry = ArtifactFolderEntry(
+        path: "a.html", kind: .html, byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 5))
+    private static let notes = ArtifactFolderEntry(
+        path: "reports/notes.md", kind: .markdown, byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9))
+
+    private static func publishedRow(edited: Bool, fileMissing: Bool) -> ArtifactRailRow {
+        ArtifactRailRow(
+            path: "a.html", title: "a.html", kind: .html,
+            status: .published(
+                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing))
+    }
+
+    private static let notesRow = ArtifactRailRow(
+        path: "reports/notes.md", title: "notes.md", kind: .markdown,
+        status: .unpublished(byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9)))
+
+    @Test(arguments: [
+        ([published], [fileEntry], ["a.html": .same], false,
+         [publishedRow(edited: false, fileMissing: false)], []),
+        ([published], [fileEntry], ["a.html": .edited], false,
+         [publishedRow(edited: true, fileMissing: false)], []),
+        ([published], [], ["a.html": .missing], false,
+         [publishedRow(edited: false, fileMissing: true)], []),
+        ([], [notes], [:], false, [], [notesRow]),
+        ([published], [notes, fileEntry], ["a.html": .same], true,
+         [publishedRow(edited: false, fileMissing: false)], [notesRow]),
+    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactRailRow], [ArtifactRailRow])])
+    func railRows(artifacts: [Artifact], entries: [ArtifactFolderEntry], states: [String: ArtifactWorkingCopyState],
+                  truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
+        let model = ArtifactRailModel.make(
+            artifacts: artifacts,
+            folder: ArtifactFolderListing(entries: entries, unlisted: truncated ? ["old.html": Self.fileEntry] : [:]),
+            workingCopies: states)
+        #expect(model.published == published)
+        #expect(model.unpublished == unpublished)
+        #expect(model.isTruncated == truncated)
+        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty))
     }
 }
 

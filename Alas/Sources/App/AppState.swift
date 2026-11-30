@@ -183,6 +183,8 @@ final class AppState {
         run: { [weak self] sessionId in await self?.runRecapPrecompute(sessionId: sessionId) ?? .skipped }
     )
     @ObservationIgnored let qwenTitleRequests = ACPQwenTitleRequests()
+    /// Keyed by `ArtifactFolderOwner.ownerKey`; see `AppState+Artifacts.swift`.
+    @ObservationIgnored var artifactFolderMonitors: [String: ArtifactFolderMonitor] = [:]
     @ObservationIgnored private var worktreeExplainerStoreInstance: WorktreeExplainerStore?
     var worktreeExplainerStore: WorktreeExplainerStore {
         get {

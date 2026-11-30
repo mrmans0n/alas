@@ -130,7 +130,8 @@ struct RightPaneView: View {
         if let panel {
             PluginPanelView(state: state, projectID: worktree.projectId, item: panel)
                 .id(panel.ref)
-        } else if rps.hasLoadedSnapshot || rps.activeTab == .agent || rps.activeTab == .device {
+        } else if rps.hasLoadedSnapshot || rps.activeTab == .agent || rps.activeTab == .artifacts
+                    || rps.activeTab == .device {
             switch rps.activeTab {
             case .changes:
                 ChangesTabView(
@@ -218,6 +219,8 @@ struct RightPaneView: View {
                 RunTabView(state: state, worktree: worktree)
             case .schedules:
                 SchedulesTabView(state: state, worktree: worktree)
+            case .artifacts:
+                ArtifactsRailView(state: state, worktree: worktree)
             case .device:
                 DevicesRailView(state: state, worktree: worktree, rps: rps)
             }
@@ -264,7 +267,9 @@ struct RightPaneView: View {
                 activeAgentCount: agentRollup.active.count,
                 activeRunCount: runningScriptNames.count,
                 activeScheduleCount: visibleSchedules.count { state.runScheduler.isRunning($0) },
-                tabs: RightPaneTab.available(isFolder: rps.isFolder, devices: state.devicesTabAvailable(in: worktree)),
+                tabs: RightPaneTab.available(
+                    isFolder: rps.isFolder, devices: state.devicesTabAvailable(in: worktree),
+                    artifacts: state.artifactFolderOwner(for: worktree) != nil),
                 panels: panels,
                 activePanel: panel?.ref,
                 onPanel: { handlePanel($0, active: panel?.ref, rps: rps) },
@@ -316,7 +321,9 @@ struct RightPaneView: View {
         guard let raw = notification.object as? String,
               let tab = RightPaneTab(rawValue: raw),
               state.acceptsRightPaneTabShortcut(tab),
-              RightPaneTab.available(isFolder: rps.isFolder, devices: state.devicesTabAvailable(in: worktree)).contains(tab)
+              RightPaneTab.available(
+                  isFolder: rps.isFolder, devices: state.devicesTabAvailable(in: worktree),
+                  artifacts: state.artifactFolderOwner(for: worktree) != nil).contains(tab)
         else { return }
         let panelShown = PluginPanelItem.selected(rps.activePluginPanel, in: pluginPanels) != nil
         handle(

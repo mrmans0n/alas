@@ -214,6 +214,11 @@ for other macOS versions, rebuilds, signing identities, or apps.
 5. Pick `v1` in the version picker, quit and relaunch. Confirm the tab comes back on `v1`.
 6. In a terminal tab of the worktree, run `echo '# Notes' > "$ALAS_ARTIFACTS_DIR/notes.md" && alas artifact publish "$ALAS_ARTIFACTS_DIR/notes.md"`. Confirm it prints a JSON line with `"version":1` and that no card appears.
 7. Run `alas artifact publish /etc/hosts`. Confirm it prints `outside_artifacts_folder: …` and exits non-zero.
+8. Open the Artifacts tab in the right rail of a project whose folder has no `.alas` yet. Confirm the empty state, then ask the agent to publish and confirm the row appears under Published without reopening the tab.
+9. In a terminal tab, run `echo '# Draft' > "$ALAS_ARTIFACTS_DIR/draft.md"`. Confirm it appears under Unpublished within about two seconds. Click it and confirm the tab shows the file; edit the file and confirm the tab follows.
+10. Click Publish on the row. Confirm it moves to Published as `v1` and no transcript card appears.
+11. Edit a published file on disk. Confirm its row says "Edited" and its tab's picker offers Working copy.
+12. Delete a published artifact from its row menu while its tab is open. Confirm the tab shows "Artifact unavailable" and the file is in the Trash.
 
 ## ACP Provider Auto-Discovery
 

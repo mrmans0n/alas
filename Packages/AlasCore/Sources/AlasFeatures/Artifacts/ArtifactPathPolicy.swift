@@ -55,10 +55,27 @@ public enum ArtifactPathPolicy {
         }
     }
 
-    /// `path` is absolute, or relative to `folder`.
+    /// `path` is absolute, or relative to `folder`. Surrounding whitespace is
+    /// trimmed: it comes from what an agent or a user typed.
     public static func resolve(_ path: String, folder: URL, fileManager: FileManager = .default)
         -> Result<Resolved, ArtifactPublishError> {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        resolveUntrimmed(path.trimmingCharacters(in: .whitespacesAndNewlines), folder: folder, fileManager: fileManager)
+    }
+
+    /// A path the folder scan listed or the store recorded, relative to `folder`:
+    /// not trimmed, and refused unless it resolves to that same spelling, so
+    /// `" a.md"` never acts on `"a.md"` and a case-only rename is not followed.
+    public static func resolveExact(_ path: String, folder: URL, fileManager: FileManager = .default)
+        -> Result<Resolved, ArtifactPublishError> {
+        resolveUntrimmed(path, folder: folder, fileManager: fileManager).flatMap { resolved in
+            resolved.relativePath == path
+                ? .success(resolved)
+                : .failure(.notFound("\(path) is no longer in the folder under that name"))
+        }
+    }
+
+    private static func resolveUntrimmed(_ trimmed: String, folder: URL, fileManager: FileManager)
+        -> Result<Resolved, ArtifactPublishError> {
         guard !trimmed.isEmpty else { return .failure(.notFound("path is empty")) }
         let folderPath = folder.standardizedFileURL.path
         let candidate = (trimmed.hasPrefix("/")
