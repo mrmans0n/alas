@@ -6,6 +6,15 @@ struct ACPUpstreamReferenceCardModel: Equatable {
     enum Badge: Equatable {
         case open, draft, merged, closed
 
+        init(_ state: CodeHostReferenceSummary.State) {
+            switch state {
+            case .open: self = .open
+            case .draft: self = .draft
+            case .merged: self = .merged
+            case .closed: self = .closed
+            }
+        }
+
         var label: String {
             switch self {
             case .open: "Open"

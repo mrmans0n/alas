@@ -310,9 +310,22 @@ final class ACPSlashPickerPanel: NSPanel {
             defer: false
         )
         self.isFloatingPanel = true
-        self.hasShadow = true
-        self.backgroundColor = .clear
-        self.isOpaque = false
+        installPickerGlass(theme: theme, root: ACPSlashPickerView(model: model) { [weak self] s in
+            self?.onPick(s)
+        })
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+extension NSPanel {
+    /// The composer pickers' chrome: a rounded menu-material backdrop
+    /// hosting `root` with the composer's theme.
+    func installPickerGlass(theme: Theme, root: some View) {
+        hasShadow = true
+        backgroundColor = .clear
+        isOpaque = false
 
         guard let content = contentView else { return }
         let blur = NSVisualEffectView(frame: content.bounds)
@@ -328,14 +341,11 @@ final class ACPSlashPickerPanel: NSPanel {
         blur.autoresizingMask = [.width, .height]
         content.addSubview(blur)
 
-        let host = NSHostingView(rootView: ACPSlashPickerView(model: model) { [weak self] s in
-            self?.onPick(s)
-        }.environment(\.theme, theme).environment(\.designScale, HostedDesignScale.current))
+        let host = NSHostingView(rootView: root
+            .environment(\.theme, theme)
+            .environment(\.designScale, HostedDesignScale.current))
         host.frame = blur.bounds.insetBy(dx: 4, dy: 4)
         host.autoresizingMask = [.width, .height]
         blur.addSubview(host)
     }
-
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
 }

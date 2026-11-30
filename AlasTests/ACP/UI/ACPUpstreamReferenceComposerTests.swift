@@ -119,6 +119,36 @@ struct ACPUpstreamReferenceComposerTests {
         #expect(chipSpellings(textView) == ["#12"])
     }
 
+    @Test("⏎ in the reference picker chips the highlighted candidate over the typed token instead of sending")
+    func referencePickerAcceptsOnReturn() async throws {
+        let store = await UpstreamReferenceFixtures.store()
+        var submitted = false
+        let (textView, coordinator, window) = makeTextView(store: store, onSubmit: { _, _, _, _, _ in
+            submitted = true
+            return true
+        })
+        defer { withExtendedLifetime((coordinator, window)) {} }
+        coordinator.theme = Theme(id: "test", name: "Test", tokens: ["fg": "#ffffff", "accent": "#5fb7c4"])
+        coordinator.referenceCandidates = { _ in
+            [
+                UpstreamReferenceCandidate(reference: CodeHostReference(sigil: .hash, number: 7), title: "Track crashes"),
+                UpstreamReferenceCandidate(reference: CodeHostReference(sigil: .hash, number: 42), title: "Add reference picker"),
+            ]
+        }
+
+        type("fix #pick", into: textView)
+        #expect(textView.isPickerPanelOpen)
+        textView.keyDown(with: try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36
+        )))
+
+        #expect(!submitted)
+        #expect(!textView.isPickerPanelOpen)
+        #expect(chipSpellings(textView) == ["#42"])
+        #expect(wireText(textView) == "fix #42 ")
+    }
+
     @Test("punctuation typed before the space is kept, and auto-paired parens are not doubled")
     func punctuationCarriedOver() async {
         let store = await UpstreamReferenceFixtures.store()

@@ -490,6 +490,7 @@
 		3C8FAA4464E4D928F1DC6C91 /* session-new-response-with-config-options.json in Resources */ = {isa = PBXBuildFile; fileRef = E8A63557B4F06AA00761B547 /* session-new-response-with-config-options.json */; };
 		3C91EAB9AE55849DE5CF1BC7 /* DragOutSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99890AC2531648EB5E9716A8 /* DragOutSessionTests.swift */; };
 		3C9CA493D2D1B5BB77CC96AE /* ACPTranscriptMessageRows.swift in Sources */ = {isa = PBXBuildFile; fileRef = A47B596B11F2D8B98E7E9532 /* ACPTranscriptMessageRows.swift */; };
+		3CCCDE0AE16E964CFE9BEBDB /* ACPReferencePicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = C36C664E3E8B9AEDF4159A91 /* ACPReferencePicker.swift */; };
 		3CD81DD1B1FF8C1EA849237C /* TerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C45A26ADB0D1CCFBB5BEAE8 /* TerminalSession.swift */; };
 		3CFC291E5868CCD147D573E7 /* ACPAdapterUpdateBannerDeciderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F9B399B5355B20890D8E42C /* ACPAdapterUpdateBannerDeciderTests.swift */; };
 		3D2F10791D8B99F3CDAA6D71 /* RepoIconRenderCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7782F193F193A772CB047211 /* RepoIconRenderCache.swift */; };
@@ -3608,6 +3609,7 @@
 		C33E8F2129F2A32E3C4534CC /* RemoteDeviceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteDeviceTests.swift; sourceTree = "<group>"; };
 		C344B983ED8AD4748D280ABC /* VMConfigurationFactory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMConfigurationFactory.swift; sourceTree = "<group>"; };
 		C34ED0F4DB5FB6620993ECFC /* DiffSelectableTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiffSelectableTextTests.swift; sourceTree = "<group>"; };
+		C36C664E3E8B9AEDF4159A91 /* ACPReferencePicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPReferencePicker.swift; sourceTree = "<group>"; };
 		C371360F83FE318A5B8AEDBF /* GitLabCLIProviderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitLabCLIProviderTests.swift; sourceTree = "<group>"; };
 		C37EEEE0A0BEF0F340385B55 /* SimServiceProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimServiceProtocol.swift; sourceTree = "<group>"; };
 		C3B53E3E92FA696866F44FDD /* ACPLaunchSpecTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPLaunchSpecTests.swift; sourceTree = "<group>"; };
@@ -6141,6 +6143,7 @@
 				10602801D3FA990E60CB072D /* ACPQueueHeader.swift */,
 				4135B5FF65D7E42D29F57072 /* ACPQueueItemRow.swift */,
 				AE35206EEBD7E3A35C3421EA /* ACPRecoveryPill.swift */,
+				C36C664E3E8B9AEDF4159A91 /* ACPReferencePicker.swift */,
 				7DE5F609BDA1D7CE2DF4A491 /* ACPScrollDirectionClassifier.swift */,
 				B5E898E9F7E2680132FF54D4 /* ACPSelectChip.swift */,
 				631A43599B405E7E263CE825 /* ACPSessionForkDivider.swift */,
@@ -7990,6 +7993,7 @@
 				F269D59E1E21AD57EF3EE909 /* ACPQueueHeader.swift in Sources */,
 				09A795965FBC57CE754940C2 /* ACPQueueItemRow.swift in Sources */,
 				C85FF0853DE69CE2EB59633E /* ACPRecoveryPill.swift in Sources */,
+				3CCCDE0AE16E964CFE9BEBDB /* ACPReferencePicker.swift in Sources */,
 				24F85DE0934F8CCC405BB330 /* ACPRegistryBrowserView.swift in Sources */,
 				502B274A6E7E801B76B8564A /* ACPScrollDirectionClassifier.swift in Sources */,
 				900A70EF9D41AEF3953CABBB /* ACPSelectChip.swift in Sources */,

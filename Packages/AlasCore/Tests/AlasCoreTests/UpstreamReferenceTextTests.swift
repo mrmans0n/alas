@@ -88,6 +88,40 @@ struct UpstreamReferenceTextTests {
         #expect(!target(" ", "see #"))
     }
 
+    /// `|` marks the caret; the result is the token's text and its query.
+    private func activeToken(_ marked: String, _ host: CodeHostKind = .github) -> (token: String, query: String)? {
+        let caret = (marked as NSString).range(of: "|").location
+        let text = marked.replacingOccurrences(of: "|", with: "") as NSString
+        return UpstreamReferenceText.activeToken(in: text, caret: caret, host: host).map {
+            (text.substring(with: $0.range), $0.query)
+        }
+    }
+
+    @Test(
+        "the picker's token starts at a bounded sigil and spans the whole word around the caret",
+        arguments: [
+            ("#|", CodeHostKind.github, "#", ""),
+            ("fix #12|", .github, "#12", "12"),
+            ("(#auth|", .github, "#auth", "auth"),
+            ("see #1|23 now", .github, "#123", "1"),
+            ("land !4|", .gitlab, "!4", "4"),
+            ("`a` #9|", .github, "#9", "9"),
+        ]
+    )
+    func activeTokenHits(marked: String, host: CodeHostKind, token: String, query: String) throws {
+        let found = try #require(activeToken(marked, host))
+        #expect(found.token == token)
+        #expect(found.query == query)
+    }
+
+    @Test(
+        "no picker token glued to a word, for ! on GitHub, after a heading's space, or in code",
+        arguments: ["abc#1|", "land !4|", "# |", "##|", "# Title|", "`#1|", "```\n#1|", "#1.|"]
+    )
+    func activeTokenMisses(marked: String) {
+        #expect(activeToken(marked) == nil)
+    }
+
     private static let github = RemoteCodeHost(
         kind: .github, host: "github.com", webURL: URL(string: "https://github.com/mrmans0n/alas")!
     )

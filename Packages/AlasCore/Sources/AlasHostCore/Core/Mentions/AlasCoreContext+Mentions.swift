@@ -215,7 +215,7 @@ extension AlasCoreContext {
         return result
     }
 
-    private func listedWorktree(id: String) -> Worktree? {
+    func listedWorktree(id: String) -> Worktree? {
         for project in projects.projects {
             if let worktree = projects.worktrees(projectId: project.id).first(where: { $0.id == id }) { return worktree }
         }

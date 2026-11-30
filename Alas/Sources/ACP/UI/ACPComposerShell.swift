@@ -226,6 +226,7 @@ struct ACPComposer: View {
     let filesProvider: (@Sendable () async -> [URL])?
     let sessionMentions: ACPSessionMentionSource?
     let symbolMentions: ACPSymbolMentionSource?
+    let referenceCandidates: (@MainActor (CodeHostRemote) -> [UpstreamReferenceCandidate])?
 
     let nextPromptOffer: String?
     let nextPromptAction: ACPNextPromptAction?
@@ -275,6 +276,7 @@ struct ACPComposer: View {
         filesProvider: (@Sendable () async -> [URL])? = nil,
         sessionMentions: ACPSessionMentionSource? = nil,
         symbolMentions: ACPSymbolMentionSource? = nil,
+        referenceCandidates: (@MainActor (CodeHostRemote) -> [UpstreamReferenceCandidate])? = nil,
         nextPromptOffer: String? = nil,
         nextPromptAction: ACPNextPromptAction? = nil,
         takeNextPromptOffer: @escaping () -> String? = { nil },
@@ -309,6 +311,7 @@ struct ACPComposer: View {
         self.filesProvider = filesProvider
         self.sessionMentions = sessionMentions
         self.symbolMentions = symbolMentions
+        self.referenceCandidates = referenceCandidates
         self.onSubmit = onSubmit
         self.nextPromptOffer = nextPromptOffer
         self.nextPromptAction = nextPromptAction
@@ -521,6 +524,7 @@ struct ACPComposer: View {
                 upstreamReferences: manager.upstreamReferences.store(for: worktreeRoot),
                 sessionMentions: sessionMentions,
                 symbolMentions: symbolMentions,
+                referenceCandidates: referenceCandidates,
                 alasCommands: manager.isMirror(sessionId: session.id) || session.readOnlyRestricted
                     ? []
                     : [ACPAlasSlashCommand.btwSuggestion]
