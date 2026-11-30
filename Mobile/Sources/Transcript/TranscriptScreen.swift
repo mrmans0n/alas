@@ -152,7 +152,6 @@ struct TranscriptScreen: View {
                     .glassEffect(.regular.interactive(), in: .capsule)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 4)
-                    ConnectionBanner(hub: registry.hub, hostID: hostID)
                 }
             }
             // Destinations for views pushed from the tabs live here, on a view that stays mounted.
@@ -229,6 +228,9 @@ struct TranscriptScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .sessionTabBar()
             .toolbarTitleMenu {
+                if isOffline {
+                    Button("Reconnect", systemImage: "arrow.clockwise") { registry.hub.connectAll() }
+                }
                 if !session.hasEnded {
                     Button("Rename…", systemImage: "pencil") {
                         newTitle = session.summary?.title ?? ""
@@ -430,8 +432,14 @@ struct TranscriptScreen: View {
         case "awaitingInput": "Waiting for input"
         default: nil
         }
-        return [session.summary?.worktree?.branch, status].compactMap(\.self).joined(separator: " · ")
+        // Which Mac, once there is more than one to tell apart.
+        let hub = registry.hub
+        let machine = hub.hosts.count > 1 ? hub.hosts.first { $0.id == hostID }?.name : nil
+        return [machine, isOffline ? "Offline" : nil, session.summary?.worktree?.branch, status]
+            .compactMap(\.self).joined(separator: " · ")
     }
+
+    private var isOffline: Bool { registry.hub.state(of: hostID) == .offline }
 }
 
 /// Its own view so a streamed delta re-evaluates only the scroller, not the screen around it.

@@ -251,13 +251,17 @@ struct WorktreesView: View {
                 } else if all.isEmpty {
                     ContentUnavailableView("No sessions", systemImage: "folder",
                                            description: Text("Open sessions on your machines will show here."))
+                        .safeAreaInset(edge: .top) { offlineNotice }
                 } else if visible.isEmpty {
-                    if query.trimmingCharacters(in: .whitespaces).isEmpty {
-                        ContentUnavailableView(filter == .running ? "No running worktrees" : "No worktrees with changes",
-                                               systemImage: filter == .running ? "bolt.slash" : "checkmark.circle")
-                    } else {
-                        ContentUnavailableView.search(text: query)
+                    Group {
+                        if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                            ContentUnavailableView(filter == .running ? "No running worktrees" : "No worktrees with changes",
+                                                   systemImage: filter == .running ? "bolt.slash" : "checkmark.circle")
+                        } else {
+                            ContentUnavailableView.search(text: query)
+                        }
                     }
+                    .safeAreaInset(edge: .top) { offlineNotice }
                 } else {
                     switch visible {
                     case .machines(let groups): list(groups)
@@ -289,7 +293,6 @@ struct WorktreesView: View {
                 if let selected = model.selectedHost, !ids.contains(selected) { model.selectedHost = nil }
                 model.collapsedHosts.formIntersection(ids)
             }
-            .safeAreaInset(edge: .top) { ConnectionBanner(hub: hub) }
             .safeAreaInset(edge: .bottom) {
                 if !all.isEmpty { filterBar(counts) }
             }
@@ -303,7 +306,9 @@ struct WorktreesView: View {
         // One Mac needs no header of its own; with several, each gets a
         // collapsible one above its repos.
         let showsHosts = allHosts.count > 1
+        let down = offline(besides: showsHosts ? Set(visible.map(\.id)) : [])
         return List {
+            if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(visible) { group in
                 if showsHosts {
                     Section { EmptyView() } header: { hostHeader(group) }
@@ -319,6 +324,7 @@ struct WorktreesView: View {
                                     guard let target = group.host.route(for: session.id) else { return }
                                     open(SessionRoute(hostID: target.hostID, sessionId: target.sessionId))
                                 }
+                                .opacity(isOffline(group.host.id) ? 0.5 : 1)
                             }
                         } header: {
                             repoHeader(section, presets: presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
@@ -334,7 +340,9 @@ struct WorktreesView: View {
 
     private func projectList(_ groups: [RemoteSessionCatalog.ProjectGroup],
                              hosts: [RemoteSessionCatalog.HostID: RemoteSessionCatalog.Host]) -> some View {
-        List {
+        let down = offline(besides: [])
+        return List {
+            if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(groups) { group in
                 // A project on one machine names it once, in its header; one
                 // on several names each row's.
@@ -351,6 +359,7 @@ struct WorktreesView: View {
                             guard let target = host?.route(for: session.id) else { return }
                             open(SessionRoute(hostID: target.hostID, sessionId: target.sessionId))
                         }
+                        .opacity(isOffline(row.hostID) ? 0.5 : 1)
                     }
                 } header: {
                     repoHeader(group.title, count: group.rows.count,
@@ -434,29 +443,61 @@ struct WorktreesView: View {
         }
     }
 
+    /// The catalog's id for a paired machine: its server id once known.
+    private func catalogID(_ host: PairedHost) -> RemoteSessionCatalog.HostID {
+        host.serverId.map { .server($0) } ?? .pairing(host.id)
+    }
+
+    private func isOffline(_ id: RemoteSessionCatalog.HostID) -> Bool {
+        hub.hosts.contains { catalogID($0) == id && hub.state(of: $0.id) == .offline }
+    }
+
+    /// Offline machines other than those whose own header already says so.
+    private func offline(besides headed: Set<RemoteSessionCatalog.HostID>) -> [PairedHost] {
+        hub.hosts.filter { hub.state(of: $0.id) == .offline && !headed.contains(catalogID($0)) }
+    }
+
+    /// For an empty list, which has no rows to sit among.
+    private var offlineNotice: some View {
+        OfflineRow(hub: hub, down: offline(besides: [])).padding(.horizontal, 20).padding(.vertical, 8)
+    }
+
     private func hostHeader(_ group: HostGroup) -> some View {
-        Button {
-            if !model.collapsedHosts.insert(group.id).inserted {
-                model.collapsedHosts.remove(group.id)
+        let offline = isOffline(group.host.id)
+        return HStack(spacing: 8) {
+            Button {
+                if !model.collapsedHosts.insert(group.id).inserted {
+                    model.collapsedHosts.remove(group.id)
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    PeerIconView(icon: group.host.icon)
+                    Text(group.host.name).lineLimit(1)
+                    if offline {
+                        Text("Offline").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    if !offline {
+                        Text("\(group.host.worktreeCount) worktrees")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Image(systemName: model.collapsedHosts.contains(group.id) && !revealingMatches
+                          ? "chevron.right" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .contentShape(Rectangle())
             }
-        } label: {
-            HStack(spacing: 8) {
-                PeerIconView(icon: group.host.icon)
-                Text(group.host.name).lineLimit(1)
-                Spacer(minLength: 8)
-                Text("\(group.host.worktreeCount) worktrees")
-                    .font(.caption).foregroundStyle(.secondary)
-                Image(systemName: model.collapsedHosts.contains(group.id) && !revealingMatches
-                      ? "chevron.right" : "chevron.down")
-                    .font(.caption.weight(.semibold))
+            .buttonStyle(.plain)
+            .disabled(revealingMatches)
+            .accessibilityValue(model.collapsedHosts.contains(group.id) && !revealingMatches ? "Collapsed" : "Expanded")
+            if offline {
+                Button("Reconnect") { hub.connectAll() }
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
             }
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.primary)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(revealingMatches)
-        .accessibilityValue(model.collapsedHosts.contains(group.id) && !revealingMatches ? "Collapsed" : "Expanded")
         .textCase(nil)
     }
 
