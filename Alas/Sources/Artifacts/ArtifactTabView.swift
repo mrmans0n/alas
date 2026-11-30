@@ -80,10 +80,15 @@ private struct ArtifactContentView: View {
         case workingCopy(path: String, revision: Int)
     }
 
-    /// Working copy while it is picked (or there is no Version) and the file exists;
-    /// otherwise the Version, so a file deleted from disk falls back to Latest.
+    /// Working copy while it is picked, or when nothing else was asked for and
+    /// there is no Version, and the file exists; otherwise the Version, so a
+    /// file deleted from disk falls back to Latest. A card's numbered Version
+    /// whose artifact is gone stays unavailable rather than showing whatever
+    /// file now has its path.
     private var selection: Selection {
-        if workingCopyExists && (tab.showsWorkingCopy || artifact == nil) { return .workingCopy }
+        if workingCopyExists && (tab.showsWorkingCopy || (artifact == nil && tab.version == nil)) {
+            return .workingCopy
+        }
         if let number = tab.version { return .version(number) }
         return .latest
     }

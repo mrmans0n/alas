@@ -83,7 +83,8 @@ private struct ArtifactsRailList: View {
             onOpen: { open(row) },
             onPublish: { run {
                 // Resolved now, not when the folder was last scanned: a symlink swapped in since
-                // must not let the rail publish a file outside the folder.
+                // must not let the rail publish a file outside the folder. Exact, so a row for
+                // " a.md" never acts on "a.md".
                 let resolved = try resolve(row)
                 _ = try await library.publish(
                     relativePath: resolved.relativePath, file: resolved.file, title: nil, note: nil, sessionId: nil)
@@ -94,7 +95,7 @@ private struct ArtifactsRailList: View {
     }
 
     private func resolve(_ row: ArtifactRailRow) throws -> ArtifactPathPolicy.Resolved {
-        try ArtifactPathPolicy.resolve(row.path, folder: owner.folder).get()
+        try ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder).get()
     }
 
     private func open(_ row: ArtifactRailRow) {
@@ -109,12 +110,12 @@ private struct ArtifactsRailList: View {
     /// Moves the file to the Trash, so a mistaken delete can be undone from
     /// Finder, then removes a published artifact's Versions. The file goes
     /// first: a Trash or path check that fails must leave the Versions alone.
-    /// It is resolved through the path policy, so only a plain file inside
-    /// the folder is ever trashed.
+    /// It is resolved exactly through the path policy, so only the listed
+    /// plain file inside the folder is ever trashed.
     private func delete(_ row: ArtifactRailRow) {
         run {
             let published = if case .published = row.status { true } else { false }
-            switch ArtifactPathPolicy.resolve(row.path, folder: owner.folder) {
+            switch ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder) {
             case .success(let resolved):
                 try FileManager.default.trashItem(at: resolved.file, resultingItemURL: nil)
             case .failure(.notFound) where published:

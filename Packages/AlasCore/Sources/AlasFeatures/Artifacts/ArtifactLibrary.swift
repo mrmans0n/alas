@@ -140,8 +140,7 @@ public final class ArtifactLibrary {
     /// published spelling. After a case-only rename it is missing, and the
     /// renamed file is listed as its own entry.
     private nonisolated static func entry(path: String, folder: URL) -> ArtifactFolderEntry? {
-        guard case .success(let resolved) = ArtifactPathPolicy.resolve(path, folder: folder),
-              resolved.relativePath == path,
+        guard case .success(let resolved) = ArtifactPathPolicy.resolveExact(path, folder: folder),
               let values = try? resolved.file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         else { return nil }
         return ArtifactFolderEntry(
@@ -173,7 +172,7 @@ public final class ArtifactLibrary {
         guard let folderURL else { throw ArtifactPublishError.notFound("no artifacts folder is attached") }
         let limit = store.limits.maxVersionBytes
         return try await Task.detached {
-            let resolved = try ArtifactPathPolicy.resolve(path, folder: folderURL).get()
+            let resolved = try ArtifactPathPolicy.resolveExact(path, folder: folderURL).get()
             let handle: FileHandle
             do {
                 handle = try FileHandle(forReadingFrom: resolved.file)

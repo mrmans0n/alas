@@ -119,6 +119,19 @@ private struct ArtifactFolderFixture {
         defer { fixture.remove() }
         #expect(try fixture.resolve("STATUS.html").get().relativePath == "status.html")
     }
+
+    /// A name the scan listed acts on that file, never on the one its trimmed spelling names.
+    @Test func exactResolutionKeepsTheListedName() throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write(" report.md", "spaced")
+        try folder.write("report.md", "plain")
+        #expect(try ArtifactPathPolicy.resolveExact(" report.md", folder: folder.url).get().relativePath == " report.md")
+        try FileManager.default.removeItem(at: folder.url.appendingPathComponent(" report.md"))
+        #expect(throws: ArtifactPublishError.self) {
+            try ArtifactPathPolicy.resolveExact(" report.md", folder: folder.url).get()
+        }
+    }
 }
 
 @Suite struct ArtifactPublishErrorTests {
