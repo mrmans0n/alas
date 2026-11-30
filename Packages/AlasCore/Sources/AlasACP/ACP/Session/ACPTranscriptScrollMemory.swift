@@ -81,9 +81,16 @@ package struct ACPForkFallbackPersistenceError: LocalizedError {
     }
 }
 
-public enum ACPSessionForkCreationError: Error, Equatable, Sendable {
+public enum ACPSessionForkCreationError: LocalizedError, Equatable, Sendable {
     case sourceUnavailable
     case sourceReadOnly
+
+    public var errorDescription: String? {
+        switch self {
+        case .sourceUnavailable: "The session to copy isn't open anymore."
+        case .sourceReadOnly: "This session is driven from another window or device, so it can't be copied here."
+        }
+    }
 }
 
 /// Decides, exactly once, whether a visual answer's prompt is sent. The send commits right after its

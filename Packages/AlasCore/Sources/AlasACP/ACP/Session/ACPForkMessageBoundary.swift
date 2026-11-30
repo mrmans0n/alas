@@ -231,9 +231,17 @@ public enum ACPForkPointVerifier: Sendable {
     }
 }
 
-public enum ACPSessionForkSnapshotError: Error, Equatable, Sendable {
+/// Shown as is by forks and side questions, on the Mac and on remote clients.
+public enum ACPSessionForkSnapshotError: LocalizedError, Equatable, Sendable {
     case boundaryNotFound
     case transcriptMismatch
+
+    public var errorDescription: String? {
+        switch self {
+        case .boundaryNotFound: "The message to copy the conversation up to is no longer in it."
+        case .transcriptMismatch: "The conversation hasn't finished saving, so it can't be copied yet. Try again in a moment."
+        }
+    }
 }
 
 package struct CopiedTextPayload: Codable {
