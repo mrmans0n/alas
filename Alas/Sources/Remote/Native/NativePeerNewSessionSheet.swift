@@ -274,7 +274,7 @@ struct NativePeerNewSessionSheet: View {
     private func preselectWorktree(_ request: NativePeerNewSession) {
         let worktrees = request.worktrees ?? []
         if mode == nil, let loaded = request.worktrees {
-            mode = NativePeerNewSession.defaultWorktreeMode(for: loaded)
+            mode = NativePeerNewSession.defaultWorktreeMode(for: loaded, preferred: request.preferredMode)
         }
         // A worktree the peer created without its session: retry in it
         // rather than create another.

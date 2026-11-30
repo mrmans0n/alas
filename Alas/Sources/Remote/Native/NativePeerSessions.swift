@@ -1477,13 +1477,14 @@ final class NativePeerSessions {
     func takeOver() { routeWhileOnline { .takeOver(sessionId: $0) } }
 
     func beginNewSession(
-        peer: NativePeerGroup, repo: NativePeerRepoGroup, fixedWorktree: (id: String, projectId: String)? = nil
+        peer: NativePeerGroup, repo: NativePeerRepoGroup, fixedWorktree: (id: String, projectId: String)? = nil,
+        preferredMode: NativePeerNewSession.WorktreeMode = .existing
     ) {
         guard downstream != nil, peer.state.carriesSessions else { return }
         pendingSessionId = nil
         newSession = NativePeerNewSession(
             serverId: peer.serverId, peerName: peer.name, projectId: fixedWorktree?.projectId ?? repo.projectId,
-            repoName: repo.name, fixedWorktreeId: fixedWorktree?.id
+            repoName: repo.name, fixedWorktreeId: fixedWorktree?.id, preferredMode: preferredMode
         )
         requestNewSessionOptions()
     }

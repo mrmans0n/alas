@@ -11,7 +11,7 @@ public struct RemoteNewSession: Identifiable, Equatable {
 
     /// Start the session in one of the repo's worktrees, or in a new one the
     /// peer creates from `base`.
-    public enum WorktreeMode: Hashable {
+    public enum WorktreeMode: Hashable, Sendable {
         case existing
         case new
     }
@@ -35,13 +35,20 @@ public struct RemoteNewSession: Identifiable, Equatable {
     /// Set when the peer created a worktree but not its session, so the
     /// sheet can retry in that worktree instead of creating another.
     public var recoveredWorktreeId: String?
+    /// The mode the sheet opens on when the repo has worktrees to pick:
+    /// a project's "+" asks for a new worktree, as the local one does.
+    public let preferredMode: WorktreeMode
 
-    public init(serverId: String, peerName: String, projectId: String?, repoName: String, fixedWorktreeId: String? = nil) {
+    public init(
+        serverId: String, peerName: String, projectId: String?, repoName: String, fixedWorktreeId: String? = nil,
+        preferredMode: WorktreeMode = .existing
+    ) {
         self.serverId = serverId
         self.peerName = peerName
         self.projectId = projectId
         self.repoName = repoName
         self.fixedWorktreeId = fixedWorktreeId
+        self.preferredMode = preferredMode
     }
 
     public var isLoading: Bool { agents == nil || (fixedWorktreeId == nil && worktrees == nil) }
@@ -58,9 +65,12 @@ public struct RemoteNewSession: Identifiable, Equatable {
         return names.contains(preferred) ? preferred : names.first
     }
 
-    /// Opens on "New worktree" when the repo has no worktree to pick.
-    public static func defaultWorktreeMode(for worktrees: [RemoteWorktreeOption]) -> WorktreeMode {
-        worktrees.isEmpty ? .new : .existing
+    /// Opens on "New worktree" when the repo has no worktree to pick,
+    /// otherwise on `preferred`.
+    public static func defaultWorktreeMode(
+        for worktrees: [RemoteWorktreeOption], preferred: WorktreeMode = .existing
+    ) -> WorktreeMode {
+        worktrees.isEmpty ? .new : preferred
     }
 
     /// The clicked repo's worktrees, in the peer's order. Older peers send no

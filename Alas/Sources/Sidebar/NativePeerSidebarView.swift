@@ -116,7 +116,8 @@ struct NativePeerSidebarView: View {
             collapsed: collapsed,
             peerName: peer.name,
             onNewSession: peer.state.carriesSessions && repo.projectId != nil
-                ? { client.beginNewSession(peer: peer, repo: repo) }
+                // As the local project "+": a new worktree, here with its session.
+                ? { client.beginNewSession(peer: peer, repo: repo, preferredMode: .new) }
                 : nil,
             onToggle: { model.toggleRepo(key, worktrees: repo.worktrees) }
         )
@@ -399,14 +400,14 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
             .accessibilityLabel("\(repo.name), \(repo.worktrees.count) worktrees")
             .accessibilityAddTraits(.isButton)
             HStack(spacing: 6) {
-                if collapsed, repo.attentionCount > 0 {
-                    NativePeerAttentionCount(count: repo.attentionCount)
+                if collapsed {
+                    NativePeerRepoRollupDot(repo: repo)
                 }
                 if let onNewSession {
                     SidebarHeaderCountPlusButton(
                         count: repo.worktrees.count,
                         rowHovering: hovering,
-                        help: "New session in \(repo.name) on \(peerName)",
+                        help: "New worktree in \(repo.name) on \(peerName)",
                         action: onNewSession
                     )
                 } else {
@@ -827,6 +828,29 @@ private struct NativePeerAgentBadge: View {
 }
 
 /// E1's `.need`: an orange dot and the number of sessions waiting on you.
+/// A collapsed repo's agents as one dot, as `HarnessPill(.dotOnly)` rolls
+/// up a local project: waiting outranks running, and an idle repo draws none.
+private struct NativePeerRepoRollupDot: View {
+    let repo: NativePeerRepoGroup
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        let sessions = repo.worktrees.flatMap(\.sessions)
+        let running = sessions.count { $0.isActive && $0.status == "streaming" }
+        let waiting = sessions.count { NativePeerWorktreeGroup.waitingStatuses.contains($0.status) }
+        if running > 0 || waiting > 0 {
+            let tooltip = [running > 0 ? "\(running) running" : nil, waiting > 0 ? "\(waiting) awaiting" : nil]
+                .compactMap { $0 }
+                .joined(separator: ", ")
+            Circle()
+                .fill(theme.color(waiting > 0 ? "mod" : "add"))
+                .frame(width: 6, height: 6)
+                .help(tooltip)
+                .accessibilityLabel(tooltip)
+        }
+    }
+}
+
 private struct NativePeerAttentionCount: View {
     let count: Int
     @Environment(\.theme) private var theme
