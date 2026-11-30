@@ -1,8 +1,8 @@
-const CACHE_NAME = "alas-remote-shell-v156";
+const CACHE_NAME = "alas-remote-shell-v157";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
-  "/style.css?v=90",
+  "/style.css?v=91",
   "/repo-filter.js?v=4",
   "/session-ordering.js?v=4",
   "/worktree-creation.js?v=2",
@@ -15,12 +15,12 @@ const SHELL_ASSETS = [
   "/transcript-markdown.js?v=2",
   "/turn-changes.js?v=1",
   "/peer-console.js?v=1",
-  "/terminals.js?v=9",
+  "/terminals.js?v=10",
   // terminals.js loads these on first use; cached so a cached shell can still open a reachable host's terminals.
   "/xterm.min.js?v=1",
   "/xterm-addon-fit.min.js?v=1",
   "/xterm.css?v=1",
-  "/app.js?v=163",
+  "/app.js?v=164",
   "/marked.min.js?v=28",
   "/purify.min.js?v=28",
   "/manifest.webmanifest",

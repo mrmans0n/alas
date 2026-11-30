@@ -3457,7 +3457,7 @@ function submitRename() {
 // ---- Session actions, as the phone offers them: rename the session or its branch, archive the
 // session, and archive or delete its worktree. The sheet keeps what the user saw when they opened it,
 // so the host refuses a worktree that has changed since.
-let sessionActions = null;   // { sessionId, targets, step, busy, error, overrule }
+let sessionActions = null;   // { sessionId, targets, step, busy, error, overrule, scripts }
 
 function sessionActionTargets() {
   const summary = currentSession && listedSessions.get(currentSession);
@@ -3467,6 +3467,7 @@ function sessionActionTargets() {
   return {
     branch: own && caps.includes("host.worktrees.renameBranch.v1") && !listed.isFolder && listed.branch ? listed.branch : null,
     worktree: own && own.worktree,
+    run: own && caps.includes("host.runs.scripts.v1") ? own.worktree : null,
     // A session a gateway relays lives on another machine.
     archive: Boolean(summary && !summary.serverId && caps.includes("host.sessions.v1")),
     // Never the main checkout or a folder, and only one the host can tell apart from a replacement.
@@ -3510,6 +3511,7 @@ function renderSessionActions() {
   if (state.busy) return note(state.busy);
   switch (state.step) {
     case "menu":
+      if (targets.run) option("Run…", () => { step("run")(); loadRunScripts(); });
       option("Rename session…", () => { hideSessionActions(); showRenameSheet(state.sessionId); });
       if (targets.branch) option("Rename branch…", step("branch"));
       if (targets.archive) option("Archive session…", step("archiveSession"), true);
@@ -3532,6 +3534,22 @@ function renderSessionActions() {
       requestAnimationFrame(() => { input.focus(); input.select(); });
       break;
     }
+    case "run":
+      if (!state.scripts) { note("Loading scripts…"); break; }
+      if (!state.scripts.length) note("This worktree has no run scripts.");
+      for (const script of state.scripts) {
+        const row = el("div", "project-row");
+        row.append(el("span", "project-row-name", script.name));
+        for (const [action, label] of [["start", "Run"], ["restart", "Restart"], ["stop", "Stop"]]) {
+          const button = el("button", "change-action" + (action === "stop" ? " is-danger" : ""), label);
+          button.type = "button";
+          button.setAttribute("aria-label", `${label} ${script.name}`);
+          button.onclick = () => runScript(action, script);
+          row.append(button);
+        }
+        body.append(row);
+      }
+      break;
     case "archiveSession":
       note("The session stops and leaves the session list.");
       option("Archive session", archiveSessionFromActions, true);
@@ -3577,6 +3595,53 @@ async function renameSessionBranch(branch) {
   if (failure) { state.error = failure; return renderSessionActions(); }
   hideSessionActions(true);
   if (currentSession === state.sessionId) requestChanges();
+}
+
+async function loadRunScripts() {
+  const state = sessionActions;
+  const result = await hostRequest({ listRunScripts: { worktree: state.targets.run } });
+  if (sessionActions !== state) return;
+  state.error = hostFailure(result) || "";
+  state.scripts = ((result.runScripts || {}).scripts || [])
+    .map(s => ({ key: `${s.scope}:${s.fileName}`, name: s.name }));
+  renderSessionActions();
+}
+
+async function runScript(action, script) {
+  const state = sessionActions;
+  const verb = { start: "startRun", restart: "restartRun", stop: "stopRun" }[action];
+  const busy = `${action === "stop" ? "Stopping" : action === "restart" ? "Restarting" : "Starting"} ${script.name}…`;
+  const result = await sessionActionRequest(busy, { [verb]: { scriptKey: script.key, worktree: state.targets.run } }, 120000);
+  if (!result) return;
+  // A launch the host refused still answers `runStart`.
+  const start = (result.runStart || {}).start || {};
+  const failure = start.refused ? start.refused.message || "The machine didn't start it."
+    : start.alreadyStarting ? "It's already starting."
+    : start.projectUnavailable ? "Its project is no longer on the machine."
+    : hostFailure(result);
+  if (failure) { state.error = failure; return renderSessionActions(); }
+  hideSessionActions(true);
+  if (start.started && start.started.runID) followRunConsole(start.started.runID, state.sessionId);
+}
+
+// Opens a run's console once the host's run record names it: it can trail the accepted launch.
+// ponytail: polls the whole host snapshot for ~10 s; subscribe to run events if that gets heavy.
+async function followRunConsole(runID, sessionId) {
+  if (!terminals.available) return;
+  for (let tries = 0; tries < 30 && currentSession === sessionId; tries++) {
+    const result = await hostRequest({ snapshot: {} });
+    const runs = (((result.snapshot || {}).snapshot) || {}).runs || [];
+    const run = runs.find(r => r.id === runID);
+    if (run && !(run.status || {}).starting) {
+      if (run.consoleIsHidden === false && run.sessionID && currentSession === sessionId) {
+        showTab("terminal");
+        terminals.openConsole(run.sessionID);
+      }
+      return;
+    }
+    if (!run && tries > 0) return;   // rolled back or superseded
+    await new Promise(resolve => setTimeout(resolve, 300));
+  }
 }
 
 async function archiveSessionFromActions() {
