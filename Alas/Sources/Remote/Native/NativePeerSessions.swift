@@ -308,6 +308,9 @@ final class NativePeerSessions {
     @ObservationIgnored private var selectedWorktreeTabs: [NativePeerTab] = []
     /// The tab last used in each worktree during this app run.
     @ObservationIgnored private var lastTabs: [NativePeerWorktreeSelection: NativePeerTab] = [:]
+    /// The documents opened as tabs in each worktree during this app run.
+    /// They outlive switching tabs, which resets the workspace.
+    private var documentTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerWorkspace.Document]] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -594,19 +597,104 @@ final class NativePeerSessions {
         }
     }
 
+    /// The selected worktree's documents opened as tabs, after its host tabs.
+    var documentTabs: [NativePeerWorkspace.Document] {
+        selectedWorktree.flatMap { documentTabsByWorktree[$0] } ?? []
+    }
+
+    /// The document tab on screen: the open document, when it is one of the
+    /// tabs and no review, commit editor, history or preview covers it.
+    var activeDocumentTab: NativePeerWorkspace.Document? {
+        guard openedReview == nil, openedCommitEditor == nil, openedFileHistory == nil, openedWebPreview == nil,
+              let document = workspace.document, documentTabs.contains(document)
+        else { return nil }
+        return document
+    }
+
+    /// The strip's tabs in order, and the one on screen.
+    var centerTabs: [NativePeerCenterTab] {
+        (selectedWorktreeGroup?.tabs ?? []).map(NativePeerCenterTab.host) + documentTabs.map(NativePeerCenterTab.document)
+    }
+    var activeCenterTab: NativePeerCenterTab? {
+        activeDocumentTab.map(NativePeerCenterTab.document) ?? selectedTab.map(NativePeerCenterTab.host)
+    }
+
+    /// Opens `document` as a tab of the selected worktree, or returns to its tab.
+    @discardableResult
+    func openDocumentTab(_ document: NativePeerWorkspace.Document) -> Bool {
+        guard let selection = selectedWorktree else { return false }
+        if !canReadWorkspace {
+            // A console tab reads nothing: read through the worktree's session.
+            guard let session = selectedWorktreeGroup?.tabs.first(where: {
+                if case .session = $0 { true } else { false }
+            }) else { return false }
+            selectTab(session, in: selection)
+        }
+        // An open already in flight for it still leaves it the open document.
+        guard open(document) || workspace.document == document else { return false }
+        documentTabsByWorktree[selection] = NativePeerWorkspace.Document.opening(
+            document, in: documentTabsByWorktree[selection] ?? []
+        )
+        return true
+    }
+
+    /// Closes a document tab. The one on screen hands over to its neighbour,
+    /// or to the session underneath.
+    func closeDocumentTab(_ document: NativePeerWorkspace.Document) {
+        guard let selection = selectedWorktree else { return }
+        let wasActive = activeDocumentTab == document
+        let (remaining, next) = NativePeerWorkspace.Document.closing(document, in: documentTabsByWorktree[selection] ?? [])
+        documentTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+        guard wasActive else { return }
+        if let next {
+            open(next)
+        } else {
+            closeDocument()
+        }
+    }
+
+    /// Points the open document's tab at `document`, as a stash diff follows
+    /// its stash to a new ref.
+    func retargetOpenDocument(to document: NativePeerWorkspace.Document) {
+        if let selection = selectedWorktree, let shown = workspace.document,
+           let index = documentTabsByWorktree[selection]?.firstIndex(of: shown) {
+            documentTabsByWorktree[selection]?[index] = document
+        }
+        open(document)
+    }
+
+    /// Closes the open document, and its tab when it has one.
+    func closeOpenDocument() {
+        if let document = workspace.document, documentTabs.contains(document) {
+            closeDocumentTab(document)
+        } else {
+            closeDocument()
+        }
+    }
+
+    func selectCenterTab(_ tab: NativePeerCenterTab) {
+        guard let selection = selectedWorktree else { return }
+        switch tab {
+        case .host(let host):
+            // The selected session's tab reveals it again from under a document.
+            selectTab(host, in: selection)
+        case .document(let document):
+            openDocumentTab(document)
+        }
+    }
+
     /// Steps through the selected worktree's tabs, as the local tab shortcuts do.
     func selectAdjacentTab(_ direction: CenterTabNavigationDirection) {
-        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
-              let tab = NativePeerWorktreeGroup.adjacentTab(to: selectedTab, in: tabs, direction: direction)
+        guard let tab = NativePeerWorktreeGroup.adjacentTab(to: activeCenterTab, in: centerTabs, direction: direction)
         else { return }
-        selectTab(tab, in: selection)
+        selectCenterTab(tab)
     }
 
     /// Selects the selected worktree's `number`th tab, counting from 1.
     func selectTab(number: Int) {
-        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
-              tabs.indices.contains(number - 1) else { return }
-        selectTab(tabs[number - 1], in: selection)
+        let tabs = centerTabs
+        guard tabs.indices.contains(number - 1) else { return }
+        selectCenterTab(tabs[number - 1])
     }
 
     /// Points the worktree selection at whichever worktree holds `tab`.

@@ -21,6 +21,28 @@ struct NativePeerWorkspaceTests {
               badge: "M", childrenState: "loaded", isSubmodule: false)
     }
 
+    @Test func openingADocumentTabReusesTheOneAlreadyOpen() {
+        typealias Document = NativePeerWorkspace.Document
+        let a = Document.diff(path: "a", stage: .unstaged)
+        let staged = Document.diff(path: "a", stage: .staged)
+        #expect(Document.opening(a, in: [a]) == [a])
+        #expect(Document.opening(staged, in: [a]) == [a, staged])
+    }
+
+    @Test(arguments: [
+        ("b", ["a", "c"], "a"),     // the tab before it
+        ("a", ["b", "c"], "b"),     // first: the new first one
+        ("a", [], nil),             // last one: back to the session
+        ("x", ["a", "b", "c"], nil), // not a tab: nothing moves
+    ] as [(String, [String], String?)])
+    func closingADocumentTabHandsOverToItsNeighbour(closed: String, remaining: [String], next: String?) {
+        let file = NativePeerWorkspace.Document.file
+        let tabs = (closed == "a" && remaining.isEmpty ? ["a"] : ["a", "b", "c"]).map(file)
+        let result = NativePeerWorkspace.Document.closing(file(closed), in: tabs)
+        #expect(result.remaining == (closed == "x" ? tabs : remaining.map(file)))
+        #expect(result.next == next.map(file))
+    }
+
     @Test func commitFilesLoadOnceAndRetryAfterDisconnect() {
         var workspace = NativePeerWorkspace()
         let started = workspace.beginCommitFilesLoad(sha: "abc1234")

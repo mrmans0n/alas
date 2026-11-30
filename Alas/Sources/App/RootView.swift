@@ -538,11 +538,12 @@ struct RootView: View {
                 codeFontSize: CGFloat(state.config.code.fontSize),
                 readOnlyNote: client.hostFileReadOnlyNote,
                 applyHunk: peerHunkApplier(document, client: client),
-                onClose: { client.closeDocument() },
+                // Its tab closes it, as a local diff tab's does.
+                onClose: nil,
                 sharedLayoutMode: DiffPreferenceBindings(
                     appState: state, wrapLines: .constant(false), showWhitespace: .constant(false)
                 ).layoutMode,
-                onOpenFile: Self.peerOpensFile(from: document).map { path in { client.open(.file(path: path)) } }
+                onOpenFile: Self.peerOpensFile(from: document).map { path in { client.openDocumentTab(.file(path: path)) } }
             )
             .id(document)
         } else if client.selectedSessionId != nil {
@@ -1391,6 +1392,11 @@ private struct RootBaseHandlers: ViewModifier {
                 // A peer worktree covers the center pane while the local
                 // selection stays set underneath; never close a hidden tab.
                 if let client = state.nativePeerSessions, client.coversCenterPane {
+                    // A document tab on screen closes before the session under it.
+                    if let document = client.activeDocumentTab {
+                        client.closeDocumentTab(document)
+                        return
+                    }
                     switch client.selectedTab {
                     case .session(let id):
                         state.requestClosePeerSessionTab(id)

@@ -403,7 +403,7 @@ struct NativePeerRightPaneView: View {
                     worktreePath: URL(fileURLWithPath: client.workspaceWorktreePath ?? "/"),
                     commitFiles: client.workspace.commitFiles,
                     onLoadCommitFiles: { client.loadCommitFiles(sha: $0) },
-                    onOpen: { client.open($0) },
+                    onOpen: { client.openDocumentTab($0) },
                     // A rename's history follows its old path, as locally.
                     onFileHistory: fileHistoryAction.map { history in { history($0.renameFrom ?? $0.path) } },
                     git: gitActions,
@@ -676,9 +676,9 @@ struct NativePeerRightPaneView: View {
     private func followOpenStashDiff(_ listed: [GitStash]) {
         guard case .stashDiff(let file, let shown)? = client.workspace.document else { return }
         if let stash = listed.first(where: { $0.sha == shown.sha }) {
-            if stash.ref != shown.ref { client.open(.stashDiff(file: file, stash: HostStashRef(stash))) }
+            if stash.ref != shown.ref { client.retargetOpenDocument(to: .stashDiff(file: file, stash: HostStashRef(stash))) }
         } else {
-            client.closeDocument()
+            client.closeOpenDocument()
         }
     }
 
@@ -1097,7 +1097,7 @@ struct NativePeerRightPaneView: View {
             onNextFilePage: { checkpointPages[checkpoint.id] = page + 1 },
             onRestore: { openCheckpointRestore(checkpoint.id, on: target) },
             onDelete: { pendingCheckpointDeletion = checkpoint },
-            onInspect: { client.open(.checkpointDiff(path: $0.primaryPath, checkpointID: checkpoint.id)) }
+            onInspect: { client.openDocumentTab(.checkpointDiff(path: $0.primaryPath, checkpointID: checkpoint.id)) }
         )
     }
 
@@ -1335,7 +1335,7 @@ struct NativePeerRightPaneView: View {
                     // Only used to build copied full paths; the path is the peer's.
                     worktreePath: URL(fileURLWithPath: client.workspaceWorktreePath ?? "/"),
                     openPaths: $openPaths,
-                    onSelectFile: { client.open(.file(path: $0.path)) },
+                    onSelectFile: { client.openDocumentTab(.file(path: $0.path)) },
                     onFileHistory: fileHistoryAction.map { history in { history($0.path) } },
                     onCreateFile: { createHostFile(in: $0) },
                     onCreateFolder: { createHostFolder(in: $0) },
@@ -1375,7 +1375,7 @@ struct NativePeerRightPaneView: View {
             else { return }
             // A root reload also re-lists every expanded folder; a loaded folder alone won't list again.
             client.reloadWorkspace()
-            client.open(.file(path: path))
+            client.openDocumentTab(.file(path: path))
         }
     }
 

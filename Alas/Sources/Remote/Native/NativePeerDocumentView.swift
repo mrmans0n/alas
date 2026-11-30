@@ -499,7 +499,10 @@ struct NativePeerHostFileView: View {
                 .foregroundColor(theme.color("accent"))
                 .clipShape(RoundedRectangle(cornerRadius: scale.radius.small))
             Spacer()
-            ToolbarBtn(icon: "x", tooltip: "Back to session", action: { client.closeDocument() })
+            // Its tab closes it.
+            if !client.documentTabs.contains(.file(path: file.path)) {
+                ToolbarBtn(icon: "x", tooltip: "Back to session", action: { client.closeDocument() })
+            }
         }
         .padding(.horizontal, scale.space[4])
         .padding(.vertical, scale.space[2])

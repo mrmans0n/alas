@@ -1,7 +1,9 @@
+import AppKit
 import SwiftUI
 
 /// The selected peer worktree's tabs, drawn in the local tab bar's strip:
-/// a peer marker, then one item per host tab in the host's order.
+/// a peer marker, one item per host tab in the host's order, then the
+/// documents this Mac opened over the worktree.
 struct NativePeerTabBar: View {
     @Bindable var client: NativePeerSessions
     let selection: NativePeerWorktreeSelection
@@ -28,12 +30,12 @@ struct NativePeerTabBar: View {
 
     var body: some View {
         let rows = rows
-        let selectedTab = client.selectedTab
+        let activeTab = client.activeCenterTab
         let canCloseSessions = client.canCloseSessionTabs(on: selection.serverId)
         let canCloseConsoles = client.consoles?.canTerminate(serverId: selection.serverId) == true
         TabStrip(
-            activeId: selectedTab,
-            isEmpty: rows.isEmpty,
+            activeId: activeTab,
+            isEmpty: rows.isEmpty && client.documentTabs.isEmpty,
             sidebarHidden: sidebarHidden,
             onRevealSidebar: onRevealSidebar
         ) {
@@ -42,8 +44,8 @@ struct NativePeerTabBar: View {
             }
         } tabs: {
             ForEach(rows) { row in
-                TabItemView(item: item(for: row), active: row.id == selectedTab) {
-                    client.selectTab(row.id, in: selection)
+                TabItemView(item: item(for: row), active: activeTab == .host(row.id)) {
+                    client.selectCenterTab(.host(row.id))
                 } trailing: {
                     switch row {
                     case .session(let session) where canCloseSessions:
@@ -81,7 +83,26 @@ struct NativePeerTabBar: View {
                             .disabled(client.hosts?.canArchiveSessions(serverId: selection.serverId) != true)
                     }
                 }
-                .id(row.id)
+                .id(NativePeerCenterTab.host(row.id))
+            }
+            ForEach(client.documentTabs, id: \.self) { document in
+                TabItemView(
+                    item: TabItem(title: document.tabTitle, iconName: document.tabIconName),
+                    active: activeTab == .document(document)
+                ) {
+                    client.selectCenterTab(.document(document))
+                } trailing: {
+                    TabCloseButton(dirtyLookup: { false }) { client.closeDocumentTab(document) }
+                }
+                .contextMenu {
+                    Button("Copy Relative Path") { Self.copy(document.path) }
+                    Divider()
+                    Button("Close") { client.closeDocumentTab(document) }
+                    Button("Close Other Documents") {
+                        for other in client.documentTabs where other != document { client.closeDocumentTab(other) }
+                    }
+                }
+                .id(NativePeerCenterTab.document(document))
             }
         } trailing: {
             // The local bar's pair: "+" is a terminal, the sparkle an agent.
@@ -105,6 +126,11 @@ struct NativePeerTabBar: View {
     private var terminalWorktreeId: String? {
         guard client.consoles?.canOpen(serverId: selection.serverId) == true else { return nil }
         return client.selectedWorktreeGroup?.peerWorktreeId
+    }
+
+    private static func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func item(for row: NativePeerTabRow) -> TabItem {

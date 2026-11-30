@@ -55,6 +55,42 @@ struct NativePeerWorkspace: Equatable {
             }
         }
 
+        /// The tab title, as the local diff and editor tabs name theirs.
+        var tabTitle: String {
+            let name = (path as NSString).lastPathComponent
+            return switch self {
+            case .diff(_, .staged): "\(name) (staged)"
+            case .diff, .file, .skill: name
+            case .commitDiff(_, let sha): "\(name) (\(sha.prefix(7)))"
+            case .stashDiff: "\(name) (stash)"
+            case .checkpointDiff: "\(name) (checkpoint)"
+            }
+        }
+
+        /// The icon its local tab kind uses.
+        var tabIconName: String {
+            switch self {
+            case .diff, .commitDiff: "diff"
+            case .file, .skill: "code"
+            case .stashDiff: "archivebox"
+            case .checkpointDiff: "clock.arrow.circlepath"
+            }
+        }
+
+        /// `tabs` with `document` appended, unless it is already one of them.
+        static func opening(_ document: Self, in tabs: [Self]) -> [Self] {
+            tabs.contains(document) ? tabs : tabs + [document]
+        }
+
+        /// What shows once `document` closes: the tab before it, else the new
+        /// first one, else nothing (the session underneath).
+        static func closing(_ document: Self, in tabs: [Self]) -> (remaining: [Self], next: Self?) {
+            guard let index = tabs.firstIndex(of: document) else { return (tabs, nil) }
+            var remaining = tabs
+            remaining.remove(at: index)
+            return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
+        }
+
         var path: String {
             switch self {
             case .diff(let path, _), .commitDiff(let path, _), .file(let path), .checkpointDiff(let path, _): path
