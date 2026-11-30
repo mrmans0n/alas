@@ -295,6 +295,14 @@ import Testing
         #expect(host.isUnreachable(pairingOffline: directOffline, isOffline: offline.contains) == (directOffline && relayOffline))
     }
 
+    @Test(arguments: [
+        ("owner", 1, "Owner"), ("owner", 2, "Owner"), (nil, 1, nil), (nil, 2, "Relay"), ("", 2, "Relay"),
+    ] as [(String?, Int, String?)])
+    func sessionNamesTheMacRunningIt(serverId: String?, pairedCount: Int, expected: String?) {
+        let summary = session("s1", serverId: serverId, serverName: serverId == nil ? nil : "Owner")
+        #expect(summary.machineName(pairedName: "Relay", pairedCount: pairedCount) == expected)
+    }
+
     @Test(arguments: [true, false])
     func machineWithoutSessionsFollowsItsPairing(pairingOffline: Bool) throws {
         let host = try #require(RemoteSessionCatalog.hosts(from: [source(1, live: false, sessions: [])]).first)

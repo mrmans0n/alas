@@ -432,16 +432,10 @@ struct TranscriptScreen: View {
         case "awaitingInput": "Waiting for input"
         default: nil
         }
-        // Which Mac, once there is more than one to tell apart. A relayed
-        // session runs on the Mac it names, not on the one relaying it.
         let hub = registry.hub
-        let machine: String? = if let summary = session.summary, summary.serverId != nil {
-            summary.serverName ?? "Machine"
-        } else if hub.hosts.count > 1 {
-            hub.hosts.first { $0.id == hostID }?.name
-        } else {
-            nil
-        }
+        let paired = hub.hosts.first { $0.id == hostID }?.name
+        let machine = session.summary.map { $0.machineName(pairedName: paired, pairedCount: hub.hosts.count) }
+            ?? (hub.hosts.count > 1 ? paired : nil)
         return [machine, isOffline ? "Offline" : nil, session.summary?.worktree?.branch, status]
             .compactMap(\.self).joined(separator: " · ")
     }
