@@ -452,6 +452,7 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 .queued-header { display: flex; align-items: center; justify-content: space-between; padding: 0 2px; color: var(--fg-faint); font-size: 10px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
 .queued-clear { border: none; background: none; color: var(--fg-muted); font: inherit; font-size: 10px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; cursor: pointer; }
 
+.msg.is-pending-send { opacity: 0.6; }
 .queued-row { display: flex; align-items: center; justify-content: flex-end; gap: 8px; opacity: 0.6; }
 .queued-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; }
 .queued-status { align-self: flex-end; color: var(--fg-faint); font-size: 9px; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; padding-right: 2px; }
