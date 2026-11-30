@@ -9,15 +9,18 @@ struct ArtifactTabView: View {
     let tab: ArtifactTabState
 
     /// The tab's owner when it is the selected worktree's local owner; only then is
-    /// the folder watched and the Working copy offered.
+    /// the folder watched and the Working copy offered. Never for a kept tab: a
+    /// live owner with the same key is a different owner.
     private var folderOwner: ArtifactFolderOwner? {
-        state.artifactFolderOwner(for: worktree).flatMap { $0.ownerKey == tab.ownerKey ? $0 : nil }
+        guard tab.keptScope == nil else { return nil }
+        return state.artifactFolderOwner(for: worktree).flatMap { $0.ownerKey == tab.ownerKey ? $0 : nil }
     }
 
     var body: some View {
-        let library = state.host.artifacts.library(forOwnerKey: tab.ownerKey)
+        let library = tab.keptScope.map { state.host.artifacts.keptLibrary(scope: $0, ownerKey: tab.ownerKey) }
+            ?? state.host.artifacts.library(forOwnerKey: tab.ownerKey)
         let owner = folderOwner
-        content(library: library, watchesFolder: owner != nil)
+        content(library: library, owner: owner)
             .task(id: owner?.ownerKey) {
                 guard let owner else { return }
                 state.retainArtifactFolder(owner)
@@ -29,10 +32,10 @@ struct ArtifactTabView: View {
             }
     }
 
-    @ViewBuilder private func content(library: ArtifactLibrary, watchesFolder: Bool) -> some View {
+    @ViewBuilder private func content(library: ArtifactLibrary, owner: ArtifactFolderOwner?) -> some View {
         let artifact = library.artifact(path: tab.path)
         // An unpublished file past the rail's cap still counts: the listing keeps its path.
-        let workingCopyExists = watchesFolder && (artifact != nil
+        let workingCopyExists = owner != nil && (artifact != nil
             ? (library.workingCopyStates[tab.path] ?? .missing) != .missing
             : library.folder.contains(path: tab.path))
         if !library.isLoaded {
@@ -41,8 +44,9 @@ struct ArtifactTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if artifact != nil || workingCopyExists {
             ArtifactContentView(
-                state: state, tab: tab, library: library, artifact: artifact,
+                state: state, worktree: worktree, tab: tab, library: library, artifact: artifact,
                 workingCopyExists: workingCopyExists,
+                ownerRoot: owner?.root,
                 typography: ACPChatTypography(
                     fontFamily: state.config.agents.chatFontFamily,
                     fontSize: state.config.agents.chatFontSize
@@ -58,18 +62,25 @@ struct ArtifactTabView: View {
 
 private struct ArtifactContentView: View {
     let state: AppState
+    let worktree: Worktree
     let tab: ArtifactTabState
     let library: ArtifactLibrary
     /// Nil for an Unpublished file, which only has its working copy.
     let artifact: Artifact?
     let workingCopyExists: Bool
+    /// Where Save a Copy starts; nil for an owner that is not a live local one.
+    let ownerRoot: URL?
     let typography: ACPChatTypography
 
     @Environment(\.designScale) private var scale
+    @Environment(\.theme) private var theme
     @State private var showsSource = false
     @State private var content: Data?
     @State private var contentKey: ContentKey?
     @State private var loadError: String?
+    @State private var failure: String?
+    @State private var isConfirmingRemoval = false
+    @State private var keepHovered = false
 
     private enum Selection: Hashable {
         case workingCopy, latest, version(Int)
@@ -132,6 +143,23 @@ private struct ArtifactContentView: View {
             Divider()
             shownContent(kind: kind, byteSize: byteSize)
         }
+        .alert(
+            "Artifact action failed",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
+        .confirmationDialog(
+            "Remove \(artifact?.title ?? tab.title) from Kept?", isPresented: $isConfirmingRemoval,
+            titleVisibility: .visible
+        ) {
+            Button("Remove from Kept", role: .destructive, action: removeFromKept)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Its versions are deleted.")
+        }
         .task(id: key) {
             // A newer revision of the same working copy keeps showing the old bytes until the new ones load.
             if !Self.isRefresh(of: contentKey, to: key) {
@@ -193,9 +221,110 @@ private struct ArtifactContentView: View {
                 Toggle("Source", isOn: $showsSource)
                     .toggleStyle(.button)
             }
+            if let artifact {
+                keepButton(artifact)
+            }
+            exportMenu(kind: kind)
         }
         .padding(.horizontal, scale.space[3])
         .padding(.vertical, scale.space[2])
+    }
+
+    /// Keep for a live owner's published artifact. A kept tab's store holds
+    /// only Kept artifacts, so there the button removes it from Kept.
+    private func keepButton(_ artifact: Artifact) -> some View {
+        let isKept = tab.keptScope != nil || artifact.isKept
+        let help = isKept ? "Remove from Kept" : "Keep after its worktree or checkout is deleted"
+        return Button {
+            if tab.keptScope != nil {
+                isConfirmingRemoval = true
+            } else {
+                run {
+                    try await state.host.artifacts.setKept(ownerKey: tab.ownerKey, path: tab.path, kept: !artifact.isKept)
+                }
+            }
+        } label: {
+            Icon(name: isKept ? "pin.fill" : "pin", size: 13,
+                 color: theme.color(isKept ? "accent" : keepHovered ? "fg" : "fg-faint"))
+                .toolbarControlSurface(isLit: keepHovered)
+        }
+        .buttonStyle(.toolbarControl)
+        .onHover { keepHovered = $0 }
+        .help(help)
+        .accessibilityLabel(isKept ? "Kept" : "Keep")
+        .accessibilityHint(help)
+    }
+
+    /// Acts on the bytes shown, the working copy included.
+    private func exportMenu(kind: ArtifactKind) -> some View {
+        ToolbarMenuButton(iconName: "square.and.arrow.up", help: "Export") {
+            Button("Save a Copy…", action: saveCopy)
+            Button("Open in Browser", action: openInBrowser)
+            if kind == .html || kind == .markdown {
+                Button("Copy Source", action: copySource)
+            }
+        }
+        .disabled(content == nil)
+    }
+
+    /// Named after the Version the shown bytes came from; plain for the working copy.
+    private var exportName: String {
+        var version: Int?
+        if case .version(_, let number) = contentKey { version = number }
+        return ArtifactExportName.fileName(path: tab.path, version: version)
+    }
+
+    private func saveCopy() {
+        guard let content else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = exportName
+        panel.directoryURL = ownerRoot ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try content.write(to: url, options: .atomic)
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    /// One directory per open, so two Versions of one file never replace each other's page.
+    private func openInBrowser() {
+        guard let content else { return }
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("alas-artifacts", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent(exportName)
+            try content.write(to: file, options: .atomic)
+            FileSystemOpen.open(url: file)
+        } catch {
+            failure = error.localizedDescription
+        }
+    }
+
+    private func copySource() {
+        guard let content else { return }
+        Clipboard.copy(String(decoding: content, as: UTF8.self))
+    }
+
+    /// The tab then shows its unavailable state: the kept store no longer lists the path.
+    private func removeFromKept() {
+        guard let scope = tab.keptScope else { return }
+        run { try await state.host.artifacts.deleteKept(scope: scope, ownerKey: tab.ownerKey, path: tab.path) }
+    }
+
+    private func run(_ action: @escaping @MainActor () async throws -> Void) {
+        Task { @MainActor in
+            do {
+                try await action()
+            } catch let error as ArtifactPublishError {
+                failure = error.message
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
     }
 
     @ViewBuilder private func shownContent(kind: ArtifactKind, byteSize: Int?) -> some View {
@@ -246,7 +375,14 @@ private struct ArtifactContentView: View {
         var version: Int?
         if case .version(let number) = selection { version = number }
         state.tabs.setArtifactSelection(
-            ownerKey: tab.ownerKey, tabId: tab.id, version: version, showsWorkingCopy: selection == .workingCopy)
+            ownerKey: tabsKey, tabId: tab.id, version: version, showsWorkingCopy: selection == .workingCopy)
+    }
+
+    /// The owner whose tabs hold this one: the shown owner's, which for a row
+    /// of the Kept section is not the artifact's owner, else the artifact's.
+    private var tabsKey: String {
+        let candidates = [state.artifactFolderOwner(for: worktree)?.ownerKey, worktree.id, tab.ownerKey].compactMap { $0 }
+        return candidates.first { key in state.tabs.tabs(forWorktree: key).contains { $0.id == tab.id } } ?? tab.ownerKey
     }
 }
 

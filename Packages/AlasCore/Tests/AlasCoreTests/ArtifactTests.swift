@@ -177,6 +177,18 @@ private struct ArtifactFolderFixture {
     }
 }
 
+@Suite struct ArtifactExportNameTests {
+    @Test(arguments: [
+        ("status.html", nil, "status.html"),
+        ("status.html", 3, "status-v3.html"),
+        ("reports/q3.md", 1, "q3-v1.md"),
+        ("Makefile", 2, "Makefile-v2"),
+    ] as [(String, Int?, String)])
+    func fileNames(path: String, version: Int?, fileName: String) {
+        #expect(ArtifactExportName.fileName(path: path, version: version) == fileName)
+    }
+}
+
 /// A fresh temporary folder with helpers to write files at chosen times.
 private struct ArtifactScratchFolder {
     let url: URL

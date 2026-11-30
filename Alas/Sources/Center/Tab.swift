@@ -247,21 +247,28 @@ struct ArtifactTabState: Codable, Equatable, Identifiable {
     var version: Int?
     /// True while the tab shows the file on disk instead of a Version.
     var showsWorkingCopy: Bool
+    /// The gone owner's scope directory name when the tab reads that owner's
+    /// kept store; nil for a live owner's library.
+    let keptScope: String?
 
-    init(ownerKey: String, path: String, title: String, version: Int?, showsWorkingCopy: Bool = false) {
+    init(ownerKey: String, path: String, title: String, version: Int?, showsWorkingCopy: Bool = false,
+         keptScope: String? = nil) {
         self.ownerKey = ownerKey
         self.path = path
         self.title = title
         self.version = version
         self.showsWorkingCopy = showsWorkingCopy
-        self.id = "artifact:\(ownerKey):\(path)"
+        self.keptScope = keptScope
+        // A kept store can share its owner key with a live owner (a worktree
+        // recreated at the same path), so its tab needs its own id.
+        self.id = keptScope.map { "artifact:kept:\($0):\(ownerKey):\(path)" } ?? "artifact:\(ownerKey):\(path)"
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, ownerKey, path, title, version, showsWorkingCopy
+        case id, ownerKey, path, title, version, showsWorkingCopy, keptScope
     }
 
-    /// Tabs saved before Working copy existed have no `showsWorkingCopy`.
+    /// Tabs saved before Working copy or Keep existed have no `showsWorkingCopy` or `keptScope`.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(TabID.self, forKey: .id)
@@ -270,6 +277,7 @@ struct ArtifactTabState: Codable, Equatable, Identifiable {
         title = try container.decode(String.self, forKey: .title)
         version = try container.decodeIfPresent(Int.self, forKey: .version)
         showsWorkingCopy = try container.decodeIfPresent(Bool.self, forKey: .showsWorkingCopy) ?? false
+        keptScope = try container.decodeIfPresent(String.self, forKey: .keptScope)
     }
 }
 
