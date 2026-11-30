@@ -125,8 +125,11 @@ public final class ArtifactLibrary {
         }.value
         // The folder may have been swapped while the scan ran.
         guard self.folderURL == folderURL else { return }
+        // A published file outside a truncated listing can change while its state
+        // stays `.edited`; its record still moves, and an open tab must reload.
+        let comparedChanged = !updated.recordsMatch(workingCopies)
         workingCopies = updated
-        guard listing != folder || states != workingCopyStates else { return }
+        guard listing != folder || states != workingCopyStates || comparedChanged else { return }
         folder = listing
         workingCopyStates = states
         folderRevision += 1

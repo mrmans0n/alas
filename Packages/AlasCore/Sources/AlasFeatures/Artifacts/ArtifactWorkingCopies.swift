@@ -15,7 +15,7 @@ public enum ArtifactWorkingCopyState: Equatable, Sendable {
 /// Compares working copies with their latest Version, re-hashing a file
 /// only when its size or modification time changed.
 public struct ArtifactWorkingCopies: Sendable {
-    private struct Record: Sendable {
+    private struct Record: Sendable, Equatable {
         let size: Int
         let modifiedAt: Date
         let hash: String?
@@ -26,6 +26,11 @@ public struct ArtifactWorkingCopies: Sendable {
 
     public init(hash: @escaping @Sendable (URL, Int) -> String? = ArtifactWorkingCopies.boundedHash) {
         self.hash = hash
+    }
+
+    /// Whether every compared file has the size, modification time and hash `other` saw.
+    public func recordsMatch(_ other: ArtifactWorkingCopies) -> Bool {
+        records == other.records
     }
 
     /// Nil when the file is larger than `limit` or unreadable.

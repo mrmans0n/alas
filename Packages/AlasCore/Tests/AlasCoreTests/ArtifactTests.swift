@@ -207,7 +207,10 @@ private struct ArtifactScratchFolder {
     func skipsWhatCannotBePublished(name: String) throws {
         let folder = try ArtifactScratchFolder()
         let outside = try ArtifactScratchFolder()
-        defer { folder.remove(); outside.remove() }
+        defer {
+            folder.remove()
+            outside.remove()
+        }
         try folder.write("a.html", "a")
         let fileManager = FileManager.default
         switch name {
@@ -425,7 +428,10 @@ private struct ArtifactStoreFixture {
     @Test func aLibraryFollowsPublishesFromAnotherInstance() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         let file = try folder.write("status.html", "one")
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         await library.load()
@@ -539,7 +545,10 @@ private final class HashCounter: @unchecked Sendable {
     @Test func refreshListsTheFolderAndMarksEditedCopies() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         let file = try folder.write("a.html", "one", at: 1)
         _ = try await library.publish(relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil)
@@ -557,7 +566,10 @@ private final class HashCounter: @unchecked Sendable {
     @Test func loadingTheIndexAfterAttachingComparesWorkingCopies() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         let file = try folder.write("a.html", "one")
         _ = try await fixture.store.publish(
             relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
@@ -571,7 +583,10 @@ private final class HashCounter: @unchecked Sendable {
     @Test func workingCopyDataRefusesWhatPublishingRefuses() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         try folder.write("a.html", "one")
         try FileManager.default.createSymbolicLink(
@@ -593,7 +608,10 @@ private final class HashCounter: @unchecked Sendable {
         @MainActor final class Storm { var isOver = false }
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         try folder.write("a.html", "one")
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
         library.attachFolder(folder.url)
@@ -614,7 +632,10 @@ private final class HashCounter: @unchecked Sendable {
     @Test func aPublishedFileOutsideATruncatedListingIsCompared() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
-        defer { fixture.remove(); folder.remove() }
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
         let old = try folder.write("old.html", "one", at: 1)
         try folder.write("new.html", "two", at: 2)
         let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, listingLimit: 1)
@@ -624,6 +645,15 @@ private final class HashCounter: @unchecked Sendable {
         #expect(library.folder.entries.map(\.path) == ["new.html"])
         #expect(library.folder.isTruncated)
         #expect(library.workingCopyStates["old.html"] == .same)
+        // Edited twice while still outside the listing: the state stays `.edited`, but
+        // the revision an open tab loads by must move with the second edit too.
+        try folder.write("old.html", "edit", at: 1)
+        await library.refreshFolder()
+        #expect(library.workingCopyStates["old.html"] == .edited)
+        let revision = library.folderRevision
+        try folder.write("old.html", "edited again", at: 1)
+        await library.refreshFolder()
+        #expect(library.folderRevision > revision)
     }
 }
 
