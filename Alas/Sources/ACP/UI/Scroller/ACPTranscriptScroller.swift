@@ -790,9 +790,12 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             let expansion = Self.rowExpansion(of: message, stableId: row.stableId, store: rowExpansionStore)
             let delegationAction = revealDelegation == nil ? nil : Self.rootDelegationAction(host: host, message: message)
             let reportedChanges = Self.reportedChanges(host: host, message: message)
+            let workflowCard = ACPBackgroundTaskPresentation.workflowCard(
+                for: message, in: host.session.backgroundTasks)
             // `mayBeNative` is false for any row that stays live. A native row
-            // has no room for the delegation button.
-            let nativeContent = mayBeNative && delegationAction == nil ? ACPTranscriptNativeRows.content(
+            // has no room for the delegation button or a workflow's agents.
+            let nativeContent = mayBeNative && delegationAction == nil && workflowCard == nil
+                ? ACPTranscriptNativeRows.content(
                 for: message,
                 isLive: snapshot.liveNarrationIndex == row.index,
                 isCommentary: ACPTranscriptRowContent.presentationPhase(of: message) == .commentary,
@@ -813,7 +816,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                     isExpanded: expansion?.isExpanded ?? false,
                     showsActionsPermanently: snapshot.showsActionsPermanently && Self.hasActionsMenu(message),
                     isNative: nativeContent != nil,
-                    reportedChangesTitle: reportedChanges?.title
+                    reportedChangesTitle: reportedChanges?.title,
+                    workflowCard: workflowCard
                 ),
                 host: host
             )
@@ -832,7 +836,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                             onExpandedChange: expansion?.setExpanded,
                             onRevealDelegation: revealDelegation,
                             delegationAction: delegationAction,
-                            reportedChanges: reportedChanges
+                            reportedChanges: reportedChanges,
+                            workflowCard: workflowCard
                         )
                         if inToolCallGroup {
                             ACPToolCallGroupMemberRow { card }
@@ -986,6 +991,9 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             /// The message covers a report that lands, but not a turn ending
             /// without one, which turns no control into "No report received".
             let reportedChangesTitle: String?
+            /// A workflow's progress lands on its own background task
+            /// message, so the launching call's message never changes with it.
+            let workflowCard: ACPBackgroundTaskPresentation.WorkflowCard?
         }
 
         private static func hasActionsMenu(_ message: ACPMessage) -> Bool {
@@ -1239,7 +1247,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             onExpandedChange: ((Bool) -> Void)? = nil,
             onRevealDelegation: ((ACPDelegationNavigationTarget) -> Void)? = nil,
             delegationAction: ACPDelegationAction? = nil,
-            reportedChanges: ACPReportedChangesPresentation? = nil
+            reportedChanges: ACPReportedChangesPresentation? = nil,
+            workflowCard: ACPBackgroundTaskPresentation.WorkflowCard? = nil
         ) -> some View {
             ACPTranscriptRowContent(
                 stableId: row.stableId,
@@ -1276,7 +1285,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 onExpandedChange: onExpandedChange,
                 onOpenPlanFile: host.onOpenPlanFile,
                 reportedChanges: reportedChanges,
-                reportedChangesActions: host.reportedChangesActions
+                reportedChangesActions: host.reportedChangesActions,
+                workflowCard: workflowCard
             )
             // Column framing (max width / horizontal padding / centering)
             // is applied uniformly to every row by `wrapRow`, not here —

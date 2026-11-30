@@ -112,9 +112,19 @@ enum ACPBackgroundTaskPresentation {
             .first { !$0.isEmpty && $0 != name }
     }
 
-    /// The workflow whose launch is the tool call `toolCallId`, when it reported its phases and agents.
-    static func workflowTask(toolCallId: String, in tasks: [ACPBackgroundTask]) -> ACPBackgroundTask? {
-        tasks.last { $0.toolCallId == toolCallId && $0.workflow?.agents.isEmpty == false }
+    /// What a Workflow tool call shows under its card: the phases and agents
+    /// of the workflow it launched, once that workflow reported some.
+    struct WorkflowCard: Equatable {
+        let progress: ACPWorkflowProgress
+        let isActive: Bool
+    }
+
+    static func workflowCard(for message: ACPMessage, in tasks: [ACPBackgroundTask]) -> WorkflowCard? {
+        guard case .toolCall(let call) = message,
+              let task = tasks.last(where: { $0.toolCallId == call.toolCallId && $0.workflow?.agents.isEmpty == false }),
+              let progress = task.workflow
+        else { return nil }
+        return WorkflowCard(progress: progress, isActive: task.isActive)
     }
 
     /// One line of a workflow agent: its state and usage, and what a running
