@@ -73,6 +73,7 @@ struct TranscriptRowView: View {
                     UserMessageBody(id: item.id, text: text, mentions: mentions, pastedSpans: pastedSpans, session: session) {
                         messageMenu(text)
                     }
+                    .opacity(item.isPending ? 0.6 : 1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)

@@ -67,7 +67,8 @@ struct NativePeerSessionView: View {
             canFetchOlder: online && transcript.olderPageBeforeIndex != nil,
             isFetchingOlder: client.isFetchingOlderMessages,
             leadingRows: leadingRows(transcript),
-            trailingRows: queueRows(transcript, contentMaxWidth: contentMaxWidth) + pendingRequestRows(transcript),
+            trailingRows: pendingPromptRows(contentMaxWidth: contentMaxWidth)
+                + queueRows(transcript, contentMaxWidth: contentMaxWidth) + pendingRequestRows(transcript),
             fetchOlder: { _ = client.fetchOlder() },
             onQuote: { composerActions.quote($0) },
             onRestoreCheckpoint: servesCheckpoints ? { client.requestCheckpointRestore($0) } : nil,
@@ -106,6 +107,27 @@ struct NativePeerSessionView: View {
             id: "__peer_unavailable__",
             token: ACPRowEqualityToken(true),
             content: { AnyView(NativePeerUnavailableBanner { client.clearSelection() }) }
+        )]
+    }
+
+    /// The prompt just sent, dimmed, so it shows before the host's row arrives.
+    private func pendingPromptRows(contentMaxWidth: CGFloat) -> [NativePeerTranscriptExtraRow] {
+        guard let pending = client.pendingPrompt, pending.showsInTranscript, !pending.text.isEmpty else { return [] }
+        let typography = typography
+        return [NativePeerTranscriptExtraRow(
+            id: "__peer_pending_prompt__",
+            token: ACPRowEqualityToken([pending.text]),
+            content: {
+                AnyView(HStack {
+                    Spacer(minLength: 40)
+                    ACPUserMessageText(
+                        text: pending.text, attachments: [], pastedSpans: pending.pastedSpans, typography: typography,
+                        commands: .fixed([]), chipsAbsolutePaths: false, symbolMentions: nil)
+                        .acpUserBubble()
+                        .frame(maxWidth: contentMaxWidth * 0.75, alignment: .trailing)
+                }
+                .opacity(0.6))
+            }
         )]
     }
 

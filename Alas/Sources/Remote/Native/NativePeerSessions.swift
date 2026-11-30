@@ -241,6 +241,10 @@ final class NativePeerSessions {
         let composerRevision: Int
         let epoch: Int?
         var mentions: [RemoteMention] = []
+        var pastedSpans: [ACPPastedTextSpan] = []
+        /// Sent to an idle session, so the host runs it at once rather than queue it:
+        /// the transcript shows it as a pending row until the host's row lands.
+        var showsInTranscript = false
 
         func matches(_ item: RemoteQueuedPrompt) -> Bool {
             item.text == text && item.imageCount == attachments.count && item.resourceCount == mentions.count
@@ -1240,17 +1244,18 @@ final class NativePeerSessions {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let mentions = RemoteComposerText.liveMentions(mentions, in: text)
         guard !text.isEmpty || !attachments.isEmpty else { return }
+        let composerDraft = selectedSessionId.map { composerState(for: $0).draft } ?? .empty
+        let pastedSpans = Self.pastedSpans(of: composerDraft, draft: draft, sent: text)
         let pending = PendingPrompt(
-            text: text, attachments: attachments,
-            composerDraft: selectedSessionId.map { composerState(for: $0).draft } ?? .empty,
+            text: text, attachments: attachments, composerDraft: composerDraft,
             composerRevision: selectedSessionId.map { composerState(for: $0).revision } ?? 0,
-            epoch: transcript?.epoch, mentions: mentions)
+            epoch: transcript?.epoch, mentions: mentions, pastedSpans: pastedSpans,
+            showsInTranscript: transcript?.streamingState == "idle")
         pendingPrompt = pending
         pendingPromptExpectedIndex = transcript?.totalCount ?? 0
         pendingPromptPriorQueueIds = Set((transcript?.queue ?? []).filter(pending.matches).map(\.id))
         let wireIntent = intent == .steer ? "steer" : "auto"
         let wireAttachments = attachments.map(\.wire)
-        let pastedSpans = Self.pastedSpans(of: pending.composerDraft, draft: draft, sent: text)
         if drive({
             .sendPrompt(sessionId: $0, text: text, attachments: wireAttachments, intent: wireIntent, mentions: mentions,
                         pastedSpans: pastedSpans)
