@@ -319,6 +319,48 @@ private struct ArtifactStoreFixture {
         #expect(try await store.artifacts().first?.versions.map(\.number) == [1, 2])
     }
 
+    /// Two stores on one directory stand in for two app instances sharing the data directory.
+    @Test func storesOfTwoInstancesNeverLoseAPublish() async throws {
+        let fixture = try ArtifactStoreFixture(limits: ArtifactLimits(keptVersions: 100))
+        defer { fixture.remove() }
+        let other = ArtifactStore(directory: fixture.directory, limits: ArtifactLimits(keptVersions: 100))
+        let files = try (0..<40).map { try fixture.write("status.html", "content \($0)") }
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for (offset, file) in files.enumerated() {
+                let store = offset.isMultiple(of: 2) ? fixture.store : other
+                group.addTask {
+                    _ = try await store.publish(
+                        relativePath: "status.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
+                }
+            }
+            try await group.waitForAll()
+        }
+        let versions = try #require(try await fixture.store.artifacts().first?.versions)
+        #expect(versions.map(\.number) == Array(1...40))
+        for version in versions {
+            _ = try await other.data(path: "status.html", version: version.number)
+        }
+    }
+
+    @MainActor
+    @Test func aLibraryFollowsPublishesFromAnotherInstance() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store)
+        await library.load()
+        library.followStore()
+        let other = ArtifactStore(directory: fixture.directory)
+        _ = try await other.publish(
+            relativePath: "status.html", file: fixture.write("status.html", "one"), title: nil, note: nil,
+            sessionId: nil, at: Date())
+        let deadline = ContinuousClock.now + .seconds(60)
+        while library.artifact(path: "status.html") == nil {
+            try #require(ContinuousClock.now < deadline, "the library never saw the other instance's publish")
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(library.artifact(path: "status.html")?.latest.number == 1)
+    }
+
     @Test func aLongNoteIsCut() async throws {
         let fixture = try ArtifactStoreFixture()
         defer { fixture.remove() }

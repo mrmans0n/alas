@@ -35,6 +35,7 @@ public final class AlasCoreContext {
             ownerKey: key,
             store: ArtifactStore(directory: Paths.artifactsDir(forOwnerKey: key, root: artifactsRoot)))
         artifactLibraries[key] = library
+        library.followStore()
         Task { await library.load() }
         return library
     }

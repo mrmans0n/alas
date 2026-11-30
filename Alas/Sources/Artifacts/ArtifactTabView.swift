@@ -21,7 +21,10 @@ struct ArtifactTabView: View {
                     fontSize: state.config.agents.chatFontSize
                 ))
         } else {
+            // A card mirrored from another instance can name an artifact this
+            // library has not read yet.
             ArtifactUnavailableView()
+                .task(id: tab.path) { await library.reload() }
         }
     }
 }
@@ -44,7 +47,14 @@ private struct ArtifactContentView: View {
     }
 
     var body: some View {
-        if let number = tab.version, artifact.version(number) == nil {
+        if let number = tab.version, number > artifact.latest.number {
+            // Published by another instance (a mirrored session's card) after
+            // this library last read its index: read it again.
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .task(id: number) { await library.reload() }
+        } else if let number = tab.version, artifact.version(number) == nil {
             ContentUnavailableView {
                 Label("Version no longer kept", systemImage: "doc.richtext")
             } description: {

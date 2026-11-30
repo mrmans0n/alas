@@ -54,7 +54,8 @@ public actor ArtifactStore {
         var artifacts: [Artifact] = []
     }
 
-    private let directory: URL
+    /// The store's own directory; a library follows it to see other processes' publishes.
+    public let directory: URL
     private let limits: ArtifactLimits
     private let persistence = PersistenceStore()
 
@@ -70,8 +71,13 @@ public actor ArtifactStore {
     public func publish(relativePath: String, file: URL, title: String?, note: String?,
                         sessionId: String?, at date: Date) throws -> ArtifactPublication {
         do {
-            return try publishUnwrapped(
-                relativePath: relativePath, file: file, title: title, note: note, sessionId: sessionId, at: date)
+            // Read and size the source before locking: a refused file never
+            // creates the store, and the lock is held only for the index.
+            let bytes = try readBounded(file)
+            return try withStoreLock {
+                try publishUnwrapped(
+                    relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: date)
+            }
         } catch let error as ArtifactPublishError {
             throw error
         } catch {
@@ -82,28 +88,59 @@ public actor ArtifactStore {
     /// Newest publish first.
     public func artifacts() throws -> [Artifact] {
         try wrapped {
-            try loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
+            try withStoreLock(creating: false) {
+                try loadIndex().artifacts.sorted { $0.latest.publishedAt > $1.latest.publishedAt }
+            }
         }
     }
 
     public func data(path: String, version: Int) throws -> Data {
-        let index = try wrapped { try loadIndex() }
-        guard let artifact = index.artifacts.first(where: { $0.path == path }) else {
-            throw ArtifactPublishError.notFound("no artifact at \(path)")
+        // Under the lock, so another process's garbage collection cannot remove the blob between reads.
+        try wrapped {
+            try withStoreLock(creating: false) {
+                let index = try loadIndex()
+                guard let artifact = index.artifacts.first(where: { $0.path == path }) else {
+                    throw ArtifactPublishError.notFound("no artifact at \(path)")
+                }
+                guard let found = artifact.version(version) else {
+                    throw ArtifactPublishError.notFound("\(path) has no version \(version)")
+                }
+                guard let data = try? Data(contentsOf: blobsURL.appendingPathComponent(found.sha256)) else {
+                    throw ArtifactPublishError.notFound("the bytes of \(path) version \(version) are missing")
+                }
+                return data
+            }
         }
-        guard let found = artifact.version(version) else {
-            throw ArtifactPublishError.notFound("\(path) has no version \(version)")
-        }
-        guard let data = try? Data(contentsOf: blobsURL.appendingPathComponent(found.sha256)) else {
-            throw ArtifactPublishError.notFound("the bytes of \(path) version \(version) are missing")
-        }
-        return data
     }
 
-    private func publishUnwrapped(relativePath: String, file: URL, title: String?, note: String?,
+    /// Runs `body` holding an exclusive `flock` on `index.lock`, so a load,
+    /// change, save and garbage collection never interleave with another
+    /// process using this store: Alas Dev and the release app share the data
+    /// directory. Reads pass `creating: false` and skip the lock while the
+    /// store does not exist, so looking never creates one.
+    private func withStoreLock<T>(creating: Bool = true, _ body: () throws -> T) throws -> T {
+        let fileManager = FileManager.default
+        let exists = fileManager.fileExists(atPath: directory.path)
+        guard creating || exists else { return try body() }
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        // `open` with O_CREAT and no O_TRUNC: every process locks the same
+        // inode. `FileManager.createFile` replaces the file, so two racers
+        // could each lock a different one.
+        let lock = open(directory.appendingPathComponent("index.lock").path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard lock >= 0 else {
+            throw ArtifactPublishError.storeFailed("cannot open the lock of the artifact store at \(directory.path)")
+        }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else {
+            throw ArtifactPublishError.storeFailed("cannot lock the artifact store at \(directory.path)")
+        }
+        defer { _ = flock(lock, LOCK_UN) }
+        return try body()
+    }
+
+    private func publishUnwrapped(relativePath: String, bytes: Data, title: String?, note: String?,
                                   sessionId: String?, at date: Date) throws -> ArtifactPublication {
         var index = try loadIndex()
-        let bytes = try readBounded(file)
         let hash = WorktreeFileVersion.contentHash(of: bytes)
         let position = index.artifacts.firstIndex { $0.path == relativePath }
         let clampedTitle = title.map(ArtifactTitle.clamp)
