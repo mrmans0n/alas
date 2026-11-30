@@ -20,13 +20,12 @@ struct ArtifactTabView: View {
         content(library: library, watchesFolder: owner != nil)
             .task(id: owner?.ownerKey) {
                 guard let owner else { return }
-                let monitor = state.artifactFolderMonitor(for: owner)
-                monitor.retain()
+                state.retainArtifactFolder(owner)
                 // Runs until the tab disappears or its owner changes.
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(3600))
                 }
-                monitor.release()
+                state.releaseArtifactFolder(owner)
             }
     }
 

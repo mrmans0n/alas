@@ -30,6 +30,7 @@ struct ArtifactFolderOwner: Equatable {
     private let root: URL
     private let watcher: WorktreeWatcher
     private var retainCount = 0
+    var isRetained: Bool { retainCount > 0 }
 
     init(library: ArtifactLibrary, root: URL) {
         self.library = library

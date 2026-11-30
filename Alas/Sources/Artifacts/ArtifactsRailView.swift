@@ -64,8 +64,8 @@ private struct ArtifactsRailList: View {
             }
         }
         .task { if !library.isLoaded { await library.reload() } }
-        .onAppear { state.artifactFolderMonitor(for: owner).retain() }
-        .onDisappear { state.artifactFolderMonitor(for: owner).release() }
+        .onAppear { state.retainArtifactFolder(owner) }
+        .onDisappear { state.releaseArtifactFolder(owner) }
         .alert(
             "Artifact action failed",
             isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
