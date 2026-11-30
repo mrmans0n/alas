@@ -24,14 +24,15 @@ struct SlashPicker: View {
     }
 }
 
-/// The Mac remote composer's scopes: no Symbols, which a peer doesn't search.
+/// The Mac composer's scopes; Symbols only where the host lists symbols.
 private enum MentionScope: String, CaseIterable {
-    case all = "All", files = "Files", sessions = "Sessions"
+    case all = "All", files = "Files", symbols = "Symbols", sessions = "Sessions"
 
     func admits(_ mention: RemoteMention) -> Bool {
         switch self {
         case .all: true
         case .files: mention.kind == RemoteMention.file
+        case .symbols: mention.kind == RemoteMention.symbol
         case .sessions: mention.kind == RemoteMention.session
         }
     }
@@ -39,6 +40,8 @@ private enum MentionScope: String, CaseIterable {
 
 struct MentionPicker: View {
     let candidates: [RemoteMention]
+    /// The host lists symbols, so the Symbols scope has something to show.
+    let offersSymbols: Bool
     /// A newer query is in flight; `candidates` answer an older one.
     let searching: Bool
     let pick: (RemoteMention) -> Void
@@ -48,7 +51,9 @@ struct MentionPicker: View {
         let shown = candidates.filter(scope.admits)
         VStack(spacing: 6) {
             Picker("Scope", selection: $scope) {
-                ForEach(MentionScope.allCases, id: \.self) { Text($0.rawValue) }
+                ForEach(MentionScope.allCases.filter { offersSymbols || $0 != .symbols }, id: \.self) {
+                    Text($0.rawValue)
+                }
             }
             .pickerStyle(.segmented)
             .controlSize(.small)

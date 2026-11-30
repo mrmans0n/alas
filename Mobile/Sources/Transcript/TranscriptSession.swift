@@ -401,6 +401,9 @@ final class TranscriptSession {
     /// The host serves `/btw` for this session.
     var supportsSideQuestions: Bool { hub.supports(PeerSideQuestionCapability.v1, on: hostID) }
 
+    /// The host lists the project's symbols among `@` candidates.
+    var listsSymbolMentions: Bool { hub.supports(HostProtocolCapability.mentionsSymbolsV1, on: hostID) }
+
     /// Asks `question` beside the running turn; false when it wasn't sent.
     @discardableResult
     func askSideQuestion(_ question: String) -> Bool {

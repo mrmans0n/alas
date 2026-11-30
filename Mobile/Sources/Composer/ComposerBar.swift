@@ -73,7 +73,7 @@ struct ComposerBar: View {
                 }
             } else if let token = mentionToken, token.query.count <= RemoteAttachmentLimits.maxMentionQueryLength {
                 // Rows from an earlier query stay up, dimmed and inert, until this one is answered.
-                MentionPicker(candidates: session.mentionCandidates,
+                MentionPicker(candidates: session.mentionCandidates, offersSymbols: session.listsSymbolMentions,
                               searching: token.query != session.mentionCandidatesQuery) { mention in
                     replaceToken(from: mentionToken?.start, with: [.chip(.mention(mention)), .text(" ")])
                 }
