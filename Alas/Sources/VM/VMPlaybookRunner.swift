@@ -52,6 +52,7 @@ final class VMPlaybookRunner {
     @ObservationIgnored var uvBinary: (VMGuestOS) async throws -> URL = { try await VMUVCache.standard.binary(for: $0) }
     @ObservationIgnored var resources = VMPlaybookPins.resources
     @ObservationIgnored var runnerID = VMPlaybookPins.runnerID
+    @ObservationIgnored var runnerTag = VMPlaybookPins.runnerTag
     @ObservationIgnored var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var now: () -> Date = Date.init
     @ObservationIgnored var pollInterval: Duration = .seconds(1)
@@ -126,6 +127,11 @@ final class VMPlaybookRunner {
             let destination = files.appendingPathComponent(path)
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try fm.copyItem(at: source.appendingPathComponent(path).resolvingSymlinksInPath(), to: destination)
+        }
+        // The fingerprint was taken from the checkout earlier: run only the bytes it names.
+        let copied = VMPlaybookResolver.resolve(directory: files, checkout: nil, guest: guest.guest, runnerTag: runnerTag)
+        guard copied.playbook?.fingerprint == playbook.fingerprint else {
+            throw StartFailed(message: "The playbook changed while Alas was copying it. Run it again.")
         }
         try fm.copyItem(at: uv, to: host.appendingPathComponent("uv"))
         for name in ["provision.sh", "requirements.txt"] {

@@ -85,7 +85,7 @@ struct ProjectVMBaseStore: Sendable {
     }
 
     enum Failure: LocalizedError, Equatable {
-        case changed, notReady, hasDraft, invalidSelection
+        case changed, notReady, hasDraft, invalidSelection, playbookChanged
 
         var errorDescription: String? {
             switch self {
@@ -93,6 +93,7 @@ struct ProjectVMBaseStore: Sendable {
             case .notReady: "The playbook must succeed before saving this draft."
             case .hasDraft: "Save or discard the draft before removing the project base."
             case .invalidSelection: "The saved project VM state could not be read."
+            case .playbookChanged: "The playbook changed while Alas was copying it. Try again."
             }
         }
     }
@@ -288,6 +289,13 @@ struct ProjectVMBaseStore: Sendable {
                             at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
                         try FileManager.default.copyItem(
                             at: snapshot.source.appendingPathComponent(path).resolvingSymlinksInPath(), to: target)
+                    }
+                    // The snapshot's fingerprint was taken from the checkout earlier: keep only
+                    // the bytes it names.
+                    let copied = VMPlaybookResolver.resolve(
+                        directory: copy, checkout: nil, guest: guest, runnerTag: VMPlaybookPins.runnerTag)
+                    guard copied.playbook?.fingerprint == snapshot.playbook.fingerprint else {
+                        throw Failure.playbookChanged
                     }
                 }
                 var next = state

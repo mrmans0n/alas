@@ -119,6 +119,30 @@ struct ProjectVMBaseStoreTests: Sendable {
         #expect(draft.playbook == nil && draft.provenance.playbookFingerprint == nil)
     }
 
+    /// A draft keeps the playbook bytes its fingerprint names, or isn't made at all.
+    @Test func aDraftCopiesOnlyThePlaybookItsFingerprintNames() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("playbook", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let entry = source.appendingPathComponent("macos.yml")
+        try Data("- hosts: localhost\n".utf8).write(to: entry)
+        let resolved = VMPlaybookResolver.resolve(
+            directory: source, checkout: nil, guest: .macOS, runnerTag: VMPlaybookPins.runnerTag)
+        let snapshot = VMPlaybookSnapshot(source: source, playbook: try #require(resolved.playbook))
+        try Data("- hosts: all\n".utf8).write(to: entry)
+
+        #expect(throws: ProjectVMBaseStore.Failure.playbookChanged) {
+            try makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: snapshot))
+        }
+        #expect(try store.status(projectID: project).draft == nil)
+
+        try Data("- hosts: localhost\n".utf8).write(to: entry)
+        let draft = try makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: snapshot))
+        #expect(draft.playbook == snapshot.playbook && draft.setup == .pending)
+        let copy = store.draftPlaybookDirectory(projectID: project, draftID: draft.id).appendingPathComponent("macos.yml")
+        #expect(try String(contentsOf: copy, encoding: .utf8) == "- hosts: localhost\n")
+    }
+
     /// A Linux base keeps only the disk; each bootable copy gets its own identity and EFI store.
     /// It lives beside the project's macOS selection without touching it.
     @Test func linuxBaseHoldsOnlyTheDiskAndEveryCloneBootsAsItsOwnMachine() throws {

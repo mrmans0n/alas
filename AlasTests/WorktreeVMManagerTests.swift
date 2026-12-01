@@ -1352,7 +1352,8 @@ final class WorktreeVMManagerTests {
         let runs = PlaybookRuns()
         runs.exitCode = 17
         manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: runs) }
-        let draft = try await prepareDraft(manager, playbook: playbookSnapshot("old"))
+        let old = try playbookSnapshot("old")
+        let draft = try await prepareDraft(manager, playbook: old)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
         #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil))
@@ -1365,7 +1366,7 @@ final class WorktreeVMManagerTests {
         _ = try await reopened.startProjectDraft(projectID: "p1", draftID: draft.id)
         #expect(!reopened.isProjectDraftSettingUp(draft.id))
         try await reopened.retryProjectDraftSetup(projectID: "p1", draftID: draft.id)
-        #expect(runs.runs.map(\.playbook.fingerprint) == ["old", "old"])
+        #expect(runs.runs.map(\.playbook) == [old.playbook, old.playbook])
         #expect(try reopened.projectBaseStatus(projectID: "p1").draft?.setup == .ready)
     }
 
@@ -1375,7 +1376,8 @@ final class WorktreeVMManagerTests {
         let runs = PlaybookRuns()
         runs.exitCode = 17
         manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: runs) }
-        let draft = try await prepareDraft(manager, playbook: playbookSnapshot("captured"))
+        let captured = try playbookSnapshot("captured")
+        let draft = try await prepareDraft(manager, playbook: captured)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
         #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil))
@@ -1389,11 +1391,11 @@ final class WorktreeVMManagerTests {
             Issue.record("Expected to choose a VM slot before retrying")
             return
         }
-        #expect(runs.runs.map(\.playbook.fingerprint) == ["captured"])
+        #expect(runs.runs.map(\.playbook) == [captured.playbook])
         let candidate = try #require(candidates.first)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id, retrySetup: true, pausing: candidate)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(runs.runs.map(\.playbook.fingerprint) == ["captured", "captured"])
+        #expect(runs.runs.map(\.playbook) == [captured.playbook, captured.playbook])
         #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .ready)
     }
 
@@ -1491,13 +1493,15 @@ final class WorktreeVMManagerTests {
         }() as ProjectVMBaseStore.Draft?)
     }
 
-    /// A one-file playbook written into a source directory of its own, for a draft to copy.
-    private func playbookSnapshot(_ fingerprint: String) throws -> VMPlaybookSnapshot {
-        let source = root.appendingPathComponent("playbook-\(fingerprint)", isDirectory: true)
+    /// A one-file playbook, its body naming `label`, written into a source directory of its own
+    /// and resolved there, for a draft to copy.
+    private func playbookSnapshot(_ label: String) throws -> VMPlaybookSnapshot {
+        let source = root.appendingPathComponent("playbook-\(label)", isDirectory: true)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
-        try Data("- hosts: localhost\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
-        return VMPlaybookSnapshot(
-            source: source, playbook: VMPlaybook(entry: "macos.yml", files: ["macos.yml"], fingerprint: fingerprint))
+        try Data("- hosts: localhost  # \(label)\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
+        let resolved = VMPlaybookResolver.resolve(
+            directory: source, checkout: nil, guest: .macOS, runnerTag: VMPlaybookPins.runnerTag)
+        return VMPlaybookSnapshot(source: source, playbook: try #require(resolved.playbook))
     }
 
     /// The sealed shared image new VMs of `guest` clone.

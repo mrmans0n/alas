@@ -13,8 +13,8 @@ struct VMPlaybookRunnerTests {
     private static let resources = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Alas/Resources/VMProvision", isDirectory: true)
-    private let playbook = VMPlaybook(
-        entry: "macos.yml", files: ["macos.yml", "roles/My Role/tasks/main.yml"], fingerprint: "f")
+    private let playbookFiles = ["macos.yml", "roles/My Role/tasks/main.yml"]
+    private static let runnerTag = "test-runner"
     private let baseContext = VMPlaybookContext(kind: .projectBase, projectName: "Alas", hasWorktreeShare: false)
 
     @MainActor private final class Guest {
@@ -36,7 +36,7 @@ struct VMPlaybookRunnerTests {
     }
 
     private func makeRunner() throws -> VMPlaybookRunner {
-        for path in playbook.files {
+        for path in playbookFiles {
             let url = source.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("- hosts: localhost\n".utf8).write(to: url)
@@ -46,8 +46,17 @@ struct VMPlaybookRunnerTests {
         let runner = VMPlaybookRunner()
         runner.resources = Self.resources
         runner.uvBinary = { _ in uv }
+        runner.runnerTag = Self.runnerTag
         runner.pollInterval = .zero
         return runner
+    }
+
+    /// The source directory's playbook, as a checkout's would resolve.
+    private func resolvedPlaybook() throws -> VMPlaybook {
+        let resolved = VMPlaybookResolver.resolve(directory: source, checkout: nil, guest: .macOS, runnerTag: Self.runnerTag)
+        let playbook = try #require(resolved.playbook)
+        #expect(playbook.files == playbookFiles)
+        return playbook
     }
 
     /// The single run directory under the transfer share.
@@ -61,6 +70,7 @@ struct VMPlaybookRunnerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let fake = Guest()
         let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
         var polls = 0
         var stepSeen: String?
         runner.sleep = { [unowned runner] _ in
@@ -97,6 +107,7 @@ struct VMPlaybookRunnerTests {
         let stale = transfer.appendingPathComponent(".alas-provision/old", isDirectory: true)
         try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
         let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
         runner.sleep = { _ in
             let run = try runDirectory()
             try Data("TASK [Install jq] ***\nfatal: [localhost]: FAILED! => {}\n".utf8).write(to: run.appendingPathComponent("log"))
@@ -110,6 +121,21 @@ struct VMPlaybookRunnerTests {
         #expect(!FileManager.default.fileExists(atPath: stale.path))
     }
 
+    /// A file edited after the fingerprint was taken would run bytes nothing recorded.
+    @Test func aPlaybookThatChangesAfterResolutionNeverStarts() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = Guest()
+        let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
+        try Data("- hosts: localhost\n  tasks: []\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
+
+        await #expect(throws: VMPlaybookRunner.StartFailed.self) {
+            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+        }
+        #expect(fake.commands.isEmpty)
+        #expect(runner.progress["vm"] == nil)
+    }
+
     enum Ending: CaseIterable { case cancelledWhileStarting, cancelled, deadline, vmStopped }
 
     /// A run that doesn't end by itself is stopped in the guest, unless the VM itself is gone.
@@ -118,6 +144,7 @@ struct VMPlaybookRunnerTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let fake = Guest()
         let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
         var clock = Date(timeIntervalSince1970: 0)
         runner.now = { clock }
         if ending == .cancelledWhileStarting { fake.startError = CancellationError() }

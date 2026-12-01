@@ -575,7 +575,9 @@ extension AppState {
 
     /// VM `recordID` stopped here: whoever drove it, it is idle now.
     func vmStopped(recordID: String) {
-        // A setup run that outlives its VM publishes nothing; the next start gets its own.
+        // A setup run that outlives its VM publishes nothing; the next start gets its own. Its
+        // playbook run ends first, so it can't follow, or wipe the staging of, the next start's.
+        vmPlaybookRuns.removeValue(forKey: recordID)?.cancel()
         vmSetupRuns[recordID] = nil
         vmTakeOvers.vmStopped(recordID)
         // The take over ended with the VM: waiting calls go on as calls to a stopped VM.
