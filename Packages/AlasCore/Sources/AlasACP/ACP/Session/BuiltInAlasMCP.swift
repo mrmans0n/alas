@@ -14,7 +14,11 @@ public enum BuiltInMCPToolScope: Equatable, Sendable {
     /// `visual_show` only: an SSH session behind a helper without
     /// `remoteMCPTools`, whose relay gives up before `pr_create` can finish.
     case visualOnly
-    /// `visual_show`, `pr_create`, and `pr_status`: an SSH session.
+    /// `visual_show` and `artifact_publish`: an SSH session that cannot use
+    /// the PR tools, such as a Workspace Checkout.
+    case visualAndArtifacts
+    /// `visual_show`, `artifact_publish`, `pr_create`, and `pr_status`: an
+    /// SSH session.
     case remote
 
     /// The `alas mcp` flag for an SSH relay backend serving this scope.
@@ -22,6 +26,7 @@ public enum BuiltInMCPToolScope: Equatable, Sendable {
         switch self {
         case .full: nil
         case .visualOnly: "--visual-only"
+        case .visualAndArtifacts: "--visual-artifacts"
         case .remote: "--remote"
         }
     }

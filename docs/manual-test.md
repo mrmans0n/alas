@@ -229,6 +229,7 @@ for other macOS versions, rebuilds, signing identities, or apps.
 20. In the web client, open the same cards. Confirm the viewer is a modal dialog, Escape closes it even with focus inside the HTML page, and focus returns to the card.
 21. On a paired Mac, open the same cards from the peer session's transcript. Confirm the sheet shows the artifact and Done closes it.
 22. Publish a full HTML document with no styles. Confirm its text uses the theme's text color in a dark theme on the Mac, the web client and the iPhone, and that a document with its own colors keeps them.
+23. On a Machine worktree, open a terminal and run `echo "$ALAS_ARTIFACTS_DIR"`. Confirm it is the real path on the Machine. Write a small HTML file there and run `alas artifact publish` on it from an agent session; confirm the card and the tab. Confirm the Artifacts rail lists the file, that Refresh picks up a new file, and that a 600 KiB file is refused with `too_large`.
 
 ## ACP Provider Auto-Discovery
 

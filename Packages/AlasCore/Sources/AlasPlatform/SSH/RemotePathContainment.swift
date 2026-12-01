@@ -103,7 +103,8 @@ public enum RemotePathContainment: Sendable {
     /// directory; 10 = missing target without following a final symlink; 11 =
     /// symlink resolution or `stat` failed; 12 = resolves to something other
     /// than a regular file (a FIFO, socket, or device — reading one of these
-    /// would otherwise block indefinitely).
+    /// would otherwise block indefinitely); 13 = the root is not a directory,
+    /// only with `missingRootIsMissing`, and parsed as `.missing`.
     public enum ContainedReadOutcome: Equatable, Sendable {
         case ok(byteSize: Int, prefix: Data)
         case outsideWorktree
@@ -147,16 +148,35 @@ public enum RemotePathContainment: Sendable {
     /// narrowing. A fully atomic remote primitive would require a small
     /// remote-side helper program doing `openat`-per-component plus
     /// `O_NOFOLLOW`, which is out of scope here.
-    public static func containedReadScript(path: String, worktreeRoot: String, maxBytes: Int) -> String {
+    ///
+    /// `refusingSymlinks` refuses a symlink in any component of `path` below
+    /// `worktreeRoot` as `.symlink`: the last one before anything is followed,
+    /// whatever it points at; the others once containment holds, so a folder
+    /// symlink out of the root is still `.outsideWorktree`. `path` must be
+    /// lexically inside `worktreeRoot`, as `containedRead` makes it.
+    /// `missingRootIsMissing` reports a root that does not exist as `.missing`
+    /// instead of `.unreadable`. The defaults keep the behavior worktree file
+    /// reads rely on.
+    public static func containedReadScript(
+        path: String, worktreeRoot: String, maxBytes: Int, refusingSymlinks: Bool = false,
+        missingRootIsMissing: Bool = false
+    ) -> String {
         let probe = containmentExcludingGitProbeCommand(path: path, worktreeRoot: worktreeRoot)
         // `containmentExcludingGitProbeCommand` ends in `exit 0` on success
         // with `$full_phys` holding the resolved, contained, non-`.git`
         // path. Splice the read logic in place of that final `exit 0` so it
         // runs in the SAME shell, against the SAME `full_phys` variable,
         // rather than a separate script/round trip.
-        let probeWithoutFinalExit = probe.hasSuffix("exit 0")
+        var script = probe.hasSuffix("exit 0")
             ? String(probe.dropLast("exit 0".count))
             : probe
+        if refusingSymlinks, path.hasPrefix(worktreeRoot + "/") {
+            let last = SSHCommand.shellQuote(path)
+            script = "[ -L \(last) ] && exit 8; " + script + folderSymlinkCheck(path: path, worktreeRoot: worktreeRoot)
+        }
+        if missingRootIsMissing {
+            script = "[ -d \(SSHCommand.shellQuote(worktreeRoot)) ] || exit 13; " + script
+        }
         // Reads ONE byte past `maxBytes`: `stat`'s size header can go stale
         // if the file grows between it and this `head` call (a concurrently
         // running remote process, e.g. the very agent whose worktree this
@@ -173,7 +193,7 @@ public enum RemotePathContainment: Sendable {
         // indefinitely waiting for a writer that will never come, stalling
         // this request (and, since the connection serializes messages, every
         // later one) until the process watchdog eventually kills it.
-        return probeWithoutFinalExit + """
+        return script + """
         [ -L "$full_phys" ] && exit 8; \
         [ -d "$full_phys" ] && exit 9; \
         [ -e "$full_phys" ] || exit 10; \
@@ -184,16 +204,38 @@ public enum RemotePathContainment: Sendable {
         """
     }
 
+    /// A shell fragment that exits 8 when a folder between `worktreeRoot` and
+    /// the last component of `path` is a symlink, or nothing when there is no
+    /// such folder. `path` must be lexically inside `worktreeRoot`. Run it once
+    /// containment holds, so a folder symlink out of the root is reported as
+    /// outside rather than as a symlink.
+    public static func folderSymlinkCheck(path: String, worktreeRoot: String) -> String {
+        guard path.hasPrefix(worktreeRoot + "/") else { return "" }
+        var folders: [String] = []
+        var current = worktreeRoot
+        for name in path.dropFirst(worktreeRoot.count + 1).split(separator: "/").dropLast() {
+            current += "/" + name
+            folders.append(SSHCommand.shellQuote(current))
+        }
+        guard !folders.isEmpty else { return "" }
+        return "for component in \(folders.joined(separator: " ")); do [ -L \"$component\" ] && exit 8; done; "
+    }
+
     /// Runs `containedReadScript` over one `RemoteExec.runData` round trip.
     /// Only ever transfers up to `maxBytes` of the file's body regardless of
     /// its actual size — `head -c` stops the remote `head` process itself,
     /// so an oversized file never gets fully read remotely just to be told
     /// "too large".
-    public static func containedRead(host: String, path: String, worktreeRoot: String, maxBytes: Int) async throws -> ContainedReadOutcome {
+    public static func containedRead(
+        host: String, path: String, worktreeRoot: String, maxBytes: Int, refusingSymlinks: Bool = false,
+        missingRootIsMissing: Bool = false
+    ) async throws -> ContainedReadOutcome {
         let target = try lexicallyResolveInsideWorktree(path: path, worktreeRoot: worktreeRoot)
         let result = try await RemoteExec.runData(
             host: host, cwd: nil,
-            command: containedReadScript(path: target, worktreeRoot: worktreeRoot, maxBytes: maxBytes))
+            command: containedReadScript(
+                path: target, worktreeRoot: worktreeRoot, maxBytes: maxBytes,
+                refusingSymlinks: refusingSymlinks, missingRootIsMissing: missingRootIsMissing))
         if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
             throw RemoteFileAccessError.connectionFailed(result.stderr)
         }
@@ -288,7 +330,7 @@ public enum RemotePathContainment: Sendable {
             return .symlink
         case 9:
             return .directory
-        case 10:
+        case 10, 13:
             return .missing
         default:
             return .unreadable

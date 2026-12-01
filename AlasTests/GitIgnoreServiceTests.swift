@@ -324,4 +324,67 @@ struct GitIgnoreServiceTests {
             ["check-ignore", ".alas/artifacts/a.html", ".alas/config.json"], cwd: repo)
         #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == ".alas/artifacts/a.html")
     }
+
+    /// Runs the Machine exclude script as SSH would: `/bin/sh` in `dir`.
+    private func runMachineExcludeScript(in dir: URL) async throws -> Int32 {
+        try await Process.run("/bin/sh", args: ["-c", ArtifactFolderGitExclusion.remoteExcludeScript], cwd: dir).exitCode
+    }
+
+    @Test func theMachineExcludeScriptAppendsTheEntryOnce() async throws {
+        let repo = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: repo) }
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try "# local\nbuild".write(to: exclude, atomically: true, encoding: .utf8)
+
+        #expect(try await runMachineExcludeScript(in: repo) == 0)
+        #expect(try await runMachineExcludeScript(in: repo) == 0)
+
+        #expect(try read(exclude) == "# local\nbuild\n.alas/artifacts/\n")
+        let result = try await Process.git(
+            ["check-ignore", ".alas/artifacts/a.html", ".alas/config.json"], cwd: repo)
+        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == ".alas/artifacts/a.html")
+    }
+
+    @Test func theMachineExcludeScriptWritesALinkedWorktreesResolvedExclude() async throws {
+        let repo = try await makeRepo()
+        let linked = repo.deletingLastPathComponent().appendingPathComponent("alas-ign-wt-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: repo)
+            try? FileManager.default.removeItem(at: linked)
+        }
+        _ = try await Process.git(
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+             "commit", "-q", "--allow-empty", "-m", "init"],
+            cwd: repo)
+        _ = try await Process.git(["worktree", "add", "-q", "-b", "side", linked.path], cwd: repo)
+
+        #expect(try await runMachineExcludeScript(in: linked) == 0)
+        #expect(try await runMachineExcludeScript(in: linked) == 0)
+
+        let resolved = try await Process.git(["rev-parse", "--git-path", "info/exclude"], cwd: linked)
+        let path = resolved.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let excludeURL = path.hasPrefix("/") ? URL(fileURLWithPath: path) : linked.appendingPathComponent(path)
+        let lines = try read(excludeURL).split(separator: "\n")
+        #expect(lines.filter { $0 == ".alas/artifacts/" }.count == 1)
+        let result = try await Process.git(["check-ignore", ".alas/artifacts/a.html"], cwd: linked)
+        #expect(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == ".alas/artifacts/a.html")
+    }
+
+    @Test func theMachineExcludeScriptLeavesFolderProjectsAlone() async throws {
+        let repo = try await makeRepo()
+        let plain = FileManager.default.temporaryDirectory.appendingPathComponent("alas-ign-plain-\(UUID().uuidString)")
+        defer {
+            try? FileManager.default.removeItem(at: repo)
+            try? FileManager.default.removeItem(at: plain)
+        }
+        try FileManager.default.createDirectory(at: plain, withIntermediateDirectories: true)
+        let nested = repo.appendingPathComponent("folder-project")
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        let before = try? read(exclude)
+
+        #expect(try await runMachineExcludeScript(in: plain) != 0)
+        #expect(try await runMachineExcludeScript(in: nested) != 0)
+        #expect((try? read(exclude)) == before)
+    }
 }

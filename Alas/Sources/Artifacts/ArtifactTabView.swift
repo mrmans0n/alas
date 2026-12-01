@@ -8,9 +8,10 @@ struct ArtifactTabView: View {
     let worktree: Worktree
     let tab: ArtifactTabState
 
-    /// The tab's owner when it is the selected worktree's local owner; only then is
-    /// the folder watched and the Working copy offered. Never for a kept tab: a
-    /// live owner with the same key is a different owner.
+    /// The tab's owner when it is the selected worktree's owner, local or on a
+    /// Machine; only then is the folder kept current and the Working copy
+    /// offered (read over SSH on a Machine). Never for a kept tab: a live owner
+    /// with the same key is a different owner.
     private var folderOwner: ArtifactFolderOwner? {
         guard tab.keptScope == nil else { return nil }
         return state.artifactFolderOwner(for: worktree).flatMap { $0.ownerKey == tab.ownerKey ? $0 : nil }

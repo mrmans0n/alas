@@ -308,7 +308,9 @@ struct RightPaneView: View {
             onOpenPreview: { state.openWebPreview(in: worktree) },
             onNewRunScript: { state.newRunScript(scope: $0, in: worktree) },
             deviceActions: rps.activeTab == .device
-                ? AnyView(AddDeviceButton(state: state, worktree: worktree, rps: rps)) : nil
+                ? AnyView(AddDeviceButton(state: state, worktree: worktree, rps: rps)) : nil,
+            artifactActions: rps.activeTab == .artifacts
+                ? AnyView(ArtifactsRailActions(state: state, worktree: worktree)) : nil
         )
     }
 

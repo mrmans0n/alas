@@ -58,11 +58,12 @@ struct RemoteVisualMCPBridgeTests {
     }
 
     @Test(
-        "PR tools need both a helper that relays them and a session that can use them",
+        "a helper whose relay gives up early serves visual_show alone; artifacts join otherwise, and PR tools when the session can use them",
         arguments: [
             (true, true, BuiltInMCPToolScope.remote),
-            (true, false, .visualOnly),
+            (true, false, .visualAndArtifacts),
             (false, true, .visualOnly),
+            (false, false, .visualOnly),
         ]
     )
     func routeToolScope(helperRelaysPRTools: Bool, allowsPRTools: Bool, expected: BuiltInMCPToolScope) {
@@ -75,6 +76,7 @@ struct RemoteVisualMCPBridgeTests {
         arguments: [
             #"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
             #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pr_create","arguments":{}}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"artifact_publish","arguments":{}}}"#,
         ]
     )
     func registrationNeedsGenuineAgentTraffic(proof: String) async throws {

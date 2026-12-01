@@ -177,6 +177,10 @@ public final class ACPSessionManager: ChangeTracking {
     /// through every manager construction call site. Local sessions only;
     /// remote hosts skip it in `attach`.
     public var alasCLIEnvProvider: AlasCLIEnvProvider?
+    /// Keeps a Machine worktree's artifacts folder out of `git status` there,
+    /// as `alasCLIEnvProvider` does locally. Called on each attach of a remote
+    /// session of a worktree owner, never for a Workspace Checkout. Best effort.
+    public var remoteArtifactsExclusion: (@Sendable (_ host: String, _ worktreePath: String) async -> Void)?
     /// False for Workspace Checkout managers: their sessions get no computer tools,
     /// so the first-prompt preamble must not mention them.
     public var computerUseAvailable = true
@@ -7263,6 +7267,17 @@ extension ACPSessionManager {
                     launchSpec = launchSpec.mergingExtraEnv(cliEnv)
                     cliEnvActive = true
                     cliParentSessionId = launchSpec.extraEnv["ALAS_PARENT_SESSION_ID"]
+                }
+            } else if let host, !session.unattendedReview {
+                // No CLI env reaches a Machine agent, but its artifacts
+                // folder does, at the real path there.
+                let root = URL(fileURLWithPath: RemotePath.realPath(worktreePath))
+                launchSpec = launchSpec.mergingExtraEnv([
+                    "ALAS_ARTIFACTS_DIR": ArtifactPathPolicy.folder(ownerRoot: root).path,
+                ])
+                if case .worktree = owner, let remoteArtifactsExclusion {
+                    let path = worktreePath
+                    Task.detached { await remoteArtifactsExclusion(host, path) }
                 }
             }
             // Process-level native-delegation controls (Codex env, OMP

@@ -47,21 +47,24 @@ pub struct McpEnv {
     /// like `device_`. Their calls still work; the agent reaches them with
     /// `alas tool call`.
     pub hidden_tool_prefixes: Vec<String>,
-    /// Set by `alas mcp --visual-only` or `--remote`: the backend of the
-    /// remote-session relay, which lists and accepts only that relay's tools,
-    /// whatever the other restrictions say.
+    /// Set by `alas mcp --visual-only`, `--visual-artifacts`, or `--remote`:
+    /// the backend of the remote-session relay, which lists and accepts only
+    /// that relay's tools, whatever the other restrictions say.
     pub relay: Option<RelayScope>,
     /// "stdio" or "http"; tags every request this server dispatches.
     pub transport: &'static str,
 }
 
 /// The tools an SSH session's relay backend exposes. Alas picks `Remote` only
-/// when the remote helper waits long enough for `pr_create` to finish.
+/// when the remote helper waits long enough for `pr_create` to finish, and
+/// `VisualArtifacts` when that helper's session cannot use the PR tools.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RelayScope {
     /// `visual_show` only.
     Visual,
-    /// `visual_show`, `pr_create`, and `pr_status`.
+    /// `visual_show` and `artifact_publish`.
+    VisualArtifacts,
+    /// `visual_show`, `artifact_publish`, `pr_create`, and `pr_status`.
     Remote,
 }
 
@@ -70,6 +73,7 @@ impl McpEnv {
         if let Some(relay) = self.relay {
             match relay {
                 RelayScope::Visual => ToolScope::Visual,
+                RelayScope::VisualArtifacts => ToolScope::VisualArtifacts,
                 RelayScope::Remote => ToolScope::Remote,
             }
         } else if self.headless {
@@ -92,7 +96,11 @@ enum ToolScope {
     Workspace,
     /// The remote-session bridge behind an older helper: `visual_show` only.
     Visual,
-    /// The remote-session bridge: `visual_show` and the PR shepherd tools.
+    /// The bridge of an SSH session that cannot use the PR tools, such as a
+    /// Workspace Checkout: `visual_show` and `artifact_publish`.
+    VisualArtifacts,
+    /// The remote-session bridge: `visual_show`, `artifact_publish`, and the
+    /// PR shepherd tools.
     Remote,
     /// A headless `alas-host`: everything except screen-bound tools.
     Headless,
@@ -106,7 +114,11 @@ impl ToolScope {
             ToolScope::All => true,
             ToolScope::Workspace => is_workspace_tool(name),
             ToolScope::Visual => name == "visual_show",
-            ToolScope::Remote => matches!(name, "visual_show" | "pr_create" | "pr_status"),
+            ToolScope::VisualArtifacts => matches!(name, "visual_show" | "artifact_publish"),
+            ToolScope::Remote => matches!(
+                name,
+                "visual_show" | "pr_create" | "pr_status" | "artifact_publish"
+            ),
             ToolScope::Headless => !is_headless_hidden(name),
             ToolScope::NoDevices => !name.starts_with("device_"),
         }
@@ -124,7 +136,9 @@ impl ToolScope {
                 format!("Not available on a headless host: {name}"),
             ),
             ToolScope::NoDevices => (-32602, DEVICE_DISABLED.into()),
-            ToolScope::All | ToolScope::Visual | ToolScope::Remote => (-32602, format!("unknown tool: {name}")),
+            ToolScope::All | ToolScope::Visual | ToolScope::VisualArtifacts | ToolScope::Remote => {
+                (-32602, format!("unknown tool: {name}"))
+            }
         }
     }
 }
@@ -358,7 +372,10 @@ fn discover_result(parent_session_id: Option<&str>, scope: ToolScope) -> Value {
 fn server_instructions(parent_session_id: Option<&str>, scope: ToolScope) -> &'static str {
     match parent_session_id {
         _ if scope == ToolScope::Remote => {
-            "Shows visuals to the user in Alas with visual_show, and opens pull requests with pr_create/pr_status. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it. pr_create pushes this worktree's branch, opens its PR/MR, and has Alas watch it until it merges; offer it when you've finished a change the user will want reviewed, and call it only after the user agrees or asks. pr_status reports that PR/MR."
+            "Shows visuals to the user in Alas with visual_show, and opens pull requests with pr_create/pr_status. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it. artifact_publish publishes a file from this session's artifacts folder ($ALAS_ARTIFACTS_DIR) as an artifact the user can reopen in Alas. pr_create pushes this worktree's branch, opens its PR/MR, and has Alas watch it until it merges; offer it when you've finished a change the user will want reviewed, and call it only after the user agrees or asks. pr_status reports that PR/MR."
+        }
+        _ if scope == ToolScope::VisualArtifacts => {
+            "Shows visuals to the user in Alas with visual_show, and publishes artifacts with artifact_publish. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it. artifact_publish publishes a file from this session's artifacts folder ($ALAS_ARTIFACTS_DIR) as an artifact the user can reopen in Alas."
         }
         _ if scope == ToolScope::Visual => {
             "Shows visuals to the user in Alas with visual_show. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it."
@@ -5355,7 +5372,11 @@ mod tests {
     fn relay_modes_list_and_accept_only_their_tools() {
         for (relay, allowed) in [
             (RelayScope::Visual, &["visual_show"][..]),
-            (RelayScope::Remote, &["pr_create", "pr_status", "visual_show"][..]),
+            (RelayScope::VisualArtifacts, &["artifact_publish", "visual_show"][..]),
+            (
+                RelayScope::Remote,
+                &["artifact_publish", "pr_create", "pr_status", "visual_show"][..],
+            ),
         ] {
             // Workspace and delegated restrictions must not widen a relay mode.
             let env = McpEnv {
@@ -5393,7 +5414,9 @@ mod tests {
                 .filter(|tool| allowed.contains(&tool["name"].as_str().unwrap()))
                 .collect();
             assert_eq!(list["result"]["tools"], json!(expected), "{relay:?}");
-            assert!(!list["result"]["tools"].to_string().contains("artifact_publish"), "{relay:?}");
+            if relay == RelayScope::Visual {
+                assert!(!list["result"]["tools"].to_string().contains("artifact_publish"));
+            }
 
             // Every other name, listed or hidden, is refused before dispatch on
             // both the shared path and the stdio/HTTP pre-parse path.
@@ -6170,7 +6193,12 @@ mod tests {
         for name in ["device_open", "device_tap", "device_swipe", "device_type", "device_button", "device_install", "device_launch", "device_set_appearance", "device_set_accessibility", "device_set_network", "device_clear_data", "device_set_slim", "device_set_permission", "device_set_location", "device_push", "device_open_url", "device_run_flow", "device_set_route"] {
             assert_eq!(annotation(name, "destructiveHint"), json!(true), "{name}");
         }
-        for scope in [ToolScope::Visual, ToolScope::Remote, ToolScope::Workspace] {
+        for scope in [
+            ToolScope::Visual,
+            ToolScope::VisualArtifacts,
+            ToolScope::Remote,
+            ToolScope::Workspace,
+        ] {
             assert!(super::tool_definitions_for_mode(scope)
                 .iter()
                 .all(|tool| !tool["name"].as_str().unwrap().starts_with("device_")));
@@ -6792,7 +6820,12 @@ mod tests {
             assert_eq!(annotation(name, "readOnlyHint"), json!(false), "{name}");
             assert_eq!(annotation(name, "destructiveHint"), json!(true), "{name}");
         }
-        for scope in [ToolScope::Visual, ToolScope::Remote, ToolScope::Workspace] {
+        for scope in [
+            ToolScope::Visual,
+            ToolScope::VisualArtifacts,
+            ToolScope::Remote,
+            ToolScope::Workspace,
+        ] {
             let names: Vec<String> = super::tool_definitions_for_mode(scope)
                 .iter()
                 .map(|tool| tool["name"].as_str().unwrap().to_string())

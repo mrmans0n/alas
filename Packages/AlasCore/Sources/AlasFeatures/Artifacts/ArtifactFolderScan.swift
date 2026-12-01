@@ -1,4 +1,5 @@
 import Foundation
+import AlasPlatform
 import AlasRemoteKit
 
 /// One file in an Artifacts Folder, as the rail lists it.
@@ -71,7 +72,24 @@ public enum ArtifactFolderScan {
                 path: relative, kind: ArtifactKind.of(path: relative), byteSize: values.fileSize ?? 0,
                 modifiedAt: values.contentModificationDate ?? .distantPast))
         }
-        entries.sort { $0.modifiedAt != $1.modifiedAt ? $0.modifiedAt > $1.modifiedAt : $0.path < $1.path }
+        return listing(entries, limit: limit)
+    }
+
+    /// The same listing for a folder on a Machine. Throws when ssh fails, so a
+    /// caller can keep what it shows instead of an empty folder.
+    public static func scan(_ remote: RemoteArtifactFolder, limit: Int = limit) async throws -> ArtifactFolderListing {
+        let entries = try await remote.list().map {
+            ArtifactFolderEntry(path: $0.path, kind: ArtifactKind.of(path: $0.path), byteSize: $0.byteSize,
+                                modifiedAt: $0.modifiedAt)
+        }
+        return listing(entries, limit: limit)
+    }
+
+    /// Newest first, cut at `limit`.
+    private static func listing(_ entries: [ArtifactFolderEntry], limit: Int) -> ArtifactFolderListing {
+        let entries = entries.sorted {
+            $0.modifiedAt != $1.modifiedAt ? $0.modifiedAt > $1.modifiedAt : $0.path < $1.path
+        }
         let limit = max(0, limit)
         return ArtifactFolderListing(
             entries: Array(entries.prefix(limit)),

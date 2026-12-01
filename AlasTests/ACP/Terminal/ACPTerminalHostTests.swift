@@ -36,6 +36,26 @@ struct ACPTerminalHostTests {
         #expect(env == ["TOKEN": "new"])
     }
 
+    @Test("remote terminals get the session's artifacts folder; agent-requested env wins")
+    func remoteTerminalEnvCarriesOnlyMachineSideSessionKeys() {
+        let host = ACPTerminalHost(
+            sessionCwd: "/srv/repo",
+            sessionEnv: [
+                "ALAS_ARTIFACTS_DIR": "/srv/repo/.alas/artifacts",
+                "PATH": "/opt/homebrew/bin:/usr/bin",
+                "HOME": "/Users/me",
+            ],
+            sessionRemoteHost: "devbox"
+        )
+
+        #expect(host.remoteTerminalEnv([ACPEnvVar(name: "TOKEN", value: "t")]) == [
+            "ALAS_ARTIFACTS_DIR": "/srv/repo/.alas/artifacts",
+            "TOKEN": "t",
+        ])
+        #expect(host.remoteTerminalEnv([ACPEnvVar(name: "ALAS_ARTIFACTS_DIR", value: "/srv/other")])
+            == ["ALAS_ARTIFACTS_DIR": "/srv/other"])
+    }
+
     @Test("output on unknown id throws 'terminal not found'")
     func unknownOutput() {
         let host = ACPTerminalHost(sessionCwd: "/tmp", sessionEnv: [:])
