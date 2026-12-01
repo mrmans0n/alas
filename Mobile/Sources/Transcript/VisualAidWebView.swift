@@ -165,7 +165,9 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         controller.addUserScript(WKUserScript(
             source: RemoteVisualAidWebPolicy.bridgeScript,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.bridgeWorld))
-        if fullDocument {
+        // Only an embedded page draws over the transcript; a card's opaque web view keeps WebKit's own canvas,
+        // which the theme's text color would not read on in dark mode.
+        if fullDocument, visual.presentation == .embedded {
             controller.addUserScript(WKUserScript(
                 source: Self.documentDefaultsScript(themeVariables),
                 injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.bridgeWorld))
@@ -205,7 +207,7 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         return preferences.value(forKey: "peerConnectionEnabled") as? Bool == false
     }
 
-    /// A full document is served as written over the transcript's own background, so one that sets no colors
+    /// An embedded full document is served as written over the transcript's own background, so one that sets no colors
     /// would draw black text on a dark one. This adds the theme variables and the theme's text color
     /// (`visual-aid.js` DOCUMENT_DEFAULTS_CSS) first in `<head>`, in zero-specificity rules inside the
     /// earliest cascade layer: any rule of the document's own wins, layered or not, and only an unstyled one
