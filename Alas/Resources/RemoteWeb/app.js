@@ -217,7 +217,10 @@ function handleLinkStateChange(link) {
   refreshHubViews();
   if (link.role !== "active") return;
   switch (link.state) {
-    case "online": onActiveOpen(); break;
+    case "online":
+      onActiveOpen();
+      artifactReader.reconnected();   // a read in flight doesn't survive a dropped socket
+      break;
     case "offline": onActiveClose(); break;
     case "connecting":
       if (!everConnected && !escalated) { setStatus("Connecting…", "connecting"); showConnectingGate(); }
@@ -384,6 +387,7 @@ function resetServerScopedState() {
   notifiedOpen = null;
   failHostRequests();
   closeSideQuestion();   // while messages still reach the host that owns it
+  artifactReader.reset();   // the open artifact's host is the one being left
 }
 
 function switchServer(id) {
@@ -5743,6 +5747,10 @@ function artifactCard(m) {
 // The full-screen viewer for one artifact Version, drawn from artifactReader's views. A modal <dialog> keeps
 // focus and assistive tech inside it; Close and Escape close it and return focus to its card.
 function showArtifactViewer(view) {
+  if (view.state === "closed") {
+    removeArtifactViewer(false);
+    return;
+  }
   if (view.state === "loading" || (view.state === "file" && view.opener)) {
     removeArtifactViewer(false);
     openArtifactViewer(view.reference, view.opener);

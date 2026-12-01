@@ -74,12 +74,17 @@
   // One viewer at a time. `show` gets { state: "loading", reference, opener } when a card that draws its bytes
   // opens, then { state: "contents", reference, kind, data } or { state: "unavailable", reference, text } for its
   // answer. A file of another kind opens as { state: "file", reference, opener } without a request.
-  // An answer for anything but the open Version, or after close, is ignored.
+  // { state: "closed" } means the host it came from is gone. An answer for anything but the open Version, or after
+  // close, is ignored.
   function createReader({ send, canOpen, show }) {
     let pending = null;   // { sessionId, reference } while the open viewer waits for its bytes
     function matches(message) {
       return !!pending && message.sessionId === pending.sessionId &&
         message.path === pending.reference.path && message.version === pending.reference.version;
+    }
+    function request() {
+      const { sessionId, reference } = pending;
+      send({ type: "readArtifact", sessionId, path: reference.path, version: reference.version });
     }
     return {
       // True when the card opened: the host serves artifacts and, for a kind that draws, the request went out.
@@ -91,9 +96,18 @@
           return true;
         }
         pending = { sessionId, reference };
-        send({ type: "readArtifact", sessionId, path: reference.path, version: reference.version });
+        request();
         show({ state: "loading", reference, opener });
         return true;
+      },
+      // The socket to the same host came back: a request it dropped before the answer goes out again, once.
+      reconnected() {
+        if (pending) request();
+      },
+      // The active host changed or forgot this one: its answer can never come, so the viewer closes.
+      reset() {
+        pending = null;
+        show({ state: "closed" });
       },
       receive(message) {
         if (!message || (message.type !== "artifactContents" && message.type !== "artifactUnavailable")) return false;

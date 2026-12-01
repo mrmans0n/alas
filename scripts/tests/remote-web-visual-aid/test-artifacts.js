@@ -96,6 +96,40 @@ const reference = A.parseReference(row.json);
   assert.equal(shown.length, 1);
 }
 
+// A reconnect resends the read the dropped socket lost, once; with nothing pending it sends nothing.
+{
+  const { r, sent, shown } = reader({ value: true });
+  r.reconnected();
+  assert.deepEqual(sent, [], "nothing pending, nothing resent");
+  r.open(reference, "peer/s1", "card");
+  const request = { type: "readArtifact", sessionId: "peer/s1", path: "reports/summary.html", version: 3 };
+  r.reconnected();
+  assert.deepEqual(sent, [request, request], "the pending read goes out again, once per reconnect");
+  r.receive({ type: "artifactContents", sessionId: "peer/s1", path: "reports/summary.html", version: 3, kind: "html", data: "PHA+aGk8L3A+" });
+  assert.equal(shown.at(-1).state, "contents");
+  r.receive({ type: "artifactContents", sessionId: "peer/s1", path: "reports/summary.html", version: 3, kind: "html", data: "PHA+aGk8L3A+" });
+  assert.equal(shown.length, 2, "the answer to the first send, arriving late, is dropped");
+  r.reconnected();
+  assert.equal(sent.length, 2, "an answered read is not resent");
+  // A closed viewer has nothing to resend.
+  r.open(reference, "peer/s1", "card");
+  r.close();
+  r.reconnected();
+  assert.equal(sent.length, 3);
+}
+
+// Leaving the host closes the viewer and drops the read: the old host's answer and a later reconnect do nothing.
+{
+  const { r, sent, shown } = reader({ value: true });
+  r.open(reference, "peer/s1", "card");
+  r.reset();
+  assert.deepEqual(shown.at(-1), { state: "closed" });
+  r.receive({ type: "artifactUnavailable", sessionId: "peer/s1", path: "reports/summary.html", version: 3, reason: "notFound" });
+  r.reconnected();
+  assert.equal(shown.length, 2, "no answer reaches a viewer that closed");
+  assert.equal(sent.length, 1, "nothing is resent to the new host");
+}
+
 // A file that does not draw opens with its title and size and sends no request; its bytes are never fetched.
 {
   const file = A.parseReference(referenceJSON({ kind: "other", path: "data.bin", byteSize: 2_000_000 }));
