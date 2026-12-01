@@ -7290,6 +7290,12 @@ extension ACPSessionManager {
                 inheritedEnvironment: ProcessInfo.processInfo.environment,
                 isRemote: host != nil
             )
+            // Claude Code's Artifact tool, on unless the user set it; a
+            // remote host's environment is unknown, so only extraEnv counts.
+            launchSpec = ACPClaudeLaunchPolicy.applyingDefaults(
+                to: launchSpec,
+                inheritedEnvironment: host == nil ? ProcessInfo.processInfo.environment : [:]
+            )
             // OpenCode agent-specific and managed configuration can re-enable
             // `task` after that deny; confirm every agent drops it, on every
             // attach, before the adapter starts.
@@ -8857,7 +8863,8 @@ extension ACPSessionManager {
                             ? (builtInMCP?.isPeerChild == true)
                             : (cliParentSessionId.flatMap(ACPPeerParent.serverId(from:)) != nil),
                         delegationPeerNames: peerNames,
-                        hiddenToolGroups: mode == .mcp ? (builtInMCP?.hiddenToolGroups ?? []) : []
+                        hiddenToolGroups: mode == .mcp ? (builtInMCP?.hiddenToolGroups ?? []) : [],
+                        claudeArtifactTool: session.agentId == ACPManagedAdapterDescriptor.claude.agentID
                     )
                 }
                 let preamble = preambleText(preambleMode)

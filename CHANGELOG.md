@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Claude's Artifact tool.** Claude sessions now start with Claude Code's own Artifact tool on and its browser auto-open off, unless `CLAUDE_CODE_ARTIFACT` or `CLAUDE_CODE_ARTIFACT_AUTO_OPEN` is already set. Claude is told to keep using Alas artifacts and to use its Artifact tool, which publishes to claude.ai, only when you ask for a link to share.
 - **Artifacts on Machines.** Agents and terminals on a Machine or an SSH Workspace Checkout get `$ALAS_ARTIFACTS_DIR` and can publish artifacts like local ones, up to 512 KiB a version. The Artifacts rail lists a Machine's folder when it is shown and after each publish, with a Refresh button, and supports Keep and Delete there too.
 
 ## [0.24.13] - 2026-12-01

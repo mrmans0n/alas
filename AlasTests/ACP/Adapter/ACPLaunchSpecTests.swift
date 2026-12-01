@@ -71,4 +71,36 @@ struct ACPLaunchSpecTests {
             "CUSTOM": "value",
         ])
     }
+
+    @Test(
+        "Claude launches with its Artifact tool on and auto-open off unless the user set them",
+        arguments: [
+            // Neither set: both defaults added.
+            ("claude", [:], [:],
+             ["CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0"]),
+            // A value from the agent settings is kept.
+            ("claude", ["CLAUDE_CODE_ARTIFACT": "0"], [:],
+             ["CLAUDE_CODE_ARTIFACT": "0", "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "0"]),
+            // An inherited value is kept: it is left out of extraEnv.
+            ("claude", [:], ["CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "1"],
+             ["CLAUDE_CODE_ARTIFACT": "1"]),
+            // Remote: the caller passes no inherited environment, so only extraEnv counts.
+            ("claude", ["CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "1"], [:],
+             ["CLAUDE_CODE_ARTIFACT": "1", "CLAUDE_CODE_ARTIFACT_AUTO_OPEN": "1"]),
+            // Other agents are untouched.
+            ("codex", [:], [:], [:]),
+        ] as [(String, [String: String], [String: String], [String: String])]
+    )
+    func claudeArtifactDefaults(
+        agentID: String,
+        userEnv: [String: String],
+        inherited: [String: String],
+        expected: [String: String]
+    ) throws {
+        let spec = try #require(ACPLaunchCatalog.spec(for: agentID)).mergingExtraEnv(userEnv)
+        let applied = ACPClaudeLaunchPolicy.applyingDefaults(to: spec, inheritedEnvironment: inherited)
+        #expect(applied.extraEnv.filter { $0.key.hasPrefix("CLAUDE_CODE_ARTIFACT") } == expected)
+        #expect(applied.command == spec.command)
+        #expect(applied.arguments == spec.arguments)
+    }
 }

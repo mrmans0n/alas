@@ -130,6 +130,9 @@ public enum ACPMCPPromptPreamble: Sendable {
     /// - Parameter hiddenToolGroups: `.mcp` mode only: groups the attached
     ///   server leaves out of its tool list, which the agent runs with
     ///   `alas tool call` instead.
+    /// - Parameter claudeArtifactTool: the agent is Claude Code, which Alas
+    ///   launches with its own Artifact tool on, so the artifact guidance
+    ///   says when to use that tool instead of Alas's.
     public static func text(
         builtInTools: BuiltInMCPToolScope?,
         isDelegated: Bool,
@@ -144,7 +147,8 @@ public enum ACPMCPPromptPreamble: Sendable {
         deviceToolsAvailable: Bool = true,
         isPeerChild: Bool = false,
         delegationPeerNames: [String] = [],
-        hiddenToolGroups: Set<BuiltInMCPToolGroup> = []
+        hiddenToolGroups: Set<BuiltInMCPToolGroup> = [],
+        claudeArtifactTool: Bool = false
     ) -> String? {
         guard builtInTools != nil || !userServerNames.isEmpty || ggStack != nil || issue != nil
                 || nativeSubagentsDisabled
@@ -168,7 +172,8 @@ public enum ACPMCPPromptPreamble: Sendable {
                 deviceToolsAvailable: deviceToolsAvailable,
                 isPeerChild: isPeerChild,
                 hiddenToolGroups: hiddenToolGroups,
-                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: false))
+                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: false),
+                claudeArtifactTool: claudeArtifactTool)
         case .cli(let serverAvailability):
             return cliText(
                 builtInInjected: builtInTools == .full,
@@ -181,7 +186,8 @@ public enum ACPMCPPromptPreamble: Sendable {
                 computerUseAvailable: computerUseAvailable,
                 deviceToolsAvailable: deviceToolsAvailable,
                 isPeerChild: isPeerChild,
-                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: true))
+                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: true),
+                claudeArtifactTool: claudeArtifactTool)
         case .builtInViaCLI:
             return cliText(
                 builtInInjected: builtInTools == .full,
@@ -194,7 +200,8 @@ public enum ACPMCPPromptPreamble: Sendable {
                 computerUseAvailable: computerUseAvailable,
                 deviceToolsAvailable: deviceToolsAvailable,
                 isPeerChild: isPeerChild,
-                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: true))
+                peersLine: isDelegated ? nil : peersLine(delegationPeerNames, cli: true),
+                claudeArtifactTool: claudeArtifactTool)
         }
     }
 
@@ -283,7 +290,8 @@ public enum ACPMCPPromptPreamble: Sendable {
         deviceToolsAvailable: Bool,
         isPeerChild: Bool,
         hiddenToolGroups: Set<BuiltInMCPToolGroup>,
-        peersLine: String?
+        peersLine: String?,
+        claudeArtifactTool: Bool
     ) -> String {
         /// Where a group's tools come from when the server leaves them out.
         func cliRoute(_ group: BuiltInMCPToolGroup, _ tools: String = "these tools") -> String {
@@ -434,7 +442,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "visual_show"))
-                lines.append(artifactPolicy(tool: "artifact_publish"))
+                lines.append(artifactPolicy(tool: "artifact_publish", claudeArtifactTool: claudeArtifactTool))
             }
             lines.append(
                 "If these MCP tools do not appear in your inventory (some harnesses "
@@ -481,7 +489,8 @@ public enum ACPMCPPromptPreamble: Sendable {
         computerUseAvailable: Bool,
         deviceToolsAvailable: Bool,
         isPeerChild: Bool,
-        peersLine: String?
+        peersLine: String?,
+        claudeArtifactTool: Bool
     ) -> String {
         var lines: [String] = []
         lines.append("<alas-workspace-context>")
@@ -588,7 +597,7 @@ public enum ACPMCPPromptPreamble: Sendable {
             }
             if !isDelegated {
                 lines.append(visualPolicy(tool: "`alas visual show`"))
-                lines.append(artifactPolicy(tool: "`alas artifact publish`"))
+                lines.append(artifactPolicy(tool: "`alas artifact publish`", claudeArtifactTool: claudeArtifactTool))
             }
         }
         if !userServerNames.isEmpty {
@@ -665,13 +674,18 @@ public enum ACPMCPPromptPreamble: Sendable {
 
     /// When to reach for an artifact instead of a visual. Mirrors the
     /// artifact_publish description in AlasCLI/crates/alas/src/mcp.rs.
-    private static func artifactPolicy(tool: String) -> String {
-        "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
+    private static func artifactPolicy(tool: String, claudeArtifactTool: Bool) -> String {
+        var text = "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
             + "changes while work goes on: a report, a status page, a prototype. Write it as one "
             + "self-contained file in this session's artifacts folder, $ALAS_ARTIFACTS_DIR (the .alas/artifacts "
             + "folder of the worktree or Workspace Checkout; create it with mkdir -p), then call \(tool) "
             + "with its path. Edit the file and publish again to add a version instead of rewriting it in "
             + "a message; unchanged content keeps the current version."
+        if claudeArtifactTool {
+            text += " Alas artifacts stay on this machine and show in Alas. Your own Artifact tool publishes "
+                + "to claude.ai instead, so use it only when the user asks for a link they can share."
+        }
+        return text
     }
 
     private static func ggStackLine(_ context: GGPreambleStackContext, cliMode: Bool, shipsWithAlas: Bool) -> String {

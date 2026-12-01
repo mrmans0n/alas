@@ -371,6 +371,25 @@ struct ACPMCPPromptPreambleTests {
         #expect(!text.contains("tool search"))
     }
 
+    @Test(
+        "only Claude is told when to use its own Artifact tool",
+        arguments: [ACPMCPPreambleMode.mcp, .cli(serverAvailability: .notInstalled), .builtInViaCLI]
+    )
+    func claudeArtifactTool(mode: ACPMCPPreambleMode) throws {
+        let sentence = "Your own Artifact tool publishes to claude.ai instead, "
+            + "so use it only when the user asks for a link they can share."
+        let claude = try #require(ACPMCPPromptPreamble.text(
+            builtInTools: .full, isDelegated: false, userServerNames: [], mode: mode,
+            claudeArtifactTool: true))
+        #expect(claude.contains("Alas artifacts stay on this machine and show in Alas."))
+        #expect(claude.contains(sentence))
+        let other = try #require(ACPMCPPromptPreamble.text(
+            builtInTools: .full, isDelegated: false, userServerNames: [], mode: mode))
+        #expect(!other.contains("Artifact tool"))
+        #expect(other == claude.replacingOccurrences(
+            of: " Alas artifacts stay on this machine and show in Alas. " + sentence, with: ""))
+    }
+
     @Test("cli mode delegated variant restricts session commands")
     func cliModeDelegated() throws {
         let text = try #require(ACPMCPPromptPreamble.text(

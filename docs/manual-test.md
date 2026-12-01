@@ -224,7 +224,8 @@ for other macOS versions, rebuilds, signing identities, or apps.
 15. Remove it from Kept and confirm. Confirm the row disappears and an open tab shows "Artifact unavailable".
 16. Forget a Workspace Checkout whose root holds only the checkout files and `.alas/artifacts`. Confirm no leftover-files question appears and the root is removed.
 17. From an artifact tab, use Save a Copy… (the name ends in `-v<N>` for a version), Open in Browser (HTML; opens in the default browser even when `.html` belongs to an editor) or Open in Default App (other kinds), and Copy Source. Confirm each writes, opens or copies the version shown.
-18. On a Machine worktree, open a terminal and run `echo "$ALAS_ARTIFACTS_DIR"`. Confirm it is the real path on the Machine. Write a small HTML file there and run `alas artifact publish` on it from an agent session; confirm the card and the tab. Confirm the Artifacts rail lists the file, that Refresh picks up a new file, and that a 600 KiB file is refused with `too_large`.
+18. Start a Claude session and ask it for an artifact with a shareable link. Confirm it calls its Artifact tool, the chip shows the claude.ai link, and no browser opens. Then ask for a local artifact and confirm it calls `artifact_publish`.
+19. On a Machine worktree, open a terminal and run `echo "$ALAS_ARTIFACTS_DIR"`. Confirm it is the real path on the Machine. Write a small HTML file there and run `alas artifact publish` on it from an agent session; confirm the card and the tab. Confirm the Artifacts rail lists the file, that Refresh picks up a new file, and that a 600 KiB file is refused with `too_large`.
 
 ## ACP Provider Auto-Discovery
 
