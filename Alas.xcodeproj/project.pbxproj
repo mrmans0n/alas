@@ -1370,6 +1370,7 @@
 		ACF6DC389398C62C59F40596 /* RunHistoryPersistenceRetryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 931365979DC06EABA6635F7A /* RunHistoryPersistenceRetryTests.swift */; };
 		AD311BBE11A5A2751EA0907C /* HoverFeature.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0AF8152B18C9D6290724122F /* HoverFeature.swift */; };
 		ADAF74641060B0C04E469AF8 /* ChangesPreparationCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1513AFD842F4CF16F8DEEA31 /* ChangesPreparationCard.swift */; };
+		ADB3F9F474FF55AB302340F4 /* AppState+VMSignIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1005FE94BDA2D54141B2148A /* AppState+VMSignIn.swift */; };
 		ADF6D3B634D9CCA17D7884EC /* PiACPInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C6641006D2208E28C46AAB2 /* PiACPInstallerTests.swift */; };
 		ADFA61E068F845543FCF4722 /* ComputerUseSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = B702CBD6B1115B03FA6EAF97 /* ComputerUseSystem.swift */; };
 		AE0939D43A4ED88536500D9E /* AgentPathResolveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D904085EDE14D7C09A6BC9A /* AgentPathResolveTests.swift */; };
@@ -2093,10 +2094,10 @@
 		2712E12EE8A4AD5B52367A67 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-host";
+			dstPath = "alas-vm-guest";
 			dstSubfolderSpec = 7;
 			files = (
-				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
+				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2114,10 +2115,10 @@
 		DF16EBE2557E441D41DDC075 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-vm-guest";
+			dstPath = "alas-host";
 			dstSubfolderSpec = 7;
 			files = (
-				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
+				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2252,6 +2253,7 @@
 		0FB91182CAC794B0BEDD222D /* ACPThoughtView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPThoughtView.swift; sourceTree = "<group>"; };
 		100091C8ABC3F3FA66C744E9 /* HoverHighlightFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverHighlightFeatureTests.swift; sourceTree = "<group>"; };
 		1003EEEA51DA385A0DD57CA0 /* ThemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStoreTests.swift; sourceTree = "<group>"; };
+		1005FE94BDA2D54141B2148A /* AppState+VMSignIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+VMSignIn.swift"; sourceTree = "<group>"; };
 		1009983CF68D62C1A114D1D7 /* SharedLinuxSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedLinuxSetupView.swift; sourceTree = "<group>"; };
 		104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArtifactKind+Display.swift"; sourceTree = "<group>"; };
 		10602801D3FA990E60CB072D /* ACPQueueHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPQueueHeader.swift; sourceTree = "<group>"; };
@@ -7410,6 +7412,7 @@
 				A3FA92684D48357031B6AAA0 /* AppState+TurnCaptions.swift */,
 				DAF210BB635C30114579701D /* AppState+UsageHistory.swift */,
 				E1376752AF17B10AEB229661 /* AppState+VMLifecycle.swift */,
+				1005FE94BDA2D54141B2148A /* AppState+VMSignIn.swift */,
 				E2925F63616385CA18A90BFF /* AppState+WebPreviewAutomation.swift */,
 				72BB5DDEF4AFB659BEAA12CB /* AppState+WorktreeAutoName.swift */,
 				E327960BBFE5331FAA5AC507 /* AppState+WorktreeCleanupReminders.swift */,
@@ -8222,6 +8225,7 @@
 				21A08AD694C72DE8929B2D1E /* AppState+TurnCaptions.swift in Sources */,
 				975A1365D199FED0629E41B2 /* AppState+UsageHistory.swift in Sources */,
 				1BAF4ECE241CF3A692A76CBA /* AppState+VMLifecycle.swift in Sources */,
+				ADB3F9F474FF55AB302340F4 /* AppState+VMSignIn.swift in Sources */,
 				D3216872ED59AAD88691A59F /* AppState+WebPreviewAutomation.swift in Sources */,
 				A06D39ABBF86ADDC07F0439E /* AppState+WorktreeAutoName.swift in Sources */,
 				33DA30A13B15E23387FDCD13 /* AppState+WorktreeCleanupReminders.swift in Sources */,

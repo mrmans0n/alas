@@ -452,7 +452,7 @@ extension AppState {
             var vms: [VMComputerUseRoute.VMStatusEntry] = []
             for guest in [VMGuestOS.macOS, .linux] {
                 let route = vmRoute(worktreeID: worktreeID, requested: guest)
-                vms.append((guest, route, await vmHelperStatus(route), vmTransferHostPath(route)))
+                vms.append((guest, route, await vmHelperStatus(route), vmTransferHostPath(route), vmStatusSignIn(route)))
             }
             let driven = Set([VMGuestOS.macOS, .linux].filter { guest in
                 worktreeID.map { vmTakenOver.contains(VMIdentity.recordID(worktree: $0, guest: guest)) } ?? false
@@ -464,9 +464,17 @@ extension AppState {
             } else { false }
             return .text([VMComputerUseRoute.statusReply(
                 route: route, helper: await vmHelperStatus(route), transferHostPath: vmTransferHostPath(route),
-                userDriving: userDriving
+                userDriving: userDriving, signIn: vmStatusSignIn(route)
             )])
         }
+    }
+
+    /// The sign-in state `vm_status` reports for a VM running here, only while its project
+    /// declares steps for the VM's guest.
+    private func vmStatusSignIn(_ route: VMComputerUseRoute) -> VMSignInState? {
+        guard case .guest(let id, let guest) = route else { return nil }
+        let recordID = VMIdentity.recordID(worktree: id, guest: guest)
+        return vmSignInSteps(recordID: recordID).isEmpty ? nil : vmSignIn[recordID]
     }
 
     /// The guest helper's hello for a VM running here, or why it doesn't answer.
@@ -579,6 +587,8 @@ extension AppState {
         // playbook run ends first, so it can't follow, or wipe the staging of, the next start's.
         vmPlaybookRuns.removeValue(forKey: recordID)?.cancel()
         vmSetupRuns[recordID] = nil
+        // Likewise a sign-in check in flight; the next start checks again.
+        forgetVMSignIn(recordID: recordID)
         vmTakeOvers.vmStopped(recordID)
         // The take over ended with the VM: waiting calls go on as calls to a stopped VM.
         vmHolds.releaseAll(recordID)

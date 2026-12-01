@@ -213,6 +213,10 @@ struct ProjectVMBaseWindow: View {
             }.vmDisabled(busy || record.runningElsewhere != nil)
         }
         if let vm = vms.runningVMs[recordID] {
+            Text("Sign-in steps run in each worktree VM, not in the base, so no credentials reach a disk other VMs clone.")
+                .font(scale.metaFont).foregroundStyle(theme.color("fg-muted"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, scale.space[3]).padding(.vertical, scale.space[2])
             VMDisplaySurface(view: displays.draft, virtualMachine: vm.vm, onUserInput: { state.noteVMUserInput(recordID: recordID) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

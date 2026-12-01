@@ -391,6 +391,13 @@ final class AppState {
     /// VMs whose playbook failed, or couldn't run, by registry id. Cleared once the clean point
     /// is taken.
     var vmSetupFailures: [String: VMSetupFailure] = [:]
+    /// Each running worktree VM's sign-in state, by registry id; absent without steps.
+    var vmSignIn: [String: VMSignInState] = [:]
+    /// The last check result of each step with a check, by registry id and step id.
+    @ObservationIgnored var vmSignInChecks: [String: [String: VMSignInCheck]] = [:]
+    /// The sign-in refresh each running VM is in, by registry id. A stop or a later refresh
+    /// replaces it, so checks that outlive their VM publish nothing.
+    @ObservationIgnored var vmSignInRuns: [String: UUID] = [:]
     /// VMs whose playbook succeeded but whose clean point wasn't taken, by registry id, with the
     /// playbook's fingerprint, so the next start goes straight to the clean point.
     @ObservationIgnored var vmPlaybookSucceeded: [String: String?] = [:]

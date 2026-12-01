@@ -38,15 +38,24 @@ extension AppState {
     // MARK: - First boot
 
     /// A VM started here. A new VM's first boot runs its project's playbook for the VM's guest,
-    /// then takes its clean point. An auto-started VM gets it too.
+    /// then takes its clean point. An auto-started VM gets it too. A VM past its clean point
+    /// checks its sign-in steps instead.
     func vmStarted(recordID: String) {
         guard VMIdentity.projectDraftID(recordID: recordID) == nil else { return }
         // The VM started again after all: a failed restart is no longer news.
         if case .notRestarted = vmCleanPointIssues[recordID] { vmCleanPointIssues[recordID] = nil }
+        let firstBootPending = vmManager.isFirstBootPending(recordID: recordID)
         guard WorktreeVMManager.runsFirstBootSetup(
-            recordID: recordID, firstBootPending: vmManager.isFirstBootPending(recordID: recordID),
+            recordID: recordID, firstBootPending: firstBootPending,
             setupRunning: vmSetupsRunning.contains(recordID), setupFailed: vmSetupFailures[recordID] != nil
-        ) else { return }
+        ) else {
+            // Past its first boot, including the restart after its clean point. A VM still
+            // without one (its playbook failed) has nothing to sign in to yet.
+            if !firstBootPending, !recordID.hasPrefix(WorktreeVMManager.goldenIDPrefix) {
+                startVMSignInRefresh(recordID: recordID)
+            }
+            return
+        }
         // Claimed before the start returns, so an agent call that started the VM is refused until
         // the setup is done rather than racing the playbook.
         let run = UUID()
@@ -165,6 +174,7 @@ extension AppState {
     func forgetVMSetup(recordID: String) {
         vmCleanPointTaken(recordID: recordID)
         vmCleanPointIssues.removeValue(forKey: recordID)
+        forgetVMSignIn(recordID: recordID)
     }
 
     private func makeVMFirstBootSetup() -> VMFirstBootSetup {

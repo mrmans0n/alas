@@ -173,6 +173,9 @@ struct VirtualMachineTabView: View {
             if let issue = state.vmCleanPointIssues[recordID] {
                 cleanPointIssueCallout(issue)
             }
+            if case .running = screen, case .waiting(let pending)? = state.vmSignIn[recordID] {
+                signInCallout(pending)
+            }
             VStack(spacing: 0) { content }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -510,6 +513,28 @@ struct VirtualMachineTabView: View {
             if case .notSaved = issue {
                 AlasButton(title: "Save clean point now", compact: true, action: saveCleanPoint)
                     .vmDisabled(busy || !canSaveCleanPoint)
+            }
+        }
+    }
+
+    /// The sign-in steps the project declares for this VM that the person still has to do.
+    private func signInCallout(_ pending: [VMSignInPending]) -> some View {
+        VMCallout(
+            title: "Sign in to finish setting up this VM",
+            message: pending.map { item in
+                item.step.title + (item.checkTimedOut ? " (its check timed out)" : "")
+                    + (item.step.instructions.map { ": \($0)" } ?? "")
+            }.joined(separator: "\n")
+        ) {
+            EmptyView()
+        } actions: {
+            AlasButton(title: "Check again", compact: true) {
+                Task { await state.refreshVMSignIn(recordID: recordID) }
+            }
+            ForEach(pending.filter { $0.step.check == nil }, id: \.step.id) { item in
+                AlasButton(title: "Mark \(item.step.title) as done", compact: true) {
+                    state.confirmVMSignIn(recordID: recordID, stepID: item.step.id)
+                }
             }
         }
     }

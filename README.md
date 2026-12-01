@@ -267,6 +267,26 @@ Playbooks see `alas_guest_os` (`macos` or `linux`), `alas_context` (`worktree` o
 `alas_worktree_dir`. Alas no longer runs `.alas/vm-setup.sh` or a guest setup
 script from project settings.
 
+Sign-ins that need a person go in `.alas/config.json`, per guest:
+
+```json
+{
+  "version": 1,
+  "vmSignIn": {
+    "macos": [
+      { "id": "github", "title": "GitHub CLI", "check": "gh auth status", "instructions": "Run gh auth login in Terminal." },
+      { "id": "xcode-account", "title": "Apple Account in Xcode", "instructions": "Xcode › Settings › Accounts." }
+    ]
+  }
+}
+```
+
+After a worktree VM's clean point, and on every later start, Alas runs each
+`check` in the VM. If one fails, or a step without a check isn't marked done, it
+notifies you and lists the steps in the VM tab. Sign-ins never run in a project
+base draft, and resetting a VM asks again. `vm_status` reports them under
+`sign_in`.
+
 On an Apple silicon Mac, open **Edit Project → Automation → Worktree VMs →
 Customize macOS base…** or **Customize Linux base…** for a local Git project.
 Install software or change settings in the setup VM, then click **Save as

@@ -1079,6 +1079,20 @@ final class WorktreeVMManagerTests {
         #expect(try contents(clean.appendingPathComponent("disk.img")) == "disk")
     }
 
+    /// The clean point is taken before anyone signs in, so a reset VM asks again.
+    @Test func resettingToTheCleanPointForgetsSignInConfirmations() async throws {
+        _ = try addRecord("/repo/a")
+        let manager = makeManager()
+        _ = try await manager.startVM(worktreeID: "/repo/a")
+        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS)
+        try manager.confirmSignIn(recordID: "/repo/a", stepID: "xcode")
+        #expect(manager.signInConfirmations(recordID: "/repo/a") == ["xcode"])
+
+        try await manager.resetToClean(worktreeID: "/repo/a", guest: .macOS)
+
+        #expect(manager.signInConfirmations(recordID: "/repo/a").isEmpty)
+    }
+
     /// A reset whose restart fails leaves the VM stopped, which ends a take over like any stop.
     @Test func aResetLeftStoppedReportsTheStop() async throws {
         try addRecord("/repo/a")

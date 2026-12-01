@@ -148,6 +148,14 @@ example playbooks in `.alas/vm/linux.yml` and `.alas/vm/macos.yml`, plus the
    `projects.json` and open the project settings. The **Alas no longer runs your
    guest setup script** notice shows. **Copy script** copies it, and
    **Dismiss** clears the notice and the stored script.
+9. Add the README's example `vmSignIn` to `.alas/config.json`. A new macOS VM
+   notifies after its clean point, and its VM tab lists both steps.
+10. Run `gh auth login` in the VM, then click **Check again**: the GitHub step
+    is gone.
+11. Click **Mark Apple Account in Xcode as done**: the callout goes away.
+12. `vm_status` shows `"sign_in":{"state":"ready"…}`.
+13. **Reset to clean** lists both steps again.
+14. The Linux VM of the same worktree is unaffected by the macOS confirmations.
 
 ## Terminal Tabs
 

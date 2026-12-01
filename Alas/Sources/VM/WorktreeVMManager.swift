@@ -1155,6 +1155,28 @@ final class WorktreeVMManager {
         bundle.url.appendingPathComponent("clean", isDirectory: true)
     }
 
+    /// `sign-in.json`: the steps without a check the person marked done in this VM. Not part of
+    /// any clean point; a reset removes it.
+    nonisolated static func signInFile(of bundle: VMBundle) -> URL {
+        bundle.url.appendingPathComponent("sign-in.json")
+    }
+
+    private struct SignInConfirmations: Codable { var confirmed: [String] }
+
+    /// The steps without a check the person marked done in VM `recordID`.
+    func signInConfirmations(recordID: String) -> Set<String> {
+        guard let data = try? Data(contentsOf: Self.signInFile(of: bundle(forID: recordID))),
+              let decoded = try? JSONDecoder().decode(SignInConfirmations.self, from: data) else { return [] }
+        return Set(decoded.confirmed)
+    }
+
+    /// Records that the person did step `stepID` in VM `recordID`.
+    func confirmSignIn(recordID: String, stepID: String) throws {
+        let confirmed = signInConfirmations(recordID: recordID).union([stepID]).sorted()
+        try JSONEncoder().encode(SignInConfirmations(confirmed: confirmed))
+            .write(to: Self.signInFile(of: bundle(forID: recordID)), options: .atomic)
+    }
+
     nonisolated private static func cleanPointFile(in directory: URL) -> URL {
         directory.appendingPathComponent("clean.json")
     }
@@ -1590,6 +1612,8 @@ final class WorktreeVMManager {
     /// the clean point's, recorded as paused so the next start restores it. Called with the disk
     /// claimed.
     private func restoreCleanPoint(_ id: String, bundle: VMBundle) throws {
+        // The clean point was taken before anyone signed in, so the reset VM asks again.
+        try? FileManager.default.removeItem(at: Self.signInFile(of: bundle))
         let clean = Self.cleanDirectory(of: bundle)
         let state = Self.savedStateURL(of: bundle)
         // The live state goes first, its `state.json` before the disk changes: an interruption
