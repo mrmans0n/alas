@@ -129,13 +129,6 @@ extension VMTabScreen {
 }
 
 extension VMTabScreen {
-    /// Whether to offer "Run the new setup script": the project has a script, and it isn't the
-    /// one the clean point was taken after.
-    static func offersNewSetupScript(cleanPoint: VMCleanPoint?, projectScript: String?) -> Bool {
-        guard let cleanPoint, let hash = VMCleanPoint.scriptHash(projectScript) else { return false }
-        return cleanPoint.setupScriptHash != hash
-    }
-
     /// The setup-failure callout's message; `exitCode` is nil when the script timed out or its
     /// run failed.
     static func setupFailureMessage(exitCode: Int32?) -> String {

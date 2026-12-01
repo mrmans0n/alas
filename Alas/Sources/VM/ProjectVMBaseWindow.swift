@@ -183,7 +183,7 @@ struct ProjectVMBaseWindow: View {
         let record = vms.projectDraftRecordStatus(draftID: draft.id, guest: guest)
         if vms.isProjectDraftSettingUp(draft.id) {
             VMCallout(tone: .info, title: "Running the guest setup script", message: "Save is available after the script succeeds.")
-        } else if case .failed(let exitCode) = draft.setup {
+        } else if case .failed(let exitCode, _) = draft.setup {
             let detail = exitCode.map { "It exited with status \($0)." } ?? "It didn't finish."
             VMCallout(title: "Guest setup failed", message: "\(detail) Retry runs the same script on this disk without undoing its previous changes.") {} actions: {
                 AlasButton(title: "Retry", compact: true) {
@@ -291,9 +291,8 @@ struct ProjectVMBaseWindow: View {
     }
 
     private func prepareDraft(_ mode: WorktreeVMManager.ProjectDraftMode) async throws {
-        guard let project else { return }
-        let script = state.effectiveVMGuestSetupScript(for: project)
-        switch try await vms.prepareProjectDraft(projectID: projectID, guest: guest, script: script, mode: mode) {
+        guard project != nil else { return }
+        switch try await vms.prepareProjectDraft(projectID: projectID, guest: guest, playbook: nil, mode: mode) {
         case .draft(let draft):
             sharedIntent = nil
             try await boot(.draft(draft.id))
@@ -379,7 +378,7 @@ struct ProjectVMBaseStatusText: View {
                     } else {
                         Text("The \(sharedImage) is unavailable. The saved project base still works.")
                     }
-                    if VMCleanPoint.scriptHash(state.effectiveVMGuestSetupScript(for: project)) != base.provenance.scriptHash {
+                    if base.provenance.playbookFingerprint != nil {
                         Text("The guest setup script has changed since this base was prepared.")
                     }
                 } else {

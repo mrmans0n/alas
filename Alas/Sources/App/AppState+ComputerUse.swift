@@ -256,7 +256,7 @@ extension AppState {
     /// first-boot setup runs.
     private func vmCallRefusal(action: ComputerUseCommand.Action?, recordID: String) -> String? {
         VMTakeOvers.refusal(
-            action: action, driver: vmDriver(recordID: recordID), setupRunning: vmSetupScriptsRunning.contains(recordID))
+            action: action, driver: vmDriver(recordID: recordID), setupRunning: vmSetupsRunning.contains(recordID))
     }
 
     /// The route a VM tool call takes: a running VM of the named guest answers without touching
@@ -535,6 +535,7 @@ extension AppState {
         vmLastAgentCall[recordID] = nil
         // A `run` carries no session, so the stops below can't reach it.
         for run in (vmRuns[recordID] ?? [:]).values { run.cancel() }
+        vmPlaybookRuns[recordID]?.cancel()
         let client = vmManager.existingGuestClient(for: recordID)
         for stop in stops {
             await client?.lifecycle(stop.event, sessionID: stop.sessionID)

@@ -87,7 +87,7 @@ final class WorktreeVMManager {
     }
 
     /// An empty file in a new VM's bundle until its clean point is taken: each start until then
-    /// runs the project's guest setup script first. VMs created before it existed have none.
+    /// runs the project's playbook first. VMs created before it existed have none.
     nonisolated static func firstBootMarker(of bundle: VMBundle) -> URL {
         bundle.url.appendingPathComponent("first-boot-pending")
     }
@@ -141,8 +141,14 @@ final class WorktreeVMManager {
     /// Whether VM `id` runs its project's first-boot setup. Such a VM is never offered to pause for
     /// a slot, and quitting stops it instead of pausing it, so its setup runs again on the next start.
     @ObservationIgnored var isRunningSetup: (String) -> Bool = { _ in false }
-    /// The local Git project of this worktree, including when it has no setup script.
-    @ObservationIgnored var projectVMOwner: (String) -> (projectID: String, setupScriptHash: String?)? = { _ in nil }
+    /// The local Git project id of this worktree, including when it has no playbook.
+    @ObservationIgnored var projectVMOwner: (String) -> String? = { _ in nil }
+    /// The fingerprint of the playbook this worktree's project gives `guest`; nil without one.
+    @ObservationIgnored var projectPlaybookFingerprint: (_ worktreeID: String, _ guest: VMGuestOS) -> String? = { _, _ in nil }
+    /// A project's name, for its playbooks' `alas_project_name`.
+    @ObservationIgnored var projectDisplayName: (String) -> String = { $0 }
+    /// Runs playbooks in this manager's VMs and project base drafts.
+    let playbookRunner = VMPlaybookRunner()
     /// Set once quitting began: no VM starts after `stopAll`.
     @ObservationIgnored private(set) var isQuitting = false
     /// Called with a VM's registry id once it started running here, booted or restored.
@@ -195,13 +201,20 @@ final class WorktreeVMManager {
 
     @ObservationIgnored var makeDraftSetup: (@MainActor (WorktreeVMManager) -> VMFirstBootSetup)?
 
-    private func draftSetup() -> VMFirstBootSetup {
+    private func draftSetup(projectID: String, guest: VMGuestOS, draftID: UUID) -> VMFirstBootSetup {
         if let makeDraftSetup { return makeDraftSetup(self) }
+        let source = projectBases(guest).draftPlaybookDirectory(projectID: projectID, draftID: draftID)
+        let context = VMPlaybookContext(kind: .projectBase, projectName: projectDisplayName(projectID), hasWorktreeShare: false)
         return VMFirstBootSetup(
             manager: self, waitForHelper: { [self] in await waitForSetupHelper(recordID: $0) },
-            runScript: { [self] id, script, timeout in
+            runPlaybook: { [self] id, playbook in
                 guard let client = guestClient(recordID: id) else { throw VMGuestClient.Failure.stopped }
-                return try await client.run(script, timeoutSeconds: timeout)
+                return try await playbookRunner.run(
+                    recordID: id, playbook: playbook, source: source, context: context,
+                    in: VMPlaybookGuest(
+                        guest: guest, transferHost: projectDraftTransferDirectory(draftID),
+                        run: { try await client.run($0, timeoutSeconds: $1) },
+                        isRunning: { [weak self] in self?.runningVMs[id] != nil }))
             })
     }
 
@@ -533,7 +546,7 @@ final class WorktreeVMManager {
     }
 
     func vmSource(worktreeID: String, guest: VMGuestOS = .macOS) throws -> VMSource {
-        if let owner = projectVMOwner(worktreeID), try projectBases(guest).status(projectID: owner.projectID).base != nil {
+        if let projectID = projectVMOwner(worktreeID), try projectBases(guest).status(projectID: projectID).base != nil {
             return .projectBase
         }
         return sharedImageExists(guest) ? .shared : .unavailable
@@ -542,9 +555,9 @@ final class WorktreeVMManager {
     /// A guest command may opt in to a saved project base, never to the default. The first of
     /// `guests` whose project base exists gets a VM; returns that guest.
     func createFromProjectBaseIfPresent(worktreeID: String, guests: [VMGuestOS]) throws -> VMGuestOS? {
-        guard !isRemoteWorktree(worktreeID), let owner = projectVMOwner(worktreeID) else { return nil }
+        guard !isRemoteWorktree(worktreeID), let projectID = projectVMOwner(worktreeID) else { return nil }
         for guest in guests {
-            guard try projectBases(guest).status(projectID: owner.projectID).base != nil else { continue }
+            guard try projectBases(guest).status(projectID: projectID).base != nil else { continue }
             let created = switch guest {
             case .macOS: try createMacOSVM(worktreeID, fromTemplate: false, sharedAllowed: false)
             case .linux: try createLinuxVM(worktreeID: worktreeID, fromTemplate: false, sharedAllowed: false)
@@ -628,13 +641,14 @@ final class WorktreeVMManager {
     /// clean point and no first-boot setup. Returns the record's `goldenBuild`. The caller holds
     /// the registry lock; the store's lock is taken inside it.
     private func cloneProjectBase(_ worktreeID: String, guest: VMGuestOS, to destination: URL) throws -> String? {
-        guard let owner = projectVMOwner(worktreeID) else { return nil }
+        guard let projectID = projectVMOwner(worktreeID) else { return nil }
         let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
-        let base = try projectBases(guest).withProject(owner.projectID) { transaction -> ProjectVMBaseStore.Base? in
+        let base = try projectBases(guest).withProject(projectID) { transaction -> ProjectVMBaseStore.Base? in
             guard transaction.state.base != nil else { return nil }
             do {
                 let base = try transaction.cloneBase(to: destination, identity: Self.newCloneIdentity(guest))
-                try writeCleanPoint(id, bundle: VMBundle(url: destination), setupScriptHash: base?.provenance.scriptHash)
+                try writeCleanPoint(
+                    id, bundle: VMBundle(url: destination), playbookFingerprint: base?.provenance.playbookFingerprint)
                 return base
             } catch {
                 try? FileManager.default.removeItem(at: destination)
@@ -937,7 +951,7 @@ final class WorktreeVMManager {
     func stopAll() async {
         isQuitting = true
         let ids = Array(runningVMs.keys)
-        // A VM running its setup stops: restored, it would resume mid-script and never rerun it.
+        // A VM running its setup stops: restored, it would resume mid-run and never rerun it.
         let pausable = Set(ids.filter { canSaveState($0) && !isSetupRunning(recordID: $0) && !diskOperations.contains($0) })
         let pauses = pausable.map { id in Task { await self.pauseVM(recordID: id) } }
         await withTaskGroup(of: Void.self) { group in
@@ -1163,22 +1177,23 @@ final class WorktreeVMManager {
     /// cleanly) for the copy and then starts again, from the saved state where there is one. A
     /// paused VM's point is its disk and saved state. Refused for a stopped VM, whose disk may not
     /// be the state the user means to keep.
-    /// `setupScriptHash` is the project's guest setup script the point was taken after.
+    /// `playbookFingerprint` is the project's playbook the point was taken after.
     /// With `publishTemplate`, a first boot's point also becomes its project's template for that
-    /// script (see `templateToPublish`): the guest then shuts down instead of pausing.
+    /// playbook (see `templateToPublish`): the guest then shuts down instead of pausing.
     func takeCleanPoint(
-        worktreeID: String, guest: VMGuestOS = .macOS, setupScriptHash: String? = nil, publishTemplate: Bool = false
+        worktreeID: String, guest: VMGuestOS = .macOS, playbookFingerprint: String? = nil, publishTemplate: Bool = false
     ) async throws {
         let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
         try await withDiskOperation(id) {
             let bundle = bundle(forID: id)
-            var template = publishTemplate ? templateToPublish(id, bundle: bundle, setupScriptHash: setupScriptHash) : nil
+            var template = publishTemplate
+                ? templateToPublish(id, bundle: bundle, playbookFingerprint: playbookFingerprint) : nil
             let wasRunning = try await shutDownForCleanPoint(id, template: &template)
             guard wasRunning || Self.isPaused(bundle) else {
                 throw VMError(message: "Start the VM to save its clean point")
             }
             try withDiskClaimed(id) {
-                try writeCleanPoint(id, bundle: bundle, setupScriptHash: setupScriptHash)
+                try writeCleanPoint(id, bundle: bundle, playbookFingerprint: playbookFingerprint)
                 if let template { self.publish(template, from: id, bundle: bundle) }
             }
             logger.notice("Saved the clean point of VM \(id, privacy: .public)")
@@ -1336,7 +1351,7 @@ final class WorktreeVMManager {
 
     /// Writes `clean.partial/` and renames it into place, so a failure never leaves a partial
     /// `clean/`. Called with the disk claimed.
-    private func writeCleanPoint(_ id: String, bundle: VMBundle, setupScriptHash: String?) throws {
+    private func writeCleanPoint(_ id: String, bundle: VMBundle, playbookFingerprint: String?) throws {
         let fm = FileManager.default
         let partial = bundle.url.appendingPathComponent("clean.partial", isDirectory: true)
         try? fm.removeItem(at: partial)
@@ -1348,7 +1363,8 @@ final class WorktreeVMManager {
             if let state = Self.restorableState(id, bundle: bundle) {
                 try VMBundle.cloneFile(state, to: partial.appendingPathComponent(state.lastPathComponent))
             }
-            try Self.writeCleanPointFile(VMCleanPoint(createdAt: Date(), setupScriptHash: setupScriptHash), in: partial)
+            try Self.writeCleanPointFile(
+                VMCleanPoint(createdAt: Date(), playbookFingerprint: playbookFingerprint), in: partial)
             try Self.moveDirectory(partial, into: Self.cleanDirectory(of: bundle))
         } catch {
             try? fm.removeItem(at: partial)
@@ -1375,23 +1391,24 @@ final class WorktreeVMManager {
     // MARK: - Templates
 
     /// The template slot worktree `worktreeID`'s new VM of `guest` may clone: its project's, made
-    /// from this golden, as sealed now, with the project's current setup script. Nil otherwise.
+    /// from this golden, as sealed now, with the project's current playbook. Nil otherwise.
     private func matchingTemplate(
         worktreeID: String, guest: VMGuestOS, goldenBuild: String, goldenSealedMarker: URL
-    ) -> (slot: URL, setupScriptHash: String)? {
-        guard let owner = projectVMOwner(worktreeID), let hash = owner.setupScriptHash,
+    ) -> (slot: URL, playbookFingerprint: String)? {
+        guard let projectID = projectVMOwner(worktreeID),
+              let fingerprint = projectPlaybookFingerprint(worktreeID, guest),
               let sealedAt = Self.sealedAt(goldenSealedMarker) else { return nil }
-        let slot = Self.templateSlot(projectID: owner.projectID, guest: guest, root: root)
-        guard let template = Self.readTemplate(at: slot), template.projectID == owner.projectID,
-              template.matches(goldenBuild: goldenBuild, goldenSealedAt: sealedAt, setupScriptHash: hash)
+        let slot = Self.templateSlot(projectID: projectID, guest: guest, root: root)
+        guard let template = Self.readTemplate(at: slot), template.projectID == projectID,
+              template.matches(goldenBuild: goldenBuild, goldenSealedAt: sealedAt, playbookFingerprint: fingerprint)
         else { return nil }
-        return (slot, template.setupScriptHash)
+        return (slot, template.playbookFingerprint)
     }
 
     /// Clones VM `id` from `template` with `clone` and gives it the template as its clean point.
     /// Nil, with nothing left at `destination`, when that fails: the caller clones the golden.
     private func cloneFromTemplate(
-        _ id: String, template: (slot: URL, setupScriptHash: String), to destination: URL,
+        _ id: String, template: (slot: URL, playbookFingerprint: String), to destination: URL,
         clone: () throws -> VMBundle
     ) -> VMBundle? {
         do {
@@ -1399,7 +1416,8 @@ final class WorktreeVMManager {
             let clean = Self.cleanDirectory(of: bundle)
             try FileManager.default.createDirectory(at: clean, withIntermediateDirectories: false)
             try VMBundle.cloneFile(bundle.diskImage, to: clean.appendingPathComponent("disk.img"))
-            try Self.writeCleanPointFile(VMCleanPoint(createdAt: Date(), setupScriptHash: template.setupScriptHash), in: clean)
+            try Self.writeCleanPointFile(
+                VMCleanPoint(createdAt: Date(), playbookFingerprint: template.playbookFingerprint), in: clean)
             logger.notice("Cloned VM \(id, privacy: .public) from its project's template")
             return bundle
         } catch {
@@ -1491,14 +1509,15 @@ final class WorktreeVMManager {
     }
 
     /// The template VM `id`'s clean point becomes, or nil when it must not: only a first boot's
-    /// point (a rerun's disk is a used one), of a running VM in a project with this script, cloned
-    /// from the golden that is current now, as it is sealed now.
-    private func templateToPublish(_ id: String, bundle: VMBundle, setupScriptHash: String?) -> VMTemplate? {
+    /// point (a rerun's disk is a used one), of a running VM in a project whose playbook is still
+    /// this one, cloned from the golden that is current now, as it is sealed now.
+    private func templateToPublish(_ id: String, bundle: VMBundle, playbookFingerprint: String?) -> VMTemplate? {
         let vm = VMIdentity.parse(recordID: id)
         let fm = FileManager.default
-        guard let setupScriptHash, runningVMs[id] != nil, !Self.isPaused(bundle),
+        guard let playbookFingerprint, runningVMs[id] != nil, !Self.isPaused(bundle),
               fm.fileExists(atPath: Self.firstBootMarker(of: bundle).path),
-              let owner = projectVMOwner(vm.worktree), owner.setupScriptHash != nil,
+              let projectID = projectVMOwner(vm.worktree),
+              projectPlaybookFingerprint(vm.worktree, vm.guest) == playbookFingerprint,
               let golden = Self.currentGolden(vm.guest, root: root),
               let record = (try? registry.snapshot())?.first(where: { $0.id == id }),
               let stamp = (try? String(contentsOf: Self.goldenStampFile(of: bundle), encoding: .utf8)).flatMap(Double.init)
@@ -1506,10 +1525,11 @@ final class WorktreeVMManager {
         let recordGolden = vm.guest == .linux
             ? String(record.goldenBuild.dropFirst(VMIdentity.linuxGoldenPrefix.count)) : record.goldenBuild
         let template = VMTemplate(
-            projectID: owner.projectID, guest: vm.guest, goldenBuild: golden.build, goldenSealedAt: golden.sealedAt,
-            setupScriptHash: setupScriptHash, createdAt: Date())
+            projectID: projectID, guest: vm.guest, goldenBuild: golden.build, goldenSealedAt: golden.sealedAt,
+            playbookFingerprint: playbookFingerprint, createdAt: Date())
         guard template.matches(
-            goldenBuild: recordGolden, goldenSealedAt: Date(timeIntervalSince1970: stamp), setupScriptHash: setupScriptHash)
+            goldenBuild: recordGolden, goldenSealedAt: Date(timeIntervalSince1970: stamp),
+            playbookFingerprint: playbookFingerprint)
         else { return nil }
         return template
     }
@@ -1605,7 +1625,7 @@ final class WorktreeVMManager {
 
     /// Whether a VM that just started here runs the first-boot setup: a worktree VM (not a golden)
     /// created new and without its clean point yet, not already being set up, and without a
-    /// failed script awaiting "Run again" or "Skip".
+    /// failed playbook awaiting "Run again" or "Skip".
     nonisolated static func runsFirstBootSetup(
         recordID: String, firstBootPending: Bool, setupRunning: Bool, setupFailed: Bool
     ) -> Bool {
@@ -2629,30 +2649,29 @@ extension WorktreeVMManager {
     }
 
     func prepareProjectDraft(
-        projectID: String, guest: VMGuestOS = .macOS, script: String?, mode: ProjectDraftMode = .customize
+        projectID: String, guest: VMGuestOS = .macOS, playbook: VMPlaybookSnapshot?, mode: ProjectDraftMode = .customize
     ) async throws -> ProjectDraftPreparation {
-        let selectedScript = VMCleanPoint.scriptHash(script) == nil ? nil : script
         switch mode {
         case .customize, .rebuild(expectedDraft: nil):
-            return try selectProjectDraft(projectID: projectID, guest: guest, script: selectedScript, mode: mode)
+            return try selectProjectDraft(projectID: projectID, guest: guest, playbook: playbook, mode: mode)
         case .rebuild(expectedDraft: let draftID?):
             guard sharedImageExists(guest) else { return .needsSharedBase }
             let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
             return try await withDiskOperation(id) {
-                guard !isProjectDraftSettingUp(draftID) else { throw VMError(message: "Wait for the setup script to finish") }
+                guard !isProjectDraftSettingUp(draftID) else { throw VMError(message: "Wait for the playbook to finish") }
                 if let pause = pauses[id] { _ = await pause.value }
                 if let vm = runningVMs[id] {
                     guard await shutDownProjectDraft(id, vm: vm) else {
                         throw VMError(message: "The draft is still running. Shut it down before rebuilding.")
                     }
                 }
-                return try selectProjectDraft(projectID: projectID, guest: guest, script: selectedScript, mode: mode)
+                return try selectProjectDraft(projectID: projectID, guest: guest, playbook: playbook, mode: mode)
             }
         }
     }
 
     private func selectProjectDraft(
-        projectID: String, guest: VMGuestOS, script: String?, mode: ProjectDraftMode
+        projectID: String, guest: VMGuestOS, playbook: VMPlaybookSnapshot?, mode: ProjectDraftMode
     ) throws -> ProjectDraftPreparation {
         let result: ProjectDraftPreparation = try registry.withSnapshotLocked { records in
             try projectBases(guest).withProject(projectID) { transaction in
@@ -2675,7 +2694,7 @@ extension WorktreeVMManager {
                     }
                     source = .shared(bundle: golden, provenance: .init(
                         sharedBuild: golden.url.lastPathComponent, sharedSealedAt: sealedAt,
-                        scriptHash: VMCleanPoint.scriptHash(script)), script: script)
+                        playbookFingerprint: playbook?.playbook.fingerprint), playbook: playbook)
                 }
                 let draft = try transaction.replaceDraft(
                     expected: expected, source: source, identity: Self.newCloneIdentity(guest))
@@ -2727,10 +2746,11 @@ extension WorktreeVMManager {
             throw ProjectVMBaseStore.Failure.changed
         }
         let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
-        guard let script = draft.script, draft.setup != .ready, retry || draft.setup == .pending else { return nil }
+        guard let playbook = draft.playbook, draft.setup != .ready, draft.setup != .obsolete,
+              retry || draft.setup == .pending else { return nil }
         guard !diskOperations.contains(id), !pausing.contains(id), runningVMs[id] != nil,
               let generation = try registry.read().records.first(where: { $0.id == id })?.bootGeneration else {
-            throw VMError(message: "Start the draft before running its setup script")
+            throw VMError(message: "Start the draft before running its playbook")
         }
         if let run = projectDraftRuns[draftID] { return run.task }
         projectDraftSetupErrors[draftID] = nil
@@ -2740,15 +2760,15 @@ extension WorktreeVMManager {
             defer {
                 if projectDraftRuns[draftID]?.token == token { projectDraftRuns[draftID] = nil }
             }
-            var setup = draftSetup()
+            var setup = draftSetup(projectID: projectID, guest: guest, draftID: draftID)
             setup.isCurrent = { [weak self] in self?.projectDraftRuns[draftID]?.token == token }
-            let result = await setup.executeScript(recordID: id, script: script)
+            let result = await setup.executePlaybook(recordID: id, playbook: playbook)
             guard projectDraftRuns[draftID]?.token == token, runningVMs[id] != nil else { return }
             let next: ProjectVMBaseStore.Setup
             switch result {
             case .succeeded: next = .ready
-            case .failed(let code): next = .failed(exitCode: code)
-            case .helperUnavailable: next = .failed(exitCode: nil)
+            case .failed(let failure): next = .failed(exitCode: failure.exitCode, summary: failure.summary)
+            case .helperUnavailable: next = .failed(exitCode: nil, summary: "The VM's guest helper didn't answer.")
             case .interrupted: return
             }
             do {

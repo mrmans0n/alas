@@ -10,7 +10,7 @@ struct ProjectVMBaseStoreTests: Sendable {
     private let shared: VMBundle
     private let store: ProjectVMBaseStore
     private let provenance = ProjectVMBaseStore.Provenance(
-        sharedBuild: "25A1", sharedSealedAt: Date(timeIntervalSince1970: 100), scriptHash: nil)
+        sharedBuild: "25A1", sharedSealedAt: Date(timeIntervalSince1970: 100), playbookFingerprint: nil)
 
     init() throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("project-vm-base-\(UUID())")
@@ -25,7 +25,7 @@ struct ProjectVMBaseStoreTests: Sendable {
 
     @Test func failedStateSwitchLeavesOldBaseAndDraftSelected() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, script: nil)))
+        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: nil)))
         let draft = try makeDraft(from: .saved)
         try changeDraft()
         let failing = ProjectVMBaseStore(root: root, writeSelection: { _, _ in throw FailedWrite() })
@@ -43,7 +43,7 @@ struct ProjectVMBaseStoreTests: Sendable {
 
     @Test func publishConsumesDraftEvenWithRetiredFilesOnDisk() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, script: nil)))
+        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: nil)))
         let draft = try makeDraft(from: .saved)
         try changeDraft()
         let saved = try publish(draft)
@@ -62,7 +62,7 @@ struct ProjectVMBaseStoreTests: Sendable {
 
     @Test func aCloneRacingPublicationGetsOneCompleteGeneration() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, script: nil)))
+        let old = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: nil)))
         let draft = try makeDraft(from: .saved)
         try changeDraft()
         let entered = DispatchSemaphore(value: 0)
@@ -101,10 +101,22 @@ struct ProjectVMBaseStoreTests: Sendable {
 
     @Test func missingActiveHardwareIsNotTreatedAsAnUnsetBase() throws {
         defer { try? FileManager.default.removeItem(at: root) }
-        _ = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, script: nil)))
+        _ = try publish(makeDraft(from: .shared(bundle: shared, provenance: provenance, playbook: nil)))
         let baseURL = try #require(store.list().first?.baseURL)
         try FileManager.default.removeItem(at: VMBundle(url: baseURL).hardwareModel)
         #expect(throws: (any Error).self) { _ = try inspectClone(from: store, leaf: "missing-hardware") }
+    }
+
+    @Test func aDraftPreparedWithAScriptIsObsolete() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let json = #"""
+            {"id":"6B1B1C4A-5F0E-4E8B-9C33-5C0A3B2E9D11","createdAt":0,
+             "provenance":{"sharedBuild":"25A1","sharedSealedAt":0,"scriptHash":"h"},
+             "script":"brew install jq","setup":{"pending":{}}}
+            """#
+        let draft = try JSONDecoder().decode(ProjectVMBaseStore.Draft.self, from: Data(json.utf8))
+        #expect(draft.setup == .obsolete)
+        #expect(draft.playbook == nil && draft.provenance.playbookFingerprint == nil)
     }
 
     /// A Linux base keeps only the disk; each bootable copy gets its own identity and EFI store.
@@ -113,7 +125,7 @@ struct ProjectVMBaseStoreTests: Sendable {
         defer { try? FileManager.default.removeItem(at: root) }
         let linux = ProjectVMBaseStore(root: root, guest: .linux)
         let draft = try linux.withProject(project) {
-            try $0.replaceDraft(expected: nil, source: .shared(bundle: shared, provenance: provenance, script: nil),
+            try $0.replaceDraft(expected: nil, source: .shared(bundle: shared, provenance: provenance, playbook: nil),
                                 identity: identity("draft"))
         }
         _ = try linux.withProject(project) { try $0.publish(expectedDraft: draft.id, savedAt: .now) }

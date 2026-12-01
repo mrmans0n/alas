@@ -142,7 +142,7 @@ struct VirtualMachineTabView: View {
                 VMCallout(message: bannerMessage, onDismiss: dismissBanner)
             }
             if case .running = screen, let failure = state.vmSetupFailures[recordID] {
-                setupFailureCallout(exitCode: failure)
+                setupFailureCallout(exitCode: failure.exitCode)
             }
             if let issue = state.vmCleanPointIssues[recordID] {
                 cleanPointIssueCallout(issue)
@@ -363,7 +363,7 @@ struct VirtualMachineTabView: View {
             waiting: state.vmHolds.waiting(recordID).map { state.computerUseAgentName($0) }
         )
         let helperNote = canUpdateHelper ? ["helper needs an update"] : []
-        let setupNote = state.vmSetupScriptsRunning.contains(recordID) ? ["running the setup script"] : []
+        let setupNote = state.vmSetupsRunning.contains(recordID) ? ["running the setup script"] : []
         let pausing = vms.pausing.contains(recordID)
         let busy = stopping || pausing
         return VMStatusBar(
@@ -398,8 +398,7 @@ struct VirtualMachineTabView: View {
                 .vmDisabled(busy)
             overflowMenu(
                 updateHelper: canUpdateHelper ? recordID : nil, reveal: ownBundleURL, deletable: true,
-                newSetupScript: !record.fromProjectBase && VMTabScreen.offersNewSetupScript(
-                    cleanPoint: record.cleanPoint, projectScript: state.vmGuestSetupScript(recordID: recordID)))
+                newSetupScript: false)
         }
     }
 
@@ -451,7 +450,7 @@ struct VirtualMachineTabView: View {
     /// The ⋯ menu's clean point and reset items, disabled while one is under way.
     @ViewBuilder
     private func cleanPointItems(newSetupScript: Bool) -> some View {
-        let busy = vms.diskOperations.contains(recordID) || state.vmSetupScriptsRunning.contains(recordID)
+        let busy = vms.diskOperations.contains(recordID) || state.vmSetupsRunning.contains(recordID)
         let hasCleanPoint = record.cleanPoint != nil
         Button(action: resetToClean) {
             Text("Reset to clean")
@@ -473,7 +472,7 @@ struct VirtualMachineTabView: View {
     }
 
     private func cleanPointIssueCallout(_ issue: VMCleanPointIssue) -> some View {
-        let busy = state.vmSetupScriptsRunning.contains(recordID) || vms.diskOperations.contains(recordID)
+        let busy = state.vmSetupsRunning.contains(recordID) || vms.diskOperations.contains(recordID)
         return VMCallout(message: issue.message, onDismiss: { state.vmCleanPointIssues[recordID] = nil }) {
             EmptyView()
         } actions: {
@@ -485,7 +484,7 @@ struct VirtualMachineTabView: View {
     }
 
     private func setupFailureCallout(exitCode: Int32?) -> some View {
-        let busy = state.vmSetupScriptsRunning.contains(recordID) || vms.diskOperations.contains(recordID)
+        let busy = state.vmSetupsRunning.contains(recordID) || vms.diskOperations.contains(recordID)
         return VMCallout(message: VMTabScreen.setupFailureMessage(exitCode: exitCode)) {
             EmptyView()
         } actions: {
@@ -722,10 +721,10 @@ struct VirtualMachineTabView: View {
     /// Takes the clean point now, keeping the setup script the VM was last set up with.
     private func saveCleanPoint() {
         errorMessage = nil
-        let hash = record.cleanPoint?.setupScriptHash
+        let hash = record.cleanPoint?.playbookFingerprint
         Task {
             do {
-                try await state.saveVMCleanPoint(recordID: recordID, setupScriptHash: hash)
+                try await state.saveVMCleanPoint(recordID: recordID, playbookFingerprint: hash)
             } catch {
                 errorMessage = "Couldn't save the clean point: \(error.localizedDescription)"
             }

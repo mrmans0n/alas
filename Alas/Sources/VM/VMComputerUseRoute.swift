@@ -33,7 +33,7 @@ enum VMComputerUseRoute: Equatable {
         "computer_vm_stopped: This worktree's Linux VM isn't running. Start it from its Linux VM tab."
     static let vmStateUnreadableMessage = "computer_vm_stopped: Couldn't read this worktree's VM state. Try again."
     static let vmSetupRunningMessage =
-        "computer_vm_starting: This worktree's VM is still running its setup script. Try again in a moment."
+        "computer_vm_starting: This worktree's VM is still being provisioned. Try again in a moment."
 
     static let vmMissingMessage = "computer_vm_missing: This worktree has no VM. Create one from its VM tab."
     static let vmUnsupportedMessage = "computer_vm_unsupported: \(WorktreeVMManager.unsupportedMessage)."

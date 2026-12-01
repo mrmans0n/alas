@@ -267,7 +267,7 @@ struct VMComputerUseRouteTests {
     /// While a new VM runs its first-boot setup, agent calls wait as for a VM still starting. A
     /// cancel passes, and a take over still answers as one.
     @Test func agentCallsWaitForTheFirstBootSetup() {
-        let starting = "computer_vm_starting: This worktree's VM is still running its setup script. Try again in a moment."
+        let starting = "computer_vm_starting: This worktree's VM is still being provisioned. Try again in a moment."
         #expect(VMTakeOvers.refusal(action: .click, driver: .idle, setupRunning: true) == starting)
         #expect(VMTakeOvers.refusal(action: nil, driver: .idle, setupRunning: true) == starting)
         #expect(VMTakeOvers.refusal(action: .cancel, driver: .idle, setupRunning: true) == nil)

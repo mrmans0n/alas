@@ -24,7 +24,7 @@ extension AppState {
 
     /// Whether VM `recordID` is being set up: a golden (installed, customized or finished by
     /// hand), the worktree VM whose tab shows the base image being customized, or a VM running
-    /// its project's first-boot setup script.
+    /// its project's first-boot playbook.
     func vmInSetupFlow(recordID: String) -> Bool {
         if recordID.hasPrefix(WorktreeVMManager.goldenIDPrefix) || vmManager.isSetupRunning(recordID: recordID) {
             return true
@@ -37,27 +37,37 @@ extension AppState {
 
     // MARK: - First boot
 
-    /// A VM started here. A new VM's first boot runs the project's guest setup script, then takes
-    /// its clean point. An auto-started VM gets it too.
+    /// A VM started here. A new VM's first boot runs its project's playbook for the VM's guest,
+    /// then takes its clean point. An auto-started VM gets it too.
     func vmStarted(recordID: String) {
         guard VMIdentity.projectDraftID(recordID: recordID) == nil else { return }
         // The VM started again after all: a failed restart is no longer news.
         if case .notRestarted = vmCleanPointIssues[recordID] { vmCleanPointIssues[recordID] = nil }
         guard WorktreeVMManager.runsFirstBootSetup(
             recordID: recordID, firstBootPending: vmManager.isFirstBootPending(recordID: recordID),
-            setupRunning: vmSetupScriptsRunning.contains(recordID), setupFailed: vmSetupFailures[recordID] != nil
+            setupRunning: vmSetupsRunning.contains(recordID), setupFailed: vmSetupFailures[recordID] != nil
         ) else { return }
         // Claimed before the start returns, so an agent call that started the VM is refused until
-        // the setup is done rather than racing the script.
+        // the setup is done rather than racing the playbook.
         let run = UUID()
         vmSetupRuns[recordID] = run
         Task { await runVMSetup(recordID: recordID, claimed: run) }
     }
 
-    /// The project's guest setup script for VM `recordID`'s worktree; nil without one.
-    func vmGuestSetupScript(recordID: String) -> String? {
-        projectAndWorktree(withWorktreeId: VMIdentity.parse(recordID: recordID).worktree)
-            .flatMap { effectiveVMGuestSetupScript(for: $0.project) }
+    /// The playbook `project` gives `guest`, read from its primary checkout: it runs once per
+    /// project and guest, so it must not vary by worktree. Remote projects and folders have none.
+    func vmPlaybookSource(for project: ProjectConfig, guest: VMGuestOS) -> VMPlaybookSource {
+        guard project.host == nil, !project.isFolder else { return .none }
+        return VMPlaybookResolver.resolve(
+            checkout: URL(fileURLWithPath: project.path, isDirectory: true), guest: guest,
+            runnerTag: VMPlaybookPins.runnerTag)
+    }
+
+    /// The playbook of VM `recordID`'s project for that VM's guest.
+    func vmPlaybookSource(recordID: String) -> VMPlaybookSource {
+        let vm = VMIdentity.parse(recordID: recordID)
+        guard let project = projectAndWorktree(withWorktreeId: vm.worktree)?.project else { return .none }
+        return vmPlaybookSource(for: project, guest: vm.guest)
     }
 
     /// The repo's `.alas/` VM defaults, read from the primary checkout: the
@@ -79,19 +89,23 @@ extension AppState {
         project.vmGuestSetupScript ?? repoVMDefaults(for: project).guestSetupScript
     }
 
-    /// Runs the project's setup script in VM `recordID` and takes its clean point on success: on
-    /// its first boot, where a script that already succeeded isn't run again, and for the tab's
-    /// "Run again" and "Run the new setup script" (`rerunScript`). `claimed` is the run the caller
-    /// already put in `vmSetupRuns`.
+    /// Runs the project's playbook in VM `recordID` and takes its clean point on success: on its
+    /// first boot, where a playbook that already succeeded isn't run again, and for the tab's
+    /// "Run again" (`rerunScript`). `claimed` is the run the caller already put in `vmSetupRuns`.
     func runVMSetup(recordID: String, rerunScript: Bool = false, claimed: UUID? = nil) async {
         guard let run = claimed ?? beginVMSetupRun(recordID) else { return }
         defer { endVMSetupRun(recordID, run) }
-        let script = vmGuestSetupScript(recordID: recordID)
-        let succeeded = !rerunScript && vmSetupScriptSucceeded[recordID] == VMCleanPoint.scriptHash(script)
+        let source = vmPlaybookSource(recordID: recordID)
+        if case .invalid(let reason) = source {
+            vmSetupFailures[recordID] = VMSetupFailure(exitCode: nil, timedOut: false, summary: reason)
+            return
+        }
+        let playbook = source.playbook
+        let succeeded = !rerunScript && vmPlaybookSucceeded[recordID] == playbook?.fingerprint
         vmCleanPointIssues.removeValue(forKey: recordID)
         var setup = makeVMFirstBootSetup()
         setup.isCurrent = { [weak self] in self?.vmSetupRuns[recordID] == run }
-        let outcome = await setup.run(recordID: recordID, script: script, scriptSucceeded: succeeded)
+        let outcome = await setup.run(recordID: recordID, playbook: playbook, alreadySucceeded: succeeded)
         // The VM stopped during the run, and maybe started again with a run of its own.
         guard vmSetupRuns[recordID] == run else { return }
         switch outcome {
@@ -100,9 +114,8 @@ extension AppState {
         case .notRestarted(let message):
             vmCleanPointTaken(recordID: recordID)
             vmCleanPointIssues[recordID] = .notRestarted(message)
-        case .scriptFailed(let exitCode):
-            // `updateValue`: assigning a nil code through the subscript would remove the entry.
-            vmSetupFailures.updateValue(exitCode, forKey: recordID)
+        case .playbookFailed(let failure):
+            vmSetupFailures[recordID] = failure
         case .interrupted:
             // Stopped or taken over: the next start is a first boot again.
             break
@@ -110,22 +123,22 @@ extension AppState {
             vmLogger.error("Taking the clean point of VM \(recordID, privacy: .public) failed: \(message, privacy: .public)")
             // The next start goes straight to the clean point.
             vmSetupFailures.removeValue(forKey: recordID)
-            vmSetupScriptSucceeded.updateValue(VMCleanPoint.scriptHash(script), forKey: recordID)
+            vmPlaybookSucceeded.updateValue(playbook?.fingerprint, forKey: recordID)
             vmCleanPointIssues[recordID] = .notSaved(message)
         }
     }
 
     /// The tab's "Save clean point now" and "Skip and save clean point": takes the clean point
-    /// without running the script, after the script that last succeeded in the VM, if any.
-    /// `setupScriptHash` is the clean point's otherwise.
-    func saveVMCleanPoint(recordID: String, setupScriptHash: String?) async throws {
+    /// without running the playbook, after the playbook that last succeeded in the VM, if any.
+    /// `playbookFingerprint` is the clean point's otherwise.
+    func saveVMCleanPoint(recordID: String, playbookFingerprint: String?) async throws {
         guard let run = beginVMSetupRun(recordID) else { return }
         defer { endVMSetupRun(recordID, run) }
         let vm = VMIdentity.parse(recordID: recordID)
         vmCleanPointIssues.removeValue(forKey: recordID)
-        let hash = vmSetupScriptSucceeded[recordID] ?? setupScriptHash
+        let fingerprint = vmPlaybookSucceeded[recordID] ?? playbookFingerprint
         do {
-            try await vmManager.takeCleanPoint(worktreeID: vm.worktree, guest: vm.guest, setupScriptHash: hash)
+            try await vmManager.takeCleanPoint(worktreeID: vm.worktree, guest: vm.guest, playbookFingerprint: fingerprint)
         } catch let error as WorktreeVMManager.RestartFailed {
             vmCleanPointTaken(recordID: recordID)
             vmCleanPointIssues[recordID] = .notRestarted(error.message)
@@ -149,7 +162,7 @@ extension AppState {
 
     private func vmCleanPointTaken(recordID: String) {
         vmSetupFailures.removeValue(forKey: recordID)
-        vmSetupScriptSucceeded.removeValue(forKey: recordID)
+        vmPlaybookSucceeded.removeValue(forKey: recordID)
     }
 
     /// Forgets VM `recordID`'s setup state when it is deleted: a VM created again is new.
@@ -162,34 +175,44 @@ extension AppState {
         VMFirstBootSetup(
             manager: vmManager,
             waitForHelper: { [vmManager] in await vmManager.waitForSetupHelper(recordID: $0) },
-            runScript: { [weak self] recordID, script, timeout in
+            runPlaybook: { [weak self] recordID, playbook in
                 guard let self else { throw VMGuestClient.Failure.stopped }
-                return try await runVMSetupScript(script, recordID: recordID, timeoutSeconds: timeout)
+                return try await runVMPlaybook(playbook, recordID: recordID)
             }
         )
     }
 
-    /// Runs the setup script like `vm_run` does a command: registered in `vmRuns`, so a take over
-    /// cancels it, and then it counts as interrupted rather than failed.
-    private func runVMSetupScript(_ script: String, recordID: String, timeoutSeconds: Int) async throws -> VMGuestRunResult {
+    /// Runs the playbook in `vmPlaybookRuns`, so a takeover cancels it, and then it counts as
+    /// interrupted rather than failed.
+    private func runVMPlaybook(_ playbook: VMPlaybook, recordID: String) async throws -> VMPlaybookResult {
         let vm = VMIdentity.parse(recordID: recordID)
         guard !vmTakenOver.contains(recordID) else { throw VMFirstBootSetup.TakenOver() }
-        guard let client = vmManager.guestClient(for: vm.worktree, guest: vm.guest) else {
+        guard let client = vmManager.guestClient(for: vm.worktree, guest: vm.guest),
+              let project = projectAndWorktree(withWorktreeId: vm.worktree)?.project else {
             throw VMGuestClient.Failure.stopped
         }
-        let token = UUID()
-        let run = Task { try await client.run(script, timeoutSeconds: timeoutSeconds) }
-        vmRuns[recordID, default: [:]][token] = run
-        defer { vmRuns[recordID]?[token] = nil }
-        let result: Result<VMGuestRunResult, any Error>
-        do {
-            result = .success(try await run.value)
-        } catch {
-            result = .failure(error)
+        let guest = VMPlaybookGuest(
+            guest: vm.guest, transferHost: vmManager.transferDirectory(forWorktree: vm.worktree, guest: vm.guest),
+            run: { try await client.run($0, timeoutSeconds: $1) },
+            isRunning: { [vmManager] in vmManager.runningVMs[recordID] != nil })
+        let source = URL(fileURLWithPath: project.path, isDirectory: true)
+            .appendingPathComponent(VMPlaybookResolver.relativeDirectory, isDirectory: true)
+        let context = VMPlaybookContext(kind: .worktree, projectName: project.name, hasWorktreeShare: true)
+        let run = Task { [vmManager] in
+            try await vmManager.playbookRunner.run(
+                recordID: recordID, playbook: playbook, source: source, context: context, in: guest)
         }
-        // A take over cancels the run, and the guest may still answer with its result.
+        vmPlaybookRuns[recordID] = run
+        defer { if vmPlaybookRuns[recordID] == run { vmPlaybookRuns[recordID] = nil } }
+        let result = await run.result
+        // A takeover cancels the run, which then ends as cancelled or with the guest's answer.
         if vmTakenOver.contains(recordID) { throw VMFirstBootSetup.TakenOver() }
         return try result.get()
+    }
+
+    /// The VM tab's "Stop": ends the playbook run without a takeover, so it counts as interrupted.
+    func stopVMPlaybook(recordID: String) {
+        vmPlaybookRuns[recordID]?.cancel()
     }
 
     // MARK: - New worktrees

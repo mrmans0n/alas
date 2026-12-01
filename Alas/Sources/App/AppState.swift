@@ -373,6 +373,8 @@ final class AppState {
     /// The `vm_run` commands in flight on each VM, by registry id, so a take over can cancel them:
     /// a `run` carries no session, so no lifecycle stop reaches it.
     @ObservationIgnored var vmRuns: [String: [UUID: Task<VMGuestRunResult, any Error>]] = [:]
+    /// The playbook run of each VM in a setup run, by registry id. A takeover or "Stop" cancels it.
+    @ObservationIgnored var vmPlaybookRuns: [String: Task<VMPlaybookResult, any Error>] = [:]
     /// A hand back's lifecycle cleanup still going out, by registry id; new calls wait for it.
     @ObservationIgnored var vmHandingBack: [String: Task<Void, Never>] = [:]
     /// The clock VM driving is read with; tests replace it.
@@ -380,18 +382,18 @@ final class AppState {
     /// The last key or mouse event that reached each VM's screen, by registry id, for the idle
     /// sweep. Written at most once a second per VM.
     @ObservationIgnored var vmLastUserInput: [String: Date] = [:]
-    /// The setup run (its project's guest setup script, then its clean point) each VM is in, by
-    /// registry id. A stop releases it, so a run that outlives its VM publishes nothing into the
-    /// VM started after it. Observed so a VM tab shows it.
+    /// The setup run (its project's playbook for the VM's guest, then its clean point) each VM is
+    /// in, by registry id. A stop releases it, so a run that outlives its VM publishes nothing into
+    /// the VM started after it. Observed so a VM tab shows it.
     var vmSetupRuns: [String: UUID] = [:]
     /// VMs in a setup run; they never idle-pause.
-    var vmSetupScriptsRunning: Set<String> { Set(vmSetupRuns.keys) }
-    /// VMs whose project setup script failed, by registry id, with its exit code: nil when it
-    /// timed out or its run failed. Cleared once the clean point is taken.
-    var vmSetupFailures: [String: Int32?] = [:]
-    /// VMs whose setup script succeeded but whose clean point wasn't taken, by registry id, with
-    /// the script's hash, so the next start goes straight to the clean point.
-    @ObservationIgnored var vmSetupScriptSucceeded: [String: String?] = [:]
+    var vmSetupsRunning: Set<String> { Set(vmSetupRuns.keys) }
+    /// VMs whose playbook failed, or couldn't run, by registry id. Cleared once the clean point
+    /// is taken.
+    var vmSetupFailures: [String: VMSetupFailure] = [:]
+    /// VMs whose playbook succeeded but whose clean point wasn't taken, by registry id, with the
+    /// playbook's fingerprint, so the next start goes straight to the clean point.
+    @ObservationIgnored var vmPlaybookSucceeded: [String: String?] = [:]
     /// Why a VM's clean point wasn't taken, or its VM didn't start again after it, by registry id.
     var vmCleanPointIssues: [String: VMCleanPointIssue] = [:]
     /// Pauses idle macOS VMs every `vmIdleSweepInterval`.
@@ -2289,16 +2291,21 @@ final class AppState {
         vmManager.onVMStopped = { [weak self] recordID in self?.vmStopped(recordID: recordID) }
         vmManager.onVMDeleted = { [weak self] recordID in
             self?.vmAutoStarter.dismiss(recordID: recordID)
-            // A VM created again is new: its next boot runs the setup script again.
+            // A VM created again is new: its next boot runs the playbook again.
             self?.forgetVMSetup(recordID: recordID)
         }
         vmManager.onVMStarted = { [weak self] recordID in self?.vmStarted(recordID: recordID) }
-        vmManager.isRunningSetup = { [weak self] recordID in self?.vmSetupScriptsRunning.contains(recordID) ?? false }
+        vmManager.isRunningSetup = { [weak self] recordID in self?.vmSetupsRunning.contains(recordID) ?? false }
         vmManager.projectVMOwner = { [weak self] worktreeID in
             guard let self, let project = projectAndWorktree(withWorktreeId: worktreeID)?.project,
                   project.host == nil, !project.isFolder else { return nil }
-            return (project.id, VMCleanPoint.scriptHash(effectiveVMGuestSetupScript(for: project)))
+            return project.id
         }
+        vmManager.projectPlaybookFingerprint = { [weak self] worktreeID, guest in
+            guard let self, let project = projectAndWorktree(withWorktreeId: worktreeID)?.project else { return nil }
+            return vmPlaybookSource(for: project, guest: guest).playbook?.fingerprint
+        }
+        vmManager.projectDisplayName = { [weak self] id in self?.projects.first { $0.id == id }?.name ?? id }
         // The test host shares the user's VM root, and an unreadable projects.json reads as no
         // projects: neither may delete templates.
         if !Self.isRunningUnitTests, !projectsManager.projects.isEmpty {
