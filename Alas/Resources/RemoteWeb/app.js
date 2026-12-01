@@ -5819,7 +5819,7 @@ function artifactFileNode(reference) {
 
 // HTML in the visual-aid sandbox, Markdown as transcript prose, images from a blob URL. Only these kinds reach
 // here (RemoteArtifacts.rendersBytes), so nothing else is decoded.
-function artifactContentNode({ reference, kind, data }) {
+function artifactContentNode({ reference, sessionId, kind, data }) {
   const bytes = RemoteArtifacts.decodeBase64(data);
   if (kind === "html") {
     const frame = document.createElement("iframe");
@@ -5840,6 +5840,9 @@ function artifactContentNode({ reference, kind, data }) {
   if (kind === "markdown") {
     const node = el("div", "msg md artifact-viewer-markdown");
     setMarkdown(node, RemoteArtifacts.decodeText(bytes));
+    // Local images arrive as placeholders, fetched from the artifact's session like transcript prose. The loader
+    // applies a reply only to a node still in the document, so a closed viewer or host switch drops it.
+    loadTranscriptImages(node, sessionId);
     return node;
   }
   const url = URL.createObjectURL(new Blob([bytes], { type: RemoteArtifacts.imageType(reference.path) }));

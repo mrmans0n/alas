@@ -72,7 +72,7 @@
   }
 
   // One viewer at a time. `show` gets { state: "loading", reference, opener } when a card that draws its bytes
-  // opens, then { state: "contents", reference, kind, data } or { state: "unavailable", reference, text } for its
+  // opens, then { state: "contents", reference, sessionId, kind, data } or { state: "unavailable", reference, text } for its
   // answer. A file of another kind opens as { state: "file", reference, opener } without a request.
   // { state: "closed" } means the host it came from is gone. An answer for anything but the open Version, or after
   // close, is ignored.
@@ -112,12 +112,12 @@
       receive(message) {
         if (!message || (message.type !== "artifactContents" && message.type !== "artifactUnavailable")) return false;
         if (!matches(message)) return true;
-        const { reference } = pending;
+        const { sessionId, reference } = pending;
         pending = null;
         const kind = kindOf(message.kind);
         if (message.type === "artifactContents" && typeof message.data === "string") {
           // The host's kind decides; bytes of a kind that does not draw are never decoded.
-          show(rendersBytes(kind) ? { state: "contents", reference, kind, data: message.data } : { state: "file", reference });
+          show(rendersBytes(kind) ? { state: "contents", reference, sessionId, kind, data: message.data } : { state: "file", reference });
         } else {
           show({ state: "unavailable", reference, text: unavailableText(message.type === "artifactUnavailable" ? message.reason : null, message.byteSize) });
         }

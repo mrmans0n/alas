@@ -69,7 +69,7 @@ const reference = A.parseReference(row.json);
   assert.deepEqual(shown, [], "another Version or session never reaches the viewer");
   assert.equal(r.receive({ type: "transcriptImage", sessionId: "peer/s1", path: "reports/summary.html" }), false);
   r.receive(answer);
-  assert.deepEqual(shown, [{ state: "contents", reference, kind: "html", data: "PHA+aGk8L3A+" }]);
+  assert.deepEqual(shown, [{ state: "contents", reference, sessionId: "peer/s1", kind: "html", data: "PHA+aGk8L3A+" }]);
   r.receive(answer);
   assert.equal(shown.length, 1, "one answer per open");
   assert.equal(A.decodeText(A.decodeBase64(answer.data)), "<p>hi</p>");
