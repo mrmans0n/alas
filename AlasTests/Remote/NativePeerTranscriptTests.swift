@@ -273,6 +273,29 @@ struct NativePeerTranscriptTests {
         #expect(NativePeerRow(message: malformed) == .systemNotice("Artifact: Plan (v3)"))
     }
 
+    @Test func artifactAnswersSettleOnlyTheirReadAndSayWhyThereAreNoBytes() {
+        func answer(_ message: RemoteServerMessage) -> NativePeerArtifactRead? {
+            NativePeerArtifactRead(message, sessionId: "B:s", path: "a.html", version: 2, peerName: "Mac B")
+        }
+        let bytes = Data("<p>hi</p>".utf8)
+        #expect(answer(.artifactContents(sessionId: "B:s", path: "a.html", version: 2, kind: .html, data: bytes))
+            == .contents(kind: .html, data: bytes))
+        #expect(answer(.artifactContents(sessionId: "B:t", path: "a.html", version: 2, kind: .html, data: bytes)) == nil)
+        #expect(answer(.artifactContents(sessionId: "B:s", path: "b.html", version: 2, kind: .html, data: bytes)) == nil)
+        #expect(answer(.artifactUnavailable(sessionId: "B:s", path: "a.html", version: 1, reason: .notFound, byteSize: nil))
+            == nil)
+        #expect(answer(.transcriptImage(sessionId: "B:s", path: "a.html", data: bytes)) == nil)
+
+        #expect(answer(.artifactUnavailable(sessionId: "B:s", path: "a.html", version: 2, reason: .notFound, byteSize: nil))
+            == .unavailable("This artifact is no longer available."))
+        let size = 10 * 1024 * 1024
+        let shown = ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+        #expect(answer(.artifactUnavailable(sessionId: "B:s", path: "a.html", version: 2, reason: .tooLarge, byteSize: size))
+            == .unavailable("This artifact is too large to show here (\(shown)). Open it on Mac B."))
+        #expect(answer(.artifactUnavailable(sessionId: "B:s", path: "a.html", version: 2, reason: .unreadable, byteSize: nil))
+            == .unavailable("Mac B couldn't read this artifact."))
+    }
+
     @Test func userRowsShowImagesAndMentionsInsteadOfTheirLabels() {
         let wire = RemoteSessionGateway.toWire(.user(id: UUID(), text: "see @App.swift", attachments: [
             .init(uri: "file:///w/App.swift", name: "App.swift", mimeType: nil),

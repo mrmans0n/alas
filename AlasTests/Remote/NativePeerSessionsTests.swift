@@ -1998,6 +1998,45 @@ struct NativePeerSessionsTests {
         #expect(client.attachments.count == RemoteAttachmentLimits.maxCount)
     }
 
+    @Test(arguments: [false, true])
+    func artifactCardsReadTheirVersionFromAPeerThatServesThem(serves: Bool) async {
+        let links = FakeLinks()
+        links.online("B", name: "Mac B")
+        let client = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: links),
+            peers: { [.init(serverId: "B", name: "Mac B", state: "online")] },
+            hosts: NativePeerHosts(supports: { _, capability in serves && capability == HostProtocolCapability.artifacts })
+        )
+        client.start()
+        defer { client.stop() }
+        links.receive(.sessionList(sessions: [row("s")]), from: "B")
+        client.select("B:s")
+        guard let reader = client.artifactReader() else {
+            #expect(!serves)
+            return
+        }
+        #expect(serves)
+        let reference = ACPArtifactReference(
+            id: UUID(), path: "notes/plan.md", version: 3, title: "Plan", kind: .markdown, byteSize: 4,
+            publishedAt: Date(), toolCallId: nil)
+        let asked = RemoteClientMessage.readArtifact(sessionId: "s", path: "notes/plan.md", version: 3)
+        let read = Task { await reader.read(reference) }
+        for _ in 0..<100 where !links.sent(to: "B").contains(asked) { await Task.yield() }
+        #expect(links.sent(to: "B").contains(asked))
+        // Another Version's answer settles nothing.
+        links.receive(.artifactUnavailable(sessionId: "s", path: "notes/plan.md", version: 2, reason: .notFound, byteSize: nil),
+                      from: "B")
+        links.receive(.artifactContents(sessionId: "s", path: "notes/plan.md", version: 3, kind: .markdown,
+                                        data: Data("# Hi".utf8)), from: "B")
+        #expect(await read.value == .contents(kind: .markdown, data: Data("# Hi".utf8)))
+
+        // Leaving the session ends a read its answer would no longer reach.
+        let left = Task { await reader.read(reference) }
+        for _ in 0..<100 where links.sent(to: "B").filter({ $0 == asked }).count < 2 { await Task.yield() }
+        client.clearSelection()
+        #expect(await left.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
+    }
+
     @Test func promptsCarryOnlyTheMentionsStillInTheDraftAndDropStaleCandidates() {
         let (links, client) = drivenClient(canDrive: true)
         var config = RemoteSessionConfig(sessionId: "s", models: [], modes: [], currentModel: nil, currentMode: nil,

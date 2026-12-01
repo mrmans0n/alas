@@ -107,3 +107,48 @@ enum NativePeerTranscriptFold {
         )
     }
 }
+
+/// Reads an artifact card's Version from the peer that owns the session.
+struct NativePeerArtifactReader {
+    /// Changes when reads would go elsewhere, so hosted rows rebuild.
+    let id: String
+    let read: @MainActor (ACPArtifactReference) async -> NativePeerArtifactRead
+}
+
+/// A peer's answer to an artifact card's read: the Version's bytes, or why
+/// there are none, as the viewer says it.
+enum NativePeerArtifactRead: Equatable {
+    case contents(kind: ArtifactKind, data: Data)
+    case unavailable(String)
+
+    /// What `message` answers to a read of `path` at `version` in `sessionId`,
+    /// or nil when it answers anything else.
+    init?(_ message: RemoteServerMessage, sessionId: String, path: String, version: Int, peerName: String) {
+        switch message {
+        case .artifactContents(let id, let answered, let number, let kind, let data)
+            where id == sessionId && answered == path && number == version:
+            self = .contents(kind: kind, data: data)
+        case .artifactUnavailable(let id, let answered, let number, let reason, let byteSize)
+            where id == sessionId && answered == path && number == version:
+            self = .unavailable(Self.message(reason, byteSize: byteSize, peerName: peerName))
+        default:
+            return nil
+        }
+    }
+
+    static func message(_ reason: RemoteArtifactUnavailableReason, byteSize: Int?, peerName: String) -> String {
+        switch reason {
+        case .notFound:
+            return "This artifact is no longer available."
+        case .tooLarge:
+            let size = byteSize.map { " (\(ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file)))" } ?? ""
+            return "This artifact is too large to show here\(size). Open it on \(peerName)."
+        case .unreadable:
+            return "\(peerName) couldn't read this artifact."
+        }
+    }
+
+    static func unansweredMessage(peerName: String) -> String {
+        "\(peerName) didn't answer."
+    }
+}

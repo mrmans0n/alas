@@ -44,6 +44,9 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     @ObservationIgnored private var hasCommitted = false
     /// Theme variables baked into a fragment's frame; nil for a full document, which is served unmodified.
     @ObservationIgnored private let documentThemeVariables: [String: String]?
+    /// A full document drawn over the theme background rather than WebKit's white: its unstyled text takes
+    /// the theme's text colour from `documentDefaultsStyle`.
+    @ObservationIgnored private let addsDocumentDefaults: Bool
     @ObservationIgnored private var themeVariables: [String: String]
     /// The theme the page is drawn in: the one it opened with, or the last `applyTheme`.
     @ObservationIgnored private(set) var theme: Theme
@@ -64,7 +67,9 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         self.visualID = visualID
         if let initialHeight { contentHeight = initialHeight }
         let variables = Self.variables(theme: theme, layoutVariables: layoutVariables)
-        documentThemeVariables = RemoteVisualAidWebPolicy.isFullDocument(html) ? nil : variables
+        let isFullDocument = RemoteVisualAidWebPolicy.isFullDocument(html)
+        documentThemeVariables = isFullDocument ? nil : variables
+        addsDocumentDefaults = isFullDocument && presentation == .embedded
         themeVariables = variables
         self.theme = theme
         schemeHandler = VisualAidSchemeHandler(
@@ -257,9 +262,26 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         PluginWebPolicy.cssVariables(theme).merging(layoutVariables) { _, layout in layout }
     }
 
+    /// One zero-specificity rule, so a document without styles reads in the theme's text colour while any
+    /// rule of its own, `*` included (the style goes first), wins.
+    private static let documentDefaultsStyle = ":where(html) { color: var(--alas-text); }"
+
+    private static let documentDefaultsScript = """
+    if (!document.getElementById('alas-document-defaults')) {
+      const style = document.createElement('style');
+      style.id = 'alas-document-defaults';
+      style.textContent = css;
+      (document.head || document.documentElement).prepend(style);
+    }
+    """
+
     private func pushTheme() {
         webView.callAsyncJavaScript(
             "alasVisualTheme(variables)", arguments: ["variables": themeVariables],
+            in: nil, in: Self.bridgeWorld, completionHandler: nil)
+        guard addsDocumentDefaults else { return }
+        webView.callAsyncJavaScript(
+            Self.documentDefaultsScript, arguments: ["css": Self.documentDefaultsStyle],
             in: nil, in: Self.bridgeWorld, completionHandler: nil)
     }
 

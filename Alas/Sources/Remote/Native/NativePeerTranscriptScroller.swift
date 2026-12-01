@@ -33,6 +33,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
     var onRestoreCheckpoint: ((CheckpointID) -> Void)? = nil
 
     var imageReader: ACPTranscriptImageReader? = nil
+    /// Reads artifact cards' Versions from the peer; nil when it serves none, so cards don't open.
+    var artifactReader: NativePeerArtifactReader? = nil
     var visualActions: ACPVisualAidActions = .readOnly
     var visualForm: (ACPVisualAid) -> ACPUserInputFormState? = { _ in nil }
     var visualStatus: (UUID) -> ACPVisualAidSendStatus = { _ in ACPVisualAidSendStatus() }
@@ -305,6 +307,7 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
             let typography: ACPChatTypography
             let offersRestore: Bool
             let commands: [ACPPromptSuggestion]
+            let artifactReaderID: String?
         }
 
         private func messageSpec(
@@ -324,7 +327,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                 equalityToken: Self.token(
                     MessageTokenInputs(
                         row: tokenRow, inGroup: inGroup, isPlanActive: isPlanActive, typography: host.typography,
-                        offersRestore: host.onRestoreCheckpoint != nil, commands: host.commands),
+                        offersRestore: host.onRestoreCheckpoint != nil, commands: host.commands,
+                        artifactReaderID: host.artifactReader?.id),
                     host: host
                 ),
                 build: {
@@ -334,7 +338,7 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                             contentMaxWidth: host.contentMaxWidth, typography: host.typography,
                             isPlanActive: isPlanActive, onQuote: host.onQuote,
                             onRestoreCheckpoint: host.onRestoreCheckpoint, commands: host.commands,
-                            promptCardContext: host.promptCardContext,
+                            promptCardContext: host.promptCardContext, artifactReader: host.artifactReader,
                             visualActions: host.visualActions, visualForm: host.visualForm, visualStatus: host.visualStatus
                         )
                         if inGroup {
@@ -562,12 +566,14 @@ private struct NativePeerRowView: View {
     /// The agent's commands, chipped at the start of a user message.
     var commands: [ACPPromptSuggestion] = []
     var promptCardContext: ACPPromptCardContext? = nil
+    var artifactReader: NativePeerArtifactReader? = nil
     @Environment(\.acpUpstreamReferenceStore) private var upstreamReferences
 
     var visualActions: ACPVisualAidActions = .readOnly
     var visualForm: (ACPVisualAid) -> ACPUserInputFormState? = { _ in nil }
     var visualStatus: (UUID) -> ACPVisualAidSendStatus = { _ in ACPVisualAidSendStatus() }
     @State private var showsVisualPreview = false
+    @State private var showsArtifact = false
 
     static func promptCard(_ json: String) -> ACPPromptCard? {
         try? JSONDecoder().decode(ACPPromptCard.self, from: Data(json.utf8))
@@ -666,7 +672,14 @@ private struct NativePeerRowView: View {
                 incident: ACPFailureIncident(record: .init(remote: incident), endedTurn: incident.endedTurn),
                 actions: .readOnly)
         case .artifact(let reference):
-            ACPSystemNoticeView(text: reference.fallbackText)
+            ACPArtifactCard(reference: reference, onOpen: artifactReader.map { _ in { showsArtifact = true } })
+                .sheet(isPresented: $showsArtifact) {
+                    if let artifactReader {
+                        NativePeerArtifactSheet(reference: reference, reader: artifactReader, typography: typography) {
+                            showsArtifact = false
+                        }
+                    }
+                }
         case .systemNotice(let text):
             ACPSystemNoticeView(text: text)
         }
@@ -717,6 +730,50 @@ private struct NativePeerRowView: View {
         }
         if ACPMessageQuote.canQuote(text) {
             Button("Quote") { onQuote(text) }
+        }
+    }
+}
+
+/// An artifact card's Version, read from the peer that published it.
+private struct NativePeerArtifactSheet: View {
+    let reference: ACPArtifactReference
+    let reader: NativePeerArtifactReader
+    let typography: ACPChatTypography
+    let done: () -> Void
+    @State private var read: NativePeerArtifactRead?
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: scale.space[3]) {
+                Text(reference.title)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                Text("v\(reference.version)")
+                    .foregroundStyle(theme.color("fg-muted"))
+                Spacer()
+            }
+            .padding(.horizontal, scale.space[3])
+            .padding(.vertical, scale.space[2])
+            Divider()
+            content
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .toolbar { Button("Done", action: done) }
+        .task(id: reader.id) { read = await reader.read(reference) }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch read {
+        case .contents(let kind, let data)?:
+            ArtifactContentRenderer(kind: kind, content: data, path: reference.path, typography: typography)
+        case .unavailable(let message)?:
+            ContentUnavailableView("Artifact unavailable", systemImage: "doc.richtext", description: Text(message))
+        case nil:
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }

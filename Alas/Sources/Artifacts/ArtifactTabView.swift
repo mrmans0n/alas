@@ -365,39 +365,9 @@ private struct ArtifactContentView: View {
         if let loadError {
             ArtifactUnavailableView(message: loadError)
         } else if let content {
-            let text = String(decoding: content, as: UTF8.self)
-            if showsSource && (kind == .html || kind == .markdown) {
-                ScrollView {
-                    ACPSyntaxHighlightedText(text: text, sourcePath: tab.path)
-                        .padding(scale.space[4])
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } else {
-                switch kind {
-                case .html:
-                    ArtifactHTMLView(html: text, typography: typography)
-                        .id(contentKey)
-                case .markdown:
-                    ScrollView {
-                        ACPMarkdownText(raw: text, typography: typography)
-                            .padding(scale.space[4])
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                case .image:
-                    if let info = ImagePreviewInfo(data: content) {
-                        ImagePreviewBody(info: info, name: tab.path)
-                    } else {
-                        ContentUnavailableView("This image can't be shown.", systemImage: "photo")
-                    }
-                case .other:
-                    ContentUnavailableView(
-                        "No preview",
-                        systemImage: "doc",
-                        description: Text(
-                            "\(tab.path) · \(ByteCountFormatter.string(fromByteCount: Int64(byteSize ?? content.count), countStyle: .file))")
-                    )
-                }
-            }
+            ArtifactContentRenderer(
+                kind: kind, content: content, path: tab.path, byteSize: byteSize, showsSource: showsSource,
+                pageID: contentKey, typography: typography)
         } else {
             ProgressView()
                 .controlSize(.small)

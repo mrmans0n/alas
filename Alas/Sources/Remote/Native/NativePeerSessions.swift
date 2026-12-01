@@ -801,6 +801,70 @@ final class NativePeerSessions {
         }
     }
 
+    /// Artifact cards' reads awaiting their peer's answer. One answer settles
+    /// every read of its Version: the peer drops a repeat of one in flight.
+    @ObservationIgnored private var artifactReads: [UUID: PendingArtifactRead] = [:]
+    static let artifactReadTimeout: Duration = .seconds(60)
+
+    private struct PendingArtifactRead {
+        let sessionId: String
+        let path: String
+        let version: Int
+        let peerName: String
+        let continuation: CheckedContinuation<NativePeerArtifactRead, Never>
+        let timeout: Task<Void, Never>
+    }
+
+    /// Reads the selected session's artifact cards from its peer, or nil when
+    /// that peer does not serve them: its cards then do not open.
+    func artifactReader() -> NativePeerArtifactReader? {
+        guard let selectedSessionId, let peer = selectedPeer, peer.state.carriesSessions,
+              hosts?.servesArtifacts(serverId: peer.serverId) == true else { return nil }
+        return NativePeerArtifactReader(id: selectedSessionId) { [weak self] reference in
+            await self?.readArtifact(reference, sessionId: selectedSessionId)
+                ?? .unavailable(Self.peerUnavailableMessage)
+        }
+    }
+
+    private func readArtifact(_ reference: ACPArtifactReference, sessionId: String) async -> NativePeerArtifactRead {
+        guard let peerName = selectedPeer?.name else { return .unavailable(Self.peerUnavailableMessage) }
+        let id = UUID()
+        return await withCheckedContinuation { continuation in
+            let timeout = Task { [weak self] in
+                try? await Task.sleep(for: Self.artifactReadTimeout)
+                guard !Task.isCancelled else { return }
+                self?.finishArtifactRead(id, with: .unavailable(NativePeerArtifactRead.unansweredMessage(peerName: peerName)))
+            }
+            artifactReads[id] = PendingArtifactRead(
+                sessionId: sessionId, path: reference.path, version: reference.version, peerName: peerName,
+                continuation: continuation, timeout: timeout)
+            let sent = selectedSessionId == sessionId
+                && routeWhileOnline { .readArtifact(sessionId: $0, path: reference.path, version: reference.version) }
+            if !sent { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
+        }
+    }
+
+    private func receiveArtifactAnswer(_ message: RemoteServerMessage) {
+        for (id, read) in artifactReads {
+            guard let answer = NativePeerArtifactRead(
+                message, sessionId: read.sessionId, path: read.path, version: read.version, peerName: read.peerName)
+            else { continue }
+            finishArtifactRead(id, with: answer)
+        }
+    }
+
+    /// Ends every read waiting on an answer that will not come: the session
+    /// was left or its peer went away.
+    private func failArtifactReads() {
+        for id in artifactReads.keys { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
+    }
+
+    private func finishArtifactRead(_ id: UUID, with result: NativePeerArtifactRead) {
+        guard let read = artifactReads.removeValue(forKey: id) else { return }
+        read.timeout.cancel()
+        read.continuation.resume(returning: result)
+    }
+
     /// The selected worktree on a host that serves file bytes, whether or not a tab is open: only the host
     /// channel carries them.
     var hostBytesTarget: (serverId: String, worktree: PeerHostWorktree)? {
@@ -1042,6 +1106,7 @@ final class NativePeerSessions {
         openedFileHistory = nil
         openedWebPreview = nil
         selectedSessionId = nil
+        failArtifactReads()
         transcript = nil
         snapshot = .init(groups: [], attentionRows: [])
         draft = ""
@@ -1110,6 +1175,7 @@ final class NativePeerSessions {
             return
         }
         if !group.state.carriesSessions || selectedRow == nil {
+            failArtifactReads()
             transcript?.markUnavailable()
             isFetchingOlderMessages = false
             workspace.markUnavailable()
@@ -1223,6 +1289,7 @@ final class NativePeerSessions {
             _ = federation.route(.unsubscribe(sessionId: selectedSessionId), from: downstream)
         }
         selectedSessionId = nil
+        failArtifactReads()
         // Any explicit navigation away (another peer session, a local
         // worktree) outranks auto-selecting a session created earlier.
         pendingSessionId = nil
@@ -2335,6 +2402,10 @@ final class NativePeerSessions {
         case .referenceSummaries(let sessionId, let entries):
             // Lookups wait on this whichever session is showing.
             receiveReferenceSummaries(sessionId: sessionId, entries: entries)
+            return
+        case .artifactContents, .artifactUnavailable:
+            // Settles the reads it answers, by session, path and Version.
+            receiveArtifactAnswer(message)
             return
         case .queueEditRestored(let sessionId, _, let text):
             // The edit was requested from the session it names; the reply
