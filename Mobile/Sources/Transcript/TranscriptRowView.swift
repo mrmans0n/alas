@@ -135,6 +135,8 @@ struct TranscriptRowView: View {
             OutcomeCard(id: item.id, card: card)
         case .failureIncident(let incident):
             FailureIncidentCard(incident: incident)
+        case .artifact(let reference):
+            notice(reference.fallbackText)
         case .systemNotice(let text):
             notice(text)
         }

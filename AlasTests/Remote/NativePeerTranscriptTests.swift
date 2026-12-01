@@ -251,6 +251,28 @@ struct NativePeerTranscriptTests {
         #expect(NativePeerRow(message: malformed) == .systemNotice("Plan details are unavailable."))
     }
 
+    @Test func artifactRowsDecodeEveryReferenceField() {
+        let reference = ACPArtifactReference(
+            id: UUID(), path: "notes/plan.md", version: 3, title: "Plan", kind: .markdown, byteSize: 120,
+            publishedAt: Date(timeIntervalSince1970: 1_800_000_000), toolCallId: "call-1")
+        let wire = RemoteSessionGateway.toWire(.artifact(reference), index: 4)
+        guard case .artifact(let decoded) = NativePeerRow(message: wire) else {
+            Issue.record("Expected an artifact row")
+            return
+        }
+        #expect(decoded.id == reference.id)
+        #expect(decoded.path == "notes/plan.md")
+        #expect(decoded.version == 3)
+        #expect(decoded.title == "Plan")
+        #expect(decoded.kind == .markdown)
+        #expect(decoded.byteSize == 120)
+        #expect(decoded.publishedAt == reference.publishedAt)
+        #expect(decoded.toolCallId == "call-1")
+
+        let malformed = RemoteWireMessage(stableId: wire.stableId, kind: "artifact", text: wire.text, json: "{", index: 4)
+        #expect(NativePeerRow(message: malformed) == .systemNotice("Artifact: Plan (v3)"))
+    }
+
     @Test func userRowsShowImagesAndMentionsInsteadOfTheirLabels() {
         let wire = RemoteSessionGateway.toWire(.user(id: UUID(), text: "see @App.swift", attachments: [
             .init(uri: "file:///w/App.swift", name: "App.swift", mimeType: nil),

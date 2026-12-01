@@ -3016,6 +3016,53 @@ struct RemoteSessionGatewayTests {
         #expect(sent == [.transcriptImage(sessionId: "s1", path: "/tmp/shot.png", data: available ? bytes : nil)])
     }
 
+    /// A session reads only its own owner's store: another owner's artifact,
+    /// an unknown session, path or Version, and a deleted artifact are all
+    /// `notFound`, and a Version over the remote limit is `tooLarge` with its size.
+    @Test func readArtifactAnswersOnlyForTheSessionsOwner() async throws {
+        _ = try hosted.session("s1")
+        let owner = SessionOwnerID.worktree(hosted.worktree.id)
+        let other = SessionOwnerID.worktree(Worktree.makeId(path: hosted.root.appendingPathComponent("other")))
+        let sources = hosted.root.appendingPathComponent("sources")
+        try FileManager.default.createDirectory(at: sources, withIntermediateDirectories: true)
+        func publish(_ path: String, _ data: Data, owner: SessionOwnerID) async throws {
+            let file = sources.appendingPathComponent(UUID().uuidString)
+            try data.write(to: file)
+            _ = try await hosted.host.artifacts.library(forOwnerKey: owner.storageKey).publish(
+                relativePath: path, file: file, title: nil, note: nil, sessionId: nil)
+        }
+        let report = Data("<h1>Report</h1>".utf8)
+        let big = Data(count: RemoteArtifactAccess.maxBytes + 1)
+        try await publish("report.html", report, owner: owner)
+        try await publish("big.png", big, owner: owner)
+        try await publish("gone.md", Data("# Gone".utf8), owner: owner)
+        try await hosted.host.artifacts.library(forOwnerKey: owner.storageKey).delete(path: "gone.md")
+        try await publish("report.html", Data("<h1>Theirs</h1>".utf8), owner: other)
+        try await publish("secret.md", Data("# Theirs".utf8), owner: other)
+
+        var sent: [RemoteServerMessage] = []
+        let gateway = RemoteSessionGateway(app: hosted.provider) { sent.append($0) }
+        defer { gateway.close() }
+        func read(_ session: String, _ path: String, _ version: Int = 1) async -> RemoteServerMessage? {
+            sent.removeAll()
+            await gateway.handle(.readArtifact(sessionId: session, path: path, version: version))
+            return sent.last
+        }
+        func notFound(_ session: String, _ path: String, _ version: Int = 1) -> RemoteServerMessage {
+            .artifactUnavailable(sessionId: session, path: path, version: version, reason: .notFound, byteSize: nil)
+        }
+
+        #expect(await read("s1", "report.html") == .artifactContents(
+            sessionId: "s1", path: "report.html", version: 1, kind: .html, data: report))
+        #expect(await read("s1", "secret.md") == notFound("s1", "secret.md"))
+        #expect(await read("nope", "report.html") == notFound("nope", "report.html"))
+        #expect(await read("s1", "missing.html") == notFound("s1", "missing.html"))
+        #expect(await read("s1", "report.html", 2) == notFound("s1", "report.html", 2))
+        #expect(await read("s1", "gone.md") == notFound("s1", "gone.md"))
+        #expect(await read("s1", "big.png") == .artifactUnavailable(
+            sessionId: "s1", path: "big.png", version: 1, reason: .tooLarge, byteSize: big.count))
+    }
+
     @Test func listFilesAndReadFileSendTreeAndContents() async {
         let provider = FakeRemoteApp()
         let node = RemoteFileNode(

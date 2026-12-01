@@ -665,6 +665,8 @@ private struct NativePeerRowView: View {
             ACPFailureIncidentCard(
                 incident: ACPFailureIncident(record: .init(remote: incident), endedTurn: incident.endedTurn),
                 actions: .readOnly)
+        case .artifact(let reference):
+            ACPSystemNoticeView(text: reference.fallbackText)
         case .systemNotice(let text):
             ACPSystemNoticeView(text: text)
         }

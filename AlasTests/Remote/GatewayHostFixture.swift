@@ -46,6 +46,7 @@ final class GatewayHostFixture {
                 )
             }
         )
+        core.artifactsRoot = root.appendingPathComponent("artifacts")
         host = AlasHost(core: core)
         provider.host = host
     }

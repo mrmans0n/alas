@@ -30,6 +30,7 @@ extension RemoteClientMessage {
              .queueForceSend(let id, _), .queueRemove(let id, _), .queueRetry(let id, _), .queueEdit(let id, _),
              .queueMove(let id, _, _), .queuePromote(let id, _),
              .listCommitFiles(let id, _), .commitFileDiff(let id, _, _), .listChanges(let id, _), .fileDiff(let id, _, _, _), .listFiles(let id, _, _), .readFile(let id, _), .readTranscriptImage(let id, _),
+             .readArtifact(let id, _, _),
              .readSkill(let id, _), .resolveReferences(let id, _),
              .readToolTerminal(let id, _), .readSubagent(let id, _), .suggestNextPrompt(let id),
              .visualAidResponse(let id, _, _, _, _, _):
@@ -92,6 +93,7 @@ extension RemoteClientMessage {
         case .listCommitFiles(_, let sha): return .listCommitFiles(sessionId: new, sha: sha)
         case .commitFileDiff(_, let sha, let path): return .commitFileDiff(sessionId: new, sha: sha, path: path)
         case .readTranscriptImage(_, let path): return .readTranscriptImage(sessionId: new, path: path)
+        case .readArtifact(_, let path, let version): return .readArtifact(sessionId: new, path: path, version: version)
         case .readFile(_, let path): return .readFile(sessionId: new, path: path)
         case .readSkill(_, let command): return .readSkill(sessionId: new, command: command)
         case .resolveReferences(_, let spellings): return .resolveReferences(sessionId: new, spellings: spellings)
@@ -133,6 +135,7 @@ extension RemoteServerMessage {
              .commitDiffResult(let id, _, _, _, _, _), .commitDiffFailed(let id, _, _, _, _),
              .fileTree(let id, _, _, _), .fileTreeFailed(let id, _, _, _), .fileContents(let id, _, _, _, _),
              .fileUnavailable(let id, _, _, _, _), .fileBytes(let id, _, _, _), .transcriptImage(let id, _, _), .mentionCandidates(let id, _, _),
+             .artifactContents(let id, _, _, _, _), .artifactUnavailable(let id, _, _, _, _),
              .referenceSummaries(let id, _),
              .toolTerminal(let id, _, _, _, _, _, _), .subagentTranscript(let id, _, _, _, _), .nextPromptSuggestion(let id, _),
              .turnCaptions(let id, _),
@@ -222,6 +225,10 @@ extension RemoteServerMessage {
             return .fileUnavailable(sessionId: new, path: path, reason: reason, byteSize: byteSize, message: message)
         case .transcriptImage(_, let path, let data):
             return .transcriptImage(sessionId: new, path: path, data: data)
+        case .artifactContents(_, let path, let version, let kind, let data):
+            return .artifactContents(sessionId: new, path: path, version: version, kind: kind, data: data)
+        case .artifactUnavailable(_, let path, let version, let reason, let byteSize):
+            return .artifactUnavailable(sessionId: new, path: path, version: version, reason: reason, byteSize: byteSize)
         case .toolTerminal(_, let terminalId, let text, let truncated, let exitCode, let signal, let retained):
             return .toolTerminal(sessionId: new, terminalId: terminalId, text: text, truncated: truncated,
                                  exitCode: exitCode, signal: signal, retained: retained)
