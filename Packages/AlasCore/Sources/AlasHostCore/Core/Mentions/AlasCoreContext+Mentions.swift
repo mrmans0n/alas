@@ -58,8 +58,10 @@ extension AlasCoreContext {
         // Discovery is skipped for queries too short to match an agent.
         var agents: [ACPAgentMentionCandidate] = []
         if case .worktree(let worktree) = sessionRoot, MentionAgentRanking.accepts(query: query) {
-            agents = await ACPAgentMentionCandidate.candidates(from: orchestration.mentionableAgents(
-                origin: .init(sessionId: sessionId, projectId: worktree.projectId, worktreeId: worktree.id)))
+            agents = await ACPAgentMentionCandidate.candidates(
+                from: orchestration.mentionableAgents(
+                    origin: .init(sessionId: sessionId, projectId: worktree.projectId, worktreeId: worktree.id)),
+                curation: environment.configuration().agents.modelCuration)
         }
         // An SSH worktree's files can't be checked without a round trip per
         // file; a missing one still fails safely, as a dangling link.

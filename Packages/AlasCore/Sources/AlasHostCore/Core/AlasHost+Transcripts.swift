@@ -135,14 +135,18 @@ final class FollowedSession {
     private var sentRequests: [HostPendingRequestID: HostPendingRequest] = [:]
     private var sentSessionState: HostSessionState?
     private let turnCaptionsEnabled: () -> Bool
+    private let modelCuration: (String) -> AgentModelCuration?
     private(set) var isDirty = true
 
     init(
         owner: SessionOwnerID, session: ACPSession, manager: ACPSessionManager, from revision: TranscriptRevision?,
-        turnCaptionsEnabled: @escaping () -> Bool = { false }, changed: @escaping () -> Void
+        turnCaptionsEnabled: @escaping () -> Bool = { false },
+        modelCuration: @escaping (String) -> AgentModelCuration? = { _ in nil },
+        changed: @escaping () -> Void
     ) {
         self.owner = owner
         self.turnCaptionsEnabled = turnCaptionsEnabled
+        self.modelCuration = modelCuration
         id = session.id
         transcript = session.transcript
         self.session = session
@@ -227,7 +231,8 @@ final class FollowedSession {
             isWriter: manager.isWriter(for: id),
             hasCancellableBackgroundWork: session.hasCancellableBackgroundWork,
             config: RemoteSessionConfigProjection.config(
-                sessionId: id, session: session, codeHost: references?.remote?.codeHost),
+                sessionId: id, session: session, codeHost: references?.remote?.codeHost,
+                modelCuration: modelCuration(session.agentId)),
             queue: RemoteQueueProjection.project(session.queue),
             turnCaptions: captionsEnabled
                 ? session.turnCaptions.sorted { $0.key < $1.key }.map { RemoteTurnCaption(index: $0.key, caption: $0.value) }
