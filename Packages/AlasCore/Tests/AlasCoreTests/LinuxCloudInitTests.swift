@@ -88,33 +88,26 @@ struct LinuxCloudInitTests {
             "runuser -u alas -- env XDG_RUNTIME_DIR=/run/user/$(id -u alas) systemctl --user daemon-reload || true",
         ])
 
-        // The lock screen swallows foreground input, so the screensaver, its locker and DPMS stay off.
-        let screensaver = try #require(LinuxGuestSetup.lockerOffFiles.first { $0.path.hasSuffix("/xfce4-screensaver.xml") })
-        for group in ["lock", "saver"] {
-            #expect(screensaver.content.contains(
-                #"<property name="\#(group)" type="empty">\#n    <property name="enabled" type="bool" value="false"/>"#
-            ))
-        }
+        // The lock screen swallows foreground input, so the locker goes and suspend never locks.
+        #expect(commands.contains(
+            "! dpkg -s xfce4-screensaver >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 purge -y xfce4-screensaver"
+        ))
         let powerManager = try #require(LinuxGuestSetup.lockerOffFiles.first { $0.path.hasSuffix("/xfce4-power-manager.xml") })
-        #expect(powerManager.content.contains(#"<property name="dpms-enabled" type="bool" value="false"/>"#))
+        #expect(powerManager.content.contains(#"<property name="lock-screen-suspend-hibernate" type="bool" value="false"/>"#))
 
         // Update helper writes the same files by shell, so every file has a heredoc in the commands.
         for file in LinuxGuestSetup.lockerOffFiles {
             #expect(commands.contains { $0.hasPrefix("cat > \(file.path) ") })
         }
 
-        // Update helper stops at once on a share without Cua Driver. On an older guest a per-user
-        // screensaver channel overrides those defaults and a locker may run, so it also drops both,
-        // and tells a running xfconfd too, which would otherwise write the old values back.
+        // Update helper stops at once on a share without Cua Driver, and ends a locker still
+        // running from before its package was removed.
         // The pkill is anchored: an unanchored -f would match the script's own command line. The
         // restart is queued, so the script ends before it stops the service it runs in.
         let update = LinuxGuestSetup.updateCommands(user: "alas")
         #expect(update == [
             #"test -x /mnt/alas/helper/cua-driver || { echo "no Cua Driver in the helper share" >&2; exit 3; }"#,
         ] + commands.dropLast() + [
-            #"rm -f "$(getent passwd alas | cut -d: -f6)/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml""#,
-            "runuser -u alas -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u alas)/bus xfconf-query -c xfce4-screensaver -p /lock/enabled -n -t bool -s false || true",
-            "runuser -u alas -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u alas)/bus xfconf-query -c xfce4-screensaver -p /saver/enabled -n -t bool -s false || true",
             "pkill -f '^(/usr/bin/)?xfce4-screensaver' || true",
             "runuser -u alas -- env XDG_RUNTIME_DIR=/run/user/$(id -u alas) systemctl --user --no-block restart alas-vm-guest || true",
         ])
