@@ -116,4 +116,34 @@ import Testing
         if !directoryExists { try FileManager.default.removeItem(at: directory) }
         #expect(resolve(.macOS) == .none)
     }
+
+    static let failedRun = """
+        ALAS: installing Python 3.13 and ansible-core
+        PLAY [localhost] ***************************************************************
+        TASK [Gathering Facts] *********************************************************
+        ok: [localhost]
+        TASK [Install jq] **************************************************************
+        fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'jqq' is available"}
+        PLAY RECAP *********************************************************************
+        localhost                  : ok=1    changed=0    unreachable=0    failed=1
+        """
+
+    @Test(arguments: [
+        ("", nil),
+        ("ALAS: installing Python 3.13 and ansible-core\n", "installing Python 3.13 and ansible-core"),
+        (failedRun, "Install jq"),
+    ] as [(String, String?)])
+    func theCurrentStepIsTheLastTaskOrLauncherStep(_ log: String, _ expected: String?) {
+        #expect(VMPlaybookLog.currentStep(in: log) == expected)
+    }
+
+    @Test(arguments: [
+        (failedRun,
+         #"fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'jqq' is available"}"#),
+        ("ALAS: installing Python 3.13 and ansible-core\nerror: Failed to fetch `https://pypi.org/simple/ansible-core/`\n  Caused by: dns error\n",
+         "ALAS: installing Python 3.13 and ansible-core\nerror: Failed to fetch `https://pypi.org/simple/ansible-core/`\n  Caused by: dns error"),
+    ])
+    func aFailureIsSummarizedByItsFatalLinesElseTheLastOutput(_ log: String, _ expected: String) {
+        #expect(VMPlaybookLog.failureSummary(in: log) == expected)
+    }
 }
