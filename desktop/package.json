@@ -22,6 +22,7 @@
     "appId": "io.nlopez.alas.lite",
     "files": ["main.js", "preload.js", "target.js", "setup.html", "icon.png"],
     "directories": { "output": "dist" },
+    "toolsets": { "appimage": "1.0.3" },
     "linux": {
       "executableName": "alas-lite",
       "syncDesktopName": true,
