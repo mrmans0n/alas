@@ -1356,7 +1356,7 @@ final class WorktreeVMManagerTests {
         let draft = try await prepareDraft(manager, playbook: old)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil))
+        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil, timedOut: false))
         #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
 
         let reopened = makeManager()
@@ -1380,7 +1380,7 @@ final class WorktreeVMManagerTests {
         let draft = try await prepareDraft(manager, playbook: captured)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil))
+        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil, timedOut: false))
         #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
 
         try await fillBothSlots(manager)

@@ -21,7 +21,8 @@ struct ProjectVMBaseStore: Sendable {
 
     enum Setup: Codable, Equatable, Sendable {
         case pending
-        case failed(exitCode: Int32?, summary: String?)
+        /// `timedOut` is nil in drafts written before it was recorded.
+        case failed(exitCode: Int32?, summary: String?, timedOut: Bool?)
         case ready
         /// Prepared with a guest setup script, which Alas no longer runs.
         case obsolete

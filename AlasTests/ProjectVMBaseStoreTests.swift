@@ -119,6 +119,13 @@ struct ProjectVMBaseStoreTests: Sendable {
         #expect(draft.playbook == nil && draft.provenance.playbookFingerprint == nil)
     }
 
+    @Test func aFailureRecordedBeforeTimeoutsDecodesWithoutOne() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let json = #"{"failed":{"exitCode":2,"summary":"fatal"}}"#
+        let setup = try JSONDecoder().decode(ProjectVMBaseStore.Setup.self, from: Data(json.utf8))
+        #expect(setup == .failed(exitCode: 2, summary: "fatal", timedOut: nil))
+    }
+
     /// A draft keeps the playbook bytes its fingerprint names, or isn't made at all.
     @Test func aDraftCopiesOnlyThePlaybookItsFingerprintNames() throws {
         defer { try? FileManager.default.removeItem(at: root) }

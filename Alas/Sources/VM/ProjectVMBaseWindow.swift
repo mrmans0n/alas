@@ -192,8 +192,8 @@ struct ProjectVMBaseWindow: View {
                     AlasButton(title: "Show log", compact: true) { NSWorkspace.shared.open(log) }
                 }
             }
-        } else if case .failed(let exitCode, let summary) = draft.setup {
-            let failure = VMSetupFailure(exitCode: exitCode, timedOut: false, summary: summary)
+        } else if case .failed(let exitCode, let summary, let timedOut) = draft.setup {
+            let failure = VMSetupFailure(exitCode: exitCode, timedOut: timedOut ?? false, summary: summary)
             VMCallout(
                 title: "Guest setup failed",
                 message: VMTabScreen.setupFailureMessage(failure)
@@ -416,7 +416,14 @@ struct ProjectVMBaseStatusText: View {
                              : "The \(kind) playbook has changed since this base was prepared.")
                     }
                 } else {
-                    Text("New \(kind) VMs use the default base and the \(kind) playbook.")
+                    switch playbook {
+                    case .playbook:
+                        Text("New \(kind) VMs use the default base and run the \(kind) playbook.")
+                    case .none:
+                        Text("New \(kind) VMs use the default base. There is no \(kind) playbook.")
+                    case .invalid(let reason):
+                        Text("New \(kind) VMs can't be provisioned: \(reason)")
+                    }
                 }
                 if selection.draft != nil { Text("\(kind) project base draft saved on this Mac.") }
             } else {

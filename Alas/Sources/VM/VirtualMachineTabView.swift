@@ -23,9 +23,9 @@ struct VirtualMachineTabView: View {
     @State private var diskSize: String?
     /// The latest disk size read; a newer refresh cancels it.
     @State private var diskSizeLoad: Task<Void, Never>?
-    /// The fingerprint of the project's playbook for this guest, resolved on refresh: the
-    /// resolver reads the playbook tree, so it never runs in `body`.
-    @State private var projectFingerprint: String?
+    /// The project's playbook for this guest, resolved on refresh and when Alas becomes active
+    /// (after an edit elsewhere): the resolver reads the playbook tree, so it never runs in `body`.
+    @State private var playbook: VMPlaybookSource = .none
 
     /// Outcome of the last start request, until the user acts on it.
     @State private var elsewhere: RunningElsewhere?
@@ -156,6 +156,9 @@ struct VirtualMachineTabView: View {
             }
             if case .running = screen, let failure = state.vmSetupFailures[recordID] {
                 setupFailureCallout(failure)
+            } else if case .running = screen, case .invalid(let reason) = playbook {
+                // The failure callout already says why a run couldn't start.
+                VMCallout(message: "This VM's playbook can't run: \(reason)")
             }
             if let issue = state.vmCleanPointIssues[recordID] {
                 cleanPointIssueCallout(issue)
@@ -175,6 +178,10 @@ struct VirtualMachineTabView: View {
         .onChange(of: ownVM != nil) { _, _ in refresh() }
         // A pause records the VM as paused only after it stopped.
         .onChange(of: vms.pausing.contains(recordID)) { _, _ in refresh() }
+        // The playbook may have been edited in another app.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshPlaybook()
+        }
         .task(id: helperCheckTarget) { await checkHelper(helperCheckTarget) }
         .task(id: state.vmLastAgentCall[recordID]?.at) { await redrawWhenAgentWindowEnds() }
         .alert("Customize the base image?", isPresented: $confirmingCustomize) {
@@ -412,7 +419,7 @@ struct VirtualMachineTabView: View {
             overflowMenu(
                 updateHelper: canUpdateHelper ? recordID : nil, reveal: ownBundleURL, deletable: true,
                 newPlaybook: !record.fromProjectBase
-                    && VMTabScreen.offersNewPlaybook(cleanPoint: record.cleanPoint, projectFingerprint: projectFingerprint))
+                    && VMTabScreen.offersNewPlaybook(cleanPoint: record.cleanPoint, projectFingerprint: playbook.playbook?.fingerprint))
         }
     }
 
@@ -690,9 +697,13 @@ struct VirtualMachineTabView: View {
         // A corrupt selection must go through Create to show the error, not shared setup.
         projectBaseAvailable = source == .projectBase || source == nil
         record = vms.recordStatus(worktreeID, guest: guest)
-        projectFingerprint = state.vmPlaybookSource(recordID: recordID).playbook?.fingerprint
+        refreshPlaybook()
         loaded = true
         loadDiskSize()
+    }
+
+    private func refreshPlaybook() {
+        playbook = state.vmPlaybookSource(recordID: recordID)
     }
 
     /// Reads the allocated (not logical) size of the VM's sparse disk image

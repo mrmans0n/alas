@@ -2767,8 +2767,10 @@ extension WorktreeVMManager {
             let next: ProjectVMBaseStore.Setup
             switch result {
             case .succeeded: next = .ready
-            case .failed(let failure): next = .failed(exitCode: failure.exitCode, summary: failure.summary)
-            case .helperUnavailable: next = .failed(exitCode: nil, summary: "The VM's guest helper didn't answer.")
+            case .failed(let failure):
+                next = .failed(exitCode: failure.exitCode, summary: failure.summary, timedOut: failure.timedOut)
+            case .helperUnavailable:
+                next = .failed(exitCode: nil, summary: "The VM's guest helper didn't answer.", timedOut: false)
             case .interrupted: return
             }
             do {

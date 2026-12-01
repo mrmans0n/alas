@@ -1058,9 +1058,14 @@ private struct ProjectDialog: View {
                     let project = state.projects.first { $0.id == original.id } ?? original
                     ForEach([VMGuestOS.macOS, .linux], id: \.self) { guest in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(Self.playbookLine(vmPlaybooks[guest] ?? .none, guest: guest))
-                                .font(scale.metaFont)
-                                .foregroundColor(theme.color("fg-muted"))
+                            HStack(spacing: 6) {
+                                Text(Self.playbookLine(vmPlaybooks[guest] ?? .none, guest: guest))
+                                    .font(scale.metaFont)
+                                    .foregroundColor(theme.color("fg-muted"))
+                                if case .playbook(let playbook) = vmPlaybooks[guest] {
+                                    AlasButton(title: "Open", compact: true) { openPlaybook(playbook, of: project) }
+                                }
+                            }
                             ProjectVMBaseStatusText(
                                 state: state, project: project, guest: guest, selection: projectBaseSelection(project.id, guest: guest),
                                 playbook: vmPlaybooks[guest] ?? .none)
@@ -1087,11 +1092,35 @@ private struct ProjectDialog: View {
                     }
                 }
                 if vmRepoDefaults.hasLegacyScript {
-                    Text("This repo's .alas/vm-setup.sh is ignored. Alas runs .alas/vm/macos.yml and linux.yml instead.")
+                    Text("This repo's .alas/vm-setup.sh is no longer run. Move its steps into .alas/vm/macos.yml or linux.yml.")
                         .font(scale.metaFont)
                         .foregroundColor(theme.color("fg-muted"))
                 }
             }
+            // A playbook may have been edited in another app.
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if case .edit(let original) = mode {
+                    loadVMPlaybooks(state.projects.first { $0.id == original.id } ?? original)
+                }
+            }
+        }
+    }
+
+    /// Resolves both guests' playbooks; the resolver reads the trees, so this never runs in `body`.
+    private func loadVMPlaybooks(_ project: ProjectConfig) {
+        vmPlaybooks = [.macOS: state.vmPlaybookSource(for: project, guest: .macOS),
+                       .linux: state.vmPlaybookSource(for: project, guest: .linux)]
+    }
+
+    /// Opens a guest's playbook entry in Alas's editor when the project's primary worktree is
+    /// known, else in the default app.
+    private func openPlaybook(_ playbook: VMPlaybook, of project: ProjectConfig) {
+        let relativePath = "\(VMPlaybookResolver.relativeDirectory)/\(playbook.entry)"
+        if let primary = state.projectsManager.worktrees(projectId: project.id)
+            .first(where: { state.projectsManager.isMain($0, in: project) }) {
+            state.openFile(relativePath: relativePath, worktreeId: primary.id)
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: project.path, isDirectory: true).appendingPathComponent(relativePath))
         }
     }
 
@@ -1529,8 +1558,7 @@ private struct ProjectDialog: View {
             mcpServers = project.mcpServers
             shepherdInstructions = project.shepherd?.instructions ?? ""
             vmRepoDefaults = state.repoVMDefaults(for: project)
-            vmPlaybooks = [.macOS: state.vmPlaybookSource(for: project, guest: .macOS),
-                           .linux: state.vmPlaybookSource(for: project, guest: .linux)]
+            loadVMPlaybooks(project)
             legacyScript = project.vmGuestSetupScript
             vmForNewWorktrees = state.effectiveVMForNewWorktrees(for: project)
             shepherdRequiredReviewers = project.shepherd?.requiredReviewers ?? []
