@@ -3,6 +3,7 @@ import CryptoKit
 import Darwin
 import Foundation
 
+/// One store per guest: macOS bases under `project-bases/`, Linux ones under `project-bases-linux/`.
 /// The state file is the only selection point. A complete but unselected generation cannot boot.
 struct ProjectVMBaseStore: Sendable {
     struct Provenance: Codable, Equatable, Sendable {
@@ -61,11 +62,16 @@ struct ProjectVMBaseStore: Sendable {
         }
     }
 
+    let guest: VMGuestOS
     private let directory: URL
     private let writeSelection: @Sendable (Data, URL) throws -> Void
 
-    init(root: URL, writeSelection: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }) {
-        directory = root.appendingPathComponent("project-bases", isDirectory: true)
+    init(
+        root: URL, guest: VMGuestOS = .macOS,
+        writeSelection: @escaping @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+    ) {
+        self.guest = guest
+        directory = root.appendingPathComponent(guest == .macOS ? "project-bases" : "project-bases-linux", isDirectory: true)
         self.writeSelection = writeSelection
     }
 
@@ -108,7 +114,8 @@ struct ProjectVMBaseStore: Sendable {
     /// also needs the VM registry must acquire it first. Never pass a Transaction out of the body.
     func withProject<T>(_ projectID: String, _ body: (inout Transaction) throws -> T) throws -> T {
         try withLock {
-            var transaction = Transaction(state: try status(projectID: projectID), slot: slot(projectID), writeSelection: writeSelection)
+            var transaction = Transaction(
+                state: try status(projectID: projectID), guest: guest, slot: slot(projectID), writeSelection: writeSelection)
             return try body(&transaction)
         }
     }
@@ -170,12 +177,30 @@ struct ProjectVMBaseStore: Sendable {
         slot.appendingPathComponent("bases", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
+    /// Copies the files `guest` boots from: a macOS disk, auxiliary storage and hardware model, a
+    /// Linux disk. A nil identity makes a nonbootable base.
+    private static func stageClone(
+        _ guest: VMGuestOS, from source: VMBundle, to url: URL, identity: VMBundle.CloneIdentity?
+    ) throws {
+        switch guest {
+        case .macOS:
+            _ = try VMBundle.stageClone(from: source, to: url, identity: identity)
+        case .linux:
+            #if arch(arm64)
+            _ = try LinuxVMBundle.stageClone(disk: source.diskImage, to: url, identity: identity)
+            #else
+            throw POSIXError(.ENOTSUP)
+            #endif
+        }
+    }
+
     private static func draftURL(in slot: URL, id: UUID) -> URL {
         slot.appendingPathComponent("drafts", isDirectory: true).appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
     struct Transaction {
         private(set) var state: State
+        fileprivate let guest: VMGuestOS
         fileprivate let slot: URL
         fileprivate let writeSelection: (Data, URL) throws -> Void
 
@@ -186,7 +211,7 @@ struct ProjectVMBaseStore: Sendable {
 
         func cloneBase(to url: URL, identity: VMBundle.CloneIdentity) throws -> Base? {
             guard let base = state.base else { return nil }
-            _ = try VMBundle.stageClone(from: baseBundle(base), to: url, identity: identity)
+            try ProjectVMBaseStore.stageClone(guest, from: baseBundle(base), to: url, identity: identity)
             return base
         }
 
@@ -210,7 +235,7 @@ struct ProjectVMBaseStore: Sendable {
             let draft = Draft(id: UUID(), createdAt: .now, provenance: provenance, script: script, setup: script == nil ? .ready : .pending)
             let destination = ProjectVMBaseStore.draftURL(in: slot, id: draft.id)
             try prepareSlot()
-            _ = try VMBundle.stageClone(from: bundle, to: destination, identity: identity)
+            try ProjectVMBaseStore.stageClone(guest, from: bundle, to: destination, identity: identity)
             do {
                 var next = state
                 next.draft = draft
@@ -234,7 +259,7 @@ struct ProjectVMBaseStore: Sendable {
             guard draft.setup == .ready else { throw Failure.notReady }
             let base = Base(id: UUID(), savedAt: savedAt, provenance: draft.provenance)
             let url = ProjectVMBaseStore.baseURL(in: slot, id: base.id)
-            _ = try VMBundle.stageClone(from: selectedDraftBundle(id: draft.id), to: url, identity: nil)
+            try ProjectVMBaseStore.stageClone(guest, from: selectedDraftBundle(id: draft.id), to: url, identity: nil)
             do {
                 try JSONEncoder().encode(base).write(to: url.appendingPathComponent("base.json"))
                 try commit(State(projectID: state.projectID, base: base, draft: nil))

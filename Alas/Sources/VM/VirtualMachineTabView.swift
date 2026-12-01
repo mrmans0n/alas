@@ -571,7 +571,7 @@ struct VirtualMachineTabView: View {
             VMEmptyStateCard(
                 icon: "desktopcomputer", title: "No VM for this worktree",
                 subtitle: isLinux
-                    ? "Create one from the Ubuntu image. Agents can run commands in it while your desktop stays untouched."
+                    ? "Create one from the \(projectBaseAvailable ? "project's Linux base" : "Ubuntu image"). Agents can run commands in it while your desktop stays untouched."
                     : "Create one from the base image. Agents can drive it with computer use while your desktop stays untouched."
             ) {
                 EmptyView()
@@ -623,41 +623,7 @@ struct VirtualMachineTabView: View {
 
     @ViewBuilder
     private var setupView: some View {
-        if isLinux { linuxSetupView } else { macOSSetupView }
-    }
-
-    @ViewBuilder
-    private var linuxSetupView: some View {
-        if let position = VMSetupSteps.position(of: linuxInstaller.phase) {
-            VMEmptyStateCard(
-                icon: "desktopcomputer", title: "Setting up the Ubuntu image",
-                subtitle: "This happens once. Every Linux VM starts from it."
-            ) {
-                VMSetupSteps(titles: linuxSetupTitles, current: position.current, fraction: position.fraction)
-            }
-        } else {
-            if case .failed(let message) = linuxInstaller.phase {
-                VMCallout(title: "Ubuntu setup couldn't finish", message: message)
-            }
-            VMEmptyStateCard(
-                icon: "desktopcomputer", title: "Set up a Linux VM",
-                subtitle: "Alas downloads Ubuntu once and prepares a base image. Every Linux VM starts from it."
-            ) {
-                EmptyView()
-            } actions: {
-                AlasButton(title: "Set up", style: .primary) {
-                    Task { await linuxInstaller.start() }
-                }
-            }
-        }
-    }
-
-    /// A cached or just downloaded image is checksummed before converting;
-    /// the first step says so rather than sitting at its download progress.
-    private var linuxSetupTitles: [String] {
-        var titles = VMSetupSteps.linuxTitles
-        if linuxInstaller.phase == .checking { titles[0] = "Checking download…" }
-        return titles
+        if isLinux { SharedLinuxSetupView(installer: linuxInstaller) } else { macOSSetupView }
     }
 
     private var macOSSetupView: some View { sharedSetup(build: nil) }
@@ -706,10 +672,10 @@ struct VirtualMachineTabView: View {
             // Another Alas process may have sealed or replaced the golden image.
             installer.reloadFromDisk()
             goldenAvailable = vms.availableGolden() != nil
-            let source = try? vms.macOSSource(worktreeID: worktreeID)
-            // A corrupt selection must go through Create to show the error, not shared setup.
-            projectBaseAvailable = source == .projectBase || source == nil
         }
+        let source = try? vms.vmSource(worktreeID: worktreeID, guest: guest)
+        // A corrupt selection must go through Create to show the error, not shared setup.
+        projectBaseAvailable = source == .projectBase || source == nil
         record = vms.recordStatus(worktreeID, guest: guest)
         loaded = true
         loadDiskSize()

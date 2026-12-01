@@ -26,23 +26,39 @@ struct LinuxVMBundle: Sendable {
     }
 
     #if arch(arm64)
+    /// A fresh machine identifier and MAC address for a bootable copy.
+    static func newIdentity() -> VMBundle.CloneIdentity {
+        .init(machineIdentifier: VZGenericMachineIdentifier().dataRepresentation,
+              macAddress: VZMACAddress.randomLocallyAdministered().string)
+    }
+
     /// Writes a fresh EFI variable store, machine identifier and MAC address
     /// beside a disk image already at `diskImage`.
     func writeIdentity() throws {
+        try writeIdentity(Self.newIdentity())
+    }
+
+    private func writeIdentity(_ identity: VMBundle.CloneIdentity) throws {
         _ = try VZEFIVariableStore(creatingVariableStoreAt: efiVariableStore, options: [.allowOverwrite])
-        try VZGenericMachineIdentifier().dataRepresentation.write(to: machineIdentifier)
-        try Data(VZMACAddress.randomLocallyAdministered().string.utf8).write(to: macAddress)
+        try identity.machineIdentifier.write(to: machineIdentifier)
+        try Data(identity.macAddress.utf8).write(to: macAddress)
     }
 
     /// Clones a sealed golden bundle into `to`: the disk with `clonefile(2)`
     /// (APFS copy-on-write) and a fresh identity, so the clone boots as a new
-    /// machine with its own DHCP lease. The work happens in `<to>.partial`
-    /// and is renamed into place on success. `diskFrom` replaces the golden's
+    /// machine with its own DHCP lease. `diskFrom` replaces the golden's
     /// disk, for a clone of a project template.
     static func cloneForWorktree(golden: LinuxVMBundle, to: URL, diskFrom: URL? = nil) throws -> LinuxVMBundle {
         guard golden.isSealed else {
             throw BundleError(message: "Golden Linux VM bundle at \(golden.url.path) is not sealed")
         }
+        return try stageClone(disk: diskFrom ?? golden.diskImage, to: to, identity: newIdentity())
+    }
+
+    /// Clones `disk` into a bundle at `to`, in `<to>.partial` renamed into place on success. With
+    /// an identity the copy boots, with a new EFI variable store; without one it holds only the
+    /// disk, as a project base does.
+    static func stageClone(disk: URL, to: URL, identity: VMBundle.CloneIdentity?) throws -> LinuxVMBundle {
         let fm = FileManager.default
         let partial = to.appendingPathExtension("partial")
         try? fm.removeItem(at: partial)
@@ -50,8 +66,8 @@ struct LinuxVMBundle: Sendable {
         do {
             try fm.createDirectory(at: partial, withIntermediateDirectories: false)
             let staged = LinuxVMBundle(url: partial)
-            try VMBundle.cloneFile(diskFrom ?? golden.diskImage, to: staged.diskImage)
-            try staged.writeIdentity()
+            try VMBundle.cloneFile(disk, to: staged.diskImage)
+            if let identity { try staged.writeIdentity(identity) }
             try fm.moveItem(at: partial, to: to)
         } catch {
             try? fm.removeItem(at: partial)

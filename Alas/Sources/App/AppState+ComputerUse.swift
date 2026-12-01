@@ -123,9 +123,10 @@ extension AppState {
         _ command: ComputerUseCommand, sessionID: String, worktreeID: String?, autoStarted: Bool = false
     ) async -> AlasCLIResponse {
         var route = vmRoute(worktreeID: worktreeID, requested: command.vm)
-        if !autoStarted, let worktreeID, route.permitsProjectBaseCreation(vmRun: false) {
+        let baseGuests = route.projectBaseGuests(vmRun: false)
+        if !autoStarted, let worktreeID, !baseGuests.isEmpty {
             do {
-                if try ensureProjectBaseGuest(worktreeID: worktreeID, sessionID: sessionID) {
+                if try ensureProjectBaseGuest(worktreeID: worktreeID, sessionID: sessionID, guests: baseGuests) != nil {
                     route = vmRoute(worktreeID: worktreeID, requested: command.vm)
                 }
             } catch {
@@ -272,10 +273,11 @@ extension AppState {
         )
     }
 
-    private func ensureProjectBaseGuest(worktreeID: String, sessionID: String) throws -> Bool {
+    /// Creates the worktree's VM from the first of `guests` with a saved project base; returns its guest.
+    private func ensureProjectBaseGuest(worktreeID: String, sessionID: String, guests: [VMGuestOS]) throws -> VMGuestOS? {
         guard WorktreeVMManager.isSupported, !vmStoppedSessions.contains(sessionID),
-              !computerUse.isStopped(sessionID: sessionID) else { return false }
-        return try vmManager.createFromProjectBaseIfPresent(worktreeID: worktreeID)
+              !computerUse.isStopped(sessionID: sessionID) else { return nil }
+        return try vmManager.createFromProjectBaseIfPresent(worktreeID: worktreeID, guests: guests)
     }
 
     /// `vm_run`: runs a shell command in the guest of the session's worktree VM. A session the
@@ -286,10 +288,11 @@ extension AppState {
     ) async -> AlasCLIResponse {
         guard WorktreeVMManager.isSupported else { return .error(VMComputerUseRoute.vmUnsupportedMessage) }
         var route = vmRoute(worktreeID: worktreeID, requested: vm)
-        if !autoStarted, let worktreeID, route.permitsProjectBaseCreation(vmRun: true) {
+        let baseGuests = route.projectBaseGuests(vmRun: true)
+        if !autoStarted, let worktreeID, !baseGuests.isEmpty {
             do {
-                if try ensureProjectBaseGuest(worktreeID: worktreeID, sessionID: sessionID) {
-                    route = vmRoute(worktreeID: worktreeID, requested: vm ?? .macOS)
+                if let created = try ensureProjectBaseGuest(worktreeID: worktreeID, sessionID: sessionID, guests: baseGuests) {
+                    route = vmRoute(worktreeID: worktreeID, requested: vm ?? created)
                 }
             } catch {
                 return .error("computer_vm_create_failed: \(error.localizedDescription)")
@@ -427,9 +430,10 @@ extension AppState {
     /// How the user knows VM `recordID`: its worktree's title.
     func vmDisplayName(forRecordID id: String) -> String {
         if id.hasPrefix(WorktreeVMManager.goldenIDPrefix) { return "macOS setup VM" }
-        if let draft = VMIdentity.projectDraftID(recordID: id) {
-            let projectID = vmManager.projectIDForDraft(draft)
-            return projects.first { $0.id == projectID }.map { "\($0.name) setup VM" } ?? "Project base setup VM"
+        if VMIdentity.projectDraftID(recordID: id) != nil {
+            let projectID = vmManager.projectIDForDraft(recordID: id)
+            let kind = VMIdentity.parse(recordID: id).guest == .linux ? "Linux setup VM" : "setup VM"
+            return projects.first { $0.id == projectID }.map { "\($0.name) \(kind)" } ?? "Project base \(kind)"
         }
         let worktreeID = VMIdentity.parse(recordID: id).worktree
         return projectAndWorktree(withWorktreeId: worktreeID)?.worktree.title

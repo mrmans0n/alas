@@ -108,9 +108,9 @@ struct AlasApp: App {
         .windowResizability(.contentSize)
         .defaultSize(width: 880, height: 580)
 
-        WindowGroup("Project macOS Base", id: ProjectVMBaseWindow.sceneID, for: String.self) { $projectID in
-            if let projectID {
-                ProjectVMBaseWindow(state: state, projectID: projectID)
+        WindowGroup("Project VM Base", id: ProjectVMBaseWindow.sceneID, for: ProjectVMBaseWindow.Target.self) { $target in
+            if let target {
+                ProjectVMBaseWindow(state: state, target: target)
                     .environment(\.designScale, .resolved(for: state.config.density))
                     .environment(\.theme, state.themeStore.current)
             }

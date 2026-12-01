@@ -88,6 +88,8 @@ struct VMTabScreenTests {
         Case(name: "Linux, setup failed", guest: .linux, linuxPhase: .failed("offline"), expected: .setup),
         Case(name: "Linux, sealed image", guest: .linux, goldenAvailable: true,
              linuxPhase: .sealed(serial: "20260101"), expected: .createVM),
+        Case(name: "Linux project base while the Ubuntu image downloads", guest: .linux, projectBaseAvailable: true,
+             linuxPhase: .downloading(0.3), expected: .createVM),
         Case(name: "Linux ignores a macOS golden awaiting setup", guest: .linux,
              phase: .awaitingSetup(build: "25A1"), goldenHelper: .available, expected: .setup),
         Case(name: "Linux VM stopped", guest: .linux, hasVM: true, phase: .awaitingSetup(build: "25A1"),

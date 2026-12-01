@@ -169,11 +169,7 @@ extension AppState {
     /// Opens the worktree's VM tab and creates its VM when a clone source is ready.
     func openVirtualMachine(in worktree: Worktree, guest: VMGuestOS = .macOS) {
         guard canOpenVirtualMachine(in: worktree) else { return }
-        let goldenReady = switch guest {
-        case .macOS: (try? vmManager.macOSSource(worktreeID: worktree.id)) != .unavailable
-        case .linux: LinuxGoldenInstaller.availableGolden(root: vmManager.root) != nil
-        }
-        if goldenReady {
+        if (try? vmManager.vmSource(worktreeID: worktree.id, guest: guest)) != .unavailable {
             do {
                 try vmManager.createVM(worktreeID: worktree.id, guest: guest)
             } catch {

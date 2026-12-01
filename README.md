@@ -233,11 +233,16 @@ starts from them; anything you change there applies only to you, and clearing
 the script falls back to the repo's again.
 
 On an Apple silicon Mac, open **Edit Project → Automation → Worktree VMs →
-Customize macOS base…** for a local Git project. Install software or change
-settings in the setup VM, then click **Save as Project Base**. Alas shuts down
-the guest before saving. New macOS VMs and **Reset from scratch** use the saved
-base without rerunning the guest setup script. Existing VMs are unchanged.
-Don't put credentials on the setup disk; new VMs inherit its files.
+Customize macOS base…** or **Customize Linux base…** for a local Git project.
+Install software or change settings in the setup VM, then click **Save as
+Project Base**. Alas shuts down the guest before saving. New VMs of that guest
+and **Reset from scratch** use the saved base without rerunning the guest setup
+script. Existing VMs are unchanged. Don't put credentials on the setup disk;
+new VMs inherit its files.
+
+A Linux base is saved only after Alas itself powers Ubuntu off. On the way down
+it clears the machine ID and SSH host keys, so every clone gets its own. If you
+shut Ubuntu down from inside the guest, start the draft and save again.
 
 In a macOS 26.6.2 guest, a fresh clone retained the manually approved Screen
 Recording and Accessibility grants for the same signed Alas 0.24.10 app. Check

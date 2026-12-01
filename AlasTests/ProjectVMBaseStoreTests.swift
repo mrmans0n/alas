@@ -107,6 +107,29 @@ struct ProjectVMBaseStoreTests: Sendable {
         #expect(throws: (any Error).self) { _ = try inspectClone(from: store, leaf: "missing-hardware") }
     }
 
+    /// A Linux base keeps only the disk; each bootable copy gets its own identity and EFI store.
+    /// It lives beside the project's macOS selection without touching it.
+    @Test func linuxBaseHoldsOnlyTheDiskAndEveryCloneBootsAsItsOwnMachine() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let linux = ProjectVMBaseStore(root: root, guest: .linux)
+        let draft = try linux.withProject(project) {
+            try $0.replaceDraft(expected: nil, source: .shared(bundle: shared, provenance: provenance, script: nil),
+                                identity: identity("draft"))
+        }
+        _ = try linux.withProject(project) { try $0.publish(expectedDraft: draft.id, savedAt: .now) }
+        let base = try #require(linux.list().first?.baseURL)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).sorted() == ["base.json", "disk.img"])
+
+        let url = root.appendingPathComponent("clone")
+        _ = try linux.withProject(project) { try $0.cloneBase(to: url, identity: identity("clone")) }
+        let clone = LinuxVMBundle(url: url)
+        #expect(try String(contentsOf: clone.diskImage, encoding: .utf8) == "old-disk")
+        #expect(try Data(contentsOf: clone.machineIdentifier) == Data("clone".utf8))
+        #expect(try String(contentsOf: clone.macAddress, encoding: .utf8) == "clone")
+        #expect(FileManager.default.fileExists(atPath: clone.efiVariableStore.path))
+        #expect(try store.status(projectID: project).base == nil)
+    }
+
     private func makeDraft(from source: ProjectVMBaseStore.DraftSource) throws -> ProjectVMBaseStore.Draft {
         try store.withProject(project) { try $0.replaceDraft(expected: nil, source: source, identity: identity("draft")) }
     }

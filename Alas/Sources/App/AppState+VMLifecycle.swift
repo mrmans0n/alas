@@ -206,7 +206,7 @@ extension AppState {
         #endif
         guard WorktreeVMManager.shouldCreateVM(
             requested: effectiveVMForNewWorktrees(for: project), isAppleSilicon: isAppleSilicon,
-            goldenAvailable: (try? vmManager.macOSSource(worktreeID: worktree.id)) != .unavailable,
+            goldenAvailable: (try? vmManager.vmSource(worktreeID: worktree.id, guest: .macOS)) != .unavailable,
             isRemote: project.host != nil || RemotePath.isReserved(worktree.id)
         ) else { return }
         do {

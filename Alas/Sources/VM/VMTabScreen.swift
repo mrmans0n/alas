@@ -41,6 +41,7 @@ enum VMTabScreen: Equatable {
     /// A Linux tab follows `linuxInstallerPhase` alone: its image has no
     /// setup by hand and no customizing, and it takes no macOS VM slot. Its
     /// helper update keeps the VM running, so it shows only while it runs.
+    /// A project base lets either tab create a VM while no shared image is ready.
     /// A paused VM shows paused wherever it would show stopped, except while the base image is
     /// customized; Linux VMs never pause.
     static func resolve(
@@ -64,7 +65,8 @@ enum VMTabScreen: Equatable {
         if guest == .linux {
             return resolveLinux(
                 runningHere: runningHere, startingHere: startingHere, runningElsewhere: runningElsewhere,
-                loaded: loaded, hasVM: hasVM, goldenAvailable: goldenAvailable, installerPhase: linuxInstallerPhase,
+                loaded: loaded, hasVM: hasVM, goldenAvailable: goldenAvailable,
+                projectBaseAvailable: projectBaseAvailable, installerPhase: linuxInstallerPhase,
                 helper: helper)
         }
         if helper == .updating { return .updatingHelper }
@@ -96,6 +98,7 @@ enum VMTabScreen: Equatable {
         loaded: Bool,
         hasVM: Bool,
         goldenAvailable: Bool,
+        projectBaseAvailable: Bool,
         installerPhase: LinuxGoldenInstaller.Phase,
         helper: HelperUpdate
     ) -> VMTabScreen {
@@ -104,6 +107,7 @@ enum VMTabScreen: Equatable {
         if let runningElsewhere { return .runningElsewhere(label: runningElsewhere) }
         if !loaded { return .loading }
         if hasVM { return .stopped }
+        if projectBaseAvailable { return .createVM }
         switch installerPhase {
         case .downloading, .checking, .converting, .firstBoot, .verifying, .failed: return .setup
         case .idle, .sealed: return goldenAvailable ? .createVM : .setup

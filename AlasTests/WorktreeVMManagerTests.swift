@@ -1167,26 +1167,55 @@ final class WorktreeVMManagerTests {
         #expect(manager.running("/repo/a", guest: guest) == nil)
     }
 
-    @Test func projectBaseCreatesAndResetsWithoutASharedImageOrScript() async throws {
+    @Test(arguments: [VMGuestOS.macOS, .linux])
+    func projectBaseCreatesAndResetsWithoutASharedImageOrScript(guest: VMGuestOS) async throws {
         try makeSealedGoldens()
         let manager = makeManager()
-        let golden = try #require(manager.availableGolden())
-        try seedProjectBase(from: golden)
+        let golden = try sharedImage(guest)
+        try seedProjectBase(from: golden, guest: guest)
         try FileManager.default.removeItem(at: golden.url)
         manager.projectVMOwner = { _ in ("p1", nil) }
-        let id = "/repo/project-base"
-        #expect(try manager.createFromProjectBaseIfPresent(worktreeID: id))
+        let worktree = "/repo/project-base"
+        let id = VMIdentity.recordID(worktree: worktree, guest: guest)
+        #expect(try manager.createFromProjectBaseIfPresent(worktreeID: worktree, guests: [guest]) == guest)
+        #expect(try record(id).guestOS == guest)
         let initial = VMBundle(url: URL(fileURLWithPath: try record(id).bundlePath))
-        let transfer = manager.transferDirectory(forWorktree: id)
+        let transfer = manager.transferDirectory(forWorktree: worktree, guest: guest)
         try FileManager.default.createDirectory(at: transfer, withIntermediateDirectories: true)
         try Data("dirty".utf8).write(to: initial.diskImage)
-        try await manager.resetFromScratch(worktreeID: id)
+        try await manager.resetFromScratch(worktreeID: worktree, guest: guest)
         let replacement = VMBundle(url: URL(fileURLWithPath: try record(id).bundlePath))
         #expect(try contents(replacement.diskImage) == "project")
         #expect(manager.cleanPoint(recordID: id) != nil)
         #expect(!manager.isFirstBootPending(recordID: id))
-        #expect(manager.transferDirectory(forWorktree: id) != transfer)
+        #expect(manager.transferDirectory(forWorktree: worktree, guest: guest) != transfer)
         #expect(!FileManager.default.fileExists(atPath: initial.url.path))
+    }
+
+    /// A Linux draft's disk becomes a base only after Alas powered it off with the generalizing
+    /// command; a guest that powered itself off keeps the machine-id and host keys clones would share.
+    @Test func linuxDraftBecomesABaseOnlyAfterAlasGeneralizesItsShutdown() async throws {
+        try makeSealedGoldens()
+        let manager = makeManager()
+        let draft = try await prepareDraft(manager, guest: .linux)
+        let id = VMIdentity.projectDraftRecordID(draft.id, guest: .linux)
+        // A Linux draft takes no macOS slot.
+        try await fillBothSlots(manager)
+        guard case .running = try await manager.startProjectDraft(projectID: "p1", guest: .linux, draftID: draft.id) else {
+            Issue.record("The Linux draft didn't start")
+            return
+        }
+        #expect(hypervisor.sendShutdown(id, "sudo poweroff"))
+        await #expect(throws: WorktreeVMManager.VMError.self) {
+            _ = try await manager.saveProjectBase(projectID: "p1", guest: .linux, draftID: draft.id)
+        }
+        #expect(try manager.projectBaseStatus(projectID: "p1", guest: .linux).draft?.id == draft.id)
+
+        _ = try await manager.startProjectDraft(projectID: "p1", guest: .linux, draftID: draft.id)
+        let base = try await manager.saveProjectBase(projectID: "p1", guest: .linux, draftID: draft.id)
+        #expect(hypervisor.shutdownCommands.last == VMGuestClient.generalizingPoweroffCommand)
+        #expect(try manager.projectBaseStatus(projectID: "p1", guest: .linux).base == base)
+        #expect(try manager.projectBaseStatus(projectID: "p1").base == nil)
     }
 
     @Test func unreadableProjectBaseCannotReplaceWorktreeDiskWithSharedDefault() async throws {
@@ -1452,16 +1481,26 @@ final class WorktreeVMManagerTests {
         #expect(try manager.projectBaseStatus(projectID: "p1").base == nil)
     }
 
-    private func prepareDraft(_ manager: WorktreeVMManager, script: String? = nil) async throws -> ProjectVMBaseStore.Draft {
-        let preparation = try await manager.prepareProjectDraft(projectID: "p1", script: script)
+    private func prepareDraft(
+        _ manager: WorktreeVMManager, guest: VMGuestOS = .macOS, script: String? = nil
+    ) async throws -> ProjectVMBaseStore.Draft {
+        let preparation = try await manager.prepareProjectDraft(projectID: "p1", guest: guest, script: script)
         return try #require({
             if case .draft(let draft) = preparation { return draft }
             return nil
         }() as ProjectVMBaseStore.Draft?)
     }
 
-    private func seedProjectBase(from golden: VMBundle) throws {
-        let store = ProjectVMBaseStore(root: root)
+    /// The sealed shared image new VMs of `guest` clone.
+    private func sharedImage(_ guest: VMGuestOS) throws -> VMBundle {
+        switch guest {
+        case .macOS: try #require(GoldenImageInstaller.availableGolden(root: root))
+        case .linux: VMBundle(url: try #require(LinuxGoldenInstaller.availableGolden(root: root)).url)
+        }
+    }
+
+    private func seedProjectBase(from golden: VMBundle, guest: VMGuestOS = .macOS) throws {
+        let store = ProjectVMBaseStore(root: root, guest: guest)
         try store.withProject("p1") { transaction in
             let draft = try transaction.replaceDraft(
                 expected: nil,

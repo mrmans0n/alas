@@ -1053,10 +1053,14 @@ private struct ProjectDialog: View {
                 }
                 if WorktreeVMManager.isSupported, case .edit(let original) = mode {
                     let project = state.projects.first { $0.id == original.id } ?? original
-                    let selection = projectBaseSelection(project.id)
-                    ProjectVMBaseStatusText(state: state, project: project, selection: selection)
-                    AlasButton(title: "Customize macOS base…", compact: true) {
-                        openWindow(id: ProjectVMBaseWindow.sceneID, value: project.id)
+                    ForEach([VMGuestOS.macOS, .linux], id: \.self) { guest in
+                        VStack(alignment: .leading, spacing: 4) {
+                            ProjectVMBaseStatusText(
+                                state: state, project: project, guest: guest, selection: projectBaseSelection(project.id, guest: guest))
+                            AlasButton(title: guest == .linux ? "Customize Linux base…" : "Customize macOS base…", compact: true) {
+                                openWindow(id: ProjectVMBaseWindow.sceneID, value: ProjectVMBaseWindow.Target(projectID: project.id, guest: guest))
+                            }
+                        }
                     }
                 }
                 VStack(alignment: .leading, spacing: 8) {
@@ -1065,7 +1069,7 @@ private struct ProjectDialog: View {
                         .foregroundColor(theme.color("fg"))
                     ProjectStartupScriptEditor(text: $vmGuestSetupScript, minHeight: 60)
                         .accessibilityLabel("Guest setup script")
-                    Text("Runs in zsh on macOS and bash on Linux. Keep it safe to run more than once, and don't depend on worktree files. Reset from scratch reruns it unless a saved macOS project base is in use."
+                    Text("Runs in zsh on macOS and bash on Linux. Keep it safe to run more than once, and don't depend on worktree files. Reset from scratch reruns it unless that guest's saved project base is in use."
                         + (vmRepoDefaults.guestSetupScript == nil ? "" : " Starts from the repo's .alas/vm-setup.sh; edits here apply only to you, and clearing it uses the repo's again."))
                         .font(scale.metaFont)
                         .foregroundColor(theme.color("fg-muted"))
@@ -1074,9 +1078,9 @@ private struct ProjectDialog: View {
         }
     }
 
-    private func projectBaseSelection(_ projectID: String) -> ProjectVMBaseStore.State? {
+    private func projectBaseSelection(_ projectID: String, guest: VMGuestOS) -> ProjectVMBaseStore.State? {
         _ = state.vmManager.projectBaseRevision
-        return try? state.vmManager.projectBaseStatus(projectID: projectID)
+        return try? state.vmManager.projectBaseStatus(projectID: projectID, guest: guest)
     }
 
     /// Per-project PR shepherd rules. Shown only when editing a git project:

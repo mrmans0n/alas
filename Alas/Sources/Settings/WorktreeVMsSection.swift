@@ -84,7 +84,7 @@ struct WorktreeVMsSection: View {
         } message: { bundle in
             Text(bundle.kind == .projectDraft
                  ? "This deletes the draft without changing the saved base."
-                 : "Future macOS worktree VMs use the default again. Existing VMs are unchanged.")
+                 : "Future \(bundle.guest == .linux ? "Linux" : "macOS") worktree VMs use the default again. Existing VMs are unchanged.")
         }
         .alert("Clean up orphaned VMs?", isPresented: $confirmingCleanUp) {
             Button("Clean up", role: .destructive, action: cleanUp)
@@ -177,7 +177,8 @@ struct WorktreeVMsSection: View {
             return "\(name ?? bundle.name) · \(bundle.guest == .linux ? "Linux" : "macOS")"
         case (.projectBase, _), (.projectDraft, _):
             let owner = state.projects.first { $0.id == bundle.projectID }?.name ?? bundle.name
-            let kind = bundle.kind == .projectDraft ? "macOS base draft" : "macOS project base"
+            let guest = bundle.guest == .linux ? "Linux" : "macOS"
+            let kind = bundle.kind == .projectDraft ? "\(guest) base draft" : "\(guest) project base"
             return "\(bundle.isOrphan ? "Orphaned " : "")\(kind) · \(owner)"
         }
     }
@@ -277,9 +278,11 @@ struct WorktreeVMsSection: View {
         Task {
             do {
                 if bundle.kind == .projectDraft {
-                    try await vms.discardProjectDraft(projectID: project, draftID: generation, stillOrphaned: stillOrphaned)
+                    try await vms.discardProjectDraft(
+                        projectID: project, guest: bundle.guest, draftID: generation, stillOrphaned: stillOrphaned)
                 } else {
-                    try vms.removeProjectBase(projectID: project, baseID: generation, stillOrphaned: stillOrphaned)
+                    try vms.removeProjectBase(
+                        projectID: project, guest: bundle.guest, baseID: generation, stillOrphaned: stillOrphaned)
                 }
             } catch {
                 errorMessage = error.localizedDescription
