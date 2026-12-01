@@ -252,11 +252,27 @@ enum NativePeerTab: Hashable {
     case console(String)
 }
 
-/// A tab in the peer center strip: one the host owns, or a document this
-/// Mac opened over the worktree, as a local diff or file tab.
+/// A tab in the peer center strip: one the host owns, or one this Mac
+/// opened over the worktree, as a local diff, file, history or review tab.
 enum NativePeerCenterTab: Hashable {
     case host(NativePeerTab)
     case document(NativePeerWorkspace.Document)
+    case fileHistory(path: String)
+    case review(sessionID: String)
+
+    /// `tabs` with `tab` appended, unless it is already one of them.
+    static func opening(_ tab: Self, in tabs: [Self]) -> [Self] {
+        tabs.contains(tab) ? tabs : tabs + [tab]
+    }
+
+    /// What shows once `tab` closes: the tab before it, else the new first
+    /// one, else nothing (the session underneath).
+    static func closing(_ tab: Self, in tabs: [Self]) -> (remaining: [Self], next: Self?) {
+        guard let index = tabs.firstIndex(of: tab) else { return (tabs, nil) }
+        var remaining = tabs
+        remaining.remove(at: index)
+        return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
+    }
 }
 
 /// A peer worktree's tab with the session or console row it stands for.

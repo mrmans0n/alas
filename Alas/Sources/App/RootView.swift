@@ -476,7 +476,7 @@ struct RootView: View {
                 selection: review,
                 codeFontFamily: state.config.code.fontFamily,
                 codeFontSize: CGFloat(state.config.code.fontSize),
-                onClose: { client.closeReview() }
+                onClose: { client.closeReviewTab() }
             )
             // A new review starts from fresh state, so a reply to the
             // previous one lands nowhere.
@@ -514,7 +514,7 @@ struct RootView: View {
                 codeFontSize: CGFloat(state.config.code.fontSize),
                 onSelect: { client.selectFileHistoryEntry($0) },
                 onRetry: { client.loadFileHistory() },
-                onClose: { client.closeFileHistory() }
+                onClose: { client.closeFileHistoryTab() }
             )
         } else if let preview = client.openedWebPreview {
             WebPreviewTabView(
@@ -1393,8 +1393,8 @@ private struct RootBaseHandlers: ViewModifier {
                 // selection stays set underneath; never close a hidden tab.
                 if let client = state.nativePeerSessions, client.coversCenterPane {
                     // A document tab on screen closes before the session under it.
-                    if let document = client.activeDocumentTab {
-                        client.closeDocumentTab(document)
+                    if let tab = client.activeLocalTab {
+                        client.closeLocalTab(tab)
                         return
                     }
                     switch client.selectedTab {

@@ -308,9 +308,11 @@ final class NativePeerSessions {
     @ObservationIgnored private var selectedWorktreeTabs: [NativePeerTab] = []
     /// The tab last used in each worktree during this app run.
     @ObservationIgnored private var lastTabs: [NativePeerWorktreeSelection: NativePeerTab] = [:]
-    /// The documents opened as tabs in each worktree during this app run.
-    /// They outlive switching tabs, which resets the workspace.
-    private var documentTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerWorkspace.Document]] = [:]
+    /// The documents, histories and reviews opened as tabs in each worktree
+    /// during this app run. They outlive switching tabs, which resets the workspace.
+    private var localTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerCenterTab]] = [:]
+    /// A review tab's title, by session, as its opener named it.
+    private var reviewTabTitles: [String: String] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -597,26 +599,44 @@ final class NativePeerSessions {
         }
     }
 
-    /// The selected worktree's documents opened as tabs, after its host tabs.
-    var documentTabs: [NativePeerWorkspace.Document] {
-        selectedWorktree.flatMap { documentTabsByWorktree[$0] } ?? []
+    /// The selected worktree's tabs opened on this Mac, after its host tabs.
+    var localTabs: [NativePeerCenterTab] {
+        selectedWorktree.flatMap { localTabsByWorktree[$0] } ?? []
     }
 
-    /// The document tab on screen: the open document, when it is one of the
-    /// tabs and no review, commit editor, history or preview covers it.
-    var activeDocumentTab: NativePeerWorkspace.Document? {
-        guard openedReview == nil, openedCommitEditor == nil, openedFileHistory == nil, openedWebPreview == nil,
-              let document = workspace.document, documentTabs.contains(document)
-        else { return nil }
-        return document
+    var documentTabs: [NativePeerWorkspace.Document] {
+        localTabs.compactMap { if case .document(let document) = $0 { document } else { nil } }
+    }
+
+    func reviewTabTitle(_ sessionID: String) -> String {
+        reviewTabTitles[sessionID] ?? "Review"
+    }
+
+    /// The local tab on screen: the open review, history or document when it
+    /// is one of the tabs, and no commit editor or preview covers it.
+    var activeLocalTab: NativePeerCenterTab? {
+        guard openedCommitEditor == nil, openedWebPreview == nil else { return nil }
+        let shown: NativePeerCenterTab? = if let review = openedReview {
+            .review(sessionID: review.sessionID)
+        } else if let history = openedFileHistory {
+            .fileHistory(path: history.path)
+        } else {
+            workspace.document.map(NativePeerCenterTab.document)
+        }
+        return shown.flatMap { localTabs.contains($0) ? $0 : nil }
     }
 
     /// The strip's tabs in order, and the one on screen.
     var centerTabs: [NativePeerCenterTab] {
-        (selectedWorktreeGroup?.tabs ?? []).map(NativePeerCenterTab.host) + documentTabs.map(NativePeerCenterTab.document)
+        (selectedWorktreeGroup?.tabs ?? []).map(NativePeerCenterTab.host) + localTabs
     }
     var activeCenterTab: NativePeerCenterTab? {
-        activeDocumentTab.map(NativePeerCenterTab.document) ?? selectedTab.map(NativePeerCenterTab.host)
+        activeLocalTab ?? selectedTab.map(NativePeerCenterTab.host)
+    }
+
+    private func noteLocalTab(_ tab: NativePeerCenterTab) {
+        guard let selection = selectedWorktree else { return }
+        localTabsByWorktree[selection] = NativePeerCenterTab.opening(tab, in: localTabsByWorktree[selection] ?? [])
     }
 
     /// Opens `document` as a tab of the selected worktree, or returns to its tab.
@@ -632,24 +652,58 @@ final class NativePeerSessions {
         }
         // An open already in flight for it still leaves it the open document.
         guard open(document) || workspace.document == document else { return false }
-        documentTabsByWorktree[selection] = NativePeerWorkspace.Document.opening(
-            document, in: documentTabsByWorktree[selection] ?? []
-        )
+        noteLocalTab(.document(document))
         return true
     }
 
-    /// Closes a document tab. The one on screen hands over to its neighbour,
-    /// or to the session underneath.
-    func closeDocumentTab(_ document: NativePeerWorkspace.Document) {
+    /// Opens `path`'s history as a tab, read again from the host.
+    func openFileHistoryTab(path: String) {
+        openFileHistory(path: path)
+        guard openedFileHistory?.path == path else { return }
+        noteLocalTab(.fileHistory(path: path))
+    }
+
+    /// Opens host review `sessionID` as a tab, read again from the host.
+    func openReviewTab(_ sessionID: String, title: String? = nil, serverId: String, worktree: PeerHostWorktree) {
+        if let title { reviewTabTitles[sessionID] = title }
+        openReview(sessionID, serverId: serverId, worktree: worktree)
+        noteLocalTab(.review(sessionID: sessionID))
+    }
+
+    /// Closes a local tab. The one on screen hands over to its neighbour, or
+    /// to the session underneath.
+    func closeLocalTab(_ tab: NativePeerCenterTab) {
         guard let selection = selectedWorktree else { return }
-        let wasActive = activeDocumentTab == document
-        let (remaining, next) = NativePeerWorkspace.Document.closing(document, in: documentTabsByWorktree[selection] ?? [])
-        documentTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+        let wasActive = activeLocalTab == tab
+        let (remaining, next) = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? [])
+        localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
         guard wasActive else { return }
+        openedReview = nil
+        openedFileHistory = nil
         if let next {
-            open(next)
+            selectCenterTab(next)
         } else {
             closeDocument()
+        }
+    }
+
+    /// The history's own close: its tab when it has one.
+    func closeFileHistoryTab() {
+        guard let history = openedFileHistory else { return }
+        if localTabs.contains(.fileHistory(path: history.path)) {
+            closeLocalTab(.fileHistory(path: history.path))
+        } else {
+            closeFileHistory()
+        }
+    }
+
+    /// The review's own close: its tab when it has one.
+    func closeReviewTab() {
+        guard let review = openedReview else { return }
+        if localTabs.contains(.review(sessionID: review.sessionID)) {
+            closeLocalTab(.review(sessionID: review.sessionID))
+        } else {
+            closeReview()
         }
     }
 
@@ -657,8 +711,8 @@ final class NativePeerSessions {
     /// its stash to a new ref.
     func retargetOpenDocument(to document: NativePeerWorkspace.Document) {
         if let selection = selectedWorktree, let shown = workspace.document,
-           let index = documentTabsByWorktree[selection]?.firstIndex(of: shown) {
-            documentTabsByWorktree[selection]?[index] = document
+           let index = localTabsByWorktree[selection]?.firstIndex(of: .document(shown)) {
+            localTabsByWorktree[selection]?[index] = .document(document)
         }
         open(document)
     }
@@ -666,7 +720,7 @@ final class NativePeerSessions {
     /// Closes the open document, and its tab when it has one.
     func closeOpenDocument() {
         if let document = workspace.document, documentTabs.contains(document) {
-            closeDocumentTab(document)
+            closeLocalTab(.document(document))
         } else {
             closeDocument()
         }
@@ -676,10 +730,15 @@ final class NativePeerSessions {
         guard let selection = selectedWorktree else { return }
         switch tab {
         case .host(let host):
-            // The selected session's tab reveals it again from under a document.
+            // The selected session's tab reveals it again from under a local tab.
             selectTab(host, in: selection)
         case .document(let document):
             openDocumentTab(document)
+        case .fileHistory(let path):
+            openFileHistoryTab(path: path)
+        case .review(let sessionID):
+            guard let host = selectedWorktreeGroup?.host else { return }
+            openReviewTab(sessionID, serverId: selection.serverId, worktree: host)
         }
     }
 
@@ -2025,7 +2084,7 @@ final class NativePeerSessions {
     func openHostReview(serverId: String, worktreeID: String, sessionID: String) {
         selectHostWorktree(serverId: serverId, worktreeID: worktreeID)
         guard let host = worktrees(on: serverId).first(where: { $0.peerWorktreeId == worktreeID })?.host else { return }
-        openReview(sessionID, serverId: serverId, worktree: host)
+        openReviewTab(sessionID, serverId: serverId, worktree: host)
     }
 
     func closeReview() {
