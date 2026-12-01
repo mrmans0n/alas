@@ -691,8 +691,8 @@ public struct ReviewLoopLocalState: Equatable, Sendable {
     public let hasUpstream: Bool
     public let upstreamRemoteName: String?
     public let upstreamBranchName: String?
-    public let headRemoteName: String?
-    public let headRemoteOwner: String?
+    public private(set) var headRemoteName: String?
+    public private(set) var headRemoteOwner: String?
     public let upstreamAheadCommitCount: Int
     public let needsPush: Bool
     /// Read by a host for its paired Macs' behind-base chip; nil where
@@ -728,6 +728,14 @@ public struct ReviewLoopLocalState: Equatable, Sendable {
             upstreamAheadCommitCount: 0,
             needsPush: needsPush
         )
+    }
+
+    /// This state with its head remote set, every other field kept.
+    public func withHeadRemote(name: String?, owner: String?) -> Self {
+        var copy = self
+        copy.headRemoteName = name
+        copy.headRemoteOwner = owner
+        return copy
     }
 
     public init(

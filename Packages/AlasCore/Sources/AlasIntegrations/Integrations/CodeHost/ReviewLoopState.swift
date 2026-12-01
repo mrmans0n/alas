@@ -174,21 +174,7 @@ public final class ReviewLoopState {
             return local
         }
 
-        return ReviewLoopLocalState(
-            branchName: local.branchName,
-            headSHA: local.headSHA,
-            baseBranch: local.baseBranch,
-            hasWorkingTreeChanges: local.hasWorkingTreeChanges,
-            hasStagedChanges: local.hasStagedChanges,
-            aheadCommitCount: local.aheadCommitCount,
-            hasUpstream: local.hasUpstream,
-            upstreamRemoteName: local.upstreamRemoteName,
-            upstreamBranchName: local.upstreamBranchName,
-            headRemoteName: current.headRemoteName,
-            headRemoteOwner: current.headRemoteOwner,
-            upstreamAheadCommitCount: local.upstreamAheadCommitCount,
-            needsPush: local.needsPush
-        )
+        return local.withHeadRemote(name: current.headRemoteName, owner: current.headRemoteOwner)
     }
 
     public func refresh(local: ReviewLoopLocalState, remotes: [GitRemote]) async {
@@ -592,21 +578,7 @@ public final class ReviewLoopState {
               headRemote.host == baseRemote.host
         else { return local }
 
-        return ReviewLoopLocalState(
-            branchName: local.branchName,
-            headSHA: local.headSHA,
-            baseBranch: local.baseBranch,
-            hasWorkingTreeChanges: local.hasWorkingTreeChanges,
-            hasStagedChanges: local.hasStagedChanges,
-            aheadCommitCount: local.aheadCommitCount,
-            hasUpstream: local.hasUpstream,
-            upstreamRemoteName: local.upstreamRemoteName,
-            upstreamBranchName: local.upstreamBranchName,
-            headRemoteName: candidate.name,
-            headRemoteOwner: headRemote.owner,
-            upstreamAheadCommitCount: local.upstreamAheadCommitCount,
-            needsPush: local.needsPush
-        )
+        return local.withHeadRemote(name: candidate.name, owner: headRemote.owner)
     }
 
     private static func headRemoteCandidate(for local: ReviewLoopLocalState, remotes: [GitRemote]) -> GitRemote? {

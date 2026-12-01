@@ -9,17 +9,21 @@ struct ReviewLoopStateTests {
         let provider = FakeCodeHostProvider(kind: .github)
         let state = ReviewLoopState(worktreePath: URL(fileURLWithPath: "/tmp/alas-upstream-review"), baseBranch: "main",
             providerRegistry: CodeHostProviderRegistry(providers: [.github: provider]))
-        let local = ReviewLoopLocalState(
+        var local = ReviewLoopLocalState(
             branchName: "local-feature", headSHA: "abc", baseBranch: "main",
             hasWorkingTreeChanges: false, hasStagedChanges: false, aheadCommitCount: 0,
             hasUpstream: true, upstreamRemoteName: "origin", upstreamBranchName: "review-feature", needsPush: false
         )
+        local.behindBase = ReviewLoopBehindBase(ref: "origin/main", count: 3)
         provider.requestForBranch["review-feature"] = Self.makeReviewRequest(remote: Self.makeRemote(), checks: [])
 
         await state.refresh(local: local, remotes: [Self.makeGitHubRemote()])
 
         #expect(provider.lookupTargets.last?.branch == "review-feature")
         #expect(state.snapshot?.reviewRequest?.number == 42)
+        // Setting the head remote keeps the rest, the host's behind-base read included.
+        #expect(state.snapshot?.local.headRemoteName == "origin")
+        #expect(state.snapshot?.local.behindBase == ReviewLoopBehindBase(ref: "origin/main", count: 3))
     }
 
     @Test func drawerAcknowledgesOnlyExplicitExpansionOfLoadedReviewRequest() async throws {
