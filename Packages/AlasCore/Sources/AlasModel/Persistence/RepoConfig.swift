@@ -24,13 +24,15 @@ public struct RepoConfig: Equatable, Sendable {
     public var mcpServers: [ProjectMCPServer]
     /// Whether new worktrees get a macOS VM, unless the project says otherwise.
     public var vmForNewWorktrees: Bool?
+    /// Steps a person completes in each worktree VM after its clean point.
+    public var vmSignIn = VMSignInSteps()
 
     public static let repoServerIDPrefix = "repo:"
     /// The worktree VM guest setup script, read from the primary checkout.
     public static let vmSetupScriptPath = ".alas/vm-setup.sh"
 
     public var isEmpty: Bool {
-        icon == nil && defaultAgent == nil && mcpServers.isEmpty && vmForNewWorktrees == nil
+        icon == nil && defaultAgent == nil && mcpServers.isEmpty && vmForNewWorktrees == nil && vmSignIn.isEmpty
     }
 
     public init(
@@ -46,7 +48,7 @@ public struct RepoConfig: Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case icon, defaultAgent, mcpServers, vmForNewWorktrees
+        case icon, defaultAgent, mcpServers, vmForNewWorktrees, vmSignIn
     }
 
     private struct VersionProbe: Decodable {
@@ -73,6 +75,41 @@ public struct RepoConfig: Equatable, Sendable {
         public init(name: String, transport: ProjectMCPTransport) {
             self.name = name
             self.transport = transport
+        }
+    }
+
+    private struct RawStep: Decodable {
+        var id: String
+        var title: String
+        var check: String?
+        var instructions: String?
+    }
+
+    private struct TolerantStep: Decodable {
+        let step: RawStep?
+        init(from decoder: Decoder) throws { step = try? RawStep(from: decoder) }
+    }
+
+    /// Each guest's list decodes on its own, so a bad `linux` keeps `macos`.
+    private struct RawSignIn: Decodable {
+        let steps: VMSignInSteps
+        private enum Keys: String, CodingKey { case macos, linux }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            func list(_ key: Keys) -> [VMSignInStep] {
+                let entries = (try? c.decodeIfPresent([TolerantStep].self, forKey: key)) ?? nil
+                var seen = Set<String>()
+                return (entries ?? []).compactMap { entry in
+                    guard let raw = entry.step else { return nil }
+                    func trimmed(_ value: String?) -> String? {
+                        value.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+                    }
+                    guard let id = trimmed(raw.id), let title = trimmed(raw.title), seen.insert(id).inserted else { return nil }
+                    return VMSignInStep(id: id, title: title, check: trimmed(raw.check), instructions: trimmed(raw.instructions))
+                }
+            }
+            steps = VMSignInSteps(macOS: list(.macos), linux: list(.linux))
         }
     }
 
@@ -106,6 +143,8 @@ public struct RepoConfig: Equatable, Sendable {
         defaultAgent = agent.flatMap { $0.isEmpty ? nil : $0 }
 
         vmForNewWorktrees = (try? raw.container.decodeIfPresent(Bool.self, forKey: .vmForNewWorktrees)) ?? nil
+
+        vmSignIn = (try? raw.container.decodeIfPresent(RawSignIn.self, forKey: .vmSignIn))?.steps ?? VMSignInSteps()
 
         let entries = (try? raw.container.decodeIfPresent([TolerantServer].self, forKey: .mcpServers)) ?? nil
         var seen = Set<String>()
