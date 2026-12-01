@@ -44,6 +44,9 @@ extension AppState {
         guard VMIdentity.projectDraftID(recordID: recordID) == nil else { return }
         // The VM started again after all: a failed restart is no longer news.
         if case .notRestarted = vmCleanPointIssues[recordID] { vmCleanPointIssues[recordID] = nil }
+        // A start is a cold boot or a restore of the clean point's state: a VM whose playbook run
+        // may still go on is never paused, so no start brings that run back.
+        vmPlaybookMayStillRun.remove(recordID)
         let firstBootPending = vmManager.isFirstBootPending(recordID: recordID)
         guard WorktreeVMManager.runsFirstBootSetup(
             recordID: recordID, firstBootPending: firstBootPending,
@@ -138,6 +141,9 @@ extension AppState {
     /// without running the playbook, after the playbook that last succeeded in the VM, if any.
     /// `playbookFingerprint` is the clean point's otherwise.
     func saveVMCleanPoint(recordID: String, playbookFingerprint: String?) async throws {
+        guard !vmPlaybookMayStillRun.contains(recordID) else {
+            throw WorktreeVMManager.VMError(message: "Restart the VM first: its playbook may still be running")
+        }
         guard let run = beginVMSetupRun(recordID) else { return }
         defer { endVMSetupRun(recordID, run) }
         let vm = VMIdentity.parse(recordID: recordID)
@@ -153,9 +159,10 @@ extension AppState {
         vmCleanPointTaken(recordID: recordID)
     }
 
-    /// Starts a setup run for VM `recordID`; nil while one is going.
+    /// Starts a setup run for VM `recordID`; nil while one is going, or while a playbook run the
+    /// guest couldn't stop may still change the VM.
     private func beginVMSetupRun(_ recordID: String) -> UUID? {
-        guard vmSetupRuns[recordID] == nil else { return nil }
+        guard vmSetupRuns[recordID] == nil, !vmPlaybookMayStillRun.contains(recordID) else { return nil }
         let run = UUID()
         vmSetupRuns[recordID] = run
         return run

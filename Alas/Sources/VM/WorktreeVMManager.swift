@@ -138,8 +138,9 @@ final class WorktreeVMManager {
     @ObservationIgnored var onVMDeleted: (String) -> Void = { _ in }
     /// Clones a clean point file into the bundle; tests make it fail.
     @ObservationIgnored var cloneCleanFile: (URL, URL) throws -> Void = { try VMBundle.cloneFile($0, to: $1) }
-    /// Whether VM `id` runs its project's first-boot setup. Such a VM is never offered to pause for
-    /// a slot, and quitting stops it instead of pausing it, so its setup runs again on the next start.
+    /// Whether VM `id` runs its project's first-boot setup, or a playbook run the guest couldn't
+    /// stop may still change it. Such a VM is never paused (idle, for a slot, or on quit, which
+    /// stops it instead), so its setup runs again on the next start and no resume brings back a run.
     @ObservationIgnored var isRunningSetup: (String) -> Bool = { _ in false }
     /// The local Git project id of this worktree, including when it has no playbook.
     @ObservationIgnored var projectVMOwner: (String) -> String? = { _ in nil }

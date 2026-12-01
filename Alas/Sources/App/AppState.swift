@@ -2305,7 +2305,12 @@ final class AppState {
             self?.forgetVMSetup(recordID: recordID)
         }
         vmManager.onVMStarted = { [weak self] recordID in self?.vmStarted(recordID: recordID) }
-        vmManager.isRunningSetup = { [weak self] recordID in self?.vmSetupsRunning.contains(recordID) ?? false }
+        // A VM whose playbook run the guest couldn't stop counts as in setup too: pausing would save
+        // that run in its memory and resume it, so it is only ever stopped, which ends the run.
+        vmManager.isRunningSetup = { [weak self] recordID in
+            guard let self else { return false }
+            return vmSetupsRunning.contains(recordID) || vmPlaybookMayStillRun.contains(recordID)
+        }
         vmManager.projectVMOwner = { [weak self] worktreeID in
             guard let self, let project = projectAndWorktree(withWorktreeId: worktreeID)?.project,
                   project.host == nil, !project.isFolder else { return nil }

@@ -484,7 +484,10 @@ struct VirtualMachineTabView: View {
     /// The ⋯ menu's clean point and reset items, disabled while one is under way.
     @ViewBuilder
     private func cleanPointItems(newPlaybook: Bool) -> some View {
+        // A playbook run the guest couldn't stop may still change the VM: only a restart or a reset
+        // ends it, so saving or running setup waits until then.
         let busy = vms.diskOperations.contains(recordID) || state.vmSetupsRunning.contains(recordID)
+        let mayStillRun = state.vmPlaybookMayStillRun.contains(recordID)
         let hasCleanPoint = record.cleanPoint != nil
         Button(action: resetToClean) {
             Text("Reset to clean")
@@ -498,10 +501,10 @@ struct VirtualMachineTabView: View {
         }
         .disabled(busy)
         Button("Save clean point now", action: saveCleanPoint)
-            .disabled(busy || !canSaveCleanPoint)
+            .disabled(busy || mayStillRun || !canSaveCleanPoint)
         if newPlaybook {
             Button("Run the new playbook") { runSetup() }
-                .disabled(busy || ownVM == nil)
+                .disabled(busy || mayStillRun || ownVM == nil)
         }
     }
 
