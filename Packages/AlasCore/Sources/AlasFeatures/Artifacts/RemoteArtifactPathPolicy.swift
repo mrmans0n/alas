@@ -4,8 +4,8 @@ import AlasModel
 import AlasPlatform
 
 /// Reads `path` inside `folder` on Machine `host` with at most `maxBytes + 1`
-/// bytes transferred: `RemotePathContainment.containedRead` over SSH, or the
-/// same script in a local shell for tests. Paths are Alas's virtual spelling.
+/// bytes transferred: `RemoteArtifactPathPolicy.sshRead`, or the same script
+/// in a local shell for tests. Paths are Alas's virtual spelling.
 public typealias RemoteArtifactRead = @Sendable (_ host: String, _ path: String, _ folder: String, _ maxBytes: Int)
     async throws -> RemotePathContainment.ContainedReadOutcome
 
@@ -13,6 +13,15 @@ public typealias RemoteArtifactRead = @Sendable (_ host: String, _ path: String,
 /// the spelling; the Machine checks containment, symlinks and the file type
 /// physically in the same script that reads the bytes.
 public enum RemoteArtifactPathPolicy {
+    /// `RemotePathContainment.containedRead` by the rules of a local publish:
+    /// a final symlink is `.symlink` wherever it points, and a folder that
+    /// does not exist means the file does not either.
+    public static let sshRead: RemoteArtifactRead = { host, path, folder, maxBytes in
+        try await RemotePathContainment.containedRead(
+            host: host, path: path, worktreeRoot: folder, maxBytes: maxBytes, followingFinalSymlink: false,
+            missingRootIsMissing: true)
+    }
+
     /// The Artifacts Folder of a Machine owner whose root is a virtual `RemotePath`.
     public static func folder(ownerRoot: String) -> String {
         ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: ownerRoot)).standardizedFileURL.path

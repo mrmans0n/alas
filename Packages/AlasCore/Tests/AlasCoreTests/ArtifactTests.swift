@@ -1543,8 +1543,8 @@ private struct ArtifactsAPIFixture {
     }
 }
 
-/// `RemotePathContainment.containedRead` with a local shell in place of ssh:
-/// the same lexical check, the same script with the host's virtual prefix
+/// `RemoteArtifactPathPolicy.sshRead` with a local shell in place of ssh: the
+/// same lexical check, the same script with the host's virtual prefix
 /// stripped as the SSH boundary strips it, and the same parse. Records how
 /// many bytes each read sent back.
 private actor LocalShellMachine {
@@ -1559,7 +1559,9 @@ private actor LocalShellMachine {
             let target = try RemotePathContainment.lexicallyResolveInsideWorktree(path: path, worktreeRoot: folder)
             let script = RemotePath.stripping(
                 host: host,
-                in: RemotePathContainment.containedReadScript(path: target, worktreeRoot: folder, maxBytes: maxBytes))
+                in: RemotePathContainment.containedReadScript(
+                    path: target, worktreeRoot: folder, maxBytes: maxBytes, followingFinalSymlink: false,
+                    missingRootIsMissing: true))
             let result = try await Process.runData("/bin/sh", args: ["-c", script])
             await self.record(result.stdout.count)
             return RemotePathContainment.parseContainedReadResult(
@@ -1618,6 +1620,9 @@ private struct MachineArtifactsFixture {
             "checkout-1": .workspaceCheckout(checkout.id, .ssh("mini")),
         ]
         environment.checkouts = [checkout.id: checkout]
+        try FileManager.default.createSymbolicLink(
+            at: files.folder.appendingPathComponent("reports-link"),
+            withDestinationURL: files.folder.appendingPathComponent("reports"))
     }
 
     var checkoutOwner: SessionOwnerID { .workspaceCheckout(checkout.id, .ssh("mini")) }
@@ -1671,6 +1676,8 @@ private struct MachineArtifactsFixture {
         ("$ROOT/.alas/secret.txt", "outside_artifacts_folder", false),
         (".hidden.html", "not_found", false),
         ("keys/id", "outside_artifacts_folder", true),
+        ("keys", "symlink", true),
+        ("reports-link", "symlink", true),
         ("link.html", "symlink", true),
         ("missing.html", "not_found", true),
         ("reports", "unreadable", true),
@@ -1686,6 +1693,19 @@ private struct MachineArtifactsFixture {
 
         #expect(await fixture.shell.transfers == (reachesTheMachine ? [0] : []))
         #expect(fixture.api.library(forOwnerKey: fixture.worktree.id).artifacts.isEmpty)
+    }
+
+    @Test func aMissingArtifactsFolderMeansNoFile() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.files.folder)
+
+        let error = await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.publish("status.html")
+        }
+
+        #expect(error?.code == "not_found")
+        #expect(await fixture.shell.transfers == [0])
     }
 
     @Test func aLargeFileIsTooLargeWithoutCrossingTheLimit() async throws {

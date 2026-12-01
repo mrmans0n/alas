@@ -103,7 +103,8 @@ public enum RemotePathContainment: Sendable {
     /// directory; 10 = missing target without following a final symlink; 11 =
     /// symlink resolution or `stat` failed; 12 = resolves to something other
     /// than a regular file (a FIFO, socket, or device — reading one of these
-    /// would otherwise block indefinitely).
+    /// would otherwise block indefinitely); 13 = the root is not a directory,
+    /// only with `missingRootIsMissing`, and parsed as `.missing`.
     public enum ContainedReadOutcome: Equatable, Sendable {
         case ok(byteSize: Int, prefix: Data)
         case outsideWorktree
@@ -147,16 +148,35 @@ public enum RemotePathContainment: Sendable {
     /// narrowing. A fully atomic remote primitive would require a small
     /// remote-side helper program doing `openat`-per-component plus
     /// `O_NOFOLLOW`, which is out of scope here.
-    public static func containedReadScript(path: String, worktreeRoot: String, maxBytes: Int) -> String {
-        let probe = containmentExcludingGitProbeCommand(path: path, worktreeRoot: worktreeRoot)
+    ///
+    /// `followingFinalSymlink: false` resolves only the parent and checks the
+    /// last component itself, so a symlink there is `.symlink` whatever it
+    /// points at (a directory, or outside the root). `missingRootIsMissing`
+    /// reports a root that does not exist as `.missing` instead of `.unreadable`.
+    /// The defaults keep the behavior worktree file reads rely on.
+    public static func containedReadScript(
+        path: String, worktreeRoot: String, maxBytes: Int, followingFinalSymlink: Bool = true,
+        missingRootIsMissing: Bool = false
+    ) -> String {
+        let probeTarget = followingFinalSymlink ? path : (path as NSString).deletingLastPathComponent
+        let probe = containmentExcludingGitProbeCommand(path: probeTarget, worktreeRoot: worktreeRoot)
         // `containmentExcludingGitProbeCommand` ends in `exit 0` on success
         // with `$full_phys` holding the resolved, contained, non-`.git`
         // path. Splice the read logic in place of that final `exit 0` so it
         // runs in the SAME shell, against the SAME `full_phys` variable,
         // rather than a separate script/round trip.
-        let probeWithoutFinalExit = probe.hasSuffix("exit 0")
+        var probeWithoutFinalExit = probe.hasSuffix("exit 0")
             ? String(probe.dropLast("exit 0".count))
             : probe
+        if !followingFinalSymlink {
+            // The last component joins the resolved parent unresolved, so the
+            // `[ -L ]` below sees it as it is.
+            let name = SSHCommand.shellQuote((path as NSString).lastPathComponent)
+            probeWithoutFinalExit += "case \(name) in .[Gg][Ii][Tt]) exit 7 ;; esac; full_phys=\"$full_phys\"/\(name); "
+        }
+        if missingRootIsMissing {
+            probeWithoutFinalExit = "[ -d \(SSHCommand.shellQuote(worktreeRoot)) ] || exit 13; " + probeWithoutFinalExit
+        }
         // Reads ONE byte past `maxBytes`: `stat`'s size header can go stale
         // if the file grows between it and this `head` call (a concurrently
         // running remote process, e.g. the very agent whose worktree this
@@ -189,11 +209,16 @@ public enum RemotePathContainment: Sendable {
     /// its actual size — `head -c` stops the remote `head` process itself,
     /// so an oversized file never gets fully read remotely just to be told
     /// "too large".
-    public static func containedRead(host: String, path: String, worktreeRoot: String, maxBytes: Int) async throws -> ContainedReadOutcome {
+    public static func containedRead(
+        host: String, path: String, worktreeRoot: String, maxBytes: Int, followingFinalSymlink: Bool = true,
+        missingRootIsMissing: Bool = false
+    ) async throws -> ContainedReadOutcome {
         let target = try lexicallyResolveInsideWorktree(path: path, worktreeRoot: worktreeRoot)
         let result = try await RemoteExec.runData(
             host: host, cwd: nil,
-            command: containedReadScript(path: target, worktreeRoot: worktreeRoot, maxBytes: maxBytes))
+            command: containedReadScript(
+                path: target, worktreeRoot: worktreeRoot, maxBytes: maxBytes,
+                followingFinalSymlink: followingFinalSymlink, missingRootIsMissing: missingRootIsMissing))
         if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
             throw RemoteFileAccessError.connectionFailed(result.stderr)
         }
@@ -288,7 +313,7 @@ public enum RemotePathContainment: Sendable {
             return .symlink
         case 9:
             return .directory
-        case 10:
+        case 10, 13:
             return .missing
         default:
             return .unreadable
