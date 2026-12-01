@@ -582,8 +582,9 @@ public final class AlasCoreContext {
     /// built-in `alas` MCP server and CLI env. `onTurnCompleted` hears every
     /// turn that ends, and `onChildBlocked` every request a session stops on.
     /// `delegationPeerNames` names the paired Macs a new root session may be
-    /// told about. The last three replace where sessions are stored and how
-    /// agents are reached, for a host that does not run real ones.
+    /// told about, and `isFolderWorktree` keeps git out of folder projects. The
+    /// last three replace where sessions are stored and how agents are reached,
+    /// for a host that does not run real ones.
     public static func sessionManagerFactory(
         config: @escaping @MainActor () -> AppConfig,
         onChipsObserved: (@MainActor (_ agentId: String, _ host: String?, _ chips: ACPChipState) -> Void)? = nil,
@@ -591,6 +592,7 @@ public final class AlasCoreContext {
         onTurnCompleted: ((ACPTurnCompletion) -> Void)? = nil,
         onChildBlocked: ((ACPChildBlocker) -> Void)? = nil,
         delegationPeerNames: (@MainActor () -> [String])? = nil,
+        isFolderWorktree: @escaping @MainActor (Worktree) -> Bool = { _ in false },
         sessionsDB: @escaping (SessionOwnerID) -> URL = { Paths.acpSessionsDB(for: $0) },
         setupEvaluator: ACPSessionManager.ACPSetupEvaluator? = nil,
         connectionFactory: ACPSessionManager.ACPConnectionFactory? = nil
@@ -621,11 +623,17 @@ public final class AlasCoreContext {
             manager.sessionHooksProvider = { config().agents.sessionHooks(for: $0) }
             manager.remoteServerIdProvider = { config().remote.serverId }
             if let delegationPeerNames { manager.delegationPeerNamesProvider = delegationPeerNames }
-            manager.remoteArtifactsExclusion = {
-                await ArtifactFolderGitExclusion.shared.ensure(host: $0, worktreePath: $1)
+            // A folder project runs no git, even when its folder is a repository's root.
+            let excludesArtifacts = !isFolderWorktree(worktree)
+            if excludesArtifacts {
+                manager.remoteArtifactsExclusion = {
+                    await ArtifactFolderGitExclusion.shared.ensure(host: $0, worktreePath: $1)
+                }
             }
             if let alasTools {
-                manager.alasCLIEnvProvider = { await alasTools.environment(worktreePath: $0, sessionId: $1) }
+                manager.alasCLIEnvProvider = {
+                    await alasTools.environment(worktreePath: $0, sessionId: $1, excludesArtifacts: excludesArtifacts)
+                }
             }
             return manager
         }

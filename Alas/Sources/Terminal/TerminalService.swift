@@ -275,14 +275,15 @@ final class TerminalService {
         // Alas restarts, so zmx-persisted shells keep delivering hooks
         // to the live socket on the next launch.
         let perSessionSocket = remoteHost == nil ? socketPathProvider?(sessionId) : nil
-        if let remoteHost {
-            if !project.isFolder {
+        // A folder project runs no git, even when its folder is a repository's root.
+        if !project.isFolder {
+            if let remoteHost {
                 let worktreePath = worktree.path.path
                 Task { await ArtifactFolderGitExclusion.shared.ensure(host: remoteHost, worktreePath: worktreePath) }
+            } else {
+                let worktreeURL = worktree.path
+                Task { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
             }
-        } else {
-            let worktreeURL = worktree.path
-            Task { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
         }
         var env = EnvBuilder.build(
             project: project, worktree: worktree, sessionId: sessionId,
