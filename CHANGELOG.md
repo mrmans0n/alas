@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Keep artifacts.** Keep an artifact from its rail row or its tab so it outlives its worktree or Workspace Checkout. Deleting a worktree or forgetting a checkout now deletes its other artifacts, and the rail's Kept section lists the kept artifacts of the whole Project or Workspace, including ones from worktrees that are gone. The artifact tab can save a copy of what it shows, open it in the browser (HTML) or its default app, or copy its source.
 - **Alas Lite for Linux desktops.** Releases now include Alas Lite, an AppImage and a `.deb` (x64 and arm64) that opens a headless host's web client in their own window, with native menus, a spelling-aware context menu, links in the default browser, a remembered window size, and notifications even from a plain-http LAN host.
 
+### 🐛 Fixes
+
+- **Agent adapters install with a distro's npm.** When npm can't write its global folder, as with Debian's or Ubuntu's Node.js, installing a Claude, Codex or Pi adapter now sets npm's prefix to `~/.local` and installs there, instead of failing with `EACCES`. Install errors no longer include npm's stack trace.
+
 ## [0.24.12] - 2026-11-30
 
 ### ✨ Features
