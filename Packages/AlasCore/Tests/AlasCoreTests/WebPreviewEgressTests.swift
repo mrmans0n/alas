@@ -93,10 +93,10 @@ struct WebPreviewEgressTests {
             onBlocked: { host, _, refusal in blocked.withLock { $0.append("\(host): \(refusal.description)") } }
         )
         defer { proxy.stop() }
-        let port = try await proxy.start()
+        let port = try await proxy.listen()
         let target = request.contains("blocked") || request.contains("::1") ? loopback.port : echo.port
         let authorization = credentials ?? Self.authorization(proxy)
-        let client = try await TestClient.connect(host: "127.0.0.1", port: Int(port), sending:
+        let client = try await TestClient.connect(host: "127.0.0.1", port: port, sending:
             Data("\(request.replacingOccurrences(of: "{port}", with: "\(target)"))\r\nHost: x\r\n\(authorization)\r\n".utf8))
         try await eventually { String(decoding: client.received.bytes, as: UTF8.self).contains("\r\n\r\n") }
         #expect(String(decoding: client.received.bytes, as: UTF8.self).hasPrefix("HTTP/1.1 \(status) "))
@@ -146,7 +146,7 @@ struct WebPreviewEgressTests {
         let lan = try Self.lanAddress()
         let proxy = WebPreviewEgressProxy(resolve: { _ in [lan] }, localAddresses: { [] }, onBlocked: { _, _, _ in })
         defer { proxy.stop() }
-        let proxyPort = try await Int(proxy.start())
+        let proxyPort = try await proxy.listen()
         let request = Data("CONNECT host.invalid:\(UInt16(bigEndian: address.sin_port)) HTTP/1.1\r\n\(Self.authorization(proxy))\r\nGET / HTTP/1.0\r\n\r\n".utf8)
         var clients: [TestClient] = []
         for _ in 0..<4 {
@@ -167,7 +167,7 @@ struct WebPreviewEgressTests {
         let first = try #require(WebPreviewEgressPolicy.address("192.0.2.1"))
         proxy.upstreamEndpoint = { address, _ in .hostPort(host: "127.0.0.1", port: .init(integerLiteral: UInt16(address == first ? refusedPort : echo.port))) }
         defer { proxy.stop() }
-        let client = try await TestClient.connect(host: "127.0.0.1", port: Int(proxy.start()), sending:
+        let client = try await TestClient.connect(host: "127.0.0.1", port: proxy.listen(), sending:
             Data("CONNECT two.invalid:80 HTTP/1.1\r\n\(Self.authorization(proxy))\r\nping".utf8))
         try await eventually { String(decoding: client.received.bytes, as: UTF8.self).hasSuffix("\r\n\r\nping") }
         #expect(String(decoding: client.received.bytes, as: UTF8.self).hasPrefix("HTTP/1.1 200 "))
@@ -194,7 +194,7 @@ struct WebPreviewEgressTests {
             localAddresses: { [] }, onBlocked: { _, _, _ in }
         )
         defer { proxy.stop() }
-        let port = try await Int(proxy.start())
+        let port = try await proxy.listen()
         let names = WebPreviewEgressProxy.maxResolutions + 2
         var clients: [TestClient] = []
         for index in 0..<names {
@@ -241,7 +241,7 @@ struct WebPreviewEgressTests {
         let proxy = WebPreviewEgressProxy(resolve: { _ in [lan] }, localAddresses: { [] }, maxTunnels: 1,
                                           linger: linger, onBlocked: { _, _, _ in })
         defer { proxy.stop() }
-        let port = try await Int(proxy.start())
+        let port = try await proxy.listen()
         let held = try await TestClient.connect(host: "127.0.0.1", port: port, sending:
             Data("CONNECT host.invalid:\(UInt16(bigEndian: address.sin_port)) HTTP/1.1\r\n\(Self.authorization(proxy))\r\n".utf8))
         // The upstream's end reached the client, which keeps its side open.
@@ -274,7 +274,7 @@ struct WebPreviewEgressTests {
                 lookup.resume(returning: nil)
             }
         }
-        let port = try await Int(proxy.start())
+        let port = try await proxy.listen()
         let request = Data("CONNECT held.invalid:443 HTTP/1.1\r\n\(Self.authorization(proxy))\r\n".utf8)
         var held: [TestClient] = []
         for _ in 0..<2 {
@@ -297,6 +297,13 @@ struct WebPreviewEgressTests {
 
     private static func authorization(_ proxy: WebPreviewEgressProxy) -> String {
         "Proxy-Authorization: Basic \(Data("\(WebPreviewEgressProxy.username):\(proxy.password)".utf8).base64EncodedString())\r\n"
+    }
+}
+
+private extension WebPreviewEgressProxy {
+    /// `start()`, with a failure that says it was the proxy's listener.
+    func listen() async throws -> Int {
+        try await SocketStepError.labeling("egress proxy listen on 127.0.0.1") { Int(try await start()) }
     }
 }
 #endif

@@ -321,17 +321,28 @@ final class EchoServer: Sendable {
         listener = try TCP.listener(host: host, port: 0)
     }
 
+    /// Throws a `SocketStepError` naming `host` if the listener can't bind.
     static func start(host: TCPHost = .loopbackV4) async throws -> EchoServer {
-        let server = try EchoServer(host: host)
+        let step = "echo server listen on \(host)"
+        let server = try SocketStepError.labeling(step) { try EchoServer(host: host) }
+        let failure = Mutex<(any Error)?>(nil)
         server.listener.start(queue: server.queue, onState: { [weak server] state in
-            if case .ready(let port) = state { server?.boundPort.withLock { $0 = Int(port) } }
+            switch state {
+            case .ready(let port): server?.boundPort.withLock { $0 = Int(port) }
+            case .failed(let error): failure.withLock { $0 = $0 ?? error }
+            case .cancelled: break
+            }
         }, onConnection: { [weak server] connection in
             guard let server else { return connection.cancel() }
             server.acceptedCount.withLock { $0 += 1 }
             connection.start(queue: server.queue) { _ in }
             server.echo(connection)
         })
-        try await eventually { server.port != 0 }
+        try await eventually { server.port != 0 || failure.withLock { $0 } != nil }
+        if server.port == 0, let error = failure.withLock({ $0 }) {
+            server.stop()
+            throw SocketStepError(step: step, underlying: error)
+        }
         return server
     }
 
@@ -346,6 +357,23 @@ final class EchoServer: Sendable {
                 echo(connection)
             }
         }
+    }
+}
+
+/// A socket fixture's failure, naming the step and endpoint. The error alone,
+/// such as `EADDRINUSE`, doesn't say whether a listener or a connection failed.
+struct SocketStepError: Error, CustomStringConvertible {
+    let step: String
+    let underlying: any Error
+
+    var description: String { "\(step) failed: \(underlying)" }
+
+    static func labeling<T>(_ step: String, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch { throw SocketStepError(step: step, underlying: error) }
+    }
+
+    static func labeling<T>(_ step: String, _ body: () async throws -> T) async throws -> T {
+        do { return try await body() } catch { throw SocketStepError(step: step, underlying: error) }
     }
 }
 
@@ -374,7 +402,7 @@ final class TestClient: Sendable {
                     ready.resume()
                 case .failed(let error):
                     connection.cancel()
-                    pending.withLock { $0.take() }?.resume(throwing: error)
+                    pending.withLock { $0.take() }?.resume(throwing: SocketStepError(step: "connect to \(host):\(port)", underlying: error))
                 case .cancelled:
                     pending.withLock { $0.take() }?.resume(throwing: CancellationError())
                 }
