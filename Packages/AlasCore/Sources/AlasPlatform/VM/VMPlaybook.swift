@@ -80,9 +80,17 @@ public enum VMPlaybookResolver {
                 return .invalid("\(relativeDirectory)/ resolves outside the repository.")
             }
         }
-        // Relative paths; symlinked directories are listed, not entered.
-        guard let listed = try? fm.subpathsOfDirectory(atPath: directory.path) else {
+        // Relative paths; symlinked directories are listed, not entered. Streamed so an
+        // oversized tree is rejected without walking all of it.
+        guard let enumerator = fm.enumerator(atPath: directory.path) else {
             return .invalid("\(relativeDirectory)/ couldn't be read.")
+        }
+        var listed: [String] = []
+        while let path = enumerator.nextObject() as? String {
+            guard listed.count < limits.files else {
+                return .invalid("\(relativeDirectory)/ has more than \(limits.files) files and folders.")
+            }
+            listed.append(path)
         }
         let names = entryNames(guest)
         let other = entryNames(guest == .macOS ? .linux : .macOS)
@@ -114,9 +122,6 @@ public enum VMPlaybookResolver {
             if type == .typeDirectory { continue }
             guard let resolved = RepoConfigStore.confinedRegularFile(url, under: directory, checkout: checkout) else {
                 return .invalid("\(relativeDirectory)/\(path) isn't a regular file inside \(relativeDirectory)/.")
-            }
-            guard files.count < limits.files else {
-                return .invalid("\(relativeDirectory)/ has more than \(limits.files) files.")
             }
             let size = ((try? fm.attributesOfItem(atPath: resolved.path))?[.size] as? Int) ?? 0
             total += size
