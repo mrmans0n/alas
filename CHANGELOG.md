@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 🐛 Fixes
 
 - **Former Workspaces keep their identity.** Deleting a Workspace now records it on the surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts instead of being split per checkout.
+- **Agent adapters install with a distro's npm.** When npm can't write its global folder, as with Debian's or Ubuntu's Node.js, installing a Claude, Codex or Pi adapter now sets npm's prefix to `~/.local` and installs there, instead of failing with `EACCES`. Install errors no longer include npm's stack trace.
 
 ## [0.24.12] - 2026-11-30
 

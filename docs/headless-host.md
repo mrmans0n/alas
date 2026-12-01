@@ -227,8 +227,13 @@ Homebrew's, so adapters installed through nvm, fnm, asdf or mise work, launchd
 agent included.
 
 When a Claude, Codex or Pi session on the host is missing its adapter, a paired
-Mac shows **Install** next to the error. The host installs the adapter with its
-`npm` and connects the session again; hosts older than this show only the error.
+Mac, the phone app and the web client show **Install** next to the error. The
+host installs the adapter with its `npm` and connects the session again; hosts
+older than this show only the error. It needs Node.js and npm on the host
+(`apt install nodejs npm` on Debian and Ubuntu). When npm can't write its global
+folder, as with a distro's Node.js, where `/usr/local` belongs to root, the host
+sets npm's prefix to `~/.local` (`npm config set prefix ~/.local`) and installs
+there instead.
 
 To install agents from the [ACP registry](https://agentclientprotocol.com) on a
 Mac without the app:

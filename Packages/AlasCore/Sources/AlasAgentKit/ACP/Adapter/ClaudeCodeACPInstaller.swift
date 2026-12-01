@@ -28,8 +28,8 @@ public struct ClaudeCodeACPInstaller: ACPAdapterInstaller {
     public func install() async throws {
         // Fetch and install the replacement before removing the working
         // adapter. `--force` permits replacing the shared global bin link.
-        let (status, stderr) = try await runner(
-            "npm", ["install", "-g", "--force", ACPManagedAdapterDescriptor.claude.packageName])
+        let (status, stderr) = try await NpmGlobalInstall.run(
+            ["install", "-g", "--force", ACPManagedAdapterDescriptor.claude.packageName], runner: runner)
         if status != 0 { throw ACPInstallError.nonZeroExit(status, stderr: stderr) }
 
         for packageName in ACPManagedAdapterDescriptor.claude.legacyPackageNames {
