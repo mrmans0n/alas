@@ -511,6 +511,9 @@ private struct NativePeerWorktreeRow: View, Equatable {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 // A pull action is waiting, so this stays through every state.
                 ForEach(WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems), id: \.text) { upstreamView($0) }
+                // A pull stopped on a conflict leaves the checkout mid-rebase,
+                // without an upstream to count against: the error stays here.
+                if upstreamStatus == nil, let pullError { pullFailedNote(pullError) }
                 agentBadges
             }
             .frame(minHeight: HarnessSessionBadge.diameter)
@@ -686,6 +689,15 @@ private struct NativePeerWorktreeRow: View, Equatable {
         upstreamStatus = read
     }
 
+    private func pullFailedNote(_ error: String) -> some View {
+        Text("Pull failed")
+            .font(scale.metaFont)
+            .foregroundColor(theme.color("del"))
+            .fixedSize()
+            .help("Pull failed: \(error)")
+            .accessibilityLabel("Pull failed: \(error)")
+    }
+
     /// `WorktreeRowView.upstreamView`: behind is a pull button, ahead a label.
     @ViewBuilder
     private func upstreamView(_ item: WorktreeUpstreamStatus.SubtitleItem) -> some View {
@@ -823,6 +835,7 @@ private struct NativePeerWorktreeRow: View, Equatable {
             parts.append(worktree.consoles.count == 1 ? "1 console" : "\(worktree.consoles.count) consoles")
         }
         parts += upstreamItems.map(\.accessibilityLabel)
+        if upstreamStatus == nil, let pullError { parts.append("Pull failed: \(pullError)") }
         parts.append("\(peerName) peer worktree")
         return parts.joined(separator: ", ")
     }
