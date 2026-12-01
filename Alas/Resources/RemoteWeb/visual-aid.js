@@ -336,43 +336,50 @@
 
   // For a full document that paints an opaque background but lets its text inherit the theme's color from the
   // root: near-black or near-white, whichever reads better on that background, or null when the inherited color
-  // already contrasts enough (3:1) or the background is not one opaque color. `backgrounds` are computed colors
-  // from the innermost element out (body, then root); the first that paints anything decides. The same function
-  // as RemoteVisualAidWebPolicy.readableTextFunction on the Mac and iPhone.
+  // already contrasts enough (3:1) or the background is not one opaque color. Colors are sRGB [r, g, b, alpha],
+  // 0-255 and 0-1, or null; `backgrounds` go from the innermost element out (body, then root), and the first that
+  // paints anything decides. The same function as RemoteVisualAidWebPolicy.readableTextFunction on the Mac and
+  // iPhone.
   function readableText(backgrounds, text) {
-    const parse = (value) => {
-      const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(value || "");
-      if (!m) return null;
-      const alpha = m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1);
-      return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha };
-    };
     const luminance = ([r, g, b]) => {
       const linear = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
       return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
     };
     const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
-    const painted = backgrounds.map(parse).find((color) => color && color.alpha > 0);
-    if (!painted || painted.alpha < 1) return null;
-    const background = luminance(painted.rgb);
-    const inherited = parse(text);
-    if (inherited && contrast(luminance(inherited.rgb), background) >= 3) return null;
+    const painted = backgrounds.find((color) => color && color[3] > 0);
+    if (!painted || painted[3] < 1) return null;
+    const background = luminance(painted);
+    if (text && text[3] > 0 && contrast(luminance(text), background) >= 3) return null;
     return contrast(0, background) >= contrast(1, background) ? "#111111" : "#f5f5f5";
   }
 
   // Runs in the document with the DOCUMENT_DEFAULTS_CSS sheet: a second sheet after it, in the same
   // zero-specificity layer, carries readableText's color for the root, so any color rule of the document's own
-  // still wins. It checks once the document's styles apply and again whenever the root's inline style or class
-  // changes. The same as RemoteVisualAidWebPolicy.installReadableTextFunction.
+  // still wins. Computed colors keep the space they were written in (oklch(), color()), so each is painted into
+  // a 1x1 canvas and read back as sRGB. It checks once the document's styles apply and again whenever the root's
+  // inline style or class changes. The same as RemoteVisualAidWebPolicy.installReadableTextFunction.
   function installReadableText(defaults) {
     const override = document.createElement("style");
     defaults.after(override);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const srgb = (value) => {
+      if (!context || !value) return null;
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "transparent";
+      context.fillStyle = value;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
     const check = () => {
       override.textContent = "";
       const root = document.documentElement;
       const body = document.body;
       const color = readableText(
-        [body ? getComputedStyle(body).backgroundColor : "", getComputedStyle(root).backgroundColor],
-        getComputedStyle(body || root).color);
+        [body ? srgb(getComputedStyle(body).backgroundColor) : null, srgb(getComputedStyle(root).backgroundColor)],
+        srgb(getComputedStyle(body || root).color));
       if (color) override.textContent = `@layer alas-defaults { :where(html) { color: ${color}; } }`;
     };
     document.addEventListener("DOMContentLoaded", check);

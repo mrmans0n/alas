@@ -446,18 +446,20 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
 
 // readableText picks text for a document that paints its own background and lets its text inherit the theme's.
 // The same cases as RemoteVisualAidWebPolicyTests.readableText, against the Mac and iPhone copy.
+const clear = [0, 0, 0, 0];
+const themeText = [238, 240, 242, 1];
 for (const [backgrounds, text, expected] of [
-  [["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"], "rgb(238, 240, 242)", "#111111"],
-  [["rgba(0, 0, 0, 0)", "rgb(250, 250, 250)"], "rgb(238, 240, 242)", "#111111"],
-  [["rgb(17, 24, 39)", "rgba(0, 0, 0, 0)"], "rgb(34, 34, 34)", "#f5f5f5"],
-  [["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)"], "rgb(17, 17, 17)", null],
-  [["rgb(119, 119, 119)", "rgba(0, 0, 0, 0)"], "rgb(238, 240, 242)", null],
-  [["rgba(0, 0, 0, 0)", "rgba(0, 0, 0, 0)"], "rgb(238, 240, 242)", null],
-  [["rgba(255, 255, 255, 0.5)", "rgba(0, 0, 0, 0)"], "rgb(238, 240, 242)", null],
-  [["", "rgba(0, 0, 0, 0)"], "rgb(238, 240, 242)", null],
-  [["rgb(255 255 255 / 100%)", ""], "rgb(238 240 242)", "#111111"],
+  [[[255, 255, 255, 1], clear], themeText, "#111111"],
+  [[clear, [250, 250, 250, 1]], themeText, "#111111"],
+  [[[17, 24, 39, 1], clear], [34, 34, 34, 1], "#f5f5f5"],
+  [[[255, 255, 255, 1], clear], [17, 17, 17, 1], null],
+  [[[119, 119, 119, 1], clear], themeText, null],
+  [[clear, clear], themeText, null],
+  [[[255, 255, 255, 0.5], clear], themeText, null],
+  [[null, clear], themeText, null],
+  [[[255, 255, 255, 1], clear], null, "#111111"],
 ]) {
-  assert.equal(V.readableText(backgrounds, text), expected, `${backgrounds} with ${text}`);
+  assert.equal(V.readableText(backgrounds, text), expected, `${JSON.stringify(backgrounds)} with ${text}`);
 }
 
 console.log("visual-aid tests passed");
