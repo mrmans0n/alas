@@ -5869,11 +5869,18 @@ function removeArtifactViewer(restoreFocus) {
   if (restoreFocus && opener && opener.isConnected) opener.focus();
 }
 
-// Escape inside the artifact's sandboxed page, forwarded by its bridge. Only the open viewer's own frame counts.
+// Messages from the artifact's sandboxed page, sent by its bridge. Only the open viewer's own frame counts.
+// Escape closes the viewer. A navigation replaces the frame at once, as for visual aids: waiting for the next
+// document's load would let a stalled page show and run without the artifact's CSP.
 window.addEventListener("message", (event) => {
   const viewer = artifactViewer;
   if (!viewer || !viewer.frame) return;
-  if (RemoteVisualAid.escapeFromMessage(event.data, viewer.frameId, event.source, viewer.frame.contentWindow)) closeArtifactViewer();
+  const frameWindow = viewer.frame.contentWindow;
+  if (RemoteVisualAid.navigationFromMessage(event.data, viewer.frameId, event.source, frameWindow)) {
+    if (viewer.frame.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", ARTIFACT_BLOCKED_TEXT));
+    return;
+  }
+  if (RemoteVisualAid.escapeFromMessage(event.data, viewer.frameId, event.source, frameWindow)) closeArtifactViewer();
 });
 
 // ---- Visual aids ---------------------------------------------------------
