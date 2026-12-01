@@ -94,6 +94,7 @@ struct DiffReviewSurface: View {
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
     @Environment(\.reviewDraftSummaryRailStatus) private var summaryRailStatus
+    @Environment(\.reviewTakesFind) private var takesFind
     @State private var inlineSummaryActionRelay = ReviewDraftSummaryInlineActionRelay()
     /// The draft-summary editor's in-progress state, mirrored from whichever
     /// presentation (rail or inline) is currently mounted so a resize that
@@ -277,7 +278,7 @@ struct DiffReviewSurface: View {
                     .background(theme.color("bg-1"))
             }
         }
-        .focusedSceneValue(\.reviewFind, findRequest)
+        .focusedSceneValue(\.reviewFind, takesFind ? findRequest : nil)
         .onAppear {
             synchronizeSelectionWithSession()
         }

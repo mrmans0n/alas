@@ -511,7 +511,7 @@ struct NativePeerRightPaneView: View {
                 let session = ReviewDraftSessionID.localChanges(
                     worktreeID: worktree.id, worktreePath: worktree.path, scope: .all
                 ).rawValue
-                client.openReview(session, serverId: gitTarget.serverId, worktree: gitTarget.worktree)
+                client.openReviewTab(session, title: "Review Changes", serverId: gitTarget.serverId, worktree: gitTarget.worktree)
             },
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
@@ -737,7 +737,10 @@ struct NativePeerRightPaneView: View {
             guard gitTargetKey == key else { return }
             switch result {
             case .success(let review):
-                client.openReview(review.summary.sessionID, serverId: target.serverId, worktree: target.worktree)
+                client.openReviewTab(
+                    review.summary.sessionID, title: review.summary.record.target.title,
+                    serverId: target.serverId, worktree: target.worktree
+                )
             case .failure(let error):
                 gitError = error.message
             }
@@ -832,7 +835,10 @@ struct NativePeerRightPaneView: View {
                     verdict: review.record.verdict?.verdict,
                     openCount: review.openCommentCount
                 ) {
-                    client.openReview(review.sessionID, serverId: target.serverId, worktree: target.worktree)
+                    client.openReviewTab(
+                        review.sessionID, title: review.record.target.title,
+                        serverId: target.serverId, worktree: target.worktree
+                    )
                 }
             }
         }
@@ -1400,7 +1406,7 @@ struct NativePeerRightPaneView: View {
 
     /// Opens a path's history; nil, disabling File History, on a host that doesn't serve it.
     private var fileHistoryAction: ((String) -> Void)? {
-        client.hostHistoryTarget == nil ? nil : { client.openFileHistory(path: $0) }
+        client.hostHistoryTarget == nil ? nil : { client.openFileHistoryTab(path: $0) }
     }
 
     private var gitTargetKey: String? {

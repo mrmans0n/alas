@@ -35,7 +35,7 @@ struct NativePeerTabBar: View {
         let canCloseConsoles = client.consoles?.canTerminate(serverId: selection.serverId) == true
         TabStrip(
             activeId: activeTab,
-            isEmpty: rows.isEmpty && client.documentTabs.isEmpty,
+            isEmpty: rows.isEmpty && client.localTabs.isEmpty,
             sidebarHidden: sidebarHidden,
             onRevealSidebar: onRevealSidebar
         ) {
@@ -85,24 +85,23 @@ struct NativePeerTabBar: View {
                 }
                 .id(NativePeerCenterTab.host(row.id))
             }
-            ForEach(client.documentTabs, id: \.self) { document in
-                TabItemView(
-                    item: TabItem(title: document.tabTitle, iconName: document.tabIconName),
-                    active: activeTab == .document(document)
-                ) {
-                    client.selectCenterTab(.document(document))
+            ForEach(client.localTabs, id: \.self) { tab in
+                TabItemView(item: localItem(for: tab), active: activeTab == tab) {
+                    client.selectCenterTab(tab)
                 } trailing: {
-                    TabCloseButton(dirtyLookup: { false }) { client.closeDocumentTab(document) }
+                    TabCloseButton(dirtyLookup: { false }) { client.closeLocalTab(tab) }
                 }
                 .contextMenu {
-                    Button("Copy Relative Path") { Self.copy(document.path) }
-                    Divider()
-                    Button("Close") { client.closeDocumentTab(document) }
-                    Button("Close Other Documents") {
-                        for other in client.documentTabs where other != document { client.closeDocumentTab(other) }
+                    if let path = Self.path(of: tab) {
+                        Button("Copy Relative Path") { Self.copy(path) }
+                        Divider()
+                    }
+                    Button("Close") { client.closeLocalTab(tab) }
+                    Button("Close Others") {
+                        for other in client.localTabs where other != tab { client.closeLocalTab(other) }
                     }
                 }
-                .id(NativePeerCenterTab.document(document))
+                .id(tab)
             }
         } trailing: {
             // The local bar's pair: "+" is a terminal, the sparkle an agent.
@@ -126,6 +125,28 @@ struct NativePeerTabBar: View {
     private var terminalWorktreeId: String? {
         guard client.consoles?.canOpen(serverId: selection.serverId) == true else { return nil }
         return client.selectedWorktreeGroup?.peerWorktreeId
+    }
+
+    /// Titled and drawn as the local tab of the same kind.
+    private func localItem(for tab: NativePeerCenterTab) -> TabItem {
+        switch tab {
+        case .document(let document):
+            TabItem(title: document.tabTitle, iconName: document.tabIconName)
+        case .fileHistory(let path):
+            TabItem(title: "\((path as NSString).lastPathComponent) History", iconName: "clock.arrow.circlepath")
+        case .review(let sessionID):
+            TabItem(title: client.reviewTabTitle(sessionID), iconName: "text.badge.checkmark")
+        case .host:
+            TabItem(title: "", iconName: "")
+        }
+    }
+
+    private static func path(of tab: NativePeerCenterTab) -> String? {
+        switch tab {
+        case .document(let document): document.path
+        case .fileHistory(let path): path
+        case .host, .review: nil
+        }
     }
 
     private static func copy(_ text: String) {

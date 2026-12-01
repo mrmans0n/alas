@@ -252,11 +252,63 @@ enum NativePeerTab: Hashable {
     case console(String)
 }
 
-/// A tab in the peer center strip: one the host owns, or a document this
-/// Mac opened over the worktree, as a local diff or file tab.
+/// A tab in the peer center strip: one the host owns, or one this Mac
+/// opened over the worktree, as a local diff, file, history or review tab.
 enum NativePeerCenterTab: Hashable {
     case host(NativePeerTab)
     case document(NativePeerWorkspace.Document)
+    case fileHistory(path: String)
+    case review(sessionID: String)
+
+    /// `tabs` with `tab` appended, unless it is already one of them.
+    static func opening(_ tab: Self, in tabs: [Self]) -> [Self] {
+        tabs.contains(tab) ? tabs : tabs + [tab]
+    }
+
+    /// What shows once `tab` closes: the tab before it, else the new first
+    /// one, else nothing (the session underneath).
+    static func closing(_ tab: Self, in tabs: [Self]) -> (remaining: [Self], next: Self?) {
+        guard let index = tabs.firstIndex(of: tab) else { return (tabs, nil) }
+        var remaining = tabs
+        remaining.remove(at: index)
+        return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
+    }
+
+    /// `tabs` and the `shown` tab after the host's stash list changed: a
+    /// stash diff follows its stash to a new ref, and closes once the stash
+    /// is gone.
+    static func followingStashes(
+        _ tabs: [Self], showing shown: Self?, listed: [GitStash]
+    ) -> (tabs: [Self], shown: Self?) {
+        following(tabs, showing: shown) { tab in
+            guard case .document(.stashDiff(let file, let stash)) = tab else { return tab }
+            return listed.first { $0.sha == stash.sha }.map { .document(.stashDiff(file: file, stash: HostStashRef($0))) }
+        }
+    }
+
+    /// `tabs` and the `shown` tab after the host's checkpoints changed: a
+    /// deleted checkpoint's diffs close.
+    static func followingCheckpoints(
+        _ tabs: [Self], showing shown: Self?, listed: Set<CheckpointID>
+    ) -> (tabs: [Self], shown: Self?) {
+        following(tabs, showing: shown) { tab in
+            guard case .document(.checkpointDiff(_, let id)) = tab else { return tab }
+            return listed.contains(id) ? tab : nil
+        }
+    }
+
+    /// `tabs` and `shown`, each passed through `follow`, which moves a tab or
+    /// drops it (nil). A dropped `shown` hands over as `closing` does, to a
+    /// neighbour already followed; nil shows nothing.
+    private static func following(
+        _ tabs: [Self], showing shown: Self?, by follow: (Self) -> Self?
+    ) -> (tabs: [Self], shown: Self?) {
+        let followed = tabs.compactMap(follow)
+        guard let shown else { return (followed, nil) }
+        if let kept = follow(shown) { return (followed, kept) }
+        guard let index = tabs.firstIndex(of: shown) else { return (followed, nil) }
+        return (followed, tabs[..<index].compactMap(follow).last ?? followed.first)
+    }
 }
 
 /// A peer worktree's tab with the session or console row it stands for.
@@ -283,6 +335,9 @@ struct NativePeerReviewSelection: Equatable {
     let serverId: String
     let worktree: PeerHostWorktree
     let sessionID: String
+
+    /// One review on one host worktree, which keys its view.
+    var tabKey: String { "\(serverId)/\(worktree.snapshot.worktree.id)/\(sessionID)" }
 }
 
 /// A host worktree's commit, opened in the commit editor over the peer center

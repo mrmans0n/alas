@@ -21,12 +21,13 @@ struct NativePeerWorkspaceTests {
               badge: "M", childrenState: "loaded", isSubmodule: false)
     }
 
-    @Test func openingADocumentTabReusesTheOneAlreadyOpen() {
-        typealias Document = NativePeerWorkspace.Document
-        let a = Document.diff(path: "a", stage: .unstaged)
-        let staged = Document.diff(path: "a", stage: .staged)
-        #expect(Document.opening(a, in: [a]) == [a])
-        #expect(Document.opening(staged, in: [a]) == [a, staged])
+    @Test func openingALocalTabReusesTheOneAlreadyOpen() {
+        let a = NativePeerCenterTab.document(.diff(path: "a", stage: .unstaged))
+        let staged = NativePeerCenterTab.document(.diff(path: "a", stage: .staged))
+        let history = NativePeerCenterTab.fileHistory(path: "a")
+        #expect(NativePeerCenterTab.opening(a, in: [a]) == [a])
+        #expect(NativePeerCenterTab.opening(staged, in: [a]) == [a, staged])
+        #expect(NativePeerCenterTab.opening(history, in: [a, staged]) == [a, staged, history])
     }
 
     @Test(arguments: [
@@ -35,55 +36,50 @@ struct NativePeerWorkspaceTests {
         ("a", [], nil),             // last one: back to the session
         ("x", ["a", "b", "c"], nil), // not a tab: nothing moves
     ] as [(String, [String], String?)])
-    func closingADocumentTabHandsOverToItsNeighbour(closed: String, remaining: [String], next: String?) {
-        let file = NativePeerWorkspace.Document.file
-        let tabs = (closed == "a" && remaining.isEmpty ? ["a"] : ["a", "b", "c"]).map(file)
-        let result = NativePeerWorkspace.Document.closing(file(closed), in: tabs)
-        #expect(result.remaining == (closed == "x" ? tabs : remaining.map(file)))
-        #expect(result.next == next.map(file))
+    func closingALocalTabHandsOverToItsNeighbour(closed: String, remaining: [String], next: String?) {
+        let tab = { NativePeerCenterTab.fileHistory(path: $0) }
+        let tabs = (closed == "a" && remaining.isEmpty ? ["a"] : ["a", "b", "c"]).map(tab)
+        let result = NativePeerCenterTab.closing(tab(closed), in: tabs)
+        #expect(result.remaining == (closed == "x" ? tabs : remaining.map(tab)))
+        #expect(result.next == next.map(tab))
+    }
+
+    private func stashTab(_ ref: String, _ sha: String) -> NativePeerCenterTab {
+        .document(.stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
+                             stash: HostStashRef(ref: ref, sha: sha)))
     }
 
     @Test func stashDiffTabsFollowTheirStashAndCloseOnceItIsGone() {
-        typealias Document = NativePeerWorkspace.Document
-        func stashTab(_ ref: String, _ sha: String) -> Document {
-            .stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
-                       stash: HostStashRef(ref: ref, sha: sha))
-        }
-        let file = Document.file(path: "a")
+        let file = NativePeerCenterTab.document(.file(path: "a"))
+        let history = NativePeerCenterTab.fileHistory(path: "a")
         // A push moves "kept" from stash@{0} to stash@{1}; "dropped" is gone.
-        let tabs = [stashTab("stash@{0}", "kept"), file, stashTab("stash@{1}", "dropped")]
+        let tabs = [stashTab("stash@{0}", "kept"), file, history, stashTab("stash@{1}", "dropped")]
         let listed = [
             GitStash(ref: "stash@{0}", subject: "new", relativeTime: "now", sha: "new"),
             GitStash(ref: "stash@{1}", subject: "kept", relativeTime: "now", sha: "kept"),
         ]
-        let followed = Document.followingStashes(tabs, showing: stashTab("stash@{0}", "kept"), listed: listed)
-        #expect(followed.tabs == [stashTab("stash@{1}", "kept"), file])
+        let followed = NativePeerCenterTab.followingStashes(tabs, showing: stashTab("stash@{0}", "kept"), listed: listed)
+        #expect(followed.tabs == [stashTab("stash@{1}", "kept"), file, history])
         #expect(followed.shown == stashTab("stash@{1}", "kept"))
     }
 
     @Test func aDroppedShownStashHandsOverToItsNeighbourOnItsNewRef() {
-        typealias Document = NativePeerWorkspace.Document
-        func stashTab(_ ref: String, _ sha: String) -> Document {
-            .stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
-                       stash: HostStashRef(ref: ref, sha: sha))
-        }
         // Dropping the newest stash moves the older one up to stash@{0}.
         let tabs = [stashTab("stash@{1}", "older"), stashTab("stash@{0}", "newest")]
         let listed = [GitStash(ref: "stash@{0}", subject: "older", relativeTime: "now", sha: "older")]
-        let followed = Document.followingStashes(tabs, showing: tabs[1], listed: listed)
+        let followed = NativePeerCenterTab.followingStashes(tabs, showing: tabs[1], listed: listed)
         #expect(followed.tabs == [stashTab("stash@{0}", "older")])
         #expect(followed.shown == stashTab("stash@{0}", "older"))
     }
 
     @Test func aDeletedCheckpointClosesItsTabsAndHandsOverToANeighbour() {
-        typealias Document = NativePeerWorkspace.Document
         let kept = CheckpointID(), deleted = CheckpointID()
-        let tabs: [Document] = [
-            .checkpointDiff(path: "a", checkpointID: kept),
-            .checkpointDiff(path: "a", checkpointID: deleted),
-            .checkpointDiff(path: "b", checkpointID: deleted),
+        let tabs: [NativePeerCenterTab] = [
+            .document(.checkpointDiff(path: "a", checkpointID: kept)),
+            .document(.checkpointDiff(path: "a", checkpointID: deleted)),
+            .document(.checkpointDiff(path: "b", checkpointID: deleted)),
         ]
-        let followed = Document.followingCheckpoints(tabs, showing: tabs[2], listed: [kept])
+        let followed = NativePeerCenterTab.followingCheckpoints(tabs, showing: tabs[2], listed: [kept])
         #expect(followed.tabs == [tabs[0]])
         #expect(followed.shown == tabs[0])
     }
