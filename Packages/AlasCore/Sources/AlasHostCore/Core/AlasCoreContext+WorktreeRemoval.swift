@@ -173,6 +173,8 @@ extension AlasCoreContext {
         }
 
         await discardRuns(worktreeID: worktree.id, deletingHistory: true)?.value
+        // Its artifacts go too, except the Kept ones, which move to its scope's kept area.
+        await ArtifactsAPI(core: self).removeOwner(of: worktree)
         // The chat attachments staged for its sessions go with it; rows of
         // its transcripts that still name them show them as missing.
         for folder in stagedAttachmentFolders(of: worktree) {

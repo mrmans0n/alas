@@ -325,8 +325,21 @@ extension Paths {
 extension Paths {
     public static var artifactsRoot: URL { appSupportRoot.appendingPathComponent("artifacts", isDirectory: true) }
 
+    public static func artifactsOwnersRoot(root: URL = artifactsRoot) -> URL {
+        root.appendingPathComponent("owners", isDirectory: true)
+    }
+
     public static func artifactsDir(forOwnerKey key: String, root: URL = artifactsRoot) -> URL {
-        root.appendingPathComponent("owners", isDirectory: true).appendingPathComponent(key, isDirectory: true)
+        artifactsOwnersRoot(root: root).appendingPathComponent(key, isDirectory: true)
+    }
+
+    /// The kept stores of one scope, one per gone owner.
+    public static func artifactsKeptScopeDir(scope: String, root: URL = artifactsRoot) -> URL {
+        root.appendingPathComponent("kept", isDirectory: true).appendingPathComponent(scope, isDirectory: true)
+    }
+
+    public static func artifactsKeptDir(scope: String, ownerKey: String, root: URL = artifactsRoot) -> URL {
+        artifactsKeptScopeDir(scope: scope, root: root).appendingPathComponent(ownerKey, isDirectory: true)
     }
 }
 

@@ -1813,6 +1813,205 @@ struct WorkspaceCheckoutLifecycleTests {
         #expect(FileManager.default.fileExists(atPath: copiedRoot.appendingPathComponent(WorkspaceCheckoutManifest.fileName).path))
     }
 
+    /// The shapes a checkout root's `.alas` can take. Only one holding just
+    /// the checkout's Artifacts Folder (plus regular Finder metadata) is
+    /// Alas-managed; anything else in it, or a symlink, is the user's.
+    enum RootArtifactsFolderShape: CaseIterable, Sendable, CustomTestStringConvertible {
+        case onlyArtifacts
+        case artifactsAndFinderMetadata
+        case artifactsAndOtherFiles
+        case symlinkedAlas
+
+        var testDescription: String {
+            switch self {
+            case .onlyArtifacts: "only .alas/artifacts"
+            case .artifactsAndFinderMetadata: ".alas/artifacts and .alas/.DS_Store"
+            case .artifactsAndOtherFiles: ".alas/artifacts and .alas/other"
+            case .symlinkedAlas: "symlinked .alas"
+            }
+        }
+
+        var isManaged: Bool {
+            switch self {
+            case .onlyArtifacts, .artifactsAndFinderMetadata: true
+            case .artifactsAndOtherFiles, .symlinkedAlas: false
+            }
+        }
+    }
+
+    /// Both scripts run for real: the SSH variant hands the generated remote
+    /// script to a local `/bin/sh`, standing in for the remote host.
+    enum RootCleanupLocation: CaseIterable, Sendable, CustomTestStringConvertible {
+        case local
+        case ssh
+
+        var testDescription: String {
+            switch self {
+            case .local: "local"
+            case .ssh: "ssh"
+            }
+        }
+
+        var executionLocation: ExecutionLocation {
+            switch self {
+            case .local: .local
+            case .ssh: .ssh("example.com")
+            }
+        }
+
+        var lifecycle: WorkspaceCheckoutLifecycleOperator {
+            switch self {
+            case .local:
+                WorkspaceCheckoutLifecycleOperator()
+            case .ssh:
+                WorkspaceCheckoutLifecycleOperator(remote: .init { _, args, timeout in
+                    try await Process.run("/bin/sh", args: ["-c", args.last ?? ""], timeout: timeout)
+                })
+            }
+        }
+    }
+
+    private struct RootArtifactsFolderFixture {
+        let base: URL
+        let root: URL
+        let checkoutID: UUID
+        /// What must still exist after cleanup when `.alas` is the user's.
+        let userFile: URL
+
+        func removeFiles() {
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        func checkout(_ location: RootCleanupLocation) -> WorkspaceCheckout {
+            WorkspaceCheckout(
+                id: checkoutID,
+                workspaceID: nil,
+                fallbackWorkspaceName: "Release",
+                executionLocation: location.executionLocation,
+                branch: "feature",
+                rootPath: root.path,
+                members: []
+            )
+        }
+
+        func plan(_ location: RootCleanupLocation, member: URL) -> WorkspaceCheckoutCleanupPlan {
+            WorkspaceCheckoutCleanupPlan(
+                checkoutID: checkoutID,
+                memberID: UUID(),
+                executionLocation: location.executionLocation,
+                projectID: "project",
+                sourceRepositoryPath: "/repo",
+                baseReference: "main",
+                baseCommit: "abc",
+                rootPath: root.path,
+                managedMemberPaths: [member.path],
+                worktreePath: member.path,
+                branch: "feature",
+                expectedLineageID: "lineage",
+                branchOwnership: .created
+            )
+        }
+    }
+
+    /// A checkout root holding its manifest and an `.alas` of the given shape.
+    /// A symlinked `.alas` points at a folder outside the root.
+    private static func makeRootArtifactsFolderFixture(_ shape: RootArtifactsFolderShape) throws -> RootArtifactsFolderFixture {
+        let fileManager = FileManager.default
+        let base = fileManager.temporaryDirectory.appendingPathComponent("workspace-cleanup-artifacts-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("root")
+        let checkoutID = UUID()
+        try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifest = WorkspaceCheckoutManifest(checkoutID: checkoutID, rootPath: root.path, branch: "feature", members: [])
+        try JSONEncoder().encode(manifest).write(to: root.appendingPathComponent(WorkspaceCheckoutManifest.fileName))
+        let alas = shape == .symlinkedAlas ? base.appendingPathComponent("elsewhere") : root.appendingPathComponent(".alas")
+        let artifacts = alas.appendingPathComponent("artifacts")
+        try fileManager.createDirectory(at: artifacts, withIntermediateDirectories: true)
+        let report = artifacts.appendingPathComponent("report.html")
+        try Data("<p>report</p>".utf8).write(to: report)
+        var userFile = report
+        switch shape {
+        case .onlyArtifacts:
+            break
+        case .artifactsAndFinderMetadata:
+            try Data().write(to: alas.appendingPathComponent(".DS_Store"))
+        case .artifactsAndOtherFiles:
+            userFile = alas.appendingPathComponent("other")
+            try Data("mine".utf8).write(to: userFile)
+        case .symlinkedAlas:
+            try fileManager.createSymbolicLink(at: root.appendingPathComponent(".alas"), withDestinationURL: alas)
+        }
+        return RootArtifactsFolderFixture(base: base, root: root, checkoutID: checkoutID, userFile: userFile)
+    }
+
+    @Test(arguments: RootArtifactsFolderShape.allCases, RootCleanupLocation.allCases)
+    func rootInspectionTreatsOnlyAnArtifactsFolderAsManaged(shape: RootArtifactsFolderShape, location: RootCleanupLocation) async throws {
+        let fixture = try Self.makeRootArtifactsFolderFixture(shape)
+        defer { fixture.removeFiles() }
+        let member = fixture.root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: member, withIntermediateDirectories: true)
+
+        let inspection = await location.lifecycle.inspectRoot(fixture.plan(location, member: member))
+
+        #expect(inspection.isContained)
+        #expect(inspection.leftovers == (shape.isManaged ? [] : [".alas"]))
+    }
+
+    @Test(arguments: RootArtifactsFolderShape.allCases, RootCleanupLocation.allCases)
+    func rootCleanupRemovesAnArtifactsFolderWithTheCheckout(shape: RootArtifactsFolderShape, location: RootCleanupLocation) async throws {
+        let fixture = try Self.makeRootArtifactsFolderFixture(shape)
+        defer { fixture.removeFiles() }
+
+        try await location.lifecycle.removeCheckoutRootArtifacts(for: fixture.checkout(location))
+
+        #expect(FileManager.default.fileExists(atPath: fixture.root.path) == !shape.isManaged)
+        #expect(FileManager.default.fileExists(atPath: fixture.userFile.path) == !shape.isManaged)
+        if !shape.isManaged {
+            #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
+        }
+    }
+
+    /// `.alas` is classified again at removal time, so an entry added after
+    /// the leftover check keeps it, and no renamed copy is left behind.
+    @Test(arguments: RootCleanupLocation.allCases)
+    func rootCleanupKeepsAnArtifactsFolderThatGainedAnEntryAfterInspection(location: RootCleanupLocation) async throws {
+        let fixture = try Self.makeRootArtifactsFolderFixture(.onlyArtifacts)
+        defer { fixture.removeFiles() }
+        let member = fixture.root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: member, withIntermediateDirectories: true)
+        let inspection = await location.lifecycle.inspectRoot(fixture.plan(location, member: member))
+        #expect(inspection.leftovers.isEmpty)
+        try FileManager.default.removeItem(at: member)
+        let notes = fixture.root.appendingPathComponent(".alas/notes.txt")
+        try Data("mine".utf8).write(to: notes)
+
+        try await location.lifecycle.removeCheckoutRootArtifacts(for: fixture.checkout(location))
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
+        #expect(FileManager.default.fileExists(atPath: notes.path))
+        #expect(FileManager.default.fileExists(atPath: fixture.userFile.path))
+    }
+
+    /// An `.alas` that can't be listed can't be shown to hold only artifacts,
+    /// so it is a leftover and stays.
+    @Test(arguments: RootCleanupLocation.allCases)
+    func rootCleanupTreatsAnUnreadableArtifactsFolderAsALeftover(location: RootCleanupLocation) async throws {
+        guard getuid() != 0 else { return }
+        let fixture = try Self.makeRootArtifactsFolderFixture(.onlyArtifacts)
+        defer { fixture.removeFiles() }
+        let alas = fixture.root.appendingPathComponent(".alas")
+        try FileManager.default.setAttributes([.posixPermissions: 0o111], ofItemAtPath: alas.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: alas.path) }
+        let member = fixture.root.appendingPathComponent("a")
+        try FileManager.default.createDirectory(at: member, withIntermediateDirectories: true)
+
+        let inspection = await location.lifecycle.inspectRoot(fixture.plan(location, member: member))
+        try FileManager.default.removeItem(at: member)
+        try await location.lifecycle.removeCheckoutRootArtifacts(for: fixture.checkout(location))
+
+        #expect(inspection.leftovers == [".alas"])
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path) == [".alas"])
+    }
+
     /// Routine stale-registration cleanup versus the explicit-deletion
     /// variant, which may unlock and force-remove a missing registration.
     enum StaleRegistrationClearMode: CaseIterable, Sendable, CustomTestStringConvertible {

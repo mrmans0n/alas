@@ -167,8 +167,23 @@ ones to the kept area of their scope:
 
 - a worktree's scope is its Project, or the primary Project when the
   worktree's Project is a Linked Project;
-- a Workspace Checkout's scope is its Workspace, which a Former Workspace
-  retains.
+- a Workspace Checkout's scope is its Workspace. A checkout whose Workspace
+  was deleted no longer records the Workspace id, so its scope is the
+  checkout itself until a Former Workspace retains that id.
+
+The kept area of a scope holds one ordinary store per gone owner, at
+`artifacts/kept/<scope>/<owner key>/`, with an `origin.json` naming the
+owner and when it was removed. Removing an owner whose key already has a
+kept store (a worktree recreated at the same path) continues that store: a
+Kept Artifact with the same path gets the incoming Versions numbered after
+its own. Owner keys of worktrees are paths, so stores nest. Removing an owner
+deletes its blobs and leaves its index as a tombstone with no Artifacts that
+records each path's last Version number, so a worktree recreated at the same
+path continues the numbering and an old card never opens new bytes.
+
+Owner removal runs after a worktree is removed (app, headless host and CLI
+alike) and after a Workspace Checkout is forgotten. A member worktree deleted
+through its checkout is cleaned up by the app only.
 
 A Kept Artifact whose owner is gone is read-only and identified by its origin
 owner key and path, so two worktrees can each keep a `report.html`. Removing
@@ -243,9 +258,10 @@ Rendering reuses what exists:
 
 - **Save a copy…**: a save panel that writes the shown Version. It starts in
   the worktree for a local owner and in Downloads otherwise.
-- **Open in browser**: writes the shown Version to a temporary file and opens
-  it with the default app. For HTML this leaves the sandbox, on the user's
-  click.
+- **Open in Browser** (HTML) or **Open in Default App** (other kinds):
+  writes the shown Version to a temporary file and opens it. HTML goes to
+  the app that handles `https` links, whatever `.html` is associated with;
+  this leaves the sandbox, on the user's click.
 - **Copy source**, for text kinds.
 
 ## Phone and paired Macs

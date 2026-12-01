@@ -27,6 +27,17 @@ enum FileSystemOpen {
         )
     }
 
+    /// Opens a local file in the app that handles `https` links, so a page
+    /// lands in the browser even when `.html` belongs to an editor.
+    @MainActor static func openInDefaultBrowser(url: URL) {
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else {
+            open(url: url)
+            return
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration(),
+                                completionHandler: nil)
+    }
+
     @MainActor static func reveal(url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }

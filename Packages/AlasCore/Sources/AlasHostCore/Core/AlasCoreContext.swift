@@ -27,6 +27,10 @@ public final class AlasCoreContext {
     @ObservationIgnored public var artifactsRoot: URL = Paths.artifactsRoot
     /// One artifact library per Session Owner key, created on first use.
     @ObservationIgnored private var artifactLibraries: [String: ArtifactLibrary] = [:]
+    /// The libraries of gone owners' kept stores, by scope directory then owner key.
+    @ObservationIgnored private var keptArtifactLibraries: [String: [String: ArtifactLibrary]] = [:]
+    /// Bumped by setKept, deleteKept and removeOwner, so a visible Kept list refreshes.
+    public internal(set) var artifactKeptRevision = 0
 
     /// The artifact library of one Session Owner, created and loaded on first use.
     public func artifactLibrary(forOwnerKey key: String) -> ArtifactLibrary {
@@ -38,6 +42,27 @@ public final class AlasCoreContext {
         library.followStore()
         Task { await library.load() }
         return library
+    }
+
+    /// The library of a Session Owner, if one was created.
+    func cachedArtifactLibrary(forOwnerKey key: String) -> ArtifactLibrary? {
+        artifactLibraries[key]
+    }
+
+    /// The library of a gone owner's kept store, created and loaded on first
+    /// use. It does not follow the store, which would recreate a deleted one.
+    func keptArtifactLibrary(scope: String, ownerKey: String) -> ArtifactLibrary {
+        if let library = keptArtifactLibraries[scope]?[ownerKey] { return library }
+        let library = ArtifactLibrary(
+            ownerKey: ownerKey,
+            store: ArtifactStore(directory: Paths.artifactsKeptDir(scope: scope, ownerKey: ownerKey, root: artifactsRoot)))
+        keptArtifactLibraries[scope, default: [:]][ownerKey] = library
+        Task { await library.load() }
+        return library
+    }
+
+    func cachedKeptArtifactLibrary(scope: String, ownerKey: String) -> ArtifactLibrary? {
+        keptArtifactLibraries[scope]?[ownerKey]
     }
 
     /// Observed command lifecycles, keyed by worktree then script. A run's
@@ -500,6 +525,10 @@ public final class AlasCoreContext {
             memberAdmitsWork: { [weak self] projectID, path in
                 let worktreeID = Worktree.makeId(path: URL(fileURLWithPath: path))
                 return await self?.projects.operationState(forWorktreeId: worktreeID, projectId: projectID)?.blocksAdmission != true
+            },
+            checkoutForgotten: { @MainActor [weak self] checkout in
+                guard let self else { return }
+                await ArtifactsAPI(core: self).removeOwner(of: checkout)
             }
         )
         workspaceCheckoutCoordinator = coordinator

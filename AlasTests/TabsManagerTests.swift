@@ -428,6 +428,20 @@ struct TabsManagerTests {
         #expect(state.path == "a.html")
     }
 
+    @Test func aKeptArtifactTabHasItsOwnIdentity() throws {
+        let json = #"{"id":"artifact:wt:a.html","ownerKey":"wt","path":"a.html","title":"A","version":2}"#
+        let saved = try JSONDecoder().decode(ArtifactTabState.self, from: Data(json.utf8))
+        #expect(saved.keptScope == nil)
+        #expect(saved.id == "artifact:wt:a.html")
+
+        let live = ArtifactTabState(ownerKey: "wt", path: "a.html", title: "A", version: nil)
+        let kept = ArtifactTabState(ownerKey: "wt", path: "a.html", title: "A", version: nil, keptScope: "project-p")
+        #expect(live.id == saved.id)
+        #expect(kept.id != live.id)
+        let decoded = try JSONDecoder().decode(Tab.self, from: JSONEncoder().encode(Tab.artifact(kept)))
+        #expect(decoded == .artifact(kept))
+    }
+
     @Test func newTerminalAppendsAndActivates() {
         let worktreeId = "tabs-manager-new-terminal"
         defer { try? FileManager.default.removeItem(at: Paths.tabsFile(forWorktreeId: worktreeId)) }

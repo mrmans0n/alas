@@ -279,6 +279,7 @@ public actor WorkspaceCheckoutCoordinator {
     private let lifecycle: any WorkspaceCheckoutLifecycleOperating
     private let resolveRepoHook: WorkspaceRepoHookResolving
     private let memberAdmitsWork: WorkspaceMemberAdmission
+    private let checkoutForgotten: (@Sendable (WorkspaceCheckout) async -> Void)?
     private let manifests: any WorkspaceCheckoutManifestWriting
     private let observer: any WorkspaceCheckoutObserving
     private var creationTasks: [UUID: Task<Void, Never>] = [:]
@@ -301,9 +302,11 @@ public actor WorkspaceCheckoutCoordinator {
         observer: any WorkspaceCheckoutObserving = WorkspaceCheckoutObserver(),
         manifests: (any WorkspaceCheckoutManifestWriting)? = nil,
         resolveRepoHook: @escaping WorkspaceRepoHookResolving = { _ in nil },
-        memberAdmitsWork: @escaping WorkspaceMemberAdmission = { _, _ in true }
+        memberAdmitsWork: @escaping WorkspaceMemberAdmission = { _, _ in true },
+        checkoutForgotten: (@Sendable (WorkspaceCheckout) async -> Void)? = nil
     ) {
         self.memberAdmitsWork = memberAdmitsWork
+        self.checkoutForgotten = checkoutForgotten
         self.store = store
         self.git = git
         self.scripts = scripts
@@ -860,6 +863,8 @@ public actor WorkspaceCheckoutCoordinator {
         try await sessions.stopSessions(for: checkoutID)
         try await lifecycle.removeCheckoutRootArtifacts(for: checkout)
         try await store.mutate { state in state.checkouts.removeAll { $0.id == checkoutID } }
+        // The record is gone; the checkout's artifacts go with it.
+        await checkoutForgotten?(checkout)
     }
 
     /// Surviving snapshots retain their source identity/name and become a
@@ -2222,6 +2227,77 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
         let attributes = try? FileManager.default.attributesOfItem(atPath: directory.appendingPathComponent(name).path)
         return attributes?[.type] as? FileAttributeType == .typeRegular
     }
+
+    /// The checkout root's Artifacts Folder lives at `.alas/artifacts`, so the
+    /// top-level entry it makes is `.alas`.
+    private static let artifactsFolderParentName = ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: "/"))
+        .deletingLastPathComponent().lastPathComponent
+    private static let artifactsFolderName = ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: "/")).lastPathComponent
+
+    /// True for a `.alas` that holds nothing but the checkout's Artifacts
+    /// Folder: a real directory (not a symlink) that can be listed and whose
+    /// entries, apart from regular Finder metadata, are exactly a real
+    /// `artifacts` directory. It belongs to the checkout, so it is neither a
+    /// leftover nor a reason to keep the root. Anything else in `.alas` is the
+    /// user's.
+    private static func isManagedArtifactsFolder(at url: URL) -> Bool {
+        guard isRealDirectory(url),
+              let entries = try? FileManager.default.contentsOfDirectory(atPath: url.path)
+        else { return false }
+        let remaining = entries.filter { !isDisposableFinderMetadataEntry($0, in: url) }
+        return remaining == [artifactsFolderName] && isRealDirectory(url.appendingPathComponent(artifactsFolderName))
+    }
+
+    /// Deletes the checkout's `.alas` when it holds only the Artifacts Folder.
+    /// Classifying a path and then deleting it would let an `.alas` swapped
+    /// for a symlink in between redirect the recursive delete outside the
+    /// root, so `.alas` is first renamed to a unique name inside the real
+    /// root (a rename moves a symlink itself, never its target) and only
+    /// deleted if the renamed entry still passes. Otherwise it goes back.
+    private static func removeManagedArtifactsFolder(inRoot root: URL) {
+        let realRoot = root.resolvingSymlinksInPath()
+        let entry = realRoot.appendingPathComponent(artifactsFolderParentName)
+        guard isManagedArtifactsFolder(at: entry) else { return }
+        let quarantine = realRoot.appendingPathComponent("\(artifactsFolderParentName).removing-\(UUID().uuidString)")
+        guard (try? FileManager.default.moveItem(at: entry, to: quarantine)) != nil else { return }
+        if isManagedArtifactsFolder(at: quarantine), (try? FileManager.default.removeItem(at: quarantine)) != nil {
+            return
+        }
+        // `moveItem` refuses an existing destination, so a new `.alas` that
+        // appeared meanwhile is never replaced.
+        try? FileManager.default.moveItem(at: quarantine, to: entry)
+    }
+
+    /// `attributesOfItem` does not follow symlinks, so a symlink to a
+    /// directory is not a real directory.
+    private static func isRealDirectory(_ url: URL) -> Bool {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        return attributes?[.type] as? FileAttributeType == .typeDirectory
+    }
+
+    /// Shell twin of `isManagedArtifactsFolder(at:)` for SSH roots:
+    /// `alas_artifacts_only <path>` succeeds only for the same shape. An
+    /// unreadable directory leaves the globs unexpanded, so it must fail the
+    /// `ls` before the loop instead of looking empty.
+    private static var managedArtifactsFolderShellFunction: String {
+        let artifacts = SSHCommand.shellQuote(artifactsFolderName)
+        let ignored = ignoredRootEntries.sorted().map(SSHCommand.shellQuote).joined(separator: "|")
+        return """
+        alas_artifacts_only() {
+          { [ -d "$1" ] && [ ! -L "$1" ] && [ -d "$1"/\(artifacts) ] && [ ! -L "$1"/\(artifacts) ]; } || return 1
+          ls -A "$1" >/dev/null 2>&1 || return 1
+          for q in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+            [ -e "$q" ] || [ -L "$q" ] || continue
+            case "${q##*/}" in
+              \(artifacts)) ;;
+              \(ignored)) { [ -f "$q" ] && [ ! -L "$q" ]; } || return 1 ;;
+              *) return 1 ;;
+            esac
+          done
+          return 0
+        }
+        """
+    }
     private static let staleRegistrationTombstoneMarker = "alas-stale-registration-tombstone"
     private static let staleRegistrationOriginalNameMarker = "alas-stale-registration-original-name"
 
@@ -2252,7 +2328,11 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
             })
             managedNames.insert(WorkspaceCheckoutManifest.fileName)
             let leftovers = (try? FileManager.default.contentsOfDirectory(atPath: root.path))?
-                .filter { !managedNames.contains($0) && !Self.isDisposableFinderMetadataEntry($0, in: root) }
+                .filter {
+                    !managedNames.contains($0)
+                        && !Self.isDisposableFinderMetadataEntry($0, in: root)
+                        && !($0 == Self.artifactsFolderParentName && Self.isManagedArtifactsFolder(at: root.appendingPathComponent($0)))
+                }
                 .sorted() ?? []
             return .init(isContained: true, leftovers: leftovers)
         case .ssh(let host):
@@ -3004,6 +3084,9 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
                 }
                 try FileManager.default.removeItem(at: manifestURL)
             }
+            // The checkout's Artifacts Folder goes with the checkout, so it
+            // never keeps an otherwise empty root alive.
+            Self.removeManagedArtifactsFolder(inRoot: rootURL)
             let remaining = (try? FileManager.default.contentsOfDirectory(atPath: rootURL.path)) ?? []
             if remaining.allSatisfy({ Self.isDisposableFinderMetadataEntry($0, in: rootURL) }) {
                 for entry in remaining {
@@ -3019,15 +3102,31 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
             let ignoredEntries = Self.ignoredRootEntries.sorted().map {
                 SSHCommand.shellQuote(URL(fileURLWithPath: checkout.rootPath).appendingPathComponent($0).path)
             }
+            let artifactsParentName = SSHCommand.shellQuote(Self.artifactsFolderParentName)
+            let quarantineName = SSHCommand.shellQuote("\(Self.artifactsFolderParentName).removing-\(UUID().uuidString)")
             // Finder metadata is only removed when it is the last thing left,
             // so a root that still holds user files keeps everything intact.
+            // The checkout's Artifacts Folder goes first, with the checkout,
+            // through the same rename-then-recheck as the local path.
             let command = """
+            \(Self.managedArtifactsFolderShellFunction)
             if [ -e \(manifest) ]; then
               grep -F \(expectedCheckoutID) \(manifest) >/dev/null 2>&1 || exit 73
               grep -F \(expectedRootPath) \(manifest) >/dev/null 2>&1 || exit 73
               rm -f \(manifest) || exit 74
             fi
             if [ -d \(root) ]; then
+              if real_root=$(cd \(root) 2>/dev/null && pwd -P); then
+                entry="$real_root"/\(artifactsParentName)
+                quarantine="$real_root"/\(quarantineName)
+                if alas_artifacts_only "$entry" && mv "$entry" "$quarantine" 2>/dev/null; then
+                  if ! { alas_artifacts_only "$quarantine" && rm -rf "$quarantine" 2>/dev/null; }; then
+                    # `mv` into an existing directory would move inside it,
+                    # so a new `.alas` that appeared meanwhile is left alone.
+                    [ -e "$entry" ] || [ -L "$entry" ] || mv "$quarantine" "$entry" 2>/dev/null || true
+                  fi
+                fi
+              fi
               leftovers=0
               for p in \(root)/* \(root)/.[!.]* \(root)/..?*; do
                 [ -e "$p" ] || [ -L "$p" ] || continue
@@ -3098,8 +3197,11 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
         // A managed member or the manifest is always skipped by name; Finder
         // metadata is only skipped when it is actually a plain file — a
         // directory that happens to share that name must still surface as a
-        // leftover.
+        // leftover. `.alas` is skipped only when it holds just the
+        // checkout's Artifacts Folder.
+        let artifactsParent = SSHCommand.shellQuote(Self.artifactsFolderParentName)
         let command = """
+        \(Self.managedArtifactsFolderShellFunction)
         r=$(cd \(SSHCommand.shellQuote(plan.rootPath)) 2>/dev/null && pwd -P) || exit 2
         for p in "$r"/* "$r"/.[!.]* "$r"/..?*; do
           [ -e "$p" ] || [ -L "$p" ] || continue
@@ -3110,6 +3212,9 @@ public struct WorkspaceCheckoutLifecycleOperator: WorkspaceCheckoutLifecycleOper
             for ignored in \(ignoredList); do
               [ "$n" = "$ignored" ] && [ -f "$p" ] && [ ! -L "$p" ] && skip=1
             done
+          fi
+          if [ "$skip" = 0 ] && [ "$n" = \(artifactsParent) ] && alas_artifacts_only "$p"; then
+            skip=1
           fi
           [ "$skip" = 1 ] || printf '%s\\n' "$n"
         done

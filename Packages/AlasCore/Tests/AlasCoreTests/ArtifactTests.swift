@@ -177,6 +177,18 @@ private struct ArtifactFolderFixture {
     }
 }
 
+@Suite struct ArtifactExportNameTests {
+    @Test(arguments: [
+        ("status.html", nil, "status.html"),
+        ("status.html", 3, "status-v3.html"),
+        ("reports/q3.md", 1, "q3-v1.md"),
+        ("Makefile", 2, "Makefile-v2"),
+    ] as [(String, Int?, String)])
+    func fileNames(path: String, version: Int?, fileName: String) {
+        #expect(ArtifactExportName.fileName(path: path, version: version) == fileName)
+    }
+}
+
 /// A fresh temporary folder with helpers to write files at chosen times.
 private struct ArtifactScratchFolder {
     let url: URL
@@ -492,6 +504,300 @@ private struct ArtifactStoreFixture {
         let republished = try await fixture.publish("a.html", "new")
         #expect(republished.version.number == 3)
     }
+
+    @Test func anIndexWithoutKeepDecodesUnkept() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        let index = #"{"schema":1,"artifacts":[{"path":"status.html","title":"S","titleIsExplicit":false,"kind":"html","versions":["#
+            + Self.versionJSON(1) + "]}]}"
+        try Data(index.utf8).write(to: fixture.directory.appendingPathComponent("index.json"))
+        let artifacts = try await fixture.store.artifacts()
+        #expect(artifacts.map(\.path) == ["status.html"])
+        #expect(artifacts.first?.isKept == false)
+    }
+
+    @Test func keepIsStoredAndUnknownPathsAreRefused() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        _ = try await fixture.publish("a.html", "one")
+        try await fixture.store.setKept(path: "a.html", kept: true)
+        #expect(try await ArtifactStore(directory: fixture.directory).artifacts().first?.isKept == true)
+        #expect(try await fixture.publish("a.html", "two").artifact.isKept)
+        try await fixture.store.setKept(path: "a.html", kept: false)
+        #expect(try await ArtifactStore(directory: fixture.directory).artifacts().first?.isKept == false)
+        let missing = await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.store.setKept(path: "b.html", kept: true)
+        }
+        #expect(missing?.code == "not_found")
+    }
+
+    @Test func removingAnOwnerKeepsOnlyKeptArtifacts() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try await area.publish("b.html", "other", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        try area.removeOwner("/r")
+
+        let kept = ArtifactStore(directory: area.keptDirectory("/r"))
+        let artifacts = try await kept.artifacts()
+        #expect(artifacts.map(\.path) == ["a.html"])
+        #expect(artifacts.first?.versions.map(\.number) == [1, 2])
+        #expect(artifacts.first?.isKept == true)
+        #expect(try await kept.data(path: "a.html", version: 1) == Data("one".utf8))
+        #expect(try await kept.data(path: "a.html", version: 2) == Data("two".utf8))
+        #expect(ArtifactStore.origin(in: area.keptDirectory("/r")) == area.origin("/r"))
+        #expect(try area.names(in: area.keptDirectory("/r").appendingPathComponent("blobs")).count == 2)
+        let owner = area.ownerDirectory("/r")
+        #expect(try area.names(in: owner).sorted() == ["index.json", "index.lock"])
+        #expect(try await area.store("/r").artifacts().isEmpty)
+        #expect(ArtifactStore.origin(in: owner) == nil)
+    }
+
+    /// Session databases outlive a worktree: a card of the removed owner must
+    /// never open the bytes of an owner recreated at the same path.
+    @Test func aRecreatedOwnerContinuesTheNumbering() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try area.removeOwner("/r")
+        let tombstone = try Data(contentsOf: area.ownerDirectory("/r").appendingPathComponent("index.json"))
+        try area.removeOwner("/r")
+        #expect(try Data(contentsOf: area.ownerDirectory("/r").appendingPathComponent("index.json")) == tombstone)
+
+        let recreated = ArtifactStore(directory: area.ownerDirectory("/r"))
+        let file = try area.sources.write("again.html", "new")
+        let publication = try await recreated.publish(
+            relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil, at: Date())
+        #expect(publication.version.number == 3)
+        let missing = await #expect(throws: ArtifactPublishError.self) {
+            try await recreated.data(path: "a.html", version: 1)
+        }
+        #expect(missing?.code == "not_found")
+    }
+
+    @Test func removingAnOwnerThatNeverPublishedPrunesItsDirectories() throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try FileManager.default.createDirectory(at: area.ownerDirectory("/e/.worktrees/x"), withIntermediateDirectories: true)
+        try area.removeOwner("/e/.worktrees/x")
+        #expect(FileManager.default.fileExists(atPath: area.ownersRoot.path))
+        #expect(try area.names(in: area.ownersRoot).isEmpty)
+    }
+
+    @Test func removingAnOwnerLeavesNestedOwnersAlone() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        let nested = "/r/.worktrees/a"
+        try await area.publish("a.html", "parent", owner: "/r")
+        try await area.publish("b.html", "nested", owner: nested)
+        try area.removeOwner("/r")
+
+        #expect(try await area.store(nested).artifacts().map(\.path) == ["b.html"])
+        #expect(try await area.store(nested).data(path: "b.html", version: 1) == Data("nested".utf8))
+        #expect(try area.names(in: area.ownerDirectory("/r")).sorted() == [".worktrees", "index.json", "index.lock"])
+
+        try area.removeOwner(nested)
+        #expect(try await area.store(nested).artifacts().isEmpty)
+        #expect(try await area.store("/r").artifacts().isEmpty)
+        #expect(try area.names(in: area.ownerDirectory(nested)).sorted() == ["index.json", "index.lock"])
+    }
+
+    @Test func removingTheSameOwnerAgainContinuesItsKeptHistory() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        try area.removeOwner("/r")
+        try await area.publish("a.html", "three", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        try area.removeOwner("/r")
+
+        let kept = ArtifactStore(directory: area.keptDirectory("/r"))
+        let artifacts = try await kept.artifacts()
+        #expect(artifacts.map(\.path) == ["a.html"])
+        #expect(artifacts.first?.versions.map(\.number) == [1, 2, 3])
+        #expect(try await kept.data(path: "a.html", version: 1) == Data("one".utf8))
+        #expect(try await kept.data(path: "a.html", version: 3) == Data("three".utf8))
+    }
+
+    @Test func removingWithoutAKeptAreaKeepsNothing() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        try area.removeOwner("/r", keeping: false)
+        #expect(try area.names(in: area.ownerDirectory("/r")).sorted() == ["index.json", "index.lock"])
+        #expect(!FileManager.default.fileExists(atPath: area.root.url.appendingPathComponent("kept").path))
+    }
+
+    /// A removal that saved the kept store but crashed before deleting the
+    /// owner's files runs again on the next removal.
+    @Test func removingAnOwnerAgainAfterACrashAddsNothing() async throws {
+        let area = try ArtifactOwnersFixture()
+        defer { area.remove() }
+        try await area.publish("a.html", "one", owner: "/r")
+        try await area.publish("a.html", "two", owner: "/r")
+        try await area.store("/r").setKept(path: "a.html", kept: true)
+        let backup = area.sources.url.appendingPathComponent("owner-backup")
+        try FileManager.default.copyItem(at: area.ownerDirectory("/r"), to: backup)
+        try area.removeOwner("/r")
+        try FileManager.default.removeItem(at: area.ownerDirectory("/r"))
+        try FileManager.default.copyItem(at: backup, to: area.ownerDirectory("/r"))
+        try area.removeOwner("/r")
+
+        let kept = ArtifactStore(directory: area.keptDirectory("/r"))
+        #expect(try await kept.artifacts().first?.versions.map(\.number) == [1, 2])
+        #expect(try await kept.data(path: "a.html", version: 2) == Data("two".utf8))
+        #expect(try await area.store("/r").artifacts().isEmpty)
+    }
+
+    /// An owner removal unlinks `index.lock` while holding it. A locker that
+    /// opened that file and waits on it must not enter when it is released while
+    /// a newcomer holds the recreated file. Every step waits on an observed
+    /// state, never on time.
+    @Test func aLockerWaitingOnAnUnlinkedLockWaitsForItsReplacement() throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.directory, withIntermediateDirectories: true)
+        let files = ArtifactStoreFiles(directory: fixture.directory)
+        let path = ArtifactStore.lockURL(in: fixture.directory).path
+        let stale = try Self.lockFile(path)
+        let staleInode = try Self.inode(of: stale)
+        let race = LockRace()
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            race.finish(sawNewcomer: try? files.withLock { race.newcomerHolds })
+            finished.signal()
+        }
+
+        try Self.waitUntil { Self.isOpen(staleInode, except: stale) }
+        #expect(unlink(path) == 0)
+        let newcomer = try Self.lockFile(path)
+        let newInode = try Self.inode(of: newcomer)
+        race.newcomerHolds = true
+        Self.release(stale)
+        // The waiter either entered (the race) or reopened the new file to wait on it.
+        try Self.waitUntil { race.isFinished || Self.isOpen(newInode, except: newcomer) }
+        race.newcomerHolds = false
+        Self.release(newcomer)
+        finished.wait()
+        #expect(race.result == .some(false))
+    }
+
+    private final class LockRace: @unchecked Sendable {
+        private let lock = NSLock()
+        private var holds = false
+        private var outcome: Bool??
+
+        var newcomerHolds: Bool {
+            get { lock.withLock { holds } }
+            set { lock.withLock { holds = newValue } }
+        }
+
+        var isFinished: Bool { lock.withLock { outcome != nil } }
+        var result: Bool? { lock.withLock { outcome ?? nil } }
+
+        func finish(sawNewcomer: Bool?) {
+            lock.withLock { outcome = .some(sawNewcomer) }
+        }
+    }
+
+    private struct Inode: Equatable {
+        let device: dev_t
+        let number: ino_t
+    }
+
+    private static func lockFile(_ path: String) throws -> Int32 {
+        let descriptor = open(path, O_RDONLY | O_CREAT | O_CLOEXEC, 0o600)
+        try #require(descriptor >= 0)
+        try #require(flock(descriptor, LOCK_EX) == 0)
+        return descriptor
+    }
+
+    private static func release(_ descriptor: Int32) {
+        _ = flock(descriptor, LOCK_UN)
+        close(descriptor)
+    }
+
+    private static func inode(of descriptor: Int32) throws -> Inode {
+        var info = stat()
+        try #require(fstat(descriptor, &info) == 0)
+        return Inode(device: info.st_dev, number: info.st_ino)
+    }
+
+    /// Whether a descriptor of this process other than `except` names `inode`.
+    private static func isOpen(_ inode: Inode, except: Int32) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd")) ?? []
+        return names.compactMap(Int32.init).contains { descriptor in
+            guard descriptor != except else { return false }
+            var info = stat()
+            return fstat(descriptor, &info) == 0 && Inode(device: info.st_dev, number: info.st_ino) == inode
+        }
+    }
+
+    private static func waitUntil(_ condition: () -> Bool) throws {
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !condition() {
+            try #require(ContinuousClock.now < deadline, "the waiting locker never reached the expected state")
+            sched_yield()
+        }
+    }
+}
+
+/// An artifacts root whose owner stores are keyed like worktree paths, and
+/// the kept area of one scope.
+private struct ArtifactOwnersFixture {
+    let root: ArtifactScratchFolder
+    let sources: ArtifactScratchFolder
+
+    init() throws {
+        root = try ArtifactScratchFolder()
+        sources = try ArtifactScratchFolder()
+    }
+
+    var ownersRoot: URL { Paths.artifactsOwnersRoot(root: root.url) }
+
+    func ownerDirectory(_ key: String) -> URL {
+        Paths.artifactsDir(forOwnerKey: key, root: root.url)
+    }
+
+    func keptDirectory(_ key: String) -> URL {
+        Paths.artifactsKeptDir(scope: "project-p", ownerKey: key, root: root.url)
+    }
+
+    func store(_ key: String) -> ArtifactStore {
+        ArtifactStore(directory: ownerDirectory(key))
+    }
+
+    func origin(_ key: String) -> ArtifactOrigin {
+        ArtifactOrigin(
+            ownerKey: key, displayName: (key as NSString).lastPathComponent, removedAt: Date(timeIntervalSince1970: 1_000_000))
+    }
+
+    func publish(_ path: String, _ text: String, owner key: String) async throws {
+        let file = try sources.write(UUID().uuidString, text)
+        _ = try await store(key).publish(relativePath: path, file: file, title: nil, note: nil, sessionId: nil, at: Date())
+    }
+
+    func removeOwner(_ key: String, keeping: Bool = true) throws {
+        try ArtifactStore.removeOwner(
+            directory: ownerDirectory(key), ownersRoot: ownersRoot, keptDirectory: keeping ? keptDirectory(key) : nil,
+            origin: origin(key))
+    }
+
+    func names(in directory: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: directory.path)
+    }
+
+    func remove() {
+        root.remove()
+        sources.remove()
+    }
 }
 
 private func artifact(_ path: String, latest text: String) -> Artifact {
@@ -684,16 +990,28 @@ private final class HashCounter: @unchecked Sendable {
 
 @Suite struct ArtifactRailModelTests {
     private static let published = artifact("a.html", latest: "one")
+    private static let keptPublished: Artifact = {
+        var kept = artifact("a.html", latest: "one")
+        kept.isKept = true
+        return kept
+    }()
+    private static let keptElsewhere = ArtifactKeptItem(
+        source: .removed(
+            scope: "project-p",
+            origin: ArtifactOrigin(
+                ownerKey: "/repo/feature", displayName: "feature", removedAt: Date(timeIntervalSince1970: 1))),
+        artifact: keptPublished)
     private static let fileEntry = ArtifactFolderEntry(
         path: "a.html", kind: .html, byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 5))
     private static let notes = ArtifactFolderEntry(
         path: "reports/notes.md", kind: .markdown, byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9))
 
-    private static func publishedRow(edited: Bool, fileMissing: Bool) -> ArtifactRailRow {
+    private static func publishedRow(edited: Bool, fileMissing: Bool, isKept: Bool = false) -> ArtifactRailRow {
         ArtifactRailRow(
             path: "a.html", title: "a.html", kind: .html,
             status: .published(
-                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing))
+                latest: 1, publishedAt: Date(timeIntervalSince1970: 0), edited: edited, fileMissing: fileMissing),
+            isKept: isKept)
     }
 
     private static let notesRow = ArtifactRailRow(
@@ -701,26 +1019,32 @@ private final class HashCounter: @unchecked Sendable {
         status: .unpublished(byteSize: 7, modifiedAt: Date(timeIntervalSince1970: 9)))
 
     @Test(arguments: [
-        ([published], [fileEntry], ["a.html": .same], false,
+        ([published], [fileEntry], ["a.html": .same], false, [],
          [publishedRow(edited: false, fileMissing: false)], []),
-        ([published], [fileEntry], ["a.html": .edited], false,
+        ([published], [fileEntry], ["a.html": .edited], false, [],
          [publishedRow(edited: true, fileMissing: false)], []),
-        ([published], [], ["a.html": .missing], false,
+        ([published], [], ["a.html": .missing], false, [],
          [publishedRow(edited: false, fileMissing: true)], []),
-        ([], [notes], [:], false, [], [notesRow]),
-        ([published], [notes, fileEntry], ["a.html": .same], true,
+        ([], [notes], [:], false, [], [], [notesRow]),
+        ([published], [notes, fileEntry], ["a.html": .same], true, [],
          [publishedRow(edited: false, fileMissing: false)], [notesRow]),
-    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactRailRow], [ArtifactRailRow])])
+        ([keptPublished], [fileEntry], ["a.html": .same], false, [],
+         [publishedRow(edited: false, fileMissing: false, isKept: true)], []),
+        ([], [], [:], false, [keptElsewhere], [], []),
+    ] as [([Artifact], [ArtifactFolderEntry], [String: ArtifactWorkingCopyState], Bool, [ArtifactKeptItem],
+           [ArtifactRailRow], [ArtifactRailRow])])
     func railRows(artifacts: [Artifact], entries: [ArtifactFolderEntry], states: [String: ArtifactWorkingCopyState],
-                  truncated: Bool, published: [ArtifactRailRow], unpublished: [ArtifactRailRow]) {
+                  truncated: Bool, kept: [ArtifactKeptItem], published: [ArtifactRailRow],
+                  unpublished: [ArtifactRailRow]) {
         let model = ArtifactRailModel.make(
             artifacts: artifacts,
             folder: ArtifactFolderListing(entries: entries, unlisted: truncated ? ["old.html": Self.fileEntry] : [:]),
-            workingCopies: states)
+            workingCopies: states, kept: kept)
         #expect(model.published == published)
         #expect(model.unpublished == unpublished)
+        #expect(model.kept == kept)
         #expect(model.isTruncated == truncated)
-        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty))
+        #expect(model.isEmpty == (published.isEmpty && unpublished.isEmpty && kept.isEmpty))
     }
 }
 
@@ -743,5 +1067,151 @@ private final class HashCounter: @unchecked Sendable {
     ] as [([ACPMessage], String, ACPArtifactCardPlacement)])
     func placement(messages: [ACPMessage], path: String, expected: ACPArtifactCardPlacement) {
         #expect(ACPArtifactCardPlacement.of(path: path, in: messages) == expected)
+    }
+}
+
+@Suite struct ArtifactScopeTests {
+    enum Owner: CaseIterable {
+        case project, linkedProject, checkoutWithAWorkspace, checkoutWithoutOne
+    }
+
+    static let workspaceID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
+    static let checkoutID = UUID(uuidString: "BBBBBBBB-0000-0000-0000-000000000002")!
+
+    @Test(arguments: Owner.allCases)
+    func scopes(_ owner: Owner) {
+        func checkout(workspaceID: UUID?) -> WorkspaceCheckout {
+            WorkspaceCheckout(
+                id: Self.checkoutID, workspaceID: workspaceID, fallbackWorkspaceName: "w", executionLocation: .local,
+                branch: "b", rootPath: "/srv/w", members: [])
+        }
+        var project = ProjectConfig(id: "p2", name: "p2", path: "/srv/p2", color: "blue", addedAt: .distantPast)
+        let (scope, expected, name): (ArtifactScope, ArtifactScope, String) = switch owner {
+        case .project:
+            (.of(project: project), .project("p2"), "project-p2")
+        case .linkedProject:
+            {
+                project.linkedProjectId = "p1"
+                return (.of(project: project), .project("p1"), "project-p1")
+            }()
+        case .checkoutWithAWorkspace:
+            (.of(checkout: checkout(workspaceID: Self.workspaceID)), .workspace(Self.workspaceID),
+             "workspace-aaaaaaaa-0000-0000-0000-000000000001")
+        case .checkoutWithoutOne:
+            (.of(checkout: checkout(workspaceID: nil)), .checkout(Self.checkoutID),
+             "checkout-bbbbbbbb-0000-0000-0000-000000000002")
+        }
+        #expect(scope == expected)
+        #expect(scope.directoryName == name)
+    }
+}
+
+/// A host core whose artifacts live in a scratch directory, with one local
+/// Project `p` and the worktrees a test adds to it.
+@MainActor
+private struct ArtifactsAPIFixture {
+    let root: ArtifactScratchFolder
+    let sources: ArtifactScratchFolder
+    let core: AlasCoreContext
+    var api: ArtifactsAPI { AlasHost(core: core).artifacts }
+
+    init() throws {
+        root = try ArtifactScratchFolder()
+        sources = try ArtifactScratchFolder()
+        let project = ProjectConfig(id: "p", name: "p", path: "/srv/repo", color: "blue", addedAt: .distantPast)
+        core = AlasCoreContext(
+            projects: ProjectsManager(persistedProjects: [project]), runHistoryStore: nil, attentionStore: .scratch())
+        core.artifactsRoot = root.url
+    }
+
+    @discardableResult
+    func addWorktree(_ name: String) -> Worktree {
+        let path = URL(fileURLWithPath: "/srv/repo/.worktrees/\(name)")
+        let worktree = Worktree(
+            id: Worktree.makeId(path: path), projectId: "p", name: name, branch: name, path: path, status: .clean,
+            lastActivity: .distantPast)
+        core.projects.insertOptimisticWorktree(worktree)
+        return worktree
+    }
+
+    func publish(_ path: String, _ text: String, owner key: String) async throws {
+        let file = try sources.write(UUID().uuidString, text)
+        _ = try await api.library(forOwnerKey: key).publish(
+            relativePath: path, file: file, title: nil, note: nil, sessionId: nil)
+    }
+
+    func remove() {
+        root.remove()
+        sources.remove()
+    }
+}
+
+@MainActor
+@Suite struct ArtifactsAPIKeepTests {
+    @Test func removedOwnersKeepWhatWasKept() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let owner = SessionOwnerID.worktree(Worktree.makeId(path: URL(fileURLWithPath: "/srv/repo/.worktrees/feature")))
+        try await fixture.publish("a.html", "one", owner: owner.storageKey)
+        try await fixture.publish("b.html", "two", owner: owner.storageKey)
+        try await fixture.api.setKept(ownerKey: owner.storageKey, path: "a.html", kept: true)
+
+        await fixture.api.removeOwner(owner, scope: .project("p"), displayName: "feature")
+
+        let items = await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: nil)
+        #expect(items.map(\.artifact.path) == ["a.html"])
+        guard case .removed(let scope, let origin) = items.first?.source else {
+            Issue.record("expected a removed owner's item, got \(String(describing: items.first?.source))")
+            return
+        }
+        #expect(scope == "project-p")
+        #expect(origin.ownerKey == owner.storageKey)
+        #expect(origin.displayName == "feature")
+        #expect(fixture.api.library(forOwnerKey: owner.storageKey).artifacts.isEmpty)
+    }
+
+    @Test func liveOwnersOfTheScopeShareTheirKeptArtifacts() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let keeping = fixture.addWorktree("keeping")
+        let other = fixture.addWorktree("other")
+        try await fixture.publish("a.html", "one", owner: keeping.id)
+        try await fixture.publish("b.html", "two", owner: keeping.id)
+        try await fixture.api.setKept(ownerKey: keeping.id, path: "a.html", kept: true)
+
+        let seenByOther = await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: other.id)
+        #expect(seenByOther.map(\.artifact.path) == ["a.html"])
+        #expect(seenByOther.first?.source == .owner(key: keeping.id, displayName: "keeping"))
+        #expect(await fixture.api.keptArtifacts(in: .project("p"), excludingOwnerKey: keeping.id).isEmpty)
+    }
+
+    @Test func deletingTheLastKeptArtifactRemovesItsKeptStore() async throws {
+        let fixture = try ArtifactsAPIFixture()
+        defer { fixture.remove() }
+        let key = Worktree.makeId(path: URL(fileURLWithPath: "/srv/repo/.worktrees/feature"))
+        try await fixture.publish("a.html", "one", owner: key)
+        try await fixture.publish("b.html", "two", owner: key)
+        try await fixture.api.setKept(ownerKey: key, path: "a.html", kept: true)
+        try await fixture.api.setKept(ownerKey: key, path: "b.html", kept: true)
+        await fixture.api.removeOwner(.worktree(key), scope: .project("p"), displayName: "feature")
+        let scopeDirectory = Paths.artifactsKeptScopeDir(scope: "project-p", root: fixture.root.url)
+        let keptDirectory = Paths.artifactsKeptDir(scope: "project-p", ownerKey: key, root: fixture.root.url)
+
+        try await fixture.api.deleteKept(scope: "project-p", ownerKey: key, path: "a.html")
+        let left = ArtifactStore(directory: keptDirectory)
+        #expect(try await left.artifacts().map(\.path) == ["b.html"])
+        #expect(try await left.data(path: "b.html", version: 1) == Data("two".utf8))
+
+        try await fixture.api.deleteKept(scope: "project-p", ownerKey: key, path: "b.html")
+        #expect(!FileManager.default.fileExists(atPath: keptDirectory.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: scopeDirectory.path).isEmpty)
+    }
+
+    @Test func aLiveAndAGoneOwnerWithTheSameKeyListDistinctItems() {
+        let kept = artifact("a.html", latest: "one")
+        let origin = ArtifactOrigin(ownerKey: "/srv/w", displayName: "w", removedAt: .distantPast)
+        let live = ArtifactKeptItem(source: .owner(key: "/srv/w", displayName: "w"), artifact: kept)
+        let gone = ArtifactKeptItem(source: .removed(scope: "project-p", origin: origin), artifact: kept)
+        #expect(live.id != gone.id)
     }
 }
