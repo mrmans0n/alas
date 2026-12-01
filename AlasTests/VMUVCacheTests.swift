@@ -49,7 +49,10 @@ struct VMUVCacheTests {
         let fetches = Fetches()
         let cache = VMUVCache(
             directory: directory.appendingPathComponent("cache"), archive: { _ in ("test-target", archive.sha256) },
-            fetch: { _ in await fetches.record(); return archive.data })
+            fetch: { _ in
+                await fetches.record()
+                return archive.data
+            })
 
         let first = try await cache.binary(for: .macOS)
         let second = try await cache.binary(for: .macOS)
@@ -65,7 +68,10 @@ struct VMUVCacheTests {
         let fetches = Fetches()
         let cache = VMUVCache(
             directory: directory.appendingPathComponent("cache"), archive: { _ in ("test-target", archive.sha256) },
-            fetch: { _ in await fetches.record(); return archive.data })
+            fetch: { _ in
+                await fetches.record()
+                return archive.data
+            })
         let cached = try await cache.binary(for: .macOS)
         try Data("#!/bin/sh\necho tampered\n".utf8).write(to: cached)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cached.path)

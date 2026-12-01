@@ -345,7 +345,10 @@ struct VMPlaybookRunnerTests {
         let log = run.appendingPathComponent("log")
         let deadline = Date().addingTimeInterval(20)
         while (try? String(contentsOf: log, encoding: .utf8))?.contains("started") != true {
-            guard Date() < deadline else { Issue.record("The run never started"); return }
+            guard Date() < deadline else {
+                Issue.record("The run never started")
+                return
+            }
             await Task.yield()
         }
         let pgid = try String(contentsOf: pgidFile, encoding: .utf8)
@@ -359,7 +362,10 @@ struct VMPlaybookRunnerTests {
         // Orphans of the killed run are reaped by launchd; until then the group still answers.
         let gone = Date().addingTimeInterval(20)
         while await helperRun("/bin/kill -s 0 -- -\(pgid)").exitCode == 0 {
-            guard Date() < gone else { Issue.record("The run's process group outlived stop"); return }
+            guard Date() < gone else {
+                Issue.record("The run's process group outlived stop")
+                return
+            }
             await Task.yield()
         }
         #expect(!FileManager.default.fileExists(atPath: run.appendingPathComponent("exit").path))
