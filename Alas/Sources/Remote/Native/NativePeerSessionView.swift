@@ -73,6 +73,7 @@ struct NativePeerSessionView: View {
             onQuote: { composerActions.quote($0) },
             onRestoreCheckpoint: servesCheckpoints ? { client.requestCheckpointRestore($0) } : nil,
             imageReader: client.transcriptImageReader(),
+            artifactReader: client.artifactReader(),
             visualActions: ACPVisualAidActions(
                 answer: { [client] id, answer in
                     await client.answerVisualAid(id, answer: answer, sessionId: transcript.sessionId)

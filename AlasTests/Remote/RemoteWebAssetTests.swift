@@ -357,7 +357,11 @@ struct RemoteWebAssetTests {
         try expectReferencedAndPrecached("/repo-filter.js", html: html, sw: sw)
     }
 
-    @Test(arguments: [("transcript-markdown.js", "RemoteTranscriptMarkdown"), ("turn-changes.js", "RemoteTurnChanges")])
+    @Test(arguments: [
+        ("transcript-markdown.js", "RemoteTranscriptMarkdown"),
+        ("turn-changes.js", "RemoteTurnChanges"),
+        ("artifacts.js", "RemoteArtifacts"),
+    ])
     func transcriptModulesAreLoadedBeforeApp(file: String, global: String) throws {
         let js = try asset(file)
         let html = try asset("index.html")

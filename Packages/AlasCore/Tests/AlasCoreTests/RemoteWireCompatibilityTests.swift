@@ -689,10 +689,26 @@ import Testing
         #expect(!card.opensChanges && card.actionURL == nil)
     }
 
-    @Test(arguments: ["questionAnswer", "outcomeCard", "failureIncident", "system"], [nil, "{"] as [String?])
+    @Test(arguments: ["questionAnswer", "outcomeCard", "failureIncident", "artifact", "system"], [nil, "{"] as [String?])
     func unreadableStructuredRowsShowTheirCaption(kind: String, json: String?) {
         let wire = RemoteWireMessage(stableId: "s", kind: kind, text: "Caption", json: json, index: 0)
         #expect(RemoteTranscriptRow(message: wire) == .systemNotice("Caption"))
+    }
+
+    /// A client that knows the artifact row draws its reference; one that
+    /// does not knows only the `text`, which names the artifact and Version.
+    @MainActor
+    @Test func artifactRowsKeepTheirFallbackTextForOlderClients() {
+        let reference = ACPArtifactReference(
+            id: UUID(), path: "notes/plan.md", version: 3, title: "Plan", kind: .markdown, byteSize: 120,
+            publishedAt: Date(timeIntervalSince1970: 1_800_000_000), toolCallId: "call-1")
+        let wire = RemoteSessionGateway.toWire(.artifact(reference), index: 0)
+        #expect(wire.kind == "artifact")
+        #expect(wire.text == "Artifact: Plan (v3)")
+        #expect(RemoteTranscriptRow(message: wire) == .artifact(reference))
+        // What a client from before the row case decodes: an unknown kind.
+        let unknown = RemoteWireMessage(stableId: wire.stableId, kind: "artifactV2", text: wire.text, json: wire.json, index: 0)
+        #expect(RemoteTranscriptRow(message: unknown) == .systemNotice("Artifact: Plan (v3)"))
     }
 
     enum StructuredRow: String, CaseIterable, Sendable {
@@ -911,6 +927,9 @@ enum RemoteWireSamples {
         .sideQuestionStarted(sessionId: "s1", requestId: "r1", sideSessionId: "side", answerStart: 12),
         .sideQuestionKept(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
         .sideQuestionFailed(sessionId: "s1", requestId: "r1", message: "Take over this session to ask a side question."),
+        .artifactContents(sessionId: "s1", path: "report.html", version: 2, kind: .html, data: Data("<h1>Hi</h1>".utf8)),
+        .artifactUnavailable(sessionId: "s1", path: "big.png", version: 1, reason: .tooLarge, byteSize: 10_485_760),
+        .artifactUnavailable(sessionId: "s1", path: "gone.md", version: 3, reason: .notFound, byteSize: nil),
     ]
 
     static let clientMessages: [RemoteClientMessage] = [
@@ -939,5 +958,6 @@ enum RemoteWireSamples {
         .askSideQuestion(sessionId: "s1", question: "What does run() return?", requestId: "r1"),
         .dismissSideQuestion(sessionId: "s1", requestId: "r1"),
         .keepSideQuestion(sessionId: "s1", requestId: "r1", sideSessionId: "side"),
+        .readArtifact(sessionId: "s1", path: "report.html", version: 2),
     ]
 }

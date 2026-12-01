@@ -1308,6 +1308,55 @@ struct RemoteProtocolTests {
         #expect(decoded == .fileDiffFailed(sessionId: "s1", path: "a.txt", reason: .unknown, message: nil))
     }
 
+    @Test func readArtifactRoundTripsAndEncodesItsFields() throws {
+        let request = RemoteClientMessage.readArtifact(sessionId: "s1", path: "notes/plan.md", version: 3)
+        #expect(try roundTrip(request) == request)
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any])
+        #expect(object["type"] as? String == "readArtifact")
+        #expect(object["sessionId"] as? String == "s1")
+        #expect(object["path"] as? String == "notes/plan.md")
+        #expect(object["version"] as? Int == 3)
+        #expect(request.fileRequestDedupKey == "readArtifact\u{0}s1\u{0}notes/plan.md\u{0}3")
+    }
+
+    @Test func artifactContentsCarryTheirBytesAsBase64() throws {
+        let bytes = Data([0x3C, 0x68, 0x31, 0x3E, 0x00, 0xFF])
+        let contents = RemoteServerMessage.artifactContents(
+            sessionId: "s1", path: "report.html", version: 2, kind: .html, data: bytes)
+        #expect(try roundTrip(contents) == contents)
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(contents)) as? [String: Any])
+        #expect(object["type"] as? String == "artifactContents")
+        #expect(object["version"] as? Int == 2)
+        #expect(object["kind"] as? String == "html")
+        #expect(object["data"] as? String == bytes.base64EncodedString())
+    }
+
+    @Test(arguments: [
+        (RemoteArtifactUnavailableReason.notFound, nil as Int?),
+        (.tooLarge, 10_485_760),
+        (.unreadable, nil),
+    ])
+    func artifactUnavailableRoundTripsEachReason(reason: RemoteArtifactUnavailableReason, byteSize: Int?) throws {
+        let message = RemoteServerMessage.artifactUnavailable(
+            sessionId: "s1", path: "big.png", version: 1, reason: reason, byteSize: byteSize)
+        #expect(try roundTrip(message) == message)
+        let object = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? [String: Any])
+        #expect(object["type"] as? String == "artifactUnavailable")
+        #expect(object["reason"] as? String == reason.rawValue)
+        #expect(object["byteSize"] as? Int == byteSize)
+    }
+
+    @Test func unknownArtifactUnavailableReasonDecodesAsUnreadable() throws {
+        let json = #"{"type":"artifactUnavailable","sessionId":"s1","path":"a.md","version":1,"reason":"someFutureReason"}"#
+        let decoded = try JSONDecoder().decode(RemoteServerMessage.self, from: Data(json.utf8))
+        #expect(decoded == .artifactUnavailable(sessionId: "s1", path: "a.md", version: 1, reason: .unreadable, byteSize: nil))
+    }
+
+    /// The app and the headless host both serve `readArtifact`.
+    @Test func everyHostAdvertisesArtifacts() {
+        #expect(HostProtocolCapability.served.contains("host.artifacts.v1"))
+    }
+
     @Test func helloRoundTripsAndEncodesIdentityFields() throws {
         let hello = RemoteServerMessage.hello(RemoteServerIdentity(serverId: "srv-1", name: "Nacho's Mac"))
         #expect(try roundTrip(hello) == hello)

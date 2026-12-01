@@ -20,6 +20,7 @@ public enum RemoteTranscriptRow: Equatable, Sendable {
     case questionAnswer(ACPAnsweredQuestion)
     case outcomeCard(RemotePromptCard)
     case failureIncident(RemoteFailureIncident)
+    case artifact(ACPArtifactReference)
     case systemNotice(String)
 
     public init(message: RemoteWireMessage) {
@@ -82,6 +83,8 @@ public enum RemoteTranscriptRow: Equatable, Sendable {
             self = Self.decode(message.json).map(Self.outcomeCard) ?? .systemNotice(text)
         case "failureIncident":
             self = Self.decode(message.json).map(Self.failureIncident) ?? .systemNotice(text)
+        case "artifact":
+            self = Self.decode(message.json).map(Self.artifact) ?? .systemNotice(text)
         default:
             self = .systemNotice(text)
         }

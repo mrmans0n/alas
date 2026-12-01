@@ -46,6 +46,32 @@ public struct ArtifactsAPI {
         return publication
     }
 
+    /// The answer to a remote client's `readArtifact`: Version `version` of
+    /// `path` from the store of session `sessionID`'s owner. A session the
+    /// host does not know, a Machine owner, or a Version the store no longer
+    /// keeps is `notFound`; a Version over `RemoteArtifactAccess.maxBytes` is
+    /// `tooLarge` with its size.
+    public func remoteRead(sessionID: String, path: String, version: Int) async -> RemoteServerMessage {
+        func unavailable(_ reason: RemoteArtifactUnavailableReason, byteSize: Int? = nil) -> RemoteServerMessage {
+            .artifactUnavailable(sessionId: sessionID, path: path, version: version, reason: reason, byteSize: byteSize)
+        }
+        guard let owner = CallersAPI(core: core).owner(ofSession: sessionID), scope(of: owner) != nil else {
+            return unavailable(.notFound)
+        }
+        let library = library(forOwnerKey: owner.storageKey)
+        let data: Data
+        do {
+            data = try await library.data(path: path, version: version)
+        } catch ArtifactPublishError.notFound {
+            return unavailable(.notFound)
+        } catch {
+            return unavailable(.unreadable)
+        }
+        guard data.count <= RemoteArtifactAccess.maxBytes else { return unavailable(.tooLarge, byteSize: data.count) }
+        let kind = library.artifact(path: path)?.kind ?? ArtifactKind.of(path: path)
+        return .artifactContents(sessionId: sessionID, path: path, version: version, kind: kind, data: data)
+    }
+
     private func ownerRoot(_ owner: SessionOwnerID) throws -> URL {
         switch owner {
         case .worktree(let id):

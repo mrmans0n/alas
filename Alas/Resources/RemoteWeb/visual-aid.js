@@ -14,11 +14,9 @@
   const BLOCKED_TEXT = "Visual blocked: it tried to leave the page.";
   const UUID = /^[0-9a-fA-F-]{36}$/;
 
-  // Mirrors Alas/Resources/VisualAid/frame.html; RemoteWebAssetTests checks every class selector is present.
-  // The variables are the Mac's dark theme (cool-slate) and its layout variables, fixed: the phone gets no
-  // theme push. test-visual-aid.js checks every variable the Mac defines is here.
-  const FRAME_CSS = `
-  :root { color-scheme: dark; font: 14px -apple-system, system-ui, sans-serif;
+  // The Mac's dark theme (cool-slate) and its layout variables, fixed: the phone gets no theme push.
+  // test-visual-aid.js checks every variable the Mac defines is here.
+  const THEME_VARIABLES = `
     --alas-text: oklch(0.94 0.012 220); --alas-dim: oklch(0.64 0.014 220); --alas-accent: oklch(0.74 0.11 195);
     --alas-background: oklch(0.215 0.013 245); --alas-line: oklch(1 0 0 / 0.14);
     --alas-tone-success: oklch(0.78 0.14 155); --alas-tone-danger: oklch(0.72 0.16 25);
@@ -28,7 +26,11 @@
     --alas-chart-1: oklch(0.74 0.11 195); --alas-chart-2: oklch(0.76 0.11 230); --alas-chart-3: oklch(0.78 0.14 155);
     --alas-chart-4: oklch(0.80 0.13 65); --alas-chart-5: oklch(0.72 0.16 25); --alas-chart-6: oklch(0.74 0.11 295);
     --alas-radius: 6px; --alas-font-sans: -apple-system, system-ui, sans-serif;
-    --alas-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace; --alas-font-size: 14px; }
+    --alas-font-mono: ui-monospace, SFMono-Regular, Menlo, monospace; --alas-font-size: 14px;`;
+
+  // Mirrors Alas/Resources/VisualAid/frame.html; RemoteWebAssetTests checks every class selector is present.
+  const FRAME_CSS = `
+  :root { color-scheme: dark; font: 14px -apple-system, system-ui, sans-serif;${THEME_VARIABLES} }
   html, body { margin: 0; }
   body { color: var(--alas-text); line-height: 1.45; }
   .alas-card body { padding: 14px; background: var(--alas-background); }
@@ -276,6 +278,11 @@
         const link = event.target instanceof Element && event.target.closest("a[href], area[href]");
         if (link && link.getAttribute("href") !== null) event.preventDefault();
       }, true);
+      // A viewer the frame fills closes on Escape, which the parent never sees while focus is in here. A page
+      // that handles Escape itself (and prevents the default) keeps it.
+      addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage({ alasVisual: true, id, escape: true }, "*");
+      });
     })();`;
   }
 
@@ -317,12 +324,23 @@
     return !!visual && visual.presentation === "embedded" && visual.question == null ? "embedded" : "card";
   }
 
+  // A full document draws over the page's dark background, so it gets the theme as the Mac pushes it, plus a
+  // text color for a document that sets none. Every selector is :where(), zero specificity, inside the first
+  // cascade layer the document sees (the sheet comes before its own styles): any rule the document writes wins,
+  // layered or not, and only an unstyled document changes. The dark color scheme matches the page's, which keeps
+  // the frame transparent over it.
+  const DOCUMENT_DEFAULTS_CSS = `@layer alas-defaults {
+  :where(:root) { color-scheme: dark;${THEME_VARIABLES} }
+  :where(html) { color: var(--alas-text); }
+  }`;
+
   // Fragments are wrapped like frame.html, with the presentation as the root class. Full documents are the
-  // agent's own and stay as written, as on the Mac.
+  // agent's own and stay as written, as on the Mac, with DOCUMENT_DEFAULTS_CSS ahead of them.
   function buildDocument(html, id, parse, presentation) {
     if (!UUID.test(id)) throw new Error("invalid visual id");
     const rootClass = presentation === "embedded" ? "alas-embedded" : "alas-card";
-    const source = isFullDocument(html)
+    const fullDocument = isFullDocument(html);
+    const source = fullDocument
       ? html
       : `<!DOCTYPE html><html class="${rootClass}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>${FRAME_CSS}</style><script>${COMPONENTS_SCRIPT}</script></head><body>${html}</body></html>`;
     const doc = parse(source);
@@ -339,7 +357,13 @@
     const bridge = doc.createElement("script");
     bridge.textContent = bridgeScript(id);
     // First in <head>, so they run before anything the agent wrote.
-    head.prepend(csp, lockdown, bridge);
+    const injected = [csp, lockdown, bridge];
+    if (fullDocument) {
+      const defaults = doc.createElement("style");
+      defaults.textContent = DOCUMENT_DEFAULTS_CSS;
+      injected.push(defaults);
+    }
+    head.prepend(...injected);
     const doctype = doc.doctype ? serializeDoctype(doc.doctype) : "";
     return doctype + doc.documentElement.outerHTML;
   }
@@ -381,6 +405,12 @@
   // The source document is unloading because it navigated itself. Same trust rule as heightFromMessage.
   function navigationFromMessage(data, expectedId, source, expectedSource) {
     return !!data && data.alasVisual === true && data.id === expectedId && data.navigating === true &&
+      !!expectedSource && source === expectedSource;
+  }
+
+  // Escape pressed inside the source document. Same trust rule as heightFromMessage.
+  function escapeFromMessage(data, expectedId, source, expectedSource) {
+    return !!data && data.alasVisual === true && data.id === expectedId && data.escape === true &&
       !!expectedSource && source === expectedSource;
   }
 
@@ -552,9 +582,9 @@
   }
 
   globalThis.RemoteVisualAid = {
-    CSP, SANDBOX, HEIGHT_MIN, HEIGHT_MAX, EMBEDDED_HEIGHT_MAX, NOTE_MAX, MAX_LIVE_FRAMES, FAILED_TEXT, BLOCKED_TEXT, FRAME_CSS,
+    CSP, SANDBOX, HEIGHT_MIN, HEIGHT_MAX, EMBEDDED_HEIGHT_MAX, NOTE_MAX, MAX_LIVE_FRAMES, FAILED_TEXT, BLOCKED_TEXT, FRAME_CSS, DOCUMENT_DEFAULTS_CSS,
     isFullDocument, presentationOf, buildDocument, parseVisual, clampHeight, heightFromMessage, toggleSelection, noteLength, canSubmit,
     buildResponse, answerView, rejectionText, admitFrame, touchFrame, releaseFrame, nextCardState, shouldMount, trimNote, guardFrameNavigation, stashDraft, restoreDraft, restoreSubmitted,
-    shouldSwallowLinkClick, applyRejection, newRequestId, navigationFromMessage,
+    shouldSwallowLinkClick, applyRejection, newRequestId, navigationFromMessage, escapeFromMessage,
   };
 })();

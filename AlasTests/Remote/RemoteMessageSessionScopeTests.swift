@@ -26,6 +26,7 @@ struct RemoteMessageSessionScopeTests {
             .listChanges(sessionId: "a"), .fileDiff(sessionId: "a", path: "p", stage: nil),
             .listFiles(sessionId: "a", path: nil), .readFile(sessionId: "a", path: "p"),
             .readTranscriptImage(sessionId: "a", path: "/tmp/shot.png"),
+            .readArtifact(sessionId: "a", path: "notes/plan.md", version: 3),
         ]
         for message in scoped {
             #expect(message.sessionId == "a", "\(message)")
@@ -85,6 +86,8 @@ struct RemoteMessageSessionScopeTests {
             .fileTreeFailed(sessionId: "a", path: nil, reason: .sessionUnknown, message: nil),
             .fileContents(sessionId: "a", path: "p", text: "", truncated: false),
             .transcriptImage(sessionId: "a", path: "/tmp/shot.png", data: Data([1, 2])),
+            .artifactContents(sessionId: "a", path: "report.html", version: 2, kind: .html, data: Data([1, 2])),
+            .artifactUnavailable(sessionId: "a", path: "big.png", version: 1, reason: .tooLarge, byteSize: 9),
             .fileUnavailable(sessionId: "a", path: "p", reason: .sessionUnknown, byteSize: nil, message: nil),
             .error(message: "m", sessionId: "a"),
         ]

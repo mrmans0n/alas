@@ -64,7 +64,10 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         self.visualID = visualID
         if let initialHeight { contentHeight = initialHeight }
         let variables = Self.variables(theme: theme, layoutVariables: layoutVariables)
-        documentThemeVariables = RemoteVisualAidWebPolicy.isFullDocument(html) ? nil : variables
+        let isFullDocument = RemoteVisualAidWebPolicy.isFullDocument(html)
+        documentThemeVariables = isFullDocument ? nil : variables
+        // A full document drawn over the theme background rather than WebKit's white.
+        let addsDocumentDefaults = isFullDocument && presentation == .embedded
         themeVariables = variables
         self.theme = theme
         schemeHandler = VisualAidSchemeHandler(
@@ -104,6 +107,11 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         controller.addUserScript(WKUserScript(
             source: RemoteVisualAidWebPolicy.pageLockdownScript,
             injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
+        if addsDocumentDefaults {
+            controller.addUserScript(WKUserScript(
+                source: Self.documentDefaultsScript(variables),
+                injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.bridgeWorld))
+        }
         controller.addUserScript(WKUserScript(
             source: RemoteVisualAidWebPolicy.bridgeScript,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.bridgeWorld))
@@ -255,6 +263,34 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
 
     private static func variables(theme: Theme, layoutVariables: [String: String]) -> [String: String] {
         PluginWebPolicy.cssVariables(theme).merging(layoutVariables) { _, layout in layout }
+    }
+
+    /// A full document drawn over the theme background draws its unstyled text in black. Before any of its
+    /// own scripts or styles, this puts the theme variables and the theme's text colour first in `<head>`, in
+    /// zero-specificity rules inside the earliest cascade layer, as iOS and RemoteWeb do: any rule of the
+    /// document's own wins, layered or not, and the root's children stay as written. Later theme changes
+    /// arrive through `pushTheme`, whose inline variables on the root outrank these.
+    private static func documentDefaultsScript(_ variables: [String: String]) -> String {
+        let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
+        let css = "@layer alas-defaults { :where(:root) { \(declarations) } :where(html) { color: var(--alas-text); } }"
+        // A JSON string is a JS string literal, so the CSS reaches the page as data, never as script.
+        let literal = (try? JSONEncoder().encode(css)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        // At document start the parser has made only the root; the head follows, and the style goes in once
+        // it does, ahead of anything the document put there.
+        return """
+        (() => {
+          const style = document.createElement('style');
+          style.textContent = \(literal);
+          const place = () => {
+            if (!document.head) return false;
+            document.head.prepend(style);
+            return true;
+          };
+          if (place() || !document.documentElement) return;
+          const observer = new MutationObserver(() => { if (place()) observer.disconnect(); });
+          observer.observe(document.documentElement, { childList: true });
+        })();
+        """
     }
 
     private func pushTheme() {

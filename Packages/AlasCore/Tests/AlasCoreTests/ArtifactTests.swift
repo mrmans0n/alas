@@ -327,6 +327,32 @@ private struct ArtifactStoreFixture {
         #expect(artifacts.first?.kind == .html)
     }
 
+    /// A Version whose blob is gone is not found; one whose blob is there but
+    /// cannot be read is unreadable, not missing.
+    @Test(.enabled(if: getuid() != 0, "root reads a file without permissions"))
+    func aMissingBlobIsNotFoundAndAnUnreadableOneIsUnreadable() async throws {
+        let fixture = try ArtifactStoreFixture()
+        defer { fixture.remove() }
+        let blobs = fixture.directory.appendingPathComponent("blobs")
+        let missing = try await fixture.publish("missing.html", "gone")
+        try FileManager.default.removeItem(at: blobs.appendingPathComponent(missing.version.sha256))
+        await #expect(throws: ArtifactPublishError.notFound("the bytes of missing.html version 1 are missing")) {
+            try await fixture.store.data(path: "missing.html", version: 1)
+        }
+
+        let locked = try await fixture.publish("locked.html", "locked")
+        let blob = blobs.appendingPathComponent(locked.version.sha256)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: blob.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: blob.path) }
+        do {
+            _ = try await fixture.store.data(path: "locked.html", version: 1)
+            Issue.record("expected an unreadable blob to throw")
+        } catch ArtifactPublishError.unreadable {
+        } catch {
+            Issue.record("expected unreadable, got \(error)")
+        }
+    }
+
     @Test func unchangedContentAddsNoVersion() async throws {
         let fixture = try ArtifactStoreFixture()
         defer { fixture.remove() }
@@ -670,7 +696,9 @@ private struct ArtifactStoreFixture {
         let staleInode = try Self.inode(of: stale)
         let race = LockRace()
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        // Its own thread: the global queue's few threads can all be blocked
+        // by other tests for longer than the wait below allows.
+        Thread.detachNewThread {
             race.finish(sawNewcomer: try? files.withLock { race.newcomerHolds })
             finished.signal()
         }

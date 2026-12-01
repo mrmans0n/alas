@@ -602,6 +602,11 @@ final class NativePeerHosts {
         supports(serverId, HostProtocolCapability.mentionsSymbolsV1)
     }
 
+    /// Whether `serverId` sends its sessions' artifact Versions to their cards.
+    func servesArtifacts(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.artifacts)
+    }
+
     /// Whether `serverId` lists, inspects, takes, deletes and restores its worktrees' checkpoints.
     func servesCheckpoints(serverId: String) -> Bool {
         servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesCheckpointsV1)

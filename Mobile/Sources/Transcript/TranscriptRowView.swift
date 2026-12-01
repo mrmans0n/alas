@@ -135,6 +135,10 @@ struct TranscriptRowView: View {
             OutcomeCard(id: item.id, card: card)
         case .failureIncident(let incident):
             FailureIncidentCard(incident: incident)
+        case .artifact(let reference):
+            // Keyed by Version, so a reused cell never keeps another card's open viewer. A read-only
+            // transcript (a subagent's) shows the card without opening it, as it does visual aids.
+            ArtifactCard(reference: reference, session: interactive ? session : nil).id(reference.id)
         case .systemNotice(let text):
             notice(text)
         }
@@ -244,7 +248,7 @@ struct AgentMarkdown: View {
     var chips: UserMessageChips?
     /// Maps an image source before it loads: a file preview resolves it beside the file.
     var resolve: (String) -> String = { $0 }
-    /// A `<details>` section's blocks, drawn instead of parsing `text`.
+    /// Blocks drawn instead of parsing `text`: a `<details>` section's, or an artifact's parsed off the main actor.
     var sectionBlocks: [MarkdownBlock]?
 
     var body: some View {
