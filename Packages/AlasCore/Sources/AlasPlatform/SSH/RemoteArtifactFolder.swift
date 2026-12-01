@@ -2,8 +2,8 @@ import Foundation
 import AlasFoundation
 import AlasModel
 
-/// An Artifacts Folder on a Machine. Listing it and reading one of its files
-/// each take one SSH command.
+/// An Artifacts Folder on a Machine. Listing it, and reading or deleting one
+/// of its files, each take one SSH command.
 public struct RemoteArtifactFolder: Sendable {
     /// Runs a script on `host` and returns its raw output; ssh's own failures exit 255.
     public typealias Runner = @Sendable (_ host: String, _ command: String) async throws -> ProcessResultData
@@ -111,5 +111,71 @@ public struct RemoteArtifactFolder: Sendable {
         }
         return RemotePathContainment.parseContainedReadResult(
             exitCode: result.exitCode, stdout: result.stdout, maxBytes: maxBytes)
+    }
+
+    /// Why `remove` left a file alone. Each case names the path as listed.
+    public enum RemovalError: Error, LocalizedError, Equatable, Sendable {
+        case missing(String)
+        case outsideFolder(String)
+        case symlink(String)
+        case notAFile(String)
+        case failed(String, detail: String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .missing(let path): "\(path) is no longer in the artifacts folder"
+            case .outsideFolder(let path): "\(path) is outside the artifacts folder"
+            case .symlink(let path): "\(path) is a symbolic link; only files are deleted"
+            case .notAFile(let path): "\(path) is not a file"
+            case .failed(let path, let detail): "could not delete \(path)" + (detail.isEmpty ? "" : ": \(detail)")
+            }
+        }
+    }
+
+    /// `RemotePathContainment.containmentExcludingGitProbeCommand` resolves
+    /// the parent physically; the last component joins it unresolved, so a
+    /// symlink there is refused whatever it points at. Then `rm` acts on that
+    /// same path: a directory or anything else that is not a regular file
+    /// inside `folder` is refused. Exit codes as `containedReadScript`'s, and
+    /// 13 when `rm` fails.
+    public static func removeScript(path: String, folder: String) -> String {
+        let probe = RemotePathContainment.containmentExcludingGitProbeCommand(
+            path: (path as NSString).deletingLastPathComponent, worktreeRoot: folder)
+        let name = SSHCommand.shellQuote((path as NSString).lastPathComponent)
+        return String(probe.dropLast("exit 0".count)) + """
+        case \(name) in .[Gg][Ii][Tt]) exit 7 ;; esac; \
+        full_phys="$full_phys"/\(name); \
+        [ -L "$full_phys" ] && exit 8; \
+        [ -d "$full_phys" ] && exit 9; \
+        [ -e "$full_phys" ] || exit 10; \
+        [ -f "$full_phys" ] || exit 12; \
+        rm -f -- "$full_phys" || exit 13
+        """
+    }
+
+    /// Deletes one regular file inside the folder in one command; there is no
+    /// Trash over SSH. Throws `RemovalError`, or `RemoteFileAccessError` when
+    /// ssh itself failed.
+    public func remove(_ relativePath: String) async throws {
+        let target: String
+        do {
+            target = try RemotePathContainment.lexicallyResolveInsideWorktree(path: relativePath, worktreeRoot: folder)
+        } catch {
+            throw RemovalError.outsideFolder(relativePath)
+        }
+        guard target != folder else { throw RemovalError.notAFile(relativePath) }
+        let result = try await runner(host, Self.removeScript(path: target, folder: folder))
+        if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
+            throw RemoteFileAccessError.connectionFailed(result.stderr)
+        }
+        switch result.exitCode {
+        case 0: return
+        case 6, 7: throw RemovalError.outsideFolder(relativePath)
+        case 8: throw RemovalError.symlink(relativePath)
+        case 9, 12: throw RemovalError.notAFile(relativePath)
+        case 10: throw RemovalError.missing(relativePath)
+        default:
+            throw RemovalError.failed(relativePath, detail: result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+        }
     }
 }

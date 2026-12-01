@@ -23,6 +23,8 @@ struct RightPaneToolbar: View {
     let onNewRunScript: (RunScriptScope) -> Void
     /// The Devices tab's + Add.
     var deviceActions: AnyView?
+    /// The Artifacts tab's Refresh, for a Machine.
+    var artifactActions: AnyView?
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -53,6 +55,10 @@ struct RightPaneToolbar: View {
                 }
                 if tab == .device, let deviceActions {
                     deviceActions
+                        .layoutPriority(2)
+                }
+                if tab == .artifacts, let artifactActions {
+                    artifactActions
                         .layoutPriority(2)
                 }
                 if tab == .changes, !pluginCommands.isEmpty {

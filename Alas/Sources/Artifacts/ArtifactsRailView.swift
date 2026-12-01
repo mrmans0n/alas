@@ -17,8 +17,24 @@ struct ArtifactsRailView: View {
         } else {
             ContentUnavailableView(
                 "Artifacts unavailable", systemImage: "doc.richtext",
-                description: Text("Artifacts are listed for worktrees on this Mac."))
+                description: Text("Alas cannot reach this worktree's artifacts folder."))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+/// The rail header's Refresh, for an owner on a Machine only: nothing
+/// watches its folder, so the rail catches up when shown, after a publish,
+/// and on this button.
+struct ArtifactsRailActions: View {
+    let state: AppState
+    let worktree: Worktree
+
+    var body: some View {
+        if let owner = state.artifactFolderOwner(for: worktree), owner.isOnMachine {
+            ToolbarBtn(icon: "arrow.clockwise", tooltip: "Refresh") {
+                Task { await state.host.artifacts.library(forOwnerKey: owner.ownerKey).refreshFolder() }
+            }
         }
     }
 }
@@ -121,21 +137,18 @@ private struct ArtifactsRailList: View {
             onPublish: { run {
                 // Resolved now, not when the folder was last scanned: a symlink swapped in since
                 // must not let the rail publish a file outside the folder. Exact, so a row for
-                // " a.md" never acts on "a.md".
-                let resolved = try resolve(row)
-                _ = try await library.publish(
-                    relativePath: resolved.relativePath, file: resolved.file, title: nil, note: nil, sessionId: nil)
+                // " a.md" never acts on "a.md". On a Machine the file is read there over SSH.
+                _ = try await state.host.artifacts.publishListed(path: row.path, owner: owner.owner)
             } },
             onToggleKeep: { run {
                 try await state.host.artifacts.setKept(ownerKey: owner.ownerKey, path: row.path, kept: !row.isKept)
             } },
-            onReveal: { if let resolved = try? resolve(row) { FileSystemOpen.reveal(url: resolved.file) } },
-            onDelete: { delete(row) }
+            onReveal: { if let resolved = try? ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder).get() {
+                FileSystemOpen.reveal(url: resolved.file)
+            } },
+            onDelete: { delete(row) },
+            isOnMachine: owner.isOnMachine
         )
-    }
-
-    private func resolve(_ row: ArtifactRailRow) throws -> ArtifactPathPolicy.Resolved {
-        try ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder).get()
     }
 
     private func open(_ row: ArtifactRailRow) {
@@ -174,21 +187,31 @@ private struct ArtifactsRailList: View {
         }
     }
 
-    /// Moves the file to the Trash, so a mistaken delete can be undone from
-    /// Finder, then removes a published artifact's Versions. The file goes
+    /// Removes the file, then a published artifact's Versions. The file goes
     /// first: a Trash or path check that fails must leave the Versions alone.
-    /// It is resolved exactly through the path policy, so only the listed
-    /// plain file inside the folder is ever trashed.
+    /// A local file goes to the Trash, so a mistaken delete can be undone from
+    /// Finder; it is resolved exactly through the path policy, so only the
+    /// listed plain file inside the folder is ever trashed. A Machine has no
+    /// Trash over SSH: its file is deleted by a contained remove that refuses
+    /// anything but a regular file inside the folder.
     private func delete(_ row: ArtifactRailRow) {
         run {
             let published = if case .published = row.status { true } else { false }
-            switch ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder) {
-            case .success(let resolved):
-                try FileManager.default.trashItem(at: resolved.file, resultingItemURL: nil)
-            case .failure(.notFound) where published:
-                break  // its file was already gone
-            case .failure(let error):
-                throw error
+            if let remote = owner.remoteFolder {
+                do {
+                    try await remote.remove(row.path)
+                } catch RemoteArtifactFolder.RemovalError.missing where published {
+                    // its file was already gone
+                }
+            } else {
+                switch ArtifactPathPolicy.resolveExact(row.path, folder: owner.folder) {
+                case .success(let resolved):
+                    try FileManager.default.trashItem(at: resolved.file, resultingItemURL: nil)
+                case .failure(.notFound) where published:
+                    break  // its file was already gone
+                case .failure(let error):
+                    throw error
+                }
             }
             if published {
                 // Reloading the changed index refreshes the folder too.
@@ -220,6 +243,8 @@ private struct ArtifactRailRowView: View {
     let onToggleKeep: () -> Void
     let onReveal: () -> Void
     let onDelete: () -> Void
+    /// No Finder and no Trash: Delete deletes the file over SSH.
+    let isOnMachine: Bool
     @State private var isConfirmingDelete = false
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -256,13 +281,11 @@ private struct ArtifactRailRowView: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifact-row-\(row.path)")
         .confirmationDialog(confirmationTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
-            Button(isUnpublished ? "Move to Trash" : "Delete Artifact", role: .destructive, action: onDelete)
+            Button(deleteButtonTitle, role: .destructive, action: onDelete)
             Button("Cancel", role: .cancel) {}
         } message: {
-            if !isUnpublished {
-                Text(versionCount == 1
-                    ? "Its 1 version is removed from Alas and the file goes to the Trash."
-                    : "Its \(versionCount) versions are removed from Alas and the file goes to the Trash.")
+            if let deleteMessage {
+                Text(deleteMessage)
             }
         }
     }
@@ -276,7 +299,24 @@ private struct ArtifactRailRowView: View {
     }
 
     private var confirmationTitle: String {
-        isUnpublished ? "Move \(row.title) to the Trash?" : "Delete \(row.title)?"
+        isUnpublished && !isOnMachine ? "Move \(row.title) to the Trash?" : "Delete \(row.title)?"
+    }
+
+    private var deleteButtonTitle: String {
+        guard isUnpublished else { return "Delete Artifact" }
+        return isOnMachine ? "Delete File" : "Move to Trash"
+    }
+
+    /// What happens to the file: the Trash on this Mac, gone for good on a Machine.
+    private var deleteMessage: String? {
+        let versions = versionCount == 1 ? "Its 1 version is" : "Its \(versionCount) versions are"
+        switch (isUnpublished, isOnMachine) {
+        case (true, false): return nil
+        case (true, true): return "The file is deleted on the Machine. It does not go to the Trash."
+        case (false, false): return "\(versions) removed from Alas and the file goes to the Trash."
+        case (false, true):
+            return "\(versions) removed from Alas and the file is deleted on the Machine. It does not go to the Trash."
+        }
     }
 
     /// One `Text`, so a narrow rail wraps it instead of cutting the version short.
@@ -304,7 +344,7 @@ private struct ArtifactRailRowView: View {
             if !isUnpublished {
                 Button(row.isKept ? "Remove from Kept" : "Keep", action: onToggleKeep)
             }
-            if !fileMissing {
+            if !fileMissing && !isOnMachine {
                 Button("Reveal in Finder", action: onReveal)
             }
             Divider()

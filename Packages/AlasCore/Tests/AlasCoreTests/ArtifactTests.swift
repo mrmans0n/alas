@@ -338,6 +338,52 @@ private struct ArtifactScratchFolder {
     }
 }
 
+@Suite struct RemoteArtifactFolderRemovalTests {
+    @Test func removesARegularFileInsideTheFolder() async throws {
+        let fixture = try ArtifactFolderFixture()
+        defer { fixture.remove() }
+        try await machineFolder(fixture.folder).remove("reports/q3.md")
+        #expect(!FileManager.default.fileExists(atPath: fixture.folder.appendingPathComponent("reports/q3.md").path))
+        #expect(FileManager.default.fileExists(atPath: fixture.folder.appendingPathComponent("status.html").path))
+    }
+
+    /// Nothing but the listed regular file is ever deleted: not a symlink nor
+    /// what it points at, not a directory, not a path leaving the folder.
+    @Test(arguments: [
+        ("link.html", RemoteArtifactFolder.RemovalError.symlink("link.html")),
+        ("keys", .symlink("keys")),
+        ("keys/id", .outsideFolder("keys/id")),
+        ("../secret.txt", .outsideFolder("../secret.txt")),
+        ("reports", .notAFile("reports")),
+        ("pipe", .notAFile("pipe")),
+        ("missing.html", .missing("missing.html")),
+    ])
+    func refusesWhatIsNotAPlainFileInTheFolder(path: String, error: RemoteArtifactFolder.RemovalError) async throws {
+        let fixture = try ArtifactFolderFixture()
+        defer { fixture.remove() }
+        #expect(mkfifo(fixture.folder.appendingPathComponent("pipe").path, 0o600) == 0)
+        let survivors = ["status.html", "reports/q3.md", "link.html", "keys/id", "pipe", "../secret.txt"]
+
+        await #expect(throws: error) {
+            try await machineFolder(fixture.folder).remove(path)
+        }
+
+        for survivor in survivors {
+            let url = fixture.folder.appendingPathComponent(survivor)
+            #expect((try? FileManager.default.attributesOfItem(atPath: url.path)) != nil, "\(survivor) was removed")
+        }
+    }
+
+    @Test func anUnreachableMachineFails() async {
+        let folder = RemoteArtifactFolder(host: machineHost, folder: "/.alas-remote/\(machineHost)/w/.alas/artifacts") { _, _ in
+            ProcessResultData(exitCode: 255, stdout: Data(), stderr: "Connection refused")
+        }
+        await #expect(throws: RemoteFileAccessError.connectionFailed("Connection refused")) {
+            try await folder.remove("a.html")
+        }
+    }
+}
+
 private let machineHost = "example.com"
 
 /// Runs a Machine script in a local `/bin/sh`, with the host's virtual prefix
@@ -1680,5 +1726,24 @@ private struct MachineArtifactsFixture {
         #expect(keptByCheckout.map(\.ownerKey) == [fixture.checkoutOwner.storageKey])
         #expect(keptByWorktree.allSatisfy { if case .removed = $0.source { true } else { false } })
         #expect(keptByCheckout.allSatisfy { if case .removed = $0.source { true } else { false } })
+    }
+
+    /// The rail's Publish takes the listed spelling only, read on the Machine.
+    @Test func theRailPublishesAListedFileFromTheMachine() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+
+        let publication = try await fixture.api.publishListed(path: "reports/q3.md", owner: fixture.checkoutOwner)
+
+        #expect(publication.artifact.path == "reports/q3.md")
+        #expect(publication.version.sessionId == nil)
+        let library = fixture.api.library(forOwnerKey: fixture.checkoutOwner.storageKey)
+        #expect(try await library.data(path: "reports/q3.md", version: 1) == Data("# Q3".utf8))
+        for path in [" status.html", "./status.html", "link.html"] {
+            await #expect(throws: ArtifactPublishError.self) {
+                try await fixture.api.publishListed(path: path, owner: .worktree(fixture.worktree.id))
+            }
+        }
+        #expect(await fixture.shell.transfers.count == 2)
     }
 }

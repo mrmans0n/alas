@@ -2,7 +2,7 @@ import AlasCore
 import Foundation
 
 extension AppState {
-    /// The owner whose artifacts `worktree`'s right pane shows, or nil when slice 2 does not serve it.
+    /// The owner whose artifacts `worktree`'s right pane shows, local or on a Machine, or nil when there is none.
     func artifactFolderOwner(for worktree: Worktree) -> ArtifactFolderOwner? {
         ArtifactFolderOwner.resolve(
             worktree: worktree,
@@ -11,7 +11,7 @@ extension AppState {
         )
     }
 
-    /// Starts watching `owner`'s folder for one more surface; the first retain creates the monitor.
+    /// Starts showing `owner`'s folder on one more surface; the first retain creates the monitor.
     func retainArtifactFolder(_ owner: ArtifactFolderOwner) {
         if let monitor = artifactFolderMonitors[owner.ownerKey] {
             monitor.retain()
@@ -19,7 +19,7 @@ extension AppState {
         }
         let monitor = ArtifactFolderMonitor(
             library: host.artifacts.library(forOwnerKey: owner.ownerKey),
-            root: owner.root
+            owner: owner
         )
         artifactFolderMonitors[owner.ownerKey] = monitor
         monitor.retain()

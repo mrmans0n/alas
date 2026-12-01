@@ -24,24 +24,8 @@ public struct ArtifactsAPI {
         guard let owner = CallersAPI(core: core).owner(ofSession: sessionID) else {
             throw ArtifactPublishError.unreadable("Unknown Alas session.")
         }
-        let library = library(forOwnerKey: owner.storageKey)
-        let publication: ArtifactPublication
-        switch try ownerRoot(owner) {
-        case .local(let root):
-            let resolved = try ArtifactPathPolicy.resolve(path, folder: ArtifactPathPolicy.folder(ownerRoot: root)).get()
-            publication = try await library.publish(
-                relativePath: resolved.relativePath, file: resolved.file, title: title, note: note, sessionId: sessionID)
-        case .machine(let host, let root):
-            let folder = RemoteArtifactPathPolicy.folder(ownerRoot: root)
-            let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: folder).get()
-            let bytes = try await RemoteArtifactPathPolicy.read(
-                resolved, folder: folder, host: host, maxBytes: RemoteWorktreeFileAccess.maxFileBytes,
-                using: core.artifactRemoteRead)
-            publication = try await library.publish(
-                relativePath: resolved.relativePath, bytes: bytes, title: title, note: note, sessionId: sessionID)
-        }
-        // Kept lists of other owners in the scope show its latest version and title.
-        if publication.artifact.isKept { core.artifactKeptRevision += 1 }
+        let publication = try await publish(
+            path: path, exact: false, owner: owner, title: title, note: note, sessionID: sessionID)
         // Only an ACP session of this same owner gets a card: a terminal id
         // never reaches a transcript, whatever ACP session shares it.
         if core.environment.terminalSessionOwner(sessionID) == nil,
@@ -57,6 +41,43 @@ public struct ArtifactsAPI {
                         + "Publish again to add the card.")
             }
         }
+        return publication
+    }
+
+    /// The rail's Publish: `path` exactly as the folder listing spells it, so
+    /// `" a.md"` never publishes `"a.md"`. Read over SSH for a Machine owner.
+    /// Throws `ArtifactPublishError`.
+    public func publishListed(path: String, owner: SessionOwnerID) async throws -> ArtifactPublication {
+        try await publish(path: path, exact: true, owner: owner, title: nil, note: nil, sessionID: nil)
+    }
+
+    /// `exact` takes `path` as listed, relative and untrimmed; otherwise as an agent spells it.
+    private func publish(path: String, exact: Bool, owner: SessionOwnerID, title: String?, note: String?,
+                         sessionID: String?) async throws -> ArtifactPublication {
+        let library = library(forOwnerKey: owner.storageKey)
+        let publication: ArtifactPublication
+        switch try ownerRoot(owner) {
+        case .local(let root):
+            let folder = ArtifactPathPolicy.folder(ownerRoot: root)
+            let resolved = try (exact
+                ? ArtifactPathPolicy.resolveExact(path, folder: folder)
+                : ArtifactPathPolicy.resolve(path, folder: folder)).get()
+            publication = try await library.publish(
+                relativePath: resolved.relativePath, file: resolved.file, title: title, note: note, sessionId: sessionID)
+        case .machine(let host, let root):
+            let folder = RemoteArtifactPathPolicy.folder(ownerRoot: root)
+            let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: folder).get()
+            if exact, resolved.relativePath != path {
+                throw ArtifactPublishError.notFound("\(path) is no longer in the folder under that name")
+            }
+            let bytes = try await RemoteArtifactPathPolicy.read(
+                resolved, folder: folder, host: host, maxBytes: RemoteWorktreeFileAccess.maxFileBytes,
+                using: core.artifactRemoteRead)
+            publication = try await library.publish(
+                relativePath: resolved.relativePath, bytes: bytes, title: title, note: note, sessionId: sessionID)
+        }
+        // Kept lists of other owners in the scope show its latest version and title.
+        if publication.artifact.isKept { core.artifactKeptRevision += 1 }
         return publication
     }
 
