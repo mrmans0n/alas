@@ -260,6 +260,11 @@ function onActiveOpen() {
 
 function onActiveClose() {
   failCreateOnDisconnect();
+  // A dropped socket may have lost an install request: offer Install again once
+  // back (a host still installing clears the issue in its next session config),
+  // and disable it until then.
+  adapterInstallRequested = null;
+  renderConfigAffordances();
   sideQuestionDisconnected();
   staleSends();
   terminals.disconnected();
@@ -6837,8 +6842,11 @@ function adapterInstallButton(issue) {
   const installing = adapterInstallRequested === key;
   const button = el("button", "change-action", installing ? "Installing…" : "Install");
   button.type = "button";
-  button.disabled = installing;
+  // A send while reconnecting is dropped; marking it would leave "Installing…" for good.
+  const online = () => (links.activeLink() || {}).state === "online";
+  button.disabled = installing || !online();
   button.onclick = () => {
+    if (!online()) return;
     adapterInstallRequested = key;
     send({ type: "installAdapter", sessionId: currentSession });
     renderConfigAffordances();
