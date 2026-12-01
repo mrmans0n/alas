@@ -347,6 +347,13 @@ public final class FederatedSessionsProvider {
                     downstream.send(.nextPromptSuggestion(sessionId: namespaced, text: nil))
                     return true
                 }
+            case .readArtifact(_, let path, let version):
+                // An older peer can't decode it: answer that the artifact can't be read here.
+                guard links.peerSupports(HostProtocolCapability.artifacts, serverId: target.serverId) else {
+                    downstream.send(.artifactUnavailable(
+                        sessionId: namespaced, path: path, version: version, reason: .unreadable, byteSize: nil))
+                    return true
+                }
             case .queueEdit(_, let itemId):
                 queueEditRequesters.append((namespaced, itemId, downstream.id))
                 if queueEditRequesters.count > Self.queueEditRequesterLimit {

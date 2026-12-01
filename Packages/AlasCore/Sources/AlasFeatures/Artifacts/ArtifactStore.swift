@@ -159,8 +159,16 @@ public actor ArtifactStore {
                 guard let found = artifact.version(version) else {
                     throw ArtifactPublishError.notFound("\(path) has no version \(version)")
                 }
-                guard let data = try? Data(contentsOf: files.blobsURL.appendingPathComponent(found.sha256)) else {
+                let blob = files.blobsURL.appendingPathComponent(found.sha256)
+                guard FileManager.default.fileExists(atPath: blob.path) else {
                     throw ArtifactPublishError.notFound("the bytes of \(path) version \(version) are missing")
+                }
+                let data: Data
+                do {
+                    data = try Data(contentsOf: blob)
+                } catch {
+                    throw ArtifactPublishError.unreadable(
+                        "cannot read the bytes of \(path) version \(version): \(error.localizedDescription)")
                 }
                 return data
             }
