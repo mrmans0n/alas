@@ -123,6 +123,10 @@ struct NativePeerRepoGroup: Identifiable, Equatable {
     let worktrees: [NativePeerWorktreeGroup]
 
     var attentionCount: Int { worktrees.reduce(0) { $0 + $1.attentionCount } }
+    /// Sessions mid-turn across the repo's worktrees, for its collapsed rollup.
+    var runningCount: Int {
+        worktrees.reduce(0) { $0 + $1.sessions.count { $0.isActive && $0.status == "streaming" } }
+    }
 
     /// The peer's project id, or nil for the "Other sessions" bucket.
     var projectId: String? {

@@ -359,6 +359,8 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
         lhs.repo.id == rhs.repo.id && lhs.repo.name == rhs.repo.name
             && lhs.repo.worktrees.count == rhs.repo.worktrees.count
             && lhs.repo.attentionCount == rhs.repo.attentionCount
+            // The collapsed rollup dot reads it.
+            && lhs.repo.runningCount == rhs.repo.runningCount
             && lhs.icon == rhs.icon && lhs.collapsed == rhs.collapsed && lhs.peerName == rhs.peerName
     }
 
@@ -835,9 +837,9 @@ private struct NativePeerRepoRollupDot: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        let sessions = repo.worktrees.flatMap(\.sessions)
-        let running = sessions.count { $0.isActive && $0.status == "streaming" }
-        let waiting = sessions.count { NativePeerWorktreeGroup.waitingStatuses.contains($0.status) }
+        // Both are in the header row's equality, so a change redraws this.
+        let running = repo.runningCount
+        let waiting = repo.attentionCount
         if running > 0 || waiting > 0 {
             let tooltip = [running > 0 ? "\(running) running" : nil, waiting > 0 ? "\(waiting) awaiting" : nil]
                 .compactMap { $0 }
