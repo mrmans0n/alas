@@ -462,6 +462,12 @@ struct RootView: View {
         return actions
     }
 
+    /// The working-tree file behind a peer diff, which "Open File" opens.
+    private static func peerOpensFile(from document: NativePeerWorkspace.Document) -> String? {
+        if case .diff(let path, .some) = document { return path }
+        return nil
+    }
+
     @ViewBuilder
     private func peerCenterContent(_ client: NativePeerSessions) -> some View {
         if let review = client.openedReview, let hosts = client.hosts {
@@ -532,7 +538,11 @@ struct RootView: View {
                 codeFontSize: CGFloat(state.config.code.fontSize),
                 readOnlyNote: client.hostFileReadOnlyNote,
                 applyHunk: peerHunkApplier(document, client: client),
-                onClose: { client.closeDocument() }
+                onClose: { client.closeDocument() },
+                sharedLayoutMode: DiffPreferenceBindings(
+                    appState: state, wrapLines: .constant(false), showWhitespace: .constant(false)
+                ).layoutMode,
+                onOpenFile: Self.peerOpensFile(from: document).map { path in { client.open(.file(path: path)) } }
             )
             .id(document)
         } else if client.selectedSessionId != nil {

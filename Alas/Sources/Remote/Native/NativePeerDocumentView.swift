@@ -15,11 +15,17 @@ struct NativePeerDocumentView: View {
     var applyHunk: (@MainActor (HostHunkAction, Int, ParsedDiff.Hunk) async -> String?)?
     /// Nil hides the close button, as beside a file history, whose own button closes both.
     let onClose: (() -> Void)?
+    /// The diff layout the local diff tab keeps in config; nil keeps it per view.
+    var sharedLayoutMode: Binding<DiffLayoutMode>? = nil
+    /// Opens the diffed file itself, as the local diff tab's "Open File". Nil hides it.
+    var onOpenFile: (() -> Void)? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
     @State private var displayModel: DiffDisplayModel?
-    @State private var layoutMode: DiffLayoutMode = .split
+    @State private var localLayoutMode: DiffLayoutMode = .split
+    @State private var lineTotals: (add: Int, del: Int) = (0, 0)
+    @StateObject private var copyFeedback = CopyFeedbackState()
     @State private var wrapLines = false
     @State private var showWhitespace = false
     /// The `.image` content, decoded; nil before decoding or when it failed.
@@ -43,6 +49,7 @@ struct NativePeerDocumentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.color("bg-1"))
+        .copyFeedbackOverlay(message: copyFeedback.message)
         .task(id: content) {
             switch content {
             case .idle, .loading: break
@@ -102,44 +109,73 @@ struct NativePeerDocumentView: View {
         }
     }
 
-    private var badge: String {
+    /// The local diff tab marks only a staged diff; the other kinds name
+    /// what the diff is against.
+    private var badge: (text: String, token: String)? {
         switch document {
-        case .diff(_, .staged): "staged"
-        case .diff(_, .unstaged): "unstaged"
-        case .diff(_, nil): "branch"
-        case .commitDiff(_, let sha): String(sha.prefix(7))
-        case .file: "peer"
-        case .stashDiff: "stash"
-        case .checkpointDiff: "checkpoint"
-        case .skill: "skill"
+        case .diff(_, .staged): ("STAGED", "info")
+        case .diff(_, .unstaged): nil
+        case .diff(_, nil): ("BRANCH", "accent")
+        case .commitDiff(_, let sha): (String(sha.prefix(7)), "accent")
+        case .file: ("PEER", "accent")
+        case .stashDiff: ("STASH", "accent")
+        case .checkpointDiff: ("CHECKPOINT", "accent")
+        case .skill: ("SKILL", "accent")
         }
     }
 
+    /// `DiffTabView.header`: the name copies its path, then the line
+    /// totals and the file's own actions.
     private var header: some View {
-        HStack(spacing: 10) {
-            Text((document.path as NSString).lastPathComponent)
-                .font(CenterTypography.codeFont(family: codeFontFamily, size: codeFontSize))
-                .foregroundColor(theme.color("fg"))
-            Text(badge)
-                .font(scale.caption.font(weight: .semibold))
-                .padding(.horizontal, scale.space[1])
-                .padding(.vertical, scale.space[0])
-                .background(theme.color("accent").opacity(0.16))
-                .foregroundColor(theme.color("accent"))
-                .clipShape(RoundedRectangle(cornerRadius: scale.radius.small))
-            Text("·").foregroundColor(theme.color("fg-faint"))
-            Text((document.path as NSString).deletingLastPathComponent)
-                .font(.system(size: codeFontSize - 1.5))
-                .foregroundColor(theme.color("fg-dim"))
-                .lineLimit(1)
-                .truncationMode(.middle)
+        HStack(spacing: scale.space[3]) {
+            Button {
+                copyFeedback.copy(document.path)
+            } label: {
+                HStack(spacing: scale.space[3]) {
+                    Text((document.path as NSString).lastPathComponent)
+                        .font(CenterTypography.codeFont(family: codeFontFamily, size: codeFontSize))
+                        .foregroundColor(theme.color("fg"))
+                    if let badge {
+                        Text(badge.text)
+                            .font(scale.caption.font(weight: .semibold))
+                            .padding(.horizontal, scale.space[1])
+                            .padding(.vertical, scale.space[0])
+                            .background(theme.color(badge.token).opacity(0.16))
+                            .foregroundColor(theme.color(badge.token))
+                            .clipShape(RoundedRectangle(cornerRadius: scale.radius.small))
+                    }
+                    let directory = (document.path as NSString).deletingLastPathComponent
+                    if !directory.isEmpty {
+                        Text("·").foregroundColor(theme.color("fg-faint"))
+                        Text(directory)
+                            .font(.system(size: codeFontSize - 1.5))
+                            .foregroundColor(theme.color("fg-dim"))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .help("Copy path")
+            .accessibilityLabel("Copy \(document.path)")
             Spacer()
+            if shouldShowChangeSummary(additions: lineTotals.add, deletions: lineTotals.del) {
+                HStack(spacing: scale.space[3]) {
+                    Text("+\(lineTotals.add)").foregroundColor(theme.color("add"))
+                    Text("−\(lineTotals.del)").foregroundColor(theme.color("del"))
+                }
+                .font(CenterTypography.codeFont(family: codeFontFamily, size: codeFontSize - 1.5))
+            }
+            if let onOpenFile {
+                AlasButton(title: "Open File", style: .subtle, action: onOpenFile)
+            }
             if let onClose {
                 ToolbarBtn(icon: "x", tooltip: "Back to session", action: onClose)
             }
         }
         .padding(.horizontal, scale.space[4])
-        .padding(.vertical, scale.space[2])
+        .padding(.vertical, scale.space[3])
         .background(theme.color("bg-2"))
         .overlay(Divider().opacity(0.5), alignment: .bottom)
     }
@@ -210,7 +246,7 @@ struct NativePeerDocumentView: View {
                 DiffPaneView(
                     model: displayModel,
                     fileExtension: LanguageRegistry.highlighterExtension(forPath: document.path),
-                    layoutMode: $layoutMode,
+                    layoutMode: sharedLayoutMode ?? $localLayoutMode,
                     wrapLines: $wrapLines,
                     showWhitespace: $showWhitespace,
                     codeFontFamily: codeFontFamily,
@@ -290,14 +326,25 @@ struct NativePeerDocumentView: View {
     private func buildDisplayModel() async {
         guard case .loaded(.diff(let diff, _)) = content, !diff.hunks.isEmpty else {
             displayModel = nil
+            lineTotals = (0, 0)
             return
         }
         let path = document.path
-        let model = await Task.detached(priority: .userInitiated) {
-            DiffDisplayModelBuilder.build(diff: diff, filePath: path)
+        let (model, totals) = await Task.detached(priority: .userInitiated) {
+            var add = 0
+            var del = 0
+            for line in diff.hunks.lazy.flatMap(\.lines) {
+                switch line.kind {
+                case .add: add += 1
+                case .delete: del += 1
+                case .context: break
+                }
+            }
+            return (DiffDisplayModelBuilder.build(diff: diff, filePath: path), (add: add, del: del))
         }.value
         guard !Task.isCancelled else { return }
         displayModel = model
+        lineTotals = totals
     }
 }
 

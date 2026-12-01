@@ -62,6 +62,18 @@ struct RemoteNewSessionTests {
     }
 
     @Test(arguments: [
+        (false, RemoteNewSession.WorktreeMode.existing, RemoteNewSession.WorktreeMode.existing),
+        (false, .new, .new),          // a project's "+" asks for a new worktree
+        (true, .existing, .new),      // nothing to pick, so a new worktree either way
+    ] as [(Bool, RemoteNewSession.WorktreeMode, RemoteNewSession.WorktreeMode)])
+    func theSheetOpensOnThePreferredModeWhenThereIsAWorktreeToPick(
+        empty: Bool, preferred: RemoteNewSession.WorktreeMode, expected: RemoteNewSession.WorktreeMode
+    ) {
+        let worktrees = empty ? [] : [worktreeOption("w1", projectId: "p")]
+        #expect(RemoteNewSession.defaultWorktreeMode(for: worktrees, preferred: preferred) == expected)
+    }
+
+    @Test(arguments: [
         ("main", "main"),
         ("trunk", "dev"),   // a preferred base the peer does not list falls back to its first branch
     ] as [(String, String)])
