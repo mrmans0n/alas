@@ -624,11 +624,19 @@ final class NativePeerSessions {
     func openDocumentTab(_ document: NativePeerWorkspace.Document) -> Bool {
         guard let selection = selectedWorktree else { return false }
         if !canReadWorkspace {
-            // A console tab reads nothing: read through the worktree's session.
-            guard let session = selectedWorktreeGroup?.tabs.first(where: {
+            // A console tab reads nothing: read through the worktree's
+            // session, else leave the console for the host's own channel.
+            if let session = selectedWorktreeGroup?.tabs.first(where: {
                 if case .session = $0 { true } else { false }
-            }) else { return false }
-            selectTab(session, in: selection)
+            }) {
+                selectTab(session, in: selection)
+            } else if selectedWorktreeGroup?.host != nil, hosts?.canRead(serverId: selection.serverId) == true {
+                clearSelection()
+                selectedWorktree = selection
+                reloadWorkspace()
+            } else {
+                return false
+            }
         }
         // An open already in flight for it still leaves it the open document.
         guard open(document) || workspace.document == document else { return false }
@@ -661,6 +669,22 @@ final class NativePeerSessions {
             documentTabsByWorktree[selection]?[index] = document
         }
         open(document)
+    }
+
+    /// Follows the host's stash list into the selected worktree's stash diff
+    /// tabs: the open one first, so a dropped stash hands over to its
+    /// neighbour, then the rest.
+    func followStashes(_ listed: [GitStash]) {
+        if case .stashDiff(let file, let shown)? = workspace.document {
+            if let stash = listed.first(where: { $0.sha == shown.sha }) {
+                if stash.ref != shown.ref { retargetOpenDocument(to: .stashDiff(file: file, stash: HostStashRef(stash))) }
+            } else {
+                closeOpenDocument()
+            }
+        }
+        guard let selection = selectedWorktree, let tabs = documentTabsByWorktree[selection] else { return }
+        let followed = NativePeerWorkspace.Document.followingStashes(tabs, listed: listed)
+        if followed != tabs { documentTabsByWorktree[selection] = followed.isEmpty ? nil : followed }
     }
 
     /// Closes the open document, and its tab when it has one.

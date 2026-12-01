@@ -43,6 +43,22 @@ struct NativePeerWorkspaceTests {
         #expect(result.next == next.map(file))
     }
 
+    @Test func stashDiffTabsFollowTheirStashAndCloseOnceItIsGone() {
+        typealias Document = NativePeerWorkspace.Document
+        func stashTab(_ ref: String, _ sha: String) -> Document {
+            .stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
+                       stash: HostStashRef(ref: ref, sha: sha))
+        }
+        let file = Document.file(path: "a")
+        // A push moves "kept" from stash@{0} to stash@{1}; "dropped" is gone.
+        let tabs = [stashTab("stash@{0}", "kept"), file, stashTab("stash@{1}", "dropped")]
+        let listed = [
+            GitStash(ref: "stash@{0}", subject: "new", relativeTime: "now", sha: "new"),
+            GitStash(ref: "stash@{1}", subject: "kept", relativeTime: "now", sha: "kept"),
+        ]
+        #expect(Document.followingStashes(tabs, listed: listed) == [stashTab("stash@{1}", "kept"), file])
+    }
+
     @Test func commitFilesLoadOnceAndRetryAfterDisconnect() {
         var workspace = NativePeerWorkspace()
         let started = workspace.beginCommitFilesLoad(sha: "abc1234")

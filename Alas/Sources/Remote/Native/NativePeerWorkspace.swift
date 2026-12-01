@@ -91,6 +91,15 @@ struct NativePeerWorkspace: Equatable {
             return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
         }
 
+        /// `tabs` after the host's stash list changed: a stash diff follows its
+        /// stash to a new ref, and closes once the stash is gone.
+        static func followingStashes(_ tabs: [Self], listed: [GitStash]) -> [Self] {
+            tabs.compactMap { tab in
+                guard case .stashDiff(let file, let shown) = tab else { return tab }
+                return listed.first { $0.sha == shown.sha }.map { .stashDiff(file: file, stash: HostStashRef($0)) }
+            }
+        }
+
         var path: String {
             switch self {
             case .diff(let path, _), .commitDiff(let path, _), .file(let path), .checkpointDiff(let path, _): path

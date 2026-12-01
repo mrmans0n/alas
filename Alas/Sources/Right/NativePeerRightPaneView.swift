@@ -668,20 +668,11 @@ struct NativePeerRightPaneView: View {
         let stable = Set(listed.filter { previous[$0.ref] == $0.sha }.map(\.ref))
         stashFiles = stashFiles.filter { stable.contains($0.key) }
         stashes = listed
-        followOpenStashDiff(listed)
+        client.followStashes(listed)
     }
 
     /// An open stash diff follows its stash as refs shift after a push, pop
     /// or drop, and closes once the stash is gone.
-    private func followOpenStashDiff(_ listed: [GitStash]) {
-        guard case .stashDiff(let file, let shown)? = client.workspace.document else { return }
-        if let stash = listed.first(where: { $0.sha == shown.sha }) {
-            if stash.ref != shown.ref { client.retargetOpenDocument(to: .stashDiff(file: file, stash: HostStashRef(stash))) }
-        } else {
-            client.closeOpenDocument()
-        }
-    }
-
     /// Runs `change` on the host, shows its error in the rail, and reads the
     /// changes again either way.
     private func runGit(
