@@ -80,6 +80,26 @@ public enum VMPlaybookResolver {
                 return .invalid("\(relativeDirectory)/ resolves outside the repository.")
             }
         }
+        // Find the entry before walking: an oversized tree for the other guest mustn't block this one.
+        // `attributesOfItem` doesn't follow symlinks, so a dangling entry link is found and rejected below.
+        let names = entryNames(guest)
+        let other = entryNames(guest == .macOS ? .linux : .macOS)
+        func exists(_ name: String) -> Bool {
+            (try? fm.attributesOfItem(atPath: directory.appendingPathComponent(name).path)) != nil
+        }
+        let entry: String
+        if exists(names.local) {
+            entry = names.local
+        } else if exists(names.shared) {
+            entry = names.shared
+        } else {
+            return .none
+        }
+        guard RepoConfigStore.confinedRegularFile(
+            directory.appendingPathComponent(entry), under: directory, checkout: checkout) != nil
+        else {
+            return .invalid("\(relativeDirectory)/\(entry) isn't a regular file inside \(relativeDirectory)/.")
+        }
         // Relative paths; symlinked directories are listed, not entered. Streamed so an
         // oversized tree is rejected without walking all of it.
         guard let enumerator = fm.enumerator(atPath: directory.path) else {
@@ -91,22 +111,6 @@ public enum VMPlaybookResolver {
                 return .invalid("\(relativeDirectory)/ has more than \(limits.files) files and folders.")
             }
             listed.append(path)
-        }
-        let names = entryNames(guest)
-        let other = entryNames(guest == .macOS ? .linux : .macOS)
-        let present = Set(listed)
-        let entry: String
-        if present.contains(names.local) {
-            entry = names.local
-        } else if present.contains(names.shared) {
-            entry = names.shared
-        } else {
-            return .none
-        }
-        guard RepoConfigStore.confinedRegularFile(
-            directory.appendingPathComponent(entry), under: directory, checkout: checkout) != nil
-        else {
-            return .invalid("\(relativeDirectory)/\(entry) isn't a regular file inside \(relativeDirectory)/.")
         }
         var skipped: Set<String> = [other.local, other.shared]
         if entry == names.local { skipped.insert(names.shared) }

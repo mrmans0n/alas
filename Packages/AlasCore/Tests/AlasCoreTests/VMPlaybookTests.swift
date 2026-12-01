@@ -117,6 +117,19 @@ import Testing
         #expect(resolve(.macOS) == .none)
     }
 
+    /// A Linux-only tree too large to walk is the Linux guest's problem, not macOS's.
+    @Test func aGuestWithoutAnEntryIgnoresTheOtherGuestsOversizedTree() throws {
+        defer { try? FileManager.default.removeItem(at: checkout) }
+        try FileManager.default.removeItem(at: checkout.appendingPathComponent(".alas/vm/macos.yml"))
+        var limits = VMPlaybookResolver.Limits.standard
+        limits.files = 1
+        #expect(resolve(.macOS, limits: limits) == .none)
+        guard case .invalid = resolve(.linux, limits: limits) else {
+            Issue.record("Expected the Linux source to be invalid")
+            return
+        }
+    }
+
     static let failedRun = """
         ALAS: installing Python 3.13 and ansible-core
         PLAY [localhost] ***************************************************************
