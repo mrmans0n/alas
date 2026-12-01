@@ -1,4 +1,5 @@
 import AlasComputerUseKit
+import AlasCore
 import Foundation
 import Testing
 @testable import Alas
@@ -118,11 +119,26 @@ struct VMComputerUseRouteTests {
         #expect(try Self.object(driven) == expectedDriven)
     }
 
+    /// An agent learns what the person still has to do instead of failing in a signed-out tool.
+    @Test func statusReplyReportsPendingSignIn() throws {
+        let step = VMSignInStep(id: "gh", title: "GitHub CLI", check: "gh auth status")
+        let reply = VMComputerUseRoute.statusReply(
+            route: .guest(worktreeID: "w", guest: .linux), helper: Self.linuxAnswered, transferHostPath: "/host/t",
+            signIn: .waiting([VMSignInPending(step: step, checkTimedOut: false)]))
+        let object = try Self.object(reply)
+        #expect(object["sign_in"] as? NSDictionary == [
+            "state": "waiting", "pending": [["id": "gh", "title": "GitHub CLI"]],
+        ] as NSDictionary)
+        let plain = try Self.object(VMComputerUseRoute.statusReply(
+            route: .guest(worktreeID: "w", guest: .linux), helper: Self.linuxAnswered, transferHostPath: "/host/t"))
+        #expect(plain["sign_in"] == nil)
+    }
+
     /// With both VMs and none named, `vm_status` lists each, macOS first, naming its guest.
     @Test func statusReplyListsBothVMs() throws {
         let reply = VMComputerUseRoute.statusReply(vms: [
-            (.macOS, .guest(worktreeID: "w", guest: .macOS), Self.answered, "/host/t"),
-            (.linux, .vmNotRunning(worktreeID: "w", guest: .linux), nil, "/host/t-linux"),
+            (.macOS, .guest(worktreeID: "w", guest: .macOS), Self.answered, "/host/t", nil),
+            (.linux, .vmNotRunning(worktreeID: "w", guest: .linux), nil, "/host/t-linux", nil),
         ])
         let expected = #"{"vms":[{"vm":"macos","has_vm":true,"running":true,"helper":{"version":"1.2","accessibility":true,"screen_recording":false},"helper_error":null,"transfer_host_path":"/host/t","transfer_guest_path":"/Volumes/My Shared Files/transfer"},{"vm":"linux","has_vm":true,"running":false,"helper":null,"helper_error":null,"transfer_host_path":"/host/t-linux","transfer_guest_path":"/mnt/alas/transfer"}]}"#
         #expect(try Self.object(reply) == Self.object(expected))
@@ -267,7 +283,7 @@ struct VMComputerUseRouteTests {
     /// While a new VM runs its first-boot setup, agent calls wait as for a VM still starting. A
     /// cancel passes, and a take over still answers as one.
     @Test func agentCallsWaitForTheFirstBootSetup() {
-        let starting = "computer_vm_starting: This worktree's VM is still running its setup script. Try again in a moment."
+        let starting = "computer_vm_starting: This worktree's VM is still being provisioned. Try again in a moment."
         #expect(VMTakeOvers.refusal(action: .click, driver: .idle, setupRunning: true) == starting)
         #expect(VMTakeOvers.refusal(action: nil, driver: .idle, setupRunning: true) == starting)
         #expect(VMTakeOvers.refusal(action: .cancel, driver: .idle, setupRunning: true) == nil)

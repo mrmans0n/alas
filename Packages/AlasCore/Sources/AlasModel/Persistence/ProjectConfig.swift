@@ -220,8 +220,8 @@ public struct ProjectConfig: Codable, Equatable, Identifiable, Sendable {
     /// When true, creating a worktree here also creates its macOS VM. Nil
     /// inherits the repo's `.alas/config.json`, then off.
     public var vmForNewWorktrees: Bool?
-    /// Shell script run in a new worktree VM's guest before its clean point is
-    /// taken. Nil inherits the repo's `.alas/vm-setup.sh`.
+    /// A guest setup script from before playbooks. Never run; kept only so project settings can
+    /// show it until the user dismisses it.
     public var vmGuestSetupScript: String?
 
     public enum CodingKeys: String, CodingKey, Sendable {

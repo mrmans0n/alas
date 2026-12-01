@@ -75,12 +75,19 @@ import Testing
         #expect(found == expected)
     }
 
-    @Test func scriptHashIgnoresBlankScripts() {
-        #expect(VMCleanPoint.scriptHash(nil) == nil)
-        #expect(VMCleanPoint.scriptHash(" \n\t") == nil)
-        #expect(
-            VMCleanPoint.scriptHash("abc")
-                == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    /// Clean points and templates written before playbooks never vouch for one.
+    @Test func recordsFromBeforePlaybooksCarryNoFingerprint() throws {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let point = try decoder.decode(
+            VMCleanPoint.self, from: Data(#"{"createdAt":"2026-11-01T00:00:00Z","setupScriptHash":"abc"}"#.utf8))
+        #expect(point.playbookFingerprint == nil)
+        #expect(throws: DecodingError.self) {
+            try decoder.decode(VMTemplate.self, from: Data(#"""
+                {"projectID":"p1","guest":"macOS","goldenBuild":"25A1","goldenSealedAt":"2026-11-01T00:00:00Z",
+                 "setupScriptHash":"abc","createdAt":"2026-11-01T00:00:00Z"}
+                """#.utf8))
+        }
     }
 
     @Test func projectVMSettingsDefaultOffAndRoundTrip() throws {
@@ -103,7 +110,7 @@ import Testing
     private static let sealedAt = Date(timeIntervalSince1970: 50_000)
     private static let template = VMTemplate(
         projectID: "p1", guest: .macOS, goldenBuild: "25A1", goldenSealedAt: sealedAt,
-        setupScriptHash: "h", createdAt: now)
+        playbookFingerprint: "h", createdAt: now)
 
     @Test(arguments: [
         ("25A1", sealedAt, "h" as String?, true),
@@ -113,8 +120,10 @@ import Testing
         ("25A1", sealedAt, "other", false),
         ("25A1", sealedAt, nil, false),
     ])
-    func templateMatching(build: String, sealedAt: Date, hash: String?, expected: Bool) {
-        #expect(Self.template.matches(goldenBuild: build, goldenSealedAt: sealedAt, setupScriptHash: hash) == expected)
+    func templateMatching(build: String, sealedAt: Date, playbookFingerprint: String?, expected: Bool) {
+        #expect(
+            Self.template.matches(goldenBuild: build, goldenSealedAt: sealedAt, playbookFingerprint: playbookFingerprint)
+                == expected)
     }
 
     @Test(arguments: [

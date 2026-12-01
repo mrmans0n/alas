@@ -2,71 +2,90 @@ import AlasComputerUseKit
 import AlasCore
 import Foundation
 
-/// A new VM's first boot: once its guest helper answers, runs the project's guest setup script,
-/// then takes the VM's clean point. A failed script leaves the VM running with no clean point.
+/// Why a VM's playbook didn't succeed.
+struct VMSetupFailure: Equatable {
+    /// Nil when the run timed out, was killed, or never started.
+    var exitCode: Int32?
+    var timedOut: Bool
+    /// From the run's log, or why it couldn't start.
+    var summary: String?
+    /// The guest couldn't stop the run: it may still change the VM until the VM stops.
+    var mayStillRun = false
+}
+
+/// A new VM's first boot: once its guest helper answers, runs the project's playbook for the
+/// VM's guest, then takes the VM's clean point. A failed run leaves the VM running with no clean
+/// point.
 @MainActor
 struct VMFirstBootSetup {
     enum Outcome: Equatable {
         case cleanPointTaken
-        /// The script exited nonzero, or with no code when it timed out or its run failed.
-        case scriptFailed(exitCode: Int32?)
-        /// The helper never answered, the VM stopped, or the user took it over mid-script:
+        case playbookFailed(VMSetupFailure)
+        /// The helper never answered, the VM stopped, or the user took it over or stopped the run:
         /// nothing is recorded, and the next start tries again.
         case interrupted
-        /// The script succeeded (or there was none), but the clean point couldn't be taken.
+        /// The playbook succeeded (or there was none), but the clean point couldn't be taken.
         case cleanPointFailed(String)
         /// The clean point was taken, but the VM couldn't start again afterwards.
         case notRestarted(String)
     }
 
-    /// Thrown by `runScript` when the user took the VM over mid-script.
+    /// Thrown by `runPlaybook` when the user took the VM over mid-run.
     struct TakenOver: Error {}
-
-    /// How long the guest gives the setup script.
-    static let scriptTimeoutSeconds = 600
 
     let manager: WorktreeVMManager
     /// Waits until VM `recordID`'s guest helper says hello; false when it never does.
     let waitForHelper: (_ recordID: String) async -> Bool
-    /// Runs `script` in VM `recordID`'s guest shell, bounded by `timeoutSeconds`.
-    let runScript: (_ recordID: String, _ script: String, _ timeoutSeconds: Int) async throws -> VMGuestRunResult
+    /// Runs `playbook` in VM `recordID`.
+    let runPlaybook: (_ recordID: String, _ playbook: VMPlaybook) async throws -> VMPlaybookResult
     /// Whether this run still owns the VM's setup. A stop hands it to the VM's next start, so a
     /// run that outlived its VM must not touch the one started after it.
     var isCurrent: () -> Bool = { true }
 
-    enum ScriptOutcome {
-        case succeeded, failed(Int32?), helperUnavailable, interrupted
+    enum PlaybookOutcome: Equatable {
+        case succeeded, failed(VMSetupFailure), helperUnavailable, interrupted
     }
 
-    func executeScript(recordID: String, script: String?) async -> ScriptOutcome {
+    func executePlaybook(recordID: String, playbook: VMPlaybook?) async -> PlaybookOutcome {
         let helperReady = await waitForHelper(recordID)
         guard !Task.isCancelled, isCurrent() else { return .interrupted }
         guard helperReady else { return .helperUnavailable }
-        guard let script else { return .succeeded }
-        let exitCode: Int32?
+        guard let playbook else { return .succeeded }
+        let result: VMPlaybookResult
         do {
-            let result = try await runScript(recordID, script, Self.scriptTimeoutSeconds)
-            exitCode = result.timedOut ? nil : result.exitCode
+            result = try await runPlaybook(recordID, playbook)
         } catch {
-            if error is TakenOver || manager.runningVMs[recordID] == nil { return .interrupted }
-            exitCode = nil
+            // Checked first: a run that couldn't be stopped is never just interrupted.
+            if error is VMPlaybookRunner.StopFailed {
+                return .failed(VMSetupFailure(
+                    exitCode: nil, timedOut: false,
+                    summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.",
+                    mayStillRun: true))
+            }
+            if error is TakenOver || error is CancellationError || manager.runningVMs[recordID] == nil {
+                return .interrupted
+            }
+            return .failed(VMSetupFailure(exitCode: nil, timedOut: false, summary: error.localizedDescription))
         }
         guard !Task.isCancelled, isCurrent() else { return .interrupted }
-        return exitCode == 0 ? .succeeded : .failed(exitCode)
+        guard result.exitCode == 0 else {
+            return .failed(VMSetupFailure(exitCode: result.exitCode, timedOut: result.timedOut, summary: result.summary))
+        }
+        return .succeeded
     }
 
-    /// A nil or blank script, or one that already succeeded, goes straight to the clean point.
-    func run(recordID: String, script: String?, scriptSucceeded: Bool = false) async -> Outcome {
-        let hash = VMCleanPoint.scriptHash(script)
-        switch await executeScript(recordID: recordID, script: hash != nil && !scriptSucceeded ? script : nil) {
+    /// Without a playbook, or with one that already succeeded, goes straight to the clean point.
+    func run(recordID: String, playbook: VMPlaybook?, alreadySucceeded: Bool = false) async -> Outcome {
+        switch await executePlaybook(recordID: recordID, playbook: alreadySucceeded ? nil : playbook) {
         case .succeeded: break
-        case .failed(let exitCode): return .scriptFailed(exitCode: exitCode)
+        case .failed(let failure): return .playbookFailed(failure)
         case .helperUnavailable, .interrupted: return .interrupted
         }
         let vm = VMIdentity.parse(recordID: recordID)
         do {
             try await manager.takeCleanPoint(
-                worktreeID: vm.worktree, guest: vm.guest, setupScriptHash: hash, publishTemplate: hash != nil)
+                worktreeID: vm.worktree, guest: vm.guest, playbookFingerprint: playbook?.fingerprint,
+                publishTemplate: playbook != nil)
         } catch let error as WorktreeVMManager.RestartFailed {
             return .notRestarted(error.message)
         } catch {
@@ -76,7 +95,7 @@ struct VMFirstBootSetup {
     }
 }
 
-/// A first-boot clean point that went wrong after the script, for the VM tab's callout.
+/// A first-boot clean point that went wrong after the playbook, for the VM tab's callout.
 enum VMCleanPointIssue: Equatable {
     /// The clean point couldn't be taken; "Save clean point now" tries again.
     case notSaved(String)

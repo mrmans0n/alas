@@ -115,4 +115,26 @@ struct RepoConfigTests {
     @Test func emptyFileDecodesToEmptyConfig() throws {
         #expect(try #require(decode(#"{"version": 1}"#)).isEmpty)
     }
+
+    /// A bad step drops only itself: missing id or title, a repeated id, or the wrong type.
+    @Test func decodesSignInStepsAndDropsBadOnes() throws {
+        let json = #"""
+            {"version":1,"vmSignIn":{
+              "macos":[
+                {"id":" github ","title":"GitHub CLI","check":"gh auth status","instructions":"Run gh auth login."},
+                {"id":"xcode","title":"Apple Account in Xcode","check":"  "},
+                {"id":"github","title":"Duplicate"},
+                {"title":"No id"},
+                {"id":"bad","title":7}
+              ],
+              "linux":"not a list"}}
+            """#
+        let config = try #require(RepoConfig(jsonData: Data(json.utf8)))
+        #expect(config.vmSignIn.macOS == [
+            VMSignInStep(id: "github", title: "GitHub CLI", check: "gh auth status", instructions: "Run gh auth login."),
+            VMSignInStep(id: "xcode", title: "Apple Account in Xcode", check: nil, instructions: nil),
+        ])
+        #expect(config.vmSignIn.linux.isEmpty)
+        #expect(!config.isEmpty)
+    }
 }

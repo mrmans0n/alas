@@ -28,6 +28,8 @@ struct ProjectVMBaseWindow: View {
     @State private var busy = false
     @State private var startingElsewhere: String?
     @State private var errorMessage: String?
+    /// The project's playbook for this guest, resolved on refresh: the resolver reads the tree.
+    @State private var playbook: VMPlaybookSource = .none
 
     @MainActor private final class Displays: ObservableObject {
         lazy var draft = VZVirtualMachineView()
@@ -50,7 +52,7 @@ struct ProjectVMBaseWindow: View {
             let kind = guest == .linux ? "Linux" : "macOS"
             return switch self {
             case .discard: "The draft's changes are deleted. The saved project base stays in use."
-            case .rebuild: "Use the current \(image) and guest setup script. The saved base stays in use until you save the new draft."
+            case .rebuild: "Use the current \(image) and this project's \(kind) playbook. The saved base stays in use until you save the new draft."
             case .remove: "New \(kind) VMs and Reset from scratch will use the default again. Existing VMs are unchanged."
             }
         }
@@ -132,7 +134,7 @@ struct ProjectVMBaseWindow: View {
 
     private func header(_ project: ProjectConfig) -> some View {
         VStack(alignment: .leading, spacing: scale.space[2]) {
-            ProjectVMBaseStatusText(state: state, project: project, guest: guest, selection: selection)
+            ProjectVMBaseStatusText(state: state, project: project, guest: guest, selection: selection, playbook: playbook)
             Text("Do not copy credentials to the guest disk. Future worktree VMs inherit its files.")
                 .font(scale.metaFont).foregroundStyle(theme.color("warn"))
             HStack {
@@ -182,20 +184,39 @@ struct ProjectVMBaseWindow: View {
         let recordID = VMIdentity.projectDraftRecordID(draft.id, guest: guest)
         let record = vms.projectDraftRecordStatus(draftID: draft.id, guest: guest)
         if vms.isProjectDraftSettingUp(draft.id) {
-            VMCallout(tone: .info, title: "Running the guest setup script", message: "Save is available after the script succeeds.")
-        } else if case .failed(let exitCode) = draft.setup {
-            let detail = exitCode.map { "It exited with status \($0)." } ?? "It didn't finish."
-            VMCallout(title: "Guest setup failed", message: "\(detail) Retry runs the same script on this disk without undoing its previous changes.") {} actions: {
+            VMCallout(
+                tone: .info, title: "Running the playbook",
+                message: vms.playbookRunner.progress[recordID]?.step ?? "Save is available after it succeeds."
+            ) {} actions: {
+                if let log = vms.playbookRunner.progress[recordID]?.log {
+                    AlasButton(title: "Show log", compact: true) { NSWorkspace.shared.open(log) }
+                }
+            }
+        } else if case .failed(let exitCode, let summary, let timedOut) = draft.setup {
+            let failure = VMSetupFailure(exitCode: exitCode, timedOut: timedOut ?? false, summary: summary)
+            VMCallout(
+                title: "Guest setup failed",
+                message: VMTabScreen.setupFailureMessage(failure)
+                    + " Retry runs the same playbook on this disk without undoing its previous changes."
+            ) {} actions: {
                 AlasButton(title: "Retry", compact: true) {
                     perform { try await boot(.draft(draft.id, retrySetup: true)) }
-                }.vmDisabled(busy || record.runningElsewhere != nil)
+                }.vmDisabled(busy || record.runningElsewhere != nil || vms.projectDraftMayStillRun.contains(draft.id))
             }
+        } else if draft.setup == .obsolete {
+            VMCallout(
+                title: "Prepared with a guest setup script",
+                message: "Alas no longer runs guest setup scripts. Discard this draft and prepare a new one.")
         } else if draft.setup == .pending, vms.projectDraftSetupErrors[draft.id] != nil {
             AlasButton(title: "Retry Setup", compact: true) {
                 perform { try await vms.retryProjectDraftSetup(projectID: projectID, guest: guest, draftID: draft.id) }
-            }.vmDisabled(busy || record.runningElsewhere != nil)
+            }.vmDisabled(busy || record.runningElsewhere != nil || vms.projectDraftMayStillRun.contains(draft.id))
         }
         if let vm = vms.runningVMs[recordID] {
+            Text("Sign-in steps run in each worktree VM, not in the base, so no credentials reach a disk other VMs clone.")
+                .font(scale.metaFont).foregroundStyle(theme.color("fg-muted"))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, scale.space[3]).padding(.vertical, scale.space[2])
             VMDisplaySurface(view: displays.draft, virtualMachine: vm.vm, onUserInput: { state.noteVMUserInput(recordID: recordID) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -292,8 +313,19 @@ struct ProjectVMBaseWindow: View {
 
     private func prepareDraft(_ mode: WorktreeVMManager.ProjectDraftMode) async throws {
         guard let project else { return }
-        let script = state.effectiveVMGuestSetupScript(for: project)
-        switch try await vms.prepareProjectDraft(projectID: projectID, guest: guest, script: script, mode: mode) {
+        let playbook: VMPlaybookSnapshot?
+        switch state.vmPlaybookSource(for: project, guest: guest) {
+        case .none: playbook = nil
+        case .invalid(let reason):
+            errorMessage = reason
+            return
+        case .playbook(let resolved):
+            playbook = VMPlaybookSnapshot(
+                source: URL(fileURLWithPath: project.path, isDirectory: true)
+                    .appendingPathComponent(VMPlaybookResolver.relativeDirectory, isDirectory: true),
+                playbook: resolved)
+        }
+        switch try await vms.prepareProjectDraft(projectID: projectID, guest: guest, playbook: playbook, mode: mode) {
         case .draft(let draft):
             sharedIntent = nil
             try await boot(.draft(draft.id))
@@ -314,6 +346,7 @@ struct ProjectVMBaseWindow: View {
     }
 
     private func refresh() {
+        playbook = project.map { state.vmPlaybookSource(for: $0, guest: guest) } ?? .none
         do { selection = try vms.projectBaseStatus(projectID: projectID, guest: guest) }
         catch {
             selection = nil
@@ -360,6 +393,8 @@ struct ProjectVMBaseStatusText: View {
     let project: ProjectConfig
     let guest: VMGuestOS
     let selection: ProjectVMBaseStore.State?
+    /// The project's playbook for `guest`, resolved by the caller outside `body`.
+    let playbook: VMPlaybookSource
     @Environment(\.designScale) private var scale
     @Environment(\.theme) private var theme
 
@@ -371,7 +406,7 @@ struct ProjectVMBaseStatusText: View {
             if let selection {
                 if let base = selection.base {
                     Text("Saved \(kind) project base · \(base.savedAt.formatted(date: .abbreviated, time: .shortened))")
-                    Text("New \(kind) VMs and Reset from scratch use this base without running the setup script.")
+                    Text("New \(kind) VMs and Reset from scratch use this base without running the playbook.")
                     if let shared = WorktreeVMManager.currentGolden(guest, root: state.vmManager.root) {
                         if shared.build != base.provenance.sharedBuild || shared.sealedAt != base.provenance.sharedSealedAt {
                             Text("The \(sharedImage) has changed since this base was prepared.")
@@ -379,11 +414,20 @@ struct ProjectVMBaseStatusText: View {
                     } else {
                         Text("The \(sharedImage) is unavailable. The saved project base still works.")
                     }
-                    if VMCleanPoint.scriptHash(state.effectiveVMGuestSetupScript(for: project)) != base.provenance.scriptHash {
-                        Text("The guest setup script has changed since this base was prepared.")
+                    if let fingerprint = playbook.playbook?.fingerprint, fingerprint != base.provenance.playbookFingerprint {
+                        Text(base.provenance.playbookFingerprint == nil
+                             ? "This base was prepared before the \(kind) playbook."
+                             : "The \(kind) playbook has changed since this base was prepared.")
                     }
                 } else {
-                    Text("New \(kind) VMs use the default base and guest setup script.")
+                    switch playbook {
+                    case .playbook:
+                        Text("New \(kind) VMs use the default base and run the \(kind) playbook.")
+                    case .none:
+                        Text("New \(kind) VMs use the default base. There is no \(kind) playbook.")
+                    case .invalid(let reason):
+                        Text("New \(kind) VMs can't be provisioned: \(reason)")
+                    }
                 }
                 if selection.draft != nil { Text("\(kind) project base draft saved on this Mac.") }
             } else {

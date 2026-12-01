@@ -139,19 +139,27 @@ struct VMTabScreenTests {
         #expect(VMTabScreen.pausedAge(savedAt: Self.savedAt, now: Self.savedAt + elapsed) == expected)
     }
 
-    static let script = "brew install jq"
-
-    /// "Run the new setup script" shows once the project's script differs from the clean point's.
+    /// "Run the new playbook" shows once the project's playbook differs from the clean point's.
     @Test(arguments: [
-        (nil, script, false),
-        (VMCleanPoint(createdAt: savedAt, setupScriptHash: VMCleanPoint.scriptHash(script)), script, false),
-        (VMCleanPoint(createdAt: savedAt, setupScriptHash: VMCleanPoint.scriptHash(script)), "brew install yq", true),
-        (VMCleanPoint(createdAt: savedAt), script, true),
-        (VMCleanPoint(createdAt: savedAt, setupScriptHash: VMCleanPoint.scriptHash(script)), "  \n", false),
-        (VMCleanPoint(createdAt: savedAt), nil, false),
+        (nil, "f1", false),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), "f1", false),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), "f2", true),
+        (VMCleanPoint(createdAt: savedAt), "f1", true),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), nil, false),
     ] as [(VMCleanPoint?, String?, Bool)])
-    func aChangedScriptIsOffered(_ cleanPoint: VMCleanPoint?, _ projectScript: String?, _ offered: Bool) {
-        #expect(VMTabScreen.offersNewSetupScript(cleanPoint: cleanPoint, projectScript: projectScript) == offered)
+    func aChangedPlaybookIsOffered(_ cleanPoint: VMCleanPoint?, _ fingerprint: String?, _ offered: Bool) {
+        #expect(VMTabScreen.offersNewPlaybook(cleanPoint: cleanPoint, projectFingerprint: fingerprint) == offered)
+    }
+
+    @Test(arguments: [
+        (VMSetupFailure(exitCode: 2, timedOut: false, summary: "fatal: [localhost]: FAILED! => {}"),
+         "The playbook failed (exit 2): fatal: [localhost]: FAILED! => {}"),
+        (VMSetupFailure(exitCode: nil, timedOut: true, summary: nil), "The playbook didn't finish within 2 hours."),
+        (VMSetupFailure(exitCode: nil, timedOut: false, summary: ".alas/vm/ has more than 2000 files."),
+         "The playbook couldn't run: .alas/vm/ has more than 2000 files."),
+    ])
+    func aSetupFailureSaysWhatWentWrong(_ failure: VMSetupFailure, _ expected: String) {
+        #expect(VMTabScreen.setupFailureMessage(failure) == expected)
     }
 
     @Test(arguments: [

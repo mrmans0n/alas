@@ -124,9 +124,12 @@ private struct ProjectDialog: View {
     @State private var mcpServers: [ProjectMCPServer] = []
     @State private var shepherdInstructions: String = ""
     @State private var vmForNewWorktrees = false
-    @State private var vmGuestSetupScript: String = ""
     /// The repo's `.alas/` VM defaults, so saving stores only the user's overrides.
-    @State private var vmRepoDefaults: (forNewWorktrees: Bool?, guestSetupScript: String?) = (nil, nil)
+    @State private var vmRepoDefaults: (forNewWorktrees: Bool?, hasLegacyScript: Bool) = (nil, false)
+    /// Each guest's playbook, resolved once on load: the resolver reads the playbook tree.
+    @State private var vmPlaybooks: [VMGuestOS: VMPlaybookSource] = [:]
+    /// The per-user guest setup script from before playbooks, until the user dismisses it.
+    @State private var legacyScript: String?
     @State private var shepherdRequiredReviewers: [String] = []
     /// `.alas/shepherd.local.md` or `.alas/shepherd.md` when the project's
     /// main worktree has one; that file wins over these settings.
@@ -1055,26 +1058,87 @@ private struct ProjectDialog: View {
                     let project = state.projects.first { $0.id == original.id } ?? original
                     ForEach([VMGuestOS.macOS, .linux], id: \.self) { guest in
                         VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 6) {
+                                Text(Self.playbookLine(vmPlaybooks[guest] ?? .none, guest: guest))
+                                    .font(scale.metaFont)
+                                    .foregroundColor(theme.color("fg-muted"))
+                                if case .playbook(let playbook) = vmPlaybooks[guest] {
+                                    AlasButton(title: "Open", compact: true) { openPlaybook(playbook, of: project) }
+                                }
+                            }
                             ProjectVMBaseStatusText(
-                                state: state, project: project, guest: guest, selection: projectBaseSelection(project.id, guest: guest))
+                                state: state, project: project, guest: guest, selection: projectBaseSelection(project.id, guest: guest),
+                                playbook: vmPlaybooks[guest] ?? .none)
                             AlasButton(title: guest == .linux ? "Customize Linux base…" : "Customize macOS base…", compact: true) {
                                 openWindow(id: ProjectVMBaseWindow.sceneID, value: ProjectVMBaseWindow.Target(projectID: project.id, guest: guest))
                             }
                         }
                     }
+                    if let legacyScript {
+                        VMCallout(
+                            title: "Alas no longer runs your guest setup script",
+                            message: "Move it into .alas/vm/macos.local.yml or linux.local.yml, for example as an ansible.builtin.script task."
+                        ) {} actions: {
+                            AlasButton(title: "Copy script", compact: true) {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(legacyScript, forType: .string)
+                            }
+                            AlasButton(title: "Dismiss", compact: true) {
+                                state.projectsManager.dismissLegacyVMGuestSetupScript(projectId: original.id)
+                                state.saveProjects()
+                                self.legacyScript = nil
+                            }
+                        }
+                    }
                 }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Guest setup script")
-                        .font(scale.meta.font(weight: .medium))
-                        .foregroundColor(theme.color("fg"))
-                    ProjectStartupScriptEditor(text: $vmGuestSetupScript, minHeight: 60)
-                        .accessibilityLabel("Guest setup script")
-                    Text("Runs in zsh on macOS and bash on Linux. Keep it safe to run more than once, and don't depend on worktree files. Reset from scratch reruns it unless that guest's saved project base is in use."
-                        + (vmRepoDefaults.guestSetupScript == nil ? "" : " Starts from the repo's .alas/vm-setup.sh; edits here apply only to you, and clearing it uses the repo's again."))
+                if vmRepoDefaults.hasLegacyScript {
+                    Text("This repo's .alas/vm-setup.sh is no longer run. Move its steps into .alas/vm/macos.yml or linux.yml.")
                         .font(scale.metaFont)
                         .foregroundColor(theme.color("fg-muted"))
                 }
             }
+            // A playbook may have been edited in another app, while this or another section showed.
+            .onAppear(perform: reloadVMPlaybooks)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                reloadVMPlaybooks()
+            }
+        }
+    }
+
+    private func reloadVMPlaybooks() {
+        guard case .edit(let original) = mode else { return }
+        loadVMPlaybooks(state.projects.first { $0.id == original.id } ?? original)
+    }
+
+    /// Resolves both guests' playbooks; the resolver reads the trees, so this never runs in `body`.
+    private func loadVMPlaybooks(_ project: ProjectConfig) {
+        vmPlaybooks = [.macOS: state.vmPlaybookSource(for: project, guest: .macOS),
+                       .linux: state.vmPlaybookSource(for: project, guest: .linux)]
+    }
+
+    /// Opens a guest's playbook entry in Alas's editor when the project's primary worktree is
+    /// known, else in the default app.
+    private func openPlaybook(_ playbook: VMPlaybook, of project: ProjectConfig) {
+        let relativePath = "\(VMPlaybookResolver.relativeDirectory)/\(playbook.entry)"
+        if let primary = state.projectsManager.worktrees(projectId: project.id)
+            .first(where: { state.projectsManager.isMain($0, in: project) }) {
+            state.openFile(relativePath: relativePath, worktreeId: primary.id)
+        } else {
+            NSWorkspace.shared.open(URL(fileURLWithPath: project.path, isDirectory: true).appendingPathComponent(relativePath))
+        }
+    }
+
+    /// The project settings line that says which playbook a guest's new VMs run.
+    static func playbookLine(_ source: VMPlaybookSource, guest: VMGuestOS) -> String {
+        let kind = guest == .linux ? "Linux" : "macOS"
+        switch source {
+        case .none:
+            return "\(kind) playbook: none. Add .alas/vm/\(guest.wireName).yml to provision new \(kind) VMs."
+        case .invalid(let reason):
+            return "\(kind) playbook can't run: \(reason)"
+        case .playbook(let playbook):
+            let mine = playbook.entry.hasSuffix(".local.yml") ? " (only you)" : ""
+            return "\(kind) playbook: .alas/vm/\(playbook.entry)\(mine) · \(playbook.files.count) files"
         }
     }
 
@@ -1498,8 +1562,9 @@ private struct ProjectDialog: View {
             mcpServers = project.mcpServers
             shepherdInstructions = project.shepherd?.instructions ?? ""
             vmRepoDefaults = state.repoVMDefaults(for: project)
+            loadVMPlaybooks(project)
+            legacyScript = project.vmGuestSetupScript
             vmForNewWorktrees = state.effectiveVMForNewWorktrees(for: project)
-            vmGuestSetupScript = state.effectiveVMGuestSetupScript(for: project) ?? ""
             shepherdRequiredReviewers = project.shepherd?.requiredReviewers ?? []
             codeReviewReviewer = project.codeReview?.reviewer
             codeReviewInstructions = project.codeReview?.instructions ?? ""
@@ -1805,9 +1870,8 @@ private struct ProjectDialog: View {
         case .edit(let project):
             if showsWorktreeVMSection {
                 state.projectsManager.setVMSettings(
-                    projectId: project.id, forNewWorktrees: vmForNewWorktrees, guestSetupScript: vmGuestSetupScript,
-                    repoForNewWorktrees: vmRepoDefaults.forNewWorktrees,
-                    repoGuestSetupScript: vmRepoDefaults.guestSetupScript)
+                    projectId: project.id, forNewWorktrees: vmForNewWorktrees,
+                    repoForNewWorktrees: vmRepoDefaults.forNewWorktrees)
             }
             state.updateProject(
                 id: project.id,

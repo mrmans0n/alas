@@ -61,23 +61,18 @@ public enum VMOrphans {
 /// A snapshot of a freshly set-up VM that it can be reset to.
 public struct VMCleanPoint: Codable, Equatable, Sendable {
     public var createdAt: Date
-    /// SHA-256 of the project's guest setup script when the point was taken.
-    public var setupScriptHash: String?
+    /// The fingerprint of the playbook the point was taken after; nil without one. Points
+    /// written before playbooks carry a script hash instead, which isn't read.
+    public var playbookFingerprint: String?
 
-    public init(createdAt: Date, setupScriptHash: String? = nil) {
+    public init(createdAt: Date, playbookFingerprint: String? = nil) {
         self.createdAt = createdAt
-        self.setupScriptHash = setupScriptHash
-    }
-
-    /// Lowercase hex SHA-256 of `script`; nil for a nil or blank script.
-    public static func scriptHash(_ script: String?) -> String? {
-        guard let script, !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return SHA256.hash(data: Data(script.utf8)).map { String(format: "%02x", $0) }.joined()
+        self.playbookFingerprint = playbookFingerprint
     }
 }
 
-/// A project's VM template: a worktree VM's disk right after the project's guest setup script
-/// succeeded, which later VMs of the project clone instead of the golden, skipping the script.
+/// A project's VM template: a worktree VM's disk right after the project's playbook for its
+/// guest succeeded, which later VMs of the project clone instead of the golden, skipping the playbook.
 /// Each project has one slot per guest.
 public struct VMTemplate: Codable, Equatable, Sendable {
     public var projectID: String
@@ -86,18 +81,18 @@ public struct VMTemplate: Codable, Equatable, Sendable {
     public var goldenBuild: String
     /// When the golden's `.sealed` marker was written: a re-customized golden keeps its build.
     public var goldenSealedAt: Date
-    public var setupScriptHash: String
+    public var playbookFingerprint: String
     public var createdAt: Date
 
     public init(
         projectID: String, guest: VMGuestOS, goldenBuild: String, goldenSealedAt: Date,
-        setupScriptHash: String, createdAt: Date
+        playbookFingerprint: String, createdAt: Date
     ) {
         self.projectID = projectID
         self.guest = guest
         self.goldenBuild = goldenBuild
         self.goldenSealedAt = goldenSealedAt
-        self.setupScriptHash = setupScriptHash
+        self.playbookFingerprint = playbookFingerprint
         self.createdAt = createdAt
     }
 
@@ -106,10 +101,10 @@ public struct VMTemplate: Codable, Equatable, Sendable {
         SHA256.hash(data: Data("\(projectID)\n\(guest.rawValue)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// True when a VM of this golden and script may be cloned from this template.
-    public func matches(goldenBuild: String, goldenSealedAt: Date, setupScriptHash: String?) -> Bool {
+    /// True when a VM of this golden and playbook may be cloned from this template.
+    public func matches(goldenBuild: String, goldenSealedAt: Date, playbookFingerprint: String?) -> Bool {
         goldenBuild == self.goldenBuild && Self.sameSecond(goldenSealedAt, self.goldenSealedAt)
-            && setupScriptHash == self.setupScriptHash
+            && playbookFingerprint == self.playbookFingerprint
     }
 
     /// True when nothing can match it again: its project is gone, or its guest's current golden
