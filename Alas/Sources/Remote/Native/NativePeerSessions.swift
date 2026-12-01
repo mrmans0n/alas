@@ -313,6 +313,9 @@ final class NativePeerSessions {
     private var localTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerCenterTab]] = [:]
     /// A review tab's title, by session, as its opener named it.
     private var reviewTabTitles: [String: String] = [:]
+    /// What each review tab shows, by session, so its view stays alive
+    /// while another tab is selected.
+    private var reviewTabSelections: [String: NativePeerReviewSelection] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -612,6 +615,15 @@ final class NativePeerSessions {
         reviewTabTitles[sessionID] ?? "Review"
     }
 
+    /// Every open review tab, in any worktree. Their views stay mounted, so
+    /// an unsent comment survives selecting another tab.
+    var reviewTabs: [NativePeerReviewSelection] {
+        localTabsByWorktree.values.joined().compactMap {
+            if case .review(let sessionID) = $0 { reviewTabSelections[sessionID] } else { nil }
+        }
+        .sorted { $0.sessionID < $1.sessionID }
+    }
+
     /// The local tab on screen: the open review, history or document when it
     /// is one of the tabs, and no commit editor or preview covers it.
     var activeLocalTab: NativePeerCenterTab? {
@@ -677,6 +689,7 @@ final class NativePeerSessions {
     func openReviewTab(_ sessionID: String, title: String? = nil, serverId: String, worktree: PeerHostWorktree) {
         if let title { reviewTabTitles[sessionID] = title }
         openReview(sessionID, serverId: serverId, worktree: worktree)
+        reviewTabSelections[sessionID] = openedReview
         noteLocalTab(.review(sessionID: sessionID))
     }
 
@@ -687,6 +700,10 @@ final class NativePeerSessions {
         let wasActive = activeLocalTab == tab
         let (remaining, next) = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? [])
         localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+        if case .review(let sessionID) = tab {
+            reviewTabSelections[sessionID] = nil
+            reviewTabTitles[sessionID] = nil
+        }
         guard wasActive else { return }
         openedReview = nil
         openedFileHistory = nil

@@ -335,6 +335,9 @@ struct NativePeerReviewSelection: Equatable {
     let serverId: String
     let worktree: PeerHostWorktree
     let sessionID: String
+
+    /// One review on one host worktree, which keys its view.
+    var tabKey: String { "\(serverId)/\(worktree.snapshot.worktree.id)/\(sessionID)" }
 }
 
 /// A host worktree's commit, opened in the commit editor over the peer center
