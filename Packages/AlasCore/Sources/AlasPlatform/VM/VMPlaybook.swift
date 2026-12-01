@@ -73,6 +73,13 @@ public enum VMPlaybookResolver {
         guard fm.fileExists(atPath: directory.path, isDirectory: &isDirectory), isDirectory.boolValue else {
             return .none
         }
+        if let checkout {
+            let canonicalDirectory = directory.standardizedFileURL.resolvingSymlinksInPath()
+            let canonicalCheckout = checkout.standardizedFileURL.resolvingSymlinksInPath()
+            guard canonicalDirectory.path.hasPrefix(canonicalCheckout.path + "/") else {
+                return .invalid("\(relativeDirectory)/ resolves outside the repository.")
+            }
+        }
         // Relative paths; symlinked directories are listed, not entered.
         guard let listed = try? fm.subpathsOfDirectory(atPath: directory.path) else {
             return .invalid("\(relativeDirectory)/ couldn't be read.")
@@ -87,6 +94,11 @@ public enum VMPlaybookResolver {
             entry = names.shared
         } else {
             return .none
+        }
+        guard RepoConfigStore.confinedRegularFile(
+            directory.appendingPathComponent(entry), under: directory, checkout: checkout) != nil
+        else {
+            return .invalid("\(relativeDirectory)/\(entry) isn't a regular file inside \(relativeDirectory)/.")
         }
         var skipped: Set<String> = [other.local, other.shared]
         if entry == names.local { skipped.insert(names.shared) }

@@ -69,12 +69,19 @@ import Testing
         #expect(playbook.files == ["macos.local.yml", "roles/My Role/tasks/main.yml"])
     }
 
-    enum Unusable: CaseIterable { case symlinkOutside, tooManyFiles, tooLarge }
+    enum Unusable: CaseIterable {
+        case symlinkOutside, tooManyFiles, tooLarge, directoryOutsideCheckout, entryIsDirectory
+    }
 
     /// Skipping an unusable file would publish a base that silently lacks part of the setup.
     @Test(arguments: Unusable.allCases)
     func anUnusableTreeBlocksProvisioning(_ problem: Unusable) throws {
-        defer { try? FileManager.default.removeItem(at: checkout) }
+        let outsideCheckout = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vm-playbook-outside-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: checkout)
+            try? FileManager.default.removeItem(at: outsideCheckout)
+        }
         var limits = VMPlaybookResolver.Limits.standard
         switch problem {
         case .symlinkOutside:
@@ -85,6 +92,15 @@ import Testing
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
         case .tooManyFiles: limits.files = 1
         case .tooLarge: limits.bytes = 10
+        case .directoryOutsideCheckout:
+            try FileManager.default.createDirectory(at: outsideCheckout, withIntermediateDirectories: true)
+            try Data("- hosts: localhost\n".utf8).write(to: outsideCheckout.appendingPathComponent("linux.yml"))
+            let directory = checkout.appendingPathComponent(".alas/vm")
+            try FileManager.default.removeItem(at: directory)
+            try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: outsideCheckout)
+        case .entryIsDirectory:
+            try FileManager.default.createDirectory(
+                at: checkout.appendingPathComponent(".alas/vm/macos.local.yml"), withIntermediateDirectories: true)
         }
         guard case .invalid = resolve(.macOS, limits: limits) else {
             Issue.record("Expected an invalid source")
