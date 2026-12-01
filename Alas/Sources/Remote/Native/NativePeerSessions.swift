@@ -638,6 +638,8 @@ final class NativePeerSessions {
                 return false
             }
         }
+        // Choosing a tab outranks a history over it, even one on this document.
+        openedFileHistory = nil
         // An open already in flight for it still leaves it the open document.
         guard open(document) || workspace.document == document else { return false }
         documentTabsByWorktree[selection] = NativePeerWorkspace.Document.opening(

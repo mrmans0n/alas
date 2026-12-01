@@ -984,8 +984,8 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == previous)
     }
 
-    /// Opening another document closes the history, and so does moving to another worktree: a history
-    /// opened again after that ignores the answer to the one before.
+    /// Opening another document closes the history, and so does moving to another worktree or selecting
+    /// a document tab: a history opened again after that ignores the answer to the one before.
     @Test func navigatingAwayClosesAHostFileHistoryAndDropsItsLateAnswer() async throws {
         let host = try await historyHost()
         let client = host.client
@@ -1008,6 +1008,11 @@ struct NativePeerSessionsTests {
         try await eventually("current history") {
             client.openedFileHistory?.listing == .loaded(.init(entries: current, truncated: false))
         }
+        #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
+
+        // Selecting the tab of the very document the history shows still closes it.
+        client.openDocumentTab(.commitDiff(path: "b.txt", sha: "b2"))
+        #expect(client.openedFileHistory == nil)
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
