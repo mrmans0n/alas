@@ -269,6 +269,111 @@ private struct ArtifactScratchFolder {
         let missing = FileManager.default.temporaryDirectory.appendingPathComponent("alas-missing-\(UUID().uuidString)")
         #expect(ArtifactFolderScan.scan(folder: missing) == .empty)
     }
+
+    /// The Machine's listing script, run by a local `/bin/sh`, lists what the local scan lists.
+    @Test func aMachineFolderListsWhatTheLocalScanLists() async throws {
+        let folder = try ArtifactScratchFolder()
+        let outside = try ArtifactScratchFolder()
+        defer {
+            folder.remove()
+            outside.remove()
+        }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("new\nline.md", "new", at: 2)
+        try folder.write("reports/q 3.md", "# Q3", at: 3)
+        try folder.write(".hidden.html", "hidden", at: 4)
+        try folder.write(".cache/c.html", "cached", at: 4)
+        try folder.write("reports/.drafts/d.md", "draft", at: 4)
+        try outside.write("x.html", "x", at: 5)
+        let fileManager = FileManager.default
+        try fileManager.createSymbolicLink(
+            at: folder.url.appendingPathComponent("link.html"), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        try fileManager.createSymbolicLink(at: folder.url.appendingPathComponent("dir-link"), withDestinationURL: outside.url)
+        try fileManager.createDirectory(at: folder.url.appendingPathComponent("empty"), withIntermediateDirectories: true)
+        #expect(mkfifo(folder.url.appendingPathComponent("pipe").path, 0o600) == 0)
+        let remote = try await ArtifactFolderScan.scan(machineFolder(folder.url))
+        let local = ArtifactFolderScan.scan(folder: folder.url)
+        #expect(remote.entries.map(\.path) == ["reports/q 3.md", "new\nline.md", "a.html"])
+        #expect(remote == local)
+    }
+
+    @Test func aMachineFolderCutsAtTheLimit() async throws {
+        let folder = try ArtifactScratchFolder()
+        defer { folder.remove() }
+        try folder.write("a.html", "a", at: 1)
+        try folder.write("b.html", "b", at: 2)
+        try folder.write("c.html", "c", at: 3)
+        let listing = try await ArtifactFolderScan.scan(machineFolder(folder.url), limit: 2)
+        #expect(listing.entries.map(\.path) == ["c.html", "b.html"])
+        #expect(listing.unlisted.keys.sorted() == ["a.html"])
+    }
+
+    @Test func aMissingMachineFolderScansEmpty() async throws {
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("alas-missing-\(UUID().uuidString)")
+        #expect(try await ArtifactFolderScan.scan(machineFolder(missing)) == .empty)
+    }
+
+    @Test func anUnreachableMachineFails() async {
+        let folder = RemoteArtifactFolder(host: machineHost, folder: "/.alas-remote/\(machineHost)/w/.alas/artifacts") { _, _ in
+            ProcessResultData(exitCode: 255, stdout: Data(), stderr: "Connection refused")
+        }
+        await #expect(throws: RemoteFileAccessError.connectionFailed("Connection refused")) {
+            try await ArtifactFolderScan.scan(folder)
+        }
+    }
+
+    @Test func theMachineListingKeepsOnlyWhatTheScanWouldList() {
+        var output = Data()
+        for record in ["3 1000001.5 a b.md", "4 1000002 new\nline.md", "1 1000003 .hidden.html", "1 1000003 dir/.x/y.md",
+                       "1 1000003 ../up.md", "1 1000003 /abs.md", "1 1000003 a//b.md", "1 1000003 ", "x 1000003 bad.md",
+                       "1 nan nan.md", "1 no-time.md", ""] {
+            output.append(Data(record.utf8))
+            output.append(0)
+        }
+        output.append(contentsOf: Array("1 1000003 ".utf8) + [0xFF, 0xFE, 0])
+        #expect(RemoteArtifactFolder.parseListing(output) == [
+            RemoteArtifactFolder.File(path: "a b.md", byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 1_000_001.5)),
+            RemoteArtifactFolder.File(path: "new\nline.md", byteSize: 4, modifiedAt: Date(timeIntervalSince1970: 1_000_002)),
+        ])
+    }
+}
+
+private let machineHost = "example.com"
+
+/// Runs a Machine script in a local `/bin/sh`, with the host's virtual prefix
+/// stripped as the SSH boundary strips it.
+private let localShell: RemoteArtifactFolder.Runner = { host, command in
+    try await Process.runData("/bin/sh", args: ["-c", RemotePath.stripping(host: host, in: command)])
+}
+
+/// `url` as Alas addresses it on `machineHost`.
+private func machineURL(_ url: URL) -> URL {
+    URL(fileURLWithPath: RemotePath.virtual(host: machineHost, realPath: url.path))
+}
+
+private func machineFolder(_ url: URL) -> RemoteArtifactFolder {
+    RemoteArtifactFolder(host: machineHost, folder: machineURL(url).path, runner: localShell)
+}
+
+/// A local-shell Machine that can go offline, counting the file reads it ran.
+private final class LocalShellRunner: @unchecked Sendable {
+    private let lock = NSLock()
+    private var offlineValue = false
+    private var readCount = 0
+    var isOffline: Bool {
+        get { lock.withLock { offlineValue } }
+        set { lock.withLock { offlineValue = newValue } }
+    }
+
+    var reads: Int { lock.withLock { readCount } }
+
+    var runner: RemoteArtifactFolder.Runner {
+        { [self] host, command in
+            if isOffline { return ProcessResultData(exitCode: 255, stdout: Data(), stderr: "Connection refused") }
+            if command.contains("head -c") { lock.withLock { readCount += 1 } }
+            return try await localShell(host, command)
+        }
+    }
 }
 
 /// A store on a fresh temporary directory, and a way to write source files
@@ -985,6 +1090,82 @@ private final class HashCounter: @unchecked Sendable {
         try folder.write("draft.md", "one more", at: 0)
         await library.refreshFolder()
         #expect(library.folderRevision > draftRevision)
+    }
+
+    @Test func aMachineFolderIsListedAndComparedOverSSH() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let machine = LocalShellRunner()
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, remoteRunner: machine.runner)
+        let file = try folder.write("a.html", "one", at: 1)
+        _ = try await library.publish(relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(machineURL(folder.url))
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+        #expect(library.workingCopyStates["a.html"] == .same)
+        // Unchanged size and modification time: no read.
+        let reads = machine.reads
+        await library.refreshFolder()
+        #expect(machine.reads == reads)
+        try folder.write("a.html", "two", at: 2)
+        await library.refreshFolder()
+        #expect(library.workingCopyStates["a.html"] == .edited)
+        #expect(machine.reads == reads + 1)
+    }
+
+    @Test func anUnreachableMachineKeepsWhatIsShown() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let machine = LocalShellRunner()
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, remoteRunner: machine.runner)
+        let file = try folder.write("a.html", "one", at: 1)
+        _ = try await library.publish(relativePath: "a.html", file: file, title: nil, note: nil, sessionId: nil)
+        library.attachFolder(machineURL(folder.url))
+        await library.refreshFolder()
+        let revision = library.folderRevision
+        machine.isOffline = true
+        try folder.write("a.html", "two", at: 2)
+        try folder.write("b.html", "b", at: 3)
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+        #expect(library.workingCopyStates["a.html"] == .same)
+        #expect(library.folderRevision == revision)
+    }
+
+    @Test func aMachineWorkingCopyIsReadWithinTheMachineLimit() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, remoteRunner: localShell)
+        try folder.write("a.html", "one")
+        try folder.write(".hidden.html", "hidden")
+        try folder.write("big.html", String(repeating: "x", count: RemoteWorktreeFileAccess.maxFileBytes + 1))
+        try FileManager.default.createSymbolicLink(
+            at: folder.url.appendingPathComponent("link.html"), withDestinationURL: folder.url.appendingPathComponent("a.html"))
+        library.attachFolder(machineURL(folder.url))
+        #expect(try await library.workingCopyData(path: "a.html") == Data("one".utf8))
+        for (path, code) in [("../x", "outside_artifacts_folder"), ("link.html", "symlink"), (" a.html", "not_found"),
+                             (".hidden.html", "not_found"), ("gone.html", "not_found"), ("big.html", "too_large")] {
+            let error = await #expect(throws: ArtifactPublishError.self) {
+                try await library.workingCopyData(path: path)
+            }
+            #expect(error?.code == code, "\(path)")
+        }
+        await #expect(throws: ArtifactPublishError.tooLarge(
+            limit: RemoteWorktreeFileAccess.maxFileBytes, actual: RemoteWorktreeFileAccess.maxFileBytes + 1)) {
+            try await library.workingCopyData(path: "big.html")
+        }
     }
 }
 

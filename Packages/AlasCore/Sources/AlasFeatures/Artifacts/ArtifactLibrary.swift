@@ -26,11 +26,23 @@ public final class ArtifactLibrary {
     /// A pass queued behind the running one that has not started; later calls share it.
     @ObservationIgnored private var pendingRefresh: Task<Void, Never>?
     @ObservationIgnored private let listingLimit: Int
+    /// Set when the attached folder is on a Machine (a virtual `RemotePath`).
+    @ObservationIgnored private var remoteFolder: RemoteArtifactFolder?
+    @ObservationIgnored private let remoteRunner: RemoteArtifactFolder.Runner
 
-    public init(ownerKey: String, store: ArtifactStore, listingLimit: Int = ArtifactFolderScan.limit) {
+    /// `remoteRunner` runs the listing and read scripts for a folder on a Machine.
+    public init(ownerKey: String, store: ArtifactStore, listingLimit: Int = ArtifactFolderScan.limit,
+                remoteRunner: @escaping RemoteArtifactFolder.Runner = RemoteArtifactFolder.ssh) {
         self.ownerKey = ownerKey
         self.store = store
         self.listingLimit = listingLimit
+        self.remoteRunner = remoteRunner
+    }
+
+    /// The store's limit; on a Machine never more than the bounded SSH read takes.
+    private var versionLimit: Int {
+        let limit = store.limits.maxVersionBytes
+        return remoteFolder == nil ? limit : min(limit, RemoteWorktreeFileAccess.maxFileBytes)
     }
 
     /// Reads the index once; a failed read leaves the list empty.
@@ -76,9 +88,11 @@ public final class ArtifactLibrary {
     }
 
     /// Sets `folderURL`, then refreshes. Attaching the same folder again does nothing.
+    /// A virtual `RemotePath` folder is on a Machine: listed and read over SSH.
     public func attachFolder(_ folder: URL) {
         guard folderURL != folder else { return }
         folderURL = folder
+        remoteFolder = RemoteArtifactFolder(virtualFolder: folder.standardizedFileURL.path, runner: remoteRunner)
         workingCopies = ArtifactWorkingCopies()
         Task { await refreshFolder() }
     }
@@ -108,23 +122,32 @@ public final class ArtifactLibrary {
     private func refreshFolderOnce() async {
         guard let folderURL else { return }
         let artifacts = artifacts
-        let limit = store.limits.maxVersionBytes
+        let limit = versionLimit
         let cached = workingCopies
         let listingLimit = listingLimit
-        let (listing, states, updated) = await Task.detached {
-            var copies = cached
-            let listing = ArtifactFolderScan.scan(folder: folderURL, limit: listingLimit)
-            let entries = Dictionary(listing.entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
-            var states: [String: ArtifactWorkingCopyState] = [:]
-            for artifact in artifacts {
-                // A truncated listing may leave a published file out; it is missing only if it is not on disk.
-                let entry = entries[artifact.path] ?? Self.entry(path: artifact.path, folder: folderURL)
-                states[artifact.path] = copies.state(of: artifact, entry: entry, folder: folderURL, limit: limit)
-            }
-            return (listing, states, copies)
-        }.value
+        let scanned: (ArtifactFolderListing, [String: ArtifactWorkingCopyState], ArtifactWorkingCopies)?
+        if let remoteFolder {
+            // An unreachable Machine keeps what is shown.
+            scanned = try? await Task.detached {
+                try await Self.scan(
+                    remoteFolder, artifacts: artifacts, copies: cached, limit: limit, listingLimit: listingLimit)
+            }.value
+        } else {
+            scanned = await Task.detached {
+                var copies = cached
+                let listing = ArtifactFolderScan.scan(folder: folderURL, limit: listingLimit)
+                let entries = Dictionary(listing.entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+                var states: [String: ArtifactWorkingCopyState] = [:]
+                for artifact in artifacts {
+                    // A truncated listing may leave a published file out; it is missing only if it is not on disk.
+                    let entry = entries[artifact.path] ?? Self.entry(path: artifact.path, folder: folderURL)
+                    states[artifact.path] = copies.state(of: artifact, entry: entry, folder: folderURL, limit: limit)
+                }
+                return (listing, states, copies)
+            }.value
+        }
         // The folder may have been swapped while the scan ran.
-        guard self.folderURL == folderURL else { return }
+        guard case let (listing, states, updated)? = scanned, self.folderURL == folderURL else { return }
         // A published file outside a truncated listing can change while its state
         // stays `.edited`; its record still moves, and an open tab must reload.
         let comparedChanged = !updated.recordsMatch(workingCopies)
@@ -146,6 +169,29 @@ public final class ArtifactLibrary {
         return ArtifactFolderEntry(
             path: path, kind: ArtifactKind.of(path: path), byteSize: values.fileSize ?? 0,
             modifiedAt: values.contentModificationDate ?? .distantPast)
+    }
+
+    /// A folder on a Machine: one listing command, then a contained read of each
+    /// published file whose size or modification time changed. Throws when ssh fails.
+    private nonisolated static func scan(
+        _ remote: RemoteArtifactFolder, artifacts: [Artifact], copies: ArtifactWorkingCopies, limit: Int,
+        listingLimit: Int
+    ) async throws -> (ArtifactFolderListing, [String: ArtifactWorkingCopyState], ArtifactWorkingCopies) {
+        var copies = copies
+        let listing = try await ArtifactFolderScan.scan(remote, limit: listingLimit)
+        let entries = Dictionary(listing.entries.map { ($0.path, $0) }, uniquingKeysWith: { first, _ in first })
+        var states: [String: ArtifactWorkingCopyState] = [:]
+        for artifact in artifacts {
+            // The listing names every file: past the limit, it is in `unlisted`.
+            let entry = entries[artifact.path] ?? listing.unlisted[artifact.path]
+            states[artifact.path] = try await copies.state(of: artifact, entry: entry, limit: limit) { path in
+                guard case .ok(let byteSize, let bytes) = try await remote.read(path, maxBytes: limit),
+                      byteSize <= limit
+                else { return nil }
+                return bytes
+            }
+        }
+        return (listing, states, copies)
     }
 
     public func publish(relativePath: String, file: URL, title: String?, note: String?,
@@ -185,7 +231,8 @@ public final class ArtifactLibrary {
     /// the version limit. Throws `ArtifactPublishError`.
     public func workingCopyData(path: String) async throws -> Data {
         guard let folderURL else { throw ArtifactPublishError.notFound("no artifacts folder is attached") }
-        let limit = store.limits.maxVersionBytes
+        let limit = versionLimit
+        if let remoteFolder { return try await Self.workingCopyData(path: path, remote: remoteFolder, limit: limit) }
         return try await Task.detached {
             let resolved = try ArtifactPathPolicy.resolveExact(path, folder: folderURL).get()
             let handle: FileHandle
@@ -207,6 +254,21 @@ public final class ArtifactLibrary {
             }
             return bytes
         }.value
+    }
+
+    /// As `resolveExact`, on a Machine: the listed spelling only, read through
+    /// the bounded contained read.
+    private nonisolated static func workingCopyData(path: String, remote: RemoteArtifactFolder,
+                                                    limit: Int) async throws -> Data {
+        let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: remote.folder).get()
+        guard resolved.relativePath == path else {
+            throw ArtifactPublishError.notFound("\(path) is no longer in the folder under that name")
+        }
+        return try await RemoteArtifactPathPolicy.read(
+            resolved, folder: remote.folder, host: remote.host, maxBytes: limit
+        ) { _, path, _, maxBytes in
+            try await remote.read(path, maxBytes: maxBytes)
+        }
     }
 
     public func artifact(path: String) -> Artifact? {

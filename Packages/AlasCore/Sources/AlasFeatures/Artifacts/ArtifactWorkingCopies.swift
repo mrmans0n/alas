@@ -43,18 +43,52 @@ public struct ArtifactWorkingCopies: Sendable {
 
     public mutating func state(of artifact: Artifact, entry: ArtifactFolderEntry?, folder: URL,
                                limit: Int) -> ArtifactWorkingCopyState {
+        switch lookup(artifact, entry: entry, limit: limit) {
+        case .decided(let state):
+            return state
+        case .hash(let entry):
+            return record(artifact, entry: entry, digest: hash(folder.appendingPathComponent(entry.path), limit))
+        }
+    }
+
+    /// The same comparison for a folder on a Machine. `read` returns a file's
+    /// bytes, or nil when it is too large or unreadable; when it throws, the
+    /// file is not recorded and the error is passed on.
+    public mutating func state(of artifact: Artifact, entry: ArtifactFolderEntry?, limit: Int,
+                               read: (String) async throws -> Data?) async throws -> ArtifactWorkingCopyState {
+        switch lookup(artifact, entry: entry, limit: limit) {
+        case .decided(let state):
+            return state
+        case .hash(let entry):
+            let digest = try await read(entry.path).map { WorktreeFileVersion.contentHash(of: $0) }
+            return record(artifact, entry: entry, digest: digest)
+        }
+    }
+
+    private enum Lookup {
+        case decided(ArtifactWorkingCopyState)
+        /// Size or modification time changed since the last hash.
+        case hash(ArtifactFolderEntry)
+    }
+
+    private mutating func lookup(_ artifact: Artifact, entry: ArtifactFolderEntry?, limit: Int) -> Lookup {
         guard let entry else {
             records[artifact.path] = nil
-            return .missing
+            return .decided(.missing)
         }
-        guard entry.byteSize <= limit else { return .unreadable }
-        let digest: String?
-        if let record = records[entry.path], record.size == entry.byteSize, record.modifiedAt == entry.modifiedAt {
-            digest = record.hash
-        } else {
-            digest = hash(folder.appendingPathComponent(entry.path), limit)
-            records[entry.path] = Record(size: entry.byteSize, modifiedAt: entry.modifiedAt, hash: digest)
-        }
+        guard entry.byteSize <= limit else { return .decided(.unreadable) }
+        guard let record = records[entry.path], record.size == entry.byteSize, record.modifiedAt == entry.modifiedAt
+        else { return .hash(entry) }
+        return .decided(Self.compare(record.hash, artifact))
+    }
+
+    private mutating func record(_ artifact: Artifact, entry: ArtifactFolderEntry,
+                                 digest: String?) -> ArtifactWorkingCopyState {
+        records[entry.path] = Record(size: entry.byteSize, modifiedAt: entry.modifiedAt, hash: digest)
+        return Self.compare(digest, artifact)
+    }
+
+    private static func compare(_ digest: String?, _ artifact: Artifact) -> ArtifactWorkingCopyState {
         guard let digest else { return .unreadable }
         return digest == artifact.latest.sha256 ? .same : .edited
     }
