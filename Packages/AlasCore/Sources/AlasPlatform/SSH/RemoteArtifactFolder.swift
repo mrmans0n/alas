@@ -82,9 +82,11 @@ public struct RemoteArtifactFolder: Sendable {
         }
     }
 
-    /// Relative, with no empty or dot-named component.
+    /// Relative, with no empty or dot-named component and no line break: the
+    /// shell drops a trailing one when it captures a path, which would point
+    /// a read or delete at another file.
     private static func isListable(_ path: String) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/")
+        !path.isEmpty && !path.hasPrefix("/") && !path.contains("\n")
             && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") }
     }
 
@@ -172,6 +174,7 @@ public struct RemoteArtifactFolder: Sendable {
             throw RemovalError.outsideFolder(relativePath)
         }
         guard target != folder else { throw RemovalError.notAFile(relativePath) }
+        guard !relativePath.contains("\n") else { throw RemovalError.notAFile(relativePath) }
         let result = try await runner(host, Self.removeScript(path: target, folder: folder))
         if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
             throw RemoteFileAccessError.connectionFailed(result.stderr)

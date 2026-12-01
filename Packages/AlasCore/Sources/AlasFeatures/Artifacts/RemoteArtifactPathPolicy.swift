@@ -44,7 +44,9 @@ public enum RemoteArtifactPathPolicy {
 
     /// `path` is absolute on the Machine, or relative to `folder`, which is
     /// virtual. Surrounding whitespace is trimmed. Refuses, before anything
-    /// runs on the Machine, a path outside the folder and a name starting with `.`.
+    /// runs on the Machine, a path outside the folder, a name starting with
+    /// `.`, and a name with a line break, which the Machine's shell would not
+    /// keep intact.
     public static func resolve(_ path: String, folder: String) -> Result<Resolved, ArtifactPublishError> {
         resolveSpelling(path.trimmingCharacters(in: .whitespacesAndNewlines), folder: folder)
     }
@@ -70,6 +72,9 @@ public enum RemoteArtifactPathPolicy {
         let relative = String(candidate.dropFirst(folder.count + 1))
         guard !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else {
             return .failure(.notFound("\(relative): names starting with '.' are ignored"))
+        }
+        guard !relative.contains("\n") else {
+            return .failure(.notFound("names with a line break are ignored on a Machine"))
         }
         return .success(Resolved(relativePath: relative, path: candidate))
     }

@@ -140,7 +140,9 @@ bytes. On a Machine every symlink below the Artifacts Folder is refused, not
 only a final one: a folder symlink is `symlink`, or `outside_artifacts_folder`
 when it leads out of the folder. The stored path is therefore the file's path
 on disk, which the folder listing shows. A missing Artifacts Folder is
-`not_found`, as locally.
+`not_found`, as locally. A name with a line break is not an artifact on a
+Machine: the listing leaves it out and publish, read and delete refuse it,
+because the shell drops a trailing line break when it captures a path.
 
 `ALAS_ARTIFACTS_DIR` holds the real path on the Machine for Machine agents,
 Machine worktree terminals, terminals an agent creates over SSH, and SSH

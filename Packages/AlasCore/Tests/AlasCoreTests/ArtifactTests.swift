@@ -293,8 +293,9 @@ private struct ArtifactScratchFolder {
         #expect(mkfifo(folder.url.appendingPathComponent("pipe").path, 0o600) == 0)
         let remote = try await ArtifactFolderScan.scan(machineFolder(folder.url))
         let local = ArtifactFolderScan.scan(folder: folder.url)
-        #expect(remote.entries.map(\.path) == ["reports/q 3.md", "new\nline.md", "a.html"])
-        #expect(remote == local)
+        #expect(remote.entries.map(\.path) == ["reports/q 3.md", "a.html"])
+        // Except names with a line break, which a Machine leaves out.
+        #expect(remote.entries == local.entries.filter { !$0.path.contains("\n") })
     }
 
     @Test func aMachineFolderCutsAtTheLimit() async throws {
@@ -333,7 +334,6 @@ private struct ArtifactScratchFolder {
         output.append(contentsOf: Array("1 1000003 ".utf8) + [0xFF, 0xFE, 0])
         #expect(RemoteArtifactFolder.parseListing(output) == [
             RemoteArtifactFolder.File(path: "a b.md", byteSize: 3, modifiedAt: Date(timeIntervalSince1970: 1_000_001.5)),
-            RemoteArtifactFolder.File(path: "new\nline.md", byteSize: 4, modifiedAt: Date(timeIntervalSince1970: 1_000_002)),
         ])
     }
 }
@@ -357,6 +357,7 @@ private struct ArtifactScratchFolder {
         ("reports", .notAFile("reports")),
         ("pipe", .notAFile("pipe")),
         ("missing.html", .missing("missing.html")),
+        ("reports\n/q3.md", .notAFile("reports\n/q3.md")),
     ])
     func refusesWhatIsNotAPlainFileInTheFolder(path: String, error: RemoteArtifactFolder.RemovalError) async throws {
         let fixture = try ArtifactFolderFixture()
@@ -1557,6 +1558,7 @@ private struct ArtifactsAPIFixture {
         (".cache/a.html", "not_found"),
         ("", "not_found"),
         ("  ", "not_found"),
+        ("reports\n/q3.md", "not_found"),
     ])
     func refusesBeforeAnythingRunsOnTheMachine(path: String, code: String) {
         let result = RemoteArtifactPathPolicy.resolve(path, folder: Self.folder)
