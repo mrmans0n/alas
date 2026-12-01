@@ -134,7 +134,8 @@ struct NativePeerSidebarView: View {
                     isHighlighted: worktree.id == highlightedWorktreeId,
                     selectedTab: isSelected ? client.selectedTab : nil,
                     onSelect: { client.selectWorktree(selection) },
-                    onSelectTab: { client.selectTab($0, in: selection) }
+                    onSelectTab: { client.selectTab($0, in: selection) },
+                    upstream: upstreamActions(worktree, serverId: peer.serverId)
                 )
                 .equatable()
                 .contextMenu { worktreeMenu(worktree, peer: peer) }
@@ -186,6 +187,17 @@ struct NativePeerSidebarView: View {
             Divider()
             Button("Unarchive") { hosts.unarchive(worktree, serverId: peer.serverId) }
         }
+    }
+
+    /// Reading and pulling a main worktree's upstream, on a host that serves both.
+    private func upstreamActions(_ worktree: NativePeerWorktreeGroup, serverId: String) -> NativePeerUpstreamActions? {
+        guard worktree.isMain, let hosts = client.hosts, let host = worktree.host,
+              hosts.servesUpstream(serverId: serverId)
+        else { return nil }
+        return NativePeerUpstreamActions(
+            read: { await hosts.upstreamStatus(of: host, serverId: serverId) },
+            pull: { await hosts.mutate(.pull, in: host, serverId: serverId) }
+        )
     }
 
     /// "New Terminal" for a host that opens shells, then the local row's
@@ -437,12 +449,24 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
 /// A peer worktree, drawn as `WorktreeRowView` draws a local one: glyph,
 /// branch, then agent and console tiles on line 1; status, commits, diff and
 /// age on line 2.
+/// How a main worktree row reads its branch against its upstream on the
+/// host, and pulls it. A read answers nil for no answer, `.some(nil)` for no upstream.
+struct NativePeerUpstreamActions {
+    let read: @MainActor () async -> WorktreeUpstreamStatus??
+    /// The pull's error message; nil once done.
+    let pull: @MainActor () async -> String?
+}
+
 private struct NativePeerWorktreeRow: View, Equatable {
     /// The closures only name the worktree, which `worktree` already identifies.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.worktree == rhs.worktree && lhs.peerName == rhs.peerName && lhs.isSelected == rhs.isSelected
             && lhs.isHighlighted == rhs.isHighlighted && lhs.selectedTab == rhs.selectedTab
+            && (lhs.upstream == nil) == (rhs.upstream == nil)
     }
+
+    /// The host re-reads its remote-tracking ref, never fetching, so this is cheap.
+    static let upstreamRefreshInterval: Duration = .seconds(30)
 
     let worktree: NativePeerWorktreeGroup
     let peerName: String
@@ -453,9 +477,16 @@ private struct NativePeerWorktreeRow: View, Equatable {
     let selectedTab: NativePeerTab?
     let onSelect: () -> Void
     let onSelectTab: (NativePeerTab) -> Void
+    /// Nil but for a main worktree on a host that serves its upstream.
+    var upstream: NativePeerUpstreamActions? = nil
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
     @State private var hovering = false
+    /// The host's last answer; kept through a read that got none.
+    @State private var upstreamStatus: WorktreeUpstreamStatus?
+    @State private var pullInFlight = false
+    /// The last pull's error, shown on the chip until the next try.
+    @State private var pullError: String?
 
     /// Width of the slot that holds the branch icon; the second line starts
     /// where the name does, as in the local row.
@@ -478,10 +509,23 @@ private struct NativePeerWorktreeRow: View, Equatable {
                     // The full name, for when part of it is cut.
                     .help(worktree.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                // A pull action is waiting, so this stays through every state.
+                ForEach(WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems), id: \.text) { upstreamView($0) }
                 agentBadges
             }
             .frame(minHeight: HarnessSessionBadge.diameter)
             secondLine(status: status, leads: leads, dirty: dirty)
+        }
+        // ponytail: polled per row, as hosts push no upstream events.
+        .task(id: upstream != nil) {
+            guard upstream != nil else {
+                upstreamStatus = nil
+                return
+            }
+            while !Task.isCancelled {
+                await readUpstream()
+                try? await Task.sleep(for: Self.upstreamRefreshInterval)
+            }
         }
         .padding(.horizontal, scale.space[2])
         .padding(.vertical, scale.space[1])
@@ -599,6 +643,8 @@ private struct NativePeerWorktreeRow: View, Equatable {
                       WorktreeRowView.showsCommitCount(harnessState: nil, worktreeStatus: dirty, isMain: worktree.isMain) {
                 commitCount(summary.commitCount, comparisonRef: summary.comparisonRef)
             }
+            let restItems = WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems)
+            ForEach(upstreamItems.filter { !restItems.contains($0) }, id: \.text) { upstreamView($0) }
             if let summary = worktree.worktree, summary.metricsAvailable,
                summary.addedLines > 0 || summary.deletedLines > 0 {
                 HStack(spacing: scale.space[1]) {
@@ -628,6 +674,58 @@ private struct NativePeerWorktreeRow: View, Equatable {
                         .help(Self.relativeDateFormatter.localizedString(for: date, relativeTo: context.date))
                 }
             }
+        }
+    }
+
+    private var upstreamItems: [WorktreeUpstreamStatus.SubtitleItem] {
+        WorktreeRowView.upstreamStatusItems(upstreamStatus, isMain: worktree.isMain)
+    }
+
+    private func readUpstream() async {
+        guard let read = await upstream?.read() else { return }
+        upstreamStatus = read
+    }
+
+    /// `WorktreeRowView.upstreamView`: behind is a pull button, ahead a label.
+    @ViewBuilder
+    private func upstreamView(_ item: WorktreeUpstreamStatus.SubtitleItem) -> some View {
+        let behind = item.text.hasPrefix("↓")
+        let label = Text(item.text)
+            .font(scale.metaFont)
+            .monospacedDigit()
+            .foregroundColor(theme.color(behind ? (pullError == nil ? "caution" : "del") : "accent"))
+        if behind, let upstream, let status = upstreamStatus {
+            Button {
+                guard !pullInFlight else { return }
+                pullInFlight = true
+                pullError = nil
+                Task { @MainActor in
+                    pullError = await upstream.pull()
+                    await readUpstream()
+                    pullInFlight = false
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    if pullInFlight {
+                        Spinner(lineWidth: 1.2, duration: 0.7)
+                            .frame(width: 9, height: 9)
+                            .accessibilityHidden(true)
+                    }
+                    label
+                }
+            }
+            .buttonStyle(.plain)
+            .pointingHandCursor()
+            .disabled(pullInFlight)
+            .help(pullInFlight
+                ? "Pulling from \(status.upstreamRef)…"
+                : pullError.map { "Pull failed: \($0)" }
+                    ?? "Pull \(status.behind) commit\(status.behind == 1 ? "" : "s") from \(status.upstreamRef) (rebase)")
+            .accessibilityLabel(item.accessibilityLabel)
+        } else {
+            label
+                .help(item.accessibilityLabel)
+                .accessibilityLabel(item.accessibilityLabel)
         }
     }
 
@@ -724,6 +822,7 @@ private struct NativePeerWorktreeRow: View, Equatable {
         if !worktree.consoles.isEmpty {
             parts.append(worktree.consoles.count == 1 ? "1 console" : "\(worktree.consoles.count) consoles")
         }
+        parts += upstreamItems.map(\.accessibilityLabel)
         parts.append("\(peerName) peer worktree")
         return parts.joined(separator: ", ")
     }

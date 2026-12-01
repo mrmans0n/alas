@@ -529,6 +529,20 @@ final class NativePeerHosts {
         servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesIntegrateV1)
     }
 
+    /// Whether `serverId` reads its worktrees' branches against their upstreams.
+    func servesUpstream(serverId: String) -> Bool {
+        servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesUpstreamV1)
+    }
+
+    /// `worktree`'s branch against its upstream, in a local row's shape:
+    /// `.some(nil)` for a branch without one, nil for a refusal or no answer.
+    func upstreamStatus(of worktree: PeerHostWorktree, serverId: String) async -> WorktreeUpstreamStatus?? {
+        guard servesUpstream(serverId: serverId), let channel = channels.channel(for: serverId),
+              case .upstreamStatus(let status) = await channel.request(.upstreamStatus(worktree: Self.ref(worktree)))
+        else { return nil }
+        return .some(status.map { WorktreeUpstreamStatus(ahead: $0.ahead, behind: $0.behind, upstreamRef: $0.ref) })
+    }
+
     /// The repository's stashes as `worktree` lists them. Nil for a refusal or no answer.
     func stashes(in worktree: PeerHostWorktree, serverId: String) async -> [GitStash]? {
         guard servesStash(serverId: serverId), let channel = channels.channel(for: serverId),

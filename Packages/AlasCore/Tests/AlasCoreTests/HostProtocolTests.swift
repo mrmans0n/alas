@@ -152,6 +152,7 @@ struct HostProtocolTests {
             publish: HostReviewPublish(decision: .requestChanges, body: "Fix it.", draftIDs: ["c"], headSHA: "abc1234")
         )),
         HostClientMessage(id: 30, request: .listStashes(worktree: ref)),
+        HostClientMessage(id: 47, request: .upstreamStatus(worktree: ref)),
         HostClientMessage(id: 31, request: .stashDiff(worktree: ref, stash: HostStashRef(ref: "stash@{0}", sha: "abc1234"), path: "a.txt")),
         HostClientMessage(id: 32, request: .mutateWorktree(
             worktree: ref, branch: "feature", change: .applyStash(HostStashRef(ref: "stash@{1}", sha: "def5678"))
@@ -238,6 +239,8 @@ struct HostProtocolTests {
             refreshedRequest: ShepherdFixtures.request(), warnings: ["w"]
         ))),
         .response(id: 20, result: .stashes(stashes: [GitStash(ref: "stash@{0}", subject: "On main: wip", relativeTime: "now", sha: "abc1234")])),
+        .response(id: 22, result: .upstreamStatus(status: HostUpstreamStatus(ref: "origin/main", ahead: 1, behind: 2))),
+        .response(id: 23, result: .upstreamStatus(status: nil)),
         .response(id: 21, result: .diff(diff: HostDiff(
             hunks: [RemoteDiffHunk(header: "@@ -0,0 +1 @@", oldStart: 0, newStart: 1, lines: [
                 RemoteDiffLine(kind: "add", text: "hi", oldNumber: nil, newNumber: 1, noTrailingNewline: false),

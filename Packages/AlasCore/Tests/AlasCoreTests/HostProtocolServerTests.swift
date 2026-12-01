@@ -1092,6 +1092,8 @@ struct HostProtocolServerTests {
             #expect(!capabilities.contains(HostProtocolCapability.worktreesGitV1))
             #expect(try await fixture.request(.listStashes(worktree: ref))
                 == .failure(error: .invalidRequest(reason: "This host does not serve this git action.")))
+            #expect(try await fixture.request(.upstreamStatus(worktree: ref))
+                == .failure(error: .invalidRequest(reason: "This host does not serve this git action.")))
             #expect(try await fixture.request(.followFile(worktree: ref, path: "notes.txt"))
                 == .failure(error: .invalidRequest(reason: "This host does not serve file editing.")))
         case .hidden:
@@ -1751,7 +1753,7 @@ struct HostProtocolServerTests {
     }
 
     /// A branch with no upstream is pushed as the review pill pushes it,
-    /// setting the upstream it then tracks.
+    /// setting the upstream it then tracks, which its upstream status reads.
     @Test func pushPublishesTheBranchAndTracksIt() async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
@@ -1759,11 +1761,15 @@ struct HostProtocolServerTests {
         let origin = fixture.root.appendingPathComponent("origin.git")
         #expect(try await Process.git(["init", "-q", "--bare", origin.path]).exitCode == 0)
         #expect(try await Process.git(["remote", "add", "origin", origin.path], cwd: repo).exitCode == 0)
+        #expect(try await fixture.request(.upstreamStatus(worktree: ref)) == .upstreamStatus(status: nil))
 
         #expect(try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: .push(forceWithLease: false))) == .done)
         #expect(try await Process.git(["rev-parse", "main"], cwd: origin).stdout
             == Process.git(["rev-parse", "HEAD"], cwd: repo).stdout)
         #expect(try await Process.git(["rev-parse", "--abbrev-ref", "@{u}"], cwd: repo).stdout == "origin/main\n")
+        #expect(try await Process.git(["commit", "-q", "--allow-empty", "-m", "Local"], cwd: repo).exitCode == 0)
+        #expect(try await fixture.request(.upstreamStatus(worktree: ref))
+            == .upstreamStatus(status: HostUpstreamStatus(ref: "origin/main", ahead: 1, behind: 0)))
     }
 
     @Test func aMacStashesAndPopsAHostWorktreesChanges() async throws {
