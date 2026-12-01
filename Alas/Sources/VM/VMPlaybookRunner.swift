@@ -36,6 +36,8 @@ struct VMPlaybookResult: Equatable {
 @MainActor @Observable
 final class VMPlaybookRunner {
     struct Progress: Equatable {
+        /// The run it belongs to: a run cancelled late leaves a newer run's progress alone.
+        let runID: String
         var step: String?
         let log: URL
         let startedAt: Date
@@ -70,9 +72,11 @@ final class VMPlaybookRunner {
         let host = try await stage(playbook, from: source, runID: runID, context: context, guest: guest)
         let launcher = "/bin/sh '\(VMComputerUseRoute.transferGuestPath(for: guest.guest))/\(Self.stagingDirectory)/\(runID)/provision.sh'"
         let log = host.appendingPathComponent("log")
+        // Cancelled while staging: the VM stopped, and a newer run may own it now.
+        try Task.checkCancellation()
         let started = now()
-        progress[recordID] = Progress(step: nil, log: log, startedAt: started)
-        defer { progress[recordID] = nil }
+        progress[recordID] = Progress(runID: runID, step: nil, log: log, startedAt: started)
+        defer { if progress[recordID]?.runID == runID { progress[recordID] = nil } }
 
         do {
             let start = try await guest.run("\(launcher) start", 60)
@@ -84,7 +88,8 @@ final class VMPlaybookRunner {
                 try await sleep(pollInterval)
                 guard guest.isRunning() else { throw VMGuestClient.Failure.stopped }
                 // A tail that names no step (one long task's output) keeps the last one shown.
-                if let step = VMPlaybookLog.currentStep(in: Self.tail(of: log, bytes: Self.progressTailBytes)) {
+                if let step = VMPlaybookLog.currentStep(in: Self.tail(of: log, bytes: Self.progressTailBytes)),
+                   progress[recordID]?.runID == runID {
                     progress[recordID]?.step = step
                 }
                 if let code = Self.exitCode(in: host) {
@@ -117,6 +122,8 @@ final class VMPlaybookRunner {
     ) async throws -> URL {
         guard let resources else { throw StartFailed(message: "Alas is missing its VMProvision resources.") }
         let uv = try await uvBinary(guest.guest)
+        // The await can return after a cancellation: the staging may be a newer run's by now.
+        try Task.checkCancellation()
         let fm = FileManager.default
         let staging = guest.transferHost.appendingPathComponent(Self.stagingDirectory, isDirectory: true)
         try? fm.removeItem(at: staging)

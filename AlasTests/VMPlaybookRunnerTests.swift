@@ -136,6 +136,32 @@ struct VMPlaybookRunnerTests {
         #expect(runner.progress["vm"] == nil)
     }
 
+    /// A run cancelled while it fetched uv returns to a VM that may have started again: the
+    /// staging is the newer run's, so it touches nothing and sends nothing.
+    @Test func aRunCancelledWhileFetchingUVLeavesTheStagingAlone() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = Guest()
+        let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
+        let newer = transfer.appendingPathComponent(".alas-provision/newer", isDirectory: true)
+        try FileManager.default.createDirectory(at: newer, withIntermediateDirectories: true)
+        let uv = root.appendingPathComponent("uv")
+        runner.uvBinary = { _ in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return uv
+        }
+        let context = baseContext
+        let run = Task { [source] in
+            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: context, in: guest(fake))
+        }
+
+        await #expect(throws: CancellationError.self) { try await run.value }
+        #expect(fake.commands.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: newer.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: newer.deletingLastPathComponent().path) == ["newer"])
+        #expect(runner.progress["vm"] == nil)
+    }
+
     enum Ending: CaseIterable { case cancelledWhileStarting, cancelled, deadline, vmStopped }
 
     /// A run that doesn't end by itself is stopped in the guest, unless the VM itself is gone.
