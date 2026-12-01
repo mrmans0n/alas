@@ -6,15 +6,16 @@ import SwiftUI
 struct ArtifactCard: View {
     let reference: ACPArtifactReference
     let session: TranscriptSession?
-    @State private var viewing = false
+    /// The Version tapped, so an open viewer keeps it when the row is republished.
+    @State private var viewing: ACPArtifactReference?
 
     var body: some View {
         if let session, session.supportsArtifacts {
-            Button { viewing = true } label: { label(opens: true) }
+            Button { viewing = reference } label: { label(opens: true) }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens the artifact")
-                .fullScreenCover(isPresented: $viewing) {
-                    ArtifactViewer(reference: reference, session: session)
+                .fullScreenCover(item: $viewing) { shown in
+                    ArtifactViewer(reference: shown, session: session)
                 }
         } else {
             label(opens: false)
@@ -78,7 +79,7 @@ struct ArtifactViewer: View {
         }
     }
 
-    /// Where the Markdown's parsed blocks are cached while the viewer is open.
+    /// Keys the Markdown's opened `<details>` sections while the viewer is open.
     private var markdownID: String { "artifact:\(reference.path):\(reference.version)" }
 
     @ViewBuilder private var content: some View {
@@ -87,9 +88,9 @@ struct ArtifactViewer: View {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(.html(let html)):
             ArtifactHTMLPage(reference: reference, html: html)
-        case .loaded(.markdown(let text)):
+        case .loaded(.markdown(let blocks)):
             ScrollView {
-                AgentMarkdown(id: markdownID, text: text, session: session)
+                AgentMarkdown(id: markdownID, text: "", session: session, sectionBlocks: blocks)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(16)

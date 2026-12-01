@@ -206,19 +206,29 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     }
 
     /// A full document is served as written over the transcript's own background, so one that sets no colors
-    /// would draw black text on a dark one. Before anything it writes, this adds the theme variables and the
-    /// theme's text color in zero-specificity rules (`visual-aid.js` DOCUMENT_DEFAULTS_CSS): any rule of the
-    /// document's own wins, and only an unstyled one changes. Later theme changes arrive through `pushTheme`.
+    /// would draw black text on a dark one. This adds the theme variables and the theme's text color
+    /// (`visual-aid.js` DOCUMENT_DEFAULTS_CSS) first in `<head>`, in zero-specificity rules inside the
+    /// earliest cascade layer: any rule of the document's own wins, layered or not, and only an unstyled one
+    /// changes. Later theme changes arrive through `pushTheme`.
     private static func documentDefaultsScript(_ variables: [String: String]) -> String {
         let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
-        let css = ":where(:root) { \(declarations) }\n:where(html) { color: var(--alas-text); }"
+        let css = "@layer alas-defaults { :where(:root) { \(declarations) } :where(html) { color: var(--alas-text); } }"
         // A JSON string is a JS string literal, so the CSS reaches the page as data, never as script.
         let literal = (try? JSONEncoder().encode(css)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        // At document start the parser has made only the root; the head follows, and the style goes in once
+        // it does, ahead of anything the document put there.
         return """
         (() => {
           const style = document.createElement('style');
           style.textContent = \(literal);
-          document.documentElement?.prepend(style);
+          const place = () => {
+            if (!document.head) return false;
+            document.head.prepend(style);
+            return true;
+          };
+          if (place() || !document.documentElement) return;
+          const observer = new MutationObserver(() => { if (place()) observer.disconnect(); });
+          observer.observe(document.documentElement, { childList: true });
         })();
         """
     }

@@ -1208,10 +1208,10 @@ final class TranscriptSession {
         case unavailable(RemoteArtifactUnavailableReason, byteSize: Int?)
     }
 
-    /// An artifact Version's bytes as the viewer draws them.
+    /// An artifact Version's bytes as the viewer draws them; Markdown arrives parsed.
     enum ArtifactContent {
         case html(String)
-        case markdown(String)
+        case markdown([MarkdownBlock])
         case image(UIImage)
         /// A kind the phone does not draw, or an image it could not decode: the viewer shows title and size.
         case file
@@ -1257,14 +1257,15 @@ final class TranscriptSession {
         hub.send(.readArtifact(sessionId: sessionId, path: key.path, version: key.version), to: hostID)
     }
 
-    /// Decodes an artifact's text, or its image ready to draw, off the main actor: a Version can be 4 MiB.
+    /// Decodes an artifact's text, parses its Markdown, or prepares its image off the main actor: a Version
+    /// can be 4 MiB.
     @concurrent
     private nonisolated static func artifactContent(_ kind: ArtifactKind, _ data: Data) async -> ArtifactContent {
         switch kind {
         case .html:
             return .html(String(decoding: data, as: UTF8.self))
         case .markdown:
-            return .markdown(String(decoding: data, as: UTF8.self))
+            return .markdown(MarkdownBlock.parse(String(decoding: data, as: UTF8.self)))
         case .image:
             guard let image = UIImage(data: data) else { return .file }
             return .image(await image.byPreparingForDisplay() ?? image)
