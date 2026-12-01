@@ -138,8 +138,10 @@ import Testing
     }
 
     @Test(arguments: [
-        (failedRun,
-         #"fatal: [localhost]: FAILED! => {"changed": false, "msg": "No package matching 'jqq' is available"}"#),
+        (failedRun, "fatal: No package matching 'jqq' is available"),
+        (#"fatal: [localhost]: FAILED! => {"changed": true, "stdout": ""# + String(repeating: "x", count: 2000)
+            + #"", "msg": "non-zero return code", "stderr_lines": ["boom", "E: Unable to locate package jqq"]}"#,
+         "fatal: non-zero return code (E: Unable to locate package jqq)"),
         ("ALAS: installing Python 3.13 and ansible-core\nerror: Failed to fetch `https://pypi.org/simple/ansible-core/`\n  Caused by: dns error\n",
          "ALAS: installing Python 3.13 and ansible-core\nerror: Failed to fetch `https://pypi.org/simple/ansible-core/`\n  Caused by: dns error"),
     ])

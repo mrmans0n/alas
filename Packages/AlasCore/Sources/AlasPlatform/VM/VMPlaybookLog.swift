@@ -22,8 +22,27 @@ public enum VMPlaybookLog {
         let lines = log.split(whereSeparator: \.isNewline).map(String.init)
             .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let fatal = lines.filter { $0.hasPrefix("fatal:") || $0.contains("FAILED!") }
-        let chosen = (fatal.isEmpty ? lines : fatal).suffix(maxLines)
+        let chosen = (fatal.isEmpty ? lines : fatal.map(summarizeFatal)).suffix(maxLines)
             .map { $0.count > 300 ? String($0.prefix(300)) + "…" : $0 }
         return chosen.isEmpty ? nil : chosen.joined(separator: "\n")
+    }
+
+    /// A fatal line's `msg` (else its exception's last line) and stderr's last line, when the
+    /// JSON after `=> ` parses; the raw line otherwise.
+    private static func summarizeFatal(_ line: String) -> String {
+        guard let arrow = line.range(of: "=> {"),
+              let object = try? JSONSerialization.jsonObject(
+                  with: Data(line[line.index(before: arrow.upperBound)...].utf8)) as? [String: Any]
+        else { return line }
+        func lastLine(_ text: String?) -> String? {
+            text?.split(whereSeparator: \.isNewline)
+                .last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.map(String.init)
+        }
+        guard let message = (object["msg"] as? String).flatMap({ $0.isEmpty ? nil : $0 })
+            ?? lastLine(object["exception"] as? String) else { return line }
+        let stderr = (object["stderr_lines"] as? [String])?
+            .last { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            ?? lastLine(object["stderr"] as? String)
+        return stderr.map { "fatal: \(message) (\($0))" } ?? "fatal: \(message)"
     }
 }
