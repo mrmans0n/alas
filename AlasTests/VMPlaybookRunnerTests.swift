@@ -1,0 +1,242 @@
+import AlasCore
+import Foundation
+import Testing
+@testable import Alas
+@testable import AlasComputerUseKit
+
+@MainActor
+struct VMPlaybookRunnerTests {
+    private let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent("vm-playbook-runner-\(UUID().uuidString)", isDirectory: true)
+    private var source: URL { root.appendingPathComponent("source", isDirectory: true) }
+    private var transfer: URL { root.appendingPathComponent("transfer", isDirectory: true) }
+    private static let resources = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Alas/Resources/VMProvision", isDirectory: true)
+    private let playbook = VMPlaybook(
+        entry: "macos.yml", files: ["macos.yml", "roles/My Role/tasks/main.yml"], fingerprint: "f")
+    private let baseContext = VMPlaybookContext(kind: .projectBase, projectName: "Alas", hasWorktreeShare: false)
+
+    @MainActor private final class Guest {
+        var commands: [String] = []
+        var running = true
+    }
+
+    private func guest(_ fake: Guest) -> VMPlaybookGuest {
+        VMPlaybookGuest(
+            guest: .macOS, transferHost: transfer,
+            run: { command, _ in
+                fake.commands.append(command)
+                return VMGuestRunResult(exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false)
+            },
+            isRunning: { fake.running })
+    }
+
+    private func makeRunner() throws -> VMPlaybookRunner {
+        for path in playbook.files {
+            let url = source.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("- hosts: localhost\n".utf8).write(to: url)
+        }
+        let uv = root.appendingPathComponent("uv")
+        try Data("#!/bin/sh\n".utf8).write(to: uv)
+        let runner = VMPlaybookRunner()
+        runner.resources = Self.resources
+        runner.uvBinary = { _ in uv }
+        runner.pollInterval = .zero
+        return runner
+    }
+
+    /// The single run directory under the transfer share.
+    private func runDirectory() throws -> URL {
+        let staging = transfer.appendingPathComponent(".alas-provision", isDirectory: true)
+        let names = try FileManager.default.contentsOfDirectory(atPath: staging.path)
+        return staging.appendingPathComponent(try #require(names.first), isDirectory: true)
+    }
+
+    @Test func aRunStagesThePlaybookStartsTheLauncherAndEndsWithItsExitFile() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = Guest()
+        let runner = try makeRunner()
+        var polls = 0
+        var stepSeen: String?
+        runner.sleep = { [unowned runner] _ in
+            polls += 1
+            let run = try runDirectory()
+            if polls == 1 { try Data("ALAS: installing\nTASK [Install jq] ****\n".utf8).write(to: run.appendingPathComponent("log")) }
+            if polls == 2 {
+                stepSeen = runner.progress["vm"]?.step
+                try Data("0\n".utf8).write(to: run.appendingPathComponent("exit"))
+            }
+        }
+
+        let result = try await runner.run(
+            recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+
+        #expect(result == VMPlaybookResult(exitCode: 0, timedOut: false, summary: nil))
+        let run = try runDirectory()
+        #expect(fake.commands == ["/bin/sh '/Volumes/My Shared Files/transfer/.alas-provision/\(run.lastPathComponent)/provision.sh' start"])
+        for path in ["vm/macos.yml", "vm/roles/My Role/tasks/main.yml", "uv", "provision.sh", "requirements.txt"] {
+            #expect(FileManager.default.fileExists(atPath: run.appendingPathComponent(path).path), "\(path)")
+        }
+        let env = try String(contentsOf: run.appendingPathComponent("run.env"), encoding: .utf8)
+        #expect(env.contains("ALAS_ENTRY='macos.yml'") && env.contains("ALAS_GUEST_OS='macos'"))
+        let vars = try #require(JSONSerialization.jsonObject(
+            with: Data(contentsOf: run.appendingPathComponent("alas-vars.json"))) as? [String: Any])
+        #expect(vars["alas_context"] as? String == "project_base")
+        #expect(vars["alas_worktree_dir"] == nil)
+        #expect(stepSeen == "Install jq")
+        #expect(runner.progress["vm"] == nil)
+    }
+
+    @Test func aFailedRunReportsItsExitStatusAndFatalLines() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let stale = transfer.appendingPathComponent(".alas-provision/old", isDirectory: true)
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        let runner = try makeRunner()
+        runner.sleep = { _ in
+            let run = try runDirectory()
+            try Data("TASK [Install jq] ***\nfatal: [localhost]: FAILED! => {}\n".utf8).write(to: run.appendingPathComponent("log"))
+            try Data("2\n".utf8).write(to: run.appendingPathComponent("exit"))
+        }
+
+        let result = try await runner.run(
+            recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(Guest()))
+
+        #expect(result == VMPlaybookResult(exitCode: 2, timedOut: false, summary: "fatal: [localhost]: FAILED! => {}"))
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
+    }
+
+    enum Ending: CaseIterable { case cancelled, deadline, vmStopped }
+
+    /// A run that doesn't end by itself is stopped in the guest, unless the VM itself is gone.
+    @Test(arguments: Ending.allCases)
+    func aRunThatDoesNotFinishIsStopped(_ ending: Ending) async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = Guest()
+        let runner = try makeRunner()
+        var clock = Date(timeIntervalSince1970: 0)
+        runner.now = { clock }
+        runner.sleep = { _ in
+            switch ending {
+            case .cancelled: throw CancellationError()
+            case .deadline: clock = clock.addingTimeInterval(2 * 60 * 60)
+            case .vmStopped: fake.running = false
+            }
+        }
+
+        let outcome = await Result {
+            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+        }
+
+        switch (ending, outcome) {
+        case (.cancelled, .failure(let error)): #expect(error is CancellationError)
+        case (.deadline, .success(let result)): #expect(result.timedOut && result.exitCode == nil)
+        case (.vmStopped, .failure(let error)): #expect((error as? VMGuestClient.Failure) == .stopped)
+        default: Issue.record("Unexpected outcome \(outcome) for \(ending)")
+        }
+        #expect(fake.commands.last?.hasSuffix("provision.sh' stop") == (ending != .vmStopped))
+    }
+
+    // MARK: - The launcher, spawned the way the macOS guest helper spawns commands
+
+    /// Stages `provision.sh` with a fake `uv` whose `ansible-playbook` runs `playbookBody`.
+    private func stageLauncher(playbookBody: String) throws -> URL {
+        let run = root.appendingPathComponent("run", isDirectory: true)
+        try FileManager.default.createDirectory(at: run.appendingPathComponent("vm"), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: Self.resources.appendingPathComponent("provision.sh"), to: run.appendingPathComponent("provision.sh"))
+        try Data("ansible-core==0\n".utf8).write(to: run.appendingPathComponent("requirements.txt"))
+        try Data("- hosts: localhost\n".utf8).write(to: run.appendingPathComponent("vm/macos.yml"))
+        try Data("""
+            ALAS_GUEST_OS='macos'
+            ALAS_ENTRY='macos.yml'
+            ALAS_RUNNER_ID='test'
+            ALAS_PYTHON='3.13'
+            ALAS_STATE_DIR='\(root.appendingPathComponent("state").path)'
+
+            """.utf8).write(to: run.appendingPathComponent("run.env"))
+        let uv = run.appendingPathComponent("uv")
+        try Data("""
+            #!/bin/sh
+            # Fake uv: `venv <dir>` makes a venv whose ansible-playbook runs the test's body.
+            case "$1" in
+            venv)
+                for last; do :; done
+                mkdir -p "$last/bin"
+                printf '#!/bin/sh\\n%s\\n' '\(playbookBody)' >"$last/bin/ansible-playbook"
+                chmod 755 "$last/bin/ansible-playbook" ;;
+            esac
+            exit 0
+
+            """.utf8).write(to: uv)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: uv.path)
+        return run
+    }
+
+    private func helperRun(_ command: String) async -> VMGuestRunResult {
+        await VMGuestShellRunner().run(command, timeout: .seconds(30))
+    }
+
+    private func waitForFile(_ url: URL, seconds: TimeInterval = 20) async throws {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !FileManager.default.fileExists(atPath: url.path) {
+            guard Date() < deadline else { throw CancellationError() }
+            await Task.yield()
+        }
+    }
+
+    @Test func theLauncherReturnsAtOnceAndItsDetachedRunWritesTheExitStatus() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let run = try stageLauncher(playbookBody: "echo \"TASK [Fake task] ***\"; exit 2")
+
+        let start = await helperRun("/bin/sh '\(run.path)/provision.sh' start")
+        #expect(start.exitCode == 0 && !start.timedOut)
+
+        try await waitForFile(run.appendingPathComponent("exit"))
+        #expect(try String(contentsOf: run.appendingPathComponent("exit"), encoding: .utf8) == "2\n")
+        #expect(try String(contentsOf: run.appendingPathComponent("log"), encoding: .utf8).contains("TASK [Fake task]"))
+    }
+
+    @Test func aTailThatStartsMidLineDropsTheFragment() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let log = root.appendingPathComponent("log")
+        // 30 + 21 bytes; the last 40 start mid-line at "t TASK [Bogus] ***".
+        try Data("ALAS: output TASK [Bogus] ***\nTASK [Real step] ***\n".utf8).write(to: log)
+        let tail = VMPlaybookRunner.tail(of: log, bytes: 40)
+        #expect(tail == "TASK [Real step] ***\n")
+        #expect(VMPlaybookLog.currentStep(in: tail) == "Real step")
+    }
+
+    @Test func stopEndsTheRunAndEverythingItStarted() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let run = try stageLauncher(playbookBody: "echo started; sleep 300")
+        _ = await helperRun("/bin/sh '\(run.path)/provision.sh' start")
+        let log = run.appendingPathComponent("log")
+        let deadline = Date().addingTimeInterval(20)
+        while (try? String(contentsOf: log, encoding: .utf8))?.contains("started") != true {
+            guard Date() < deadline else { Issue.record("The run never started"); return }
+            await Task.yield()
+        }
+        let pgid = try String(contentsOf: run.appendingPathComponent("pgid"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let stop = await helperRun("/bin/sh '\(run.path)/provision.sh' stop")
+
+        #expect(stop.exitCode == 0)
+        // Orphans of the killed run are reaped by launchd; until then the group still answers.
+        let gone = Date().addingTimeInterval(20)
+        while await helperRun("/bin/kill -s 0 -- -\(pgid)").exitCode == 0 {
+            guard Date() < gone else { Issue.record("The run's process group outlived stop"); return }
+            await Task.yield()
+        }
+        #expect(!FileManager.default.fileExists(atPath: run.appendingPathComponent("exit").path))
+    }
+}
+
+private extension Result where Failure == any Error {
+    @MainActor init(_ body: @MainActor () async throws -> Success) async {
+        do { self = .success(try await body()) } catch { self = .failure(error) }
+    }
+}

@@ -1,0 +1,181 @@
+import AlasComputerUseKit
+import AlasCore
+import Foundation
+import Observation
+
+/// What a playbook run needs from the VM it runs in.
+struct VMPlaybookGuest {
+    var guest: VMGuestOS
+    /// The VM's writable transfer share, on the host.
+    var transferHost: URL
+    /// Runs a shell command through the guest helper.
+    var run: @MainActor (_ command: String, _ timeoutSeconds: Int) async throws -> VMGuestRunResult
+    /// False once the VM stopped.
+    var isRunning: @MainActor () -> Bool
+}
+
+/// What a playbook sees as `alas_*` variables.
+struct VMPlaybookContext {
+    enum Kind: String { case worktree, projectBase = "project_base" }
+    var kind: Kind
+    var projectName: String
+    /// A project base draft has no worktree share.
+    var hasWorktreeShare: Bool
+}
+
+struct VMPlaybookResult: Equatable {
+    var exitCode: Int32?
+    var timedOut: Bool
+    /// Why it failed, from the log; nil for a run that succeeded.
+    var summary: String?
+}
+
+/// Runs a project's playbook in a VM: stages it into the VM's transfer share, starts the
+/// launcher detached through the guest helper, and follows its log and exit file from the host,
+/// so a run isn't bound by the helper's 600-second command limit.
+@MainActor @Observable
+final class VMPlaybookRunner {
+    struct Progress: Equatable {
+        var step: String?
+        let log: URL
+        let startedAt: Date
+    }
+
+    struct StartFailed: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    /// Runs in progress, by registry id.
+    private(set) var progress: [String: Progress] = [:]
+
+    @ObservationIgnored var uvBinary: (VMGuestOS) async throws -> URL = { try await VMUVCache.standard.binary(for: $0) }
+    @ObservationIgnored var resources = VMPlaybookPins.resources
+    @ObservationIgnored var runnerID = VMPlaybookPins.runnerID
+    @ObservationIgnored var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored var now: () -> Date = Date.init
+    @ObservationIgnored var pollInterval: Duration = .seconds(1)
+    @ObservationIgnored var deadline: TimeInterval = 2 * 60 * 60
+
+    static let stagingDirectory = ".alas-provision"
+    /// What progress reads each poll, and what a failure summary reads once.
+    private static let progressTailBytes: UInt64 = 64 * 1024
+    private static let summaryTailBytes: UInt64 = 1024 * 1024
+
+    func run(
+        recordID: String, playbook: VMPlaybook, source: URL, context: VMPlaybookContext, in guest: VMPlaybookGuest
+    ) async throws -> VMPlaybookResult {
+        let runID = UUID().uuidString
+        let host = try await stage(playbook, from: source, runID: runID, context: context, guest: guest)
+        let launcher = "/bin/sh '\(VMComputerUseRoute.transferGuestPath(for: guest.guest))/\(Self.stagingDirectory)/\(runID)/provision.sh'"
+        let log = host.appendingPathComponent("log")
+        let started = now()
+        progress[recordID] = Progress(step: nil, log: log, startedAt: started)
+        defer { progress[recordID] = nil }
+
+        let start = try await guest.run("\(launcher) start", 60)
+        guard start.exitCode == 0 else {
+            throw StartFailed(message: "The playbook launcher didn't start: \(start.stderr.isEmpty ? start.stdout : start.stderr)")
+        }
+        do {
+            while true {
+                try await sleep(pollInterval)
+                guard guest.isRunning() else { throw VMGuestClient.Failure.stopped }
+                // A tail that names no step (one long task's output) keeps the last one shown.
+                if let step = VMPlaybookLog.currentStep(in: Self.tail(of: log, bytes: Self.progressTailBytes)) {
+                    progress[recordID]?.step = step
+                }
+                if let code = Self.exitCode(in: host) {
+                    return VMPlaybookResult(
+                        exitCode: code, timedOut: false,
+                        summary: code == 0 ? nil : VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
+                }
+                if now().timeIntervalSince(started) >= deadline {
+                    await stop(launcher, in: guest)
+                    return VMPlaybookResult(
+                        exitCode: nil, timedOut: true,
+                        summary: VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
+                }
+            }
+        } catch {
+            if guest.isRunning() { await stop(launcher, in: guest) }
+            throw error
+        }
+    }
+
+    /// Unstructured, so a cancelled run still reaches the guest.
+    private func stop(_ launcher: String, in guest: VMPlaybookGuest) async {
+        await Task { _ = try? await guest.run("\(launcher) stop", 30) }.value
+    }
+
+    /// Copies the run's files into `<transfer>/.alas-provision/<runID>/`, removing earlier runs.
+    private func stage(
+        _ playbook: VMPlaybook, from source: URL, runID: String, context: VMPlaybookContext, guest: VMPlaybookGuest
+    ) async throws -> URL {
+        guard let resources else { throw StartFailed(message: "Alas is missing its VMProvision resources.") }
+        let uv = try await uvBinary(guest.guest)
+        let fm = FileManager.default
+        let staging = guest.transferHost.appendingPathComponent(Self.stagingDirectory, isDirectory: true)
+        try? fm.removeItem(at: staging)
+        let host = staging.appendingPathComponent(runID, isDirectory: true)
+        let files = host.appendingPathComponent("vm", isDirectory: true)
+        try fm.createDirectory(at: files, withIntermediateDirectories: true)
+        for path in playbook.files {
+            let destination = files.appendingPathComponent(path)
+            try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.copyItem(at: source.appendingPathComponent(path).resolvingSymlinksInPath(), to: destination)
+        }
+        try fm.copyItem(at: uv, to: host.appendingPathComponent("uv"))
+        for name in ["provision.sh", "requirements.txt"] {
+            try fm.copyItem(at: resources.appendingPathComponent(name), to: host.appendingPathComponent(name))
+        }
+        let env = """
+            ALAS_GUEST_OS='\(guest.guest.wireName)'
+            ALAS_ENTRY='\(playbook.entry)'
+            ALAS_RUNNER_ID='\(runnerID)'
+            ALAS_PYTHON='\(VMPlaybookPins.python)'
+
+            """
+        try Data(env.utf8).write(to: host.appendingPathComponent("run.env"))
+        try JSONSerialization.data(withJSONObject: Self.variables(guest: guest.guest, context: context), options: [.sortedKeys])
+            .write(to: host.appendingPathComponent("alas-vars.json"))
+        return host
+    }
+
+    static func variables(guest: VMGuestOS, context: VMPlaybookContext) -> [String: Any] {
+        var variables: [String: Any] = [
+            "alas_guest_os": guest.wireName,
+            "alas_context": context.kind.rawValue,
+            "alas_transfer_dir": VMComputerUseRoute.transferGuestPath(for: guest),
+            "alas_project_name": context.projectName,
+        ]
+        if context.hasWorktreeShare {
+            variables["alas_worktree_dir"] = guest == .linux
+                ? LinuxCloudInit.shareMountPoint + "/worktree" : "/Volumes/My Shared Files/worktree"
+        }
+        // The golden's fixed, documented account password: not a secret.
+        if guest == .macOS { variables["ansible_become_password"] = VMGuestAccount.alas.password }
+        return variables
+    }
+
+    private static func exitCode(in host: URL) -> Int32? {
+        guard let text = try? String(contentsOf: host.appendingPathComponent("exit"), encoding: .utf8) else { return nil }
+        return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// The log's last `bytes`, starting at a line: a tail that begins mid-line drops that fragment,
+    /// so text inside a long line is never read as a step or a failure.
+    static func tail(of log: URL, bytes: UInt64) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: log) else { return "" }
+        defer { try? handle.close() }
+        let size = (try? handle.seekToEnd()) ?? 0
+        let offset = size > bytes ? size - bytes : 0
+        try? handle.seek(toOffset: offset)
+        var data = (try? handle.readToEnd()) ?? Data()
+        if offset > 0 {
+            guard let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return "" }
+            data = data[data.index(after: newline)...]
+        }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
