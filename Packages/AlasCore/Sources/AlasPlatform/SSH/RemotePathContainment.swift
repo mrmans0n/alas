@@ -171,19 +171,8 @@ public enum RemotePathContainment: Sendable {
             ? String(probe.dropLast("exit 0".count))
             : probe
         if refusingSymlinks, path.hasPrefix(worktreeRoot + "/") {
-            var components: [String] = []
-            var current = worktreeRoot
-            for name in path.dropFirst(worktreeRoot.count + 1).split(separator: "/") {
-                current += "/" + name
-                components.append(SSHCommand.shellQuote(current))
-            }
-            if let last = components.popLast() {
-                script = "[ -L \(last) ] && exit 8; " + script
-            }
-            if !components.isEmpty {
-                script += "for component in \(components.joined(separator: " ")); do "
-                    + "[ -L \"$component\" ] && exit 8; done; "
-            }
+            let last = SSHCommand.shellQuote(path)
+            script = "[ -L \(last) ] && exit 8; " + script + folderSymlinkCheck(path: path, worktreeRoot: worktreeRoot)
         }
         if missingRootIsMissing {
             script = "[ -d \(SSHCommand.shellQuote(worktreeRoot)) ] || exit 13; " + script
@@ -213,6 +202,23 @@ public enum RemotePathContainment: Sendable {
         echo "$size"; \
         head -c \(maxBytes + 1) "$full_phys"
         """
+    }
+
+    /// A shell fragment that exits 8 when a folder between `worktreeRoot` and
+    /// the last component of `path` is a symlink, or nothing when there is no
+    /// such folder. `path` must be lexically inside `worktreeRoot`. Run it once
+    /// containment holds, so a folder symlink out of the root is reported as
+    /// outside rather than as a symlink.
+    public static func folderSymlinkCheck(path: String, worktreeRoot: String) -> String {
+        guard path.hasPrefix(worktreeRoot + "/") else { return "" }
+        var folders: [String] = []
+        var current = worktreeRoot
+        for name in path.dropFirst(worktreeRoot.count + 1).split(separator: "/").dropLast() {
+            current += "/" + name
+            folders.append(SSHCommand.shellQuote(current))
+        }
+        guard !folders.isEmpty else { return "" }
+        return "for component in \(folders.joined(separator: " ")); do [ -L \"$component\" ] && exit 8; done; "
     }
 
     /// Runs `containedReadScript` over one `RemoteExec.runData` round trip.

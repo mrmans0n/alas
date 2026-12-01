@@ -374,6 +374,25 @@ private struct ArtifactScratchFolder {
         }
     }
 
+    /// A listed folder replaced by a symlink to another folder since the
+    /// listing does not lead the delete to that folder's file.
+    @Test func aFolderReplacedByASymlinkIsRefused() async throws {
+        let fixture = try ArtifactFolderFixture()
+        defer { fixture.remove() }
+        let fileManager = FileManager.default
+        let other = fixture.folder.appendingPathComponent("other")
+        try fileManager.createDirectory(at: other, withIntermediateDirectories: true)
+        try Data("# Other".utf8).write(to: other.appendingPathComponent("q3.md"))
+        try fileManager.removeItem(at: fixture.folder.appendingPathComponent("reports"))
+        try fileManager.createSymbolicLink(
+            at: fixture.folder.appendingPathComponent("reports"), withDestinationURL: other)
+
+        await #expect(throws: RemoteArtifactFolder.RemovalError.symlink("reports/q3.md")) {
+            try await machineFolder(fixture.folder).remove("reports/q3.md")
+        }
+        #expect(fileManager.fileExists(atPath: other.appendingPathComponent("q3.md").path))
+    }
+
     /// A deleted folder took the file with it, so a published row can still lose its Versions.
     @Test func aFolderThatIsGoneHasNoFile() async throws {
         let fixture = try ArtifactFolderFixture()

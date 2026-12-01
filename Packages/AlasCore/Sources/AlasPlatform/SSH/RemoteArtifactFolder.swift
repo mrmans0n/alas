@@ -134,16 +134,19 @@ public struct RemoteArtifactFolder: Sendable {
 
     /// `RemotePathContainment.containmentExcludingGitProbeCommand` resolves
     /// the parent physically; the last component joins it unresolved, so a
-    /// symlink there is refused whatever it points at. Then `rm` acts on that
-    /// same path: a directory or anything else that is not a regular file
-    /// inside `folder` is refused. Exit codes as `containedReadScript`'s, and
-    /// 13 when `rm` fails. A folder that is gone takes its files with it: 10,
-    /// before the probe's `cd` into it would fail.
+    /// symlink there is refused whatever it points at, and so is a symlinked
+    /// folder on the way, which could have replaced a listed folder since the
+    /// listing and would point the delete at another artifact. Then `rm` acts
+    /// on that same path: a directory or anything else that is not a regular
+    /// file inside `folder` is refused. Exit codes as `containedReadScript`'s,
+    /// and 13 when `rm` fails. A folder that is gone takes its files with it:
+    /// 10, before the probe's `cd` into it would fail.
     public static func removeScript(path: String, folder: String) -> String {
         let probe = RemotePathContainment.containmentExcludingGitProbeCommand(
             path: (path as NSString).deletingLastPathComponent, worktreeRoot: folder)
         let name = SSHCommand.shellQuote((path as NSString).lastPathComponent)
-        return "[ -d \(SSHCommand.shellQuote(folder)) ] || exit 10; " + String(probe.dropLast("exit 0".count)) + """
+        return "[ -d \(SSHCommand.shellQuote(folder)) ] || exit 10; " + String(probe.dropLast("exit 0".count))
+            + RemotePathContainment.folderSymlinkCheck(path: path, worktreeRoot: folder) + """
         case \(name) in .[Gg][Ii][Tt]) exit 7 ;; esac; \
         full_phys="$full_phys"/\(name); \
         [ -L "$full_phys" ] && exit 8; \
