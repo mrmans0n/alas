@@ -194,4 +194,27 @@ struct ACPSelectChipTests {
 
         #expect(ACPSelectChip.filteredItems(items, query: "  2.7  ").map(\.id) == ["kimi-2.7"])
     }
+
+    // MARK: - Curated sections
+
+    private static let curated: [ACPSelectChip.Item] = {
+        func item(_ id: String, _ curation: ACPSelectChip.Item.Curation) -> ACPSelectChip.Item {
+            var item = ACPSelectChip.Item(id: id, name: id.uppercased(), description: nil)
+            item.curation = curation
+            return item
+        }
+        return [item("pin", .pinned), item("gpt-a", .listed), item("gpt-cur", .hidden),
+                item("gpt-old", .hidden), item("gpt-old", .hidden)]
+    }()
+
+    @Test("hidden rows appear only for a search, and the hidden current one stays listed once", arguments: [
+        ("", ["pin", "gpt-a", "gpt-cur"], []),
+        ("gpt", ["gpt-a", "gpt-cur"], ["gpt-old"]),
+    ] as [(String, [String], [String])])
+    func hiddenRowsAppearOnlyWhenSearching(query: String, listed: [String], hidden: [String]) {
+        let sections = ACPSelectChip.sections(
+            Self.curated, query: query, selectedId: "gpt-cur", searchDescriptions: false, searchIdentifiers: false)
+        #expect(sections.listed.map(\.id) == listed)
+        #expect(sections.hidden.map(\.id) == hidden)
+    }
 }

@@ -224,6 +224,8 @@ struct ShipReviewLever {
     let isDisabled: Bool
     let setEnabled: @MainActor (Bool) -> Void
     let setReviewer: @MainActor (ReviewerChoice?) -> Void
+    /// Pin and hide for the reviewer's models.
+    var modelCuration: (@MainActor (String) -> ModelCurationControls)? = nil
 }
 
 /// The review before push row, shared by the Ship popovers and the Changes drawer.
@@ -244,7 +246,8 @@ struct ShipReviewSwitchRow: View {
                 inheritLabel: lever.inheritLabel,
                 agents: lever.agents,
                 modelCatalog: lever.modelCatalog,
-                picksReviewer: true
+                picksReviewer: true,
+                modelCuration: lever.modelCuration
             )
             .disabled(lever.isDisabled)
         }

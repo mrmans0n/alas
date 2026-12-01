@@ -463,7 +463,8 @@ struct StackShepherdPopover: View {
                 detail: review.roundsDetail,
                 isDisabled: false,
                 setEnabled: { shipReviewEnabled = $0 },
-                setReviewer: { shipReviewer = $0 }
+                setReviewer: { shipReviewer = $0 },
+                modelCuration: review.modelCuration
             ))
         }
         .padding(.horizontal, scale.space[3])

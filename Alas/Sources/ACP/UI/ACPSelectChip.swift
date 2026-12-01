@@ -21,6 +21,11 @@ struct ACPSelectChip: View {
         var icon: Icon? = nil
         /// A short note after the name, such as "Recommended".
         var badge: String? = nil
+        /// Where a model row stands in its agent's curation; nil on rows that
+        /// aren't models (an "Agent default" row) and on every non-model chip.
+        var curation: Curation? = nil
+
+        enum Curation: Equatable { case pinned, listed, hidden }
     }
 
     let label: String
@@ -34,9 +39,24 @@ struct ACPSelectChip: View {
     /// Drawn on the chip when the selected item carries no icon of its own.
     var fallbackIcon: Icon? = nil
     let onSelect: (Item) -> Void
+    /// Pin, hide and manage actions for a model chip's rows. Nil hides them,
+    /// as on a peer's composer, which shows the host's curation as it is.
+    var curationActions: CurationActions? = nil
+
+    struct CurationActions {
+        let pin: (Item) -> Void
+        let unpin: (Item) -> Void
+        let hide: (Item) -> Void
+        let show: (Item) -> Void
+        /// False when hiding the row would leave nothing visible.
+        let canHide: (Item) -> Bool
+        /// Points Settings at this agent's models; the chip opens the window.
+        let requestSettings: () -> Void
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
+    @Environment(\.openWindow) private var openWindow
     @State private var showPopover = false
 
     var body: some View {
@@ -80,8 +100,14 @@ struct ACPSelectChip: View {
                 accent: accent,
                 searchDescriptions: searchDescriptions,
                 searchIdentifiers: searchIdentifiers,
+                curationActions: curationActions,
                 onSelect: { item in
                     onSelect(item)
+                    showPopover = false
+                },
+                onManage: {
+                    curationActions?.requestSettings()
+                    openWindow(id: "settings")
                     showPopover = false
                 }
             )
@@ -121,6 +147,36 @@ struct ACPSelectChip: View {
                 || (searchIdentifiers && $0.id.lowercased().contains(q))
                 || (searchDescriptions && ($0.description?.lowercased().contains(q) ?? false))
         }
+    }
+
+    struct Sections: Equatable {
+        var listed: [Item]
+        var hidden: [Item]
+        var rows: [Item] { listed + hidden }
+    }
+
+    /// The rows the dropdown lists. Hidden rows other than the selected one
+    /// leave the list, and come back below it when a search matches them.
+    /// Duplicate ids keep the first: agent-supplied lists aren't validated,
+    /// and duplicate SwiftUI ids are undefined behavior.
+    static func sections(
+        _ items: [Item],
+        query: String,
+        selectedId: String?,
+        searchDescriptions: Bool = true,
+        searchIdentifiers: Bool = true
+    ) -> Sections {
+        var seen = Set<String>()
+        let unique = items.filter { seen.insert($0.id).inserted }
+        let setAside: (Item) -> Bool = { $0.curation == .hidden && $0.id != selectedId }
+        let listed = filteredItems(unique.filter { !setAside($0) }, query: query,
+                                   searchDescriptions: searchDescriptions, searchIdentifiers: searchIdentifiers)
+        let searching = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hidden = searching
+            ? filteredItems(unique.filter(setAside), query: query,
+                            searchDescriptions: searchDescriptions, searchIdentifiers: searchIdentifiers)
+            : []
+        return Sections(listed: listed, hidden: hidden)
     }
 
     /// On a light page a strong tint of a dark accent reads as mud, so the
@@ -168,7 +224,9 @@ private struct DropdownPanel: View {
     let accent: Color
     let searchDescriptions: Bool
     let searchIdentifiers: Bool
+    let curationActions: ACPSelectChip.CurationActions?
     let onSelect: (ACPSelectChip.Item) -> Void
+    let onManage: () -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -184,20 +242,15 @@ private struct DropdownPanel: View {
 
     private var showSearch: Bool { items.count > 5 }
 
-    private var filtered: [ACPSelectChip.Item] {
-        let matches = ACPSelectChip.filteredItems(
-            items,
-            query: query,
-            searchDescriptions: searchDescriptions,
-            searchIdentifiers: searchIdentifiers
-        )
-        // Item ids come from agent-supplied model/mode/option lists that
-        // aren't validated upstream. Drop duplicate ids so the row `.id()`
-        // and ForEach identity stay unique — duplicate SwiftUI list ids are
-        // undefined behavior.
-        var seen = Set<String>()
-        return matches.filter { seen.insert($0.id).inserted }
+    private var sections: ACPSelectChip.Sections {
+        ACPSelectChip.sections(items, query: query, selectedId: selectedId,
+                               searchDescriptions: searchDescriptions, searchIdentifiers: searchIdentifiers)
     }
+
+    /// Every row in display order: arrow keys walk across both sections.
+    private var filtered: [ACPSelectChip.Item] { sections.rows }
+
+    private var isSearching: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -208,14 +261,27 @@ private struct DropdownPanel: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 1) {
-                        ForEach(Array(filtered.enumerated()), id: \.element.id) { idx, item in
+                        let sections = self.sections
+                        let firstPinned = isSearching ? nil : sections.listed.firstIndex { $0.curation == .pinned }
+                        let lastPinned = isSearching ? nil : sections.listed.lastIndex { $0.curation == .pinned }
+                        ForEach(Array(sections.listed.enumerated()), id: \.element.id) { idx, item in
+                            if idx == firstPinned { sectionHeader("Pinned") }
                             row(idx: idx, item: item)
                                 // Data-based id, not the row position: a
                                 // positional id freezes LazyVStack rows against
                                 // the substring filter shrinking the list.
                                 .id(item.id)
+                            if idx == lastPinned, idx < sections.listed.count - 1 {
+                                Divider().padding(.vertical, scale.space[1])
+                            }
                         }
-                        if filtered.isEmpty {
+                        if !sections.hidden.isEmpty {
+                            sectionHeader("Hidden")
+                            ForEach(Array(sections.hidden.enumerated()), id: \.element.id) { offset, item in
+                                row(idx: sections.listed.count + offset, item: item).id(item.id)
+                            }
+                        }
+                        if sections.rows.isEmpty {
                             Text("No matches")
                                 .font(scale.metaFont)
                                 .foregroundStyle(theme.color("fg-faint"))
@@ -231,6 +297,10 @@ private struct DropdownPanel: View {
                         proxy.scrollTo(items[highlight].id, anchor: .center)
                     }
                 }
+            }
+            if curationActions != nil {
+                Divider()
+                footer
             }
         }
         .frame(width: 280)
@@ -287,6 +357,77 @@ private struct DropdownPanel: View {
         .background(theme.color("bg-0").opacity(0.6))
     }
 
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(scale.caption.font(weight: .semibold))
+            .tracking(0.6)
+            .foregroundStyle(theme.color("fg-faint"))
+            .padding(.horizontal, scale.space[3]).padding(.top, scale.space[2]).padding(.bottom, scale.space[1])
+    }
+
+    private var footer: some View {
+        let hiddenCount = items.filter { $0.curation == .hidden && $0.id != selectedId }.count
+        return HStack(spacing: scale.space[2]) {
+            if hiddenCount > 0 {
+                Text("\(hiddenCount) hidden")
+                    .font(scale.metaFont)
+                    .foregroundStyle(theme.color("fg-faint"))
+            }
+            Spacer(minLength: 0)
+            Button("Manage models…", action: onManage)
+                .buttonStyle(.plain)
+                .font(scale.metaFont)
+                .foregroundStyle(accent)
+        }
+        .padding(.horizontal, scale.space[3]).padding(.vertical, scale.space[2])
+    }
+
+    /// Star and hide for a listed row, Show for a hidden one. Drawn over the
+    /// row's button, not inside it, so the clicks reach them.
+    @ViewBuilder
+    private func curationButtons(_ item: ACPSelectChip.Item) -> some View {
+        if let actions = curationActions, let curation = item.curation {
+            HStack(spacing: scale.space[2]) {
+                switch curation {
+                case .hidden:
+                    Button("Show") { actions.show(item) }
+                        .foregroundStyle(accent)
+                case .pinned, .listed:
+                    let pinned = curation == .pinned
+                    Button { pinned ? actions.unpin(item) : actions.pin(item) } label: {
+                        Image(systemName: pinned ? "star.fill" : "star")
+                            .foregroundStyle(pinned ? accent : theme.color("fg-dim"))
+                    }
+                    .help(pinned ? "Unpin" : "Pin to the top")
+                    Button { actions.hide(item) } label: {
+                        Image(systemName: "eye.slash").foregroundStyle(theme.color("fg-dim"))
+                    }
+                    .disabled(!actions.canHide(item))
+                    .help("Hide from the model list")
+                }
+            }
+            .buttonStyle(.plain)
+            .font(scale.caption.font(weight: .semibold))
+            .padding(.trailing, scale.space[3])
+        }
+    }
+
+    @ViewBuilder
+    private func curationMenu(_ item: ACPSelectChip.Item) -> some View {
+        if let actions = curationActions, let curation = item.curation {
+            switch curation {
+            case .hidden:
+                Button("Show") { actions.show(item) }
+            case .pinned:
+                Button("Unpin") { actions.unpin(item) }
+                Button("Hide") { actions.hide(item) }.disabled(!actions.canHide(item))
+            case .listed:
+                Button("Pin to the top") { actions.pin(item) }
+                Button("Hide") { actions.hide(item) }.disabled(!actions.canHide(item))
+            }
+        }
+    }
+
     @ViewBuilder
     private func row(idx: Int, item: ACPSelectChip.Item) -> some View {
         let isSelected = item.id == selectedId
@@ -300,7 +441,7 @@ private struct DropdownPanel: View {
                         }
                         Text(item.name)
                             .font(scale.body.font(weight: isSelected ? .semibold : .regular))
-                            .foregroundStyle(theme.color("fg"))
+                            .foregroundStyle(theme.color(item.curation == .hidden && !isSelected ? "fg-faint" : "fg"))
                         if isSelected {
                             Image(systemName: "checkmark")
                                 .font(scale.glyph.font(weight: .bold))
@@ -321,12 +462,17 @@ private struct DropdownPanel: View {
                 }
                 Spacer(minLength: 0)
             }
+            .padding(.trailing, curationActions != nil && item.curation != nil ? 44 : 0)
             .padding(.horizontal, scale.space[3]).padding(.vertical, scale.space[2])
             .background(rowBg(isHighlighted: isHighlighted, isSelected: isSelected))
             .clipShape(RoundedRectangle(cornerRadius: scale.radius.small))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .trailing) {
+            if isHighlighted { curationButtons(item) }
+        }
+        .contextMenu { curationMenu(item) }
         .onHover { hovering in
             if hovering { highlight = idx }
         }

@@ -9,6 +9,9 @@ struct AgentsPane: View {
     @State private var editing: EditTarget?
     @State private var registryBrowser: RegistryBrowserRequest?
     @State private var piAdapterState: PiMCPAdapterInspector.State = .unknown
+    /// The agent the Models group shows.
+    @State private var modelsAgentID: String?
+    private static let modelsAnchor = "agent-models"
 
     /// Opens the ACP registry sheet, optionally pre-searched for one agent.
     struct RegistryBrowserRequest: Identifiable {
@@ -73,6 +76,15 @@ struct AgentsPane: View {
                     ) {
                         AlasToggle(on: state.bind(\.agents.worktreeAutoLaunch.useBypassPermissions))
                     }
+                }
+
+                // A reader inside the scroll view still scrolls it, and keeps
+                // the pane's layout as it was.
+                ScrollViewReader { proxy in
+                    AgentModelsSection(state: state, agentID: $modelsAgentID)
+                        .id(Self.modelsAnchor)
+                        .onAppear { openPendingModels(proxy) }
+                        .onChange(of: state.pendingModelSettingsAgentID) { openPendingModels(proxy) }
                 }
 
                 SettingsGroup(title: "Harness") {
@@ -140,6 +152,19 @@ struct AgentsPane: View {
                 initialQuery: request.query,
                 onDismiss: { registryBrowser = nil }
             )
+        }
+    }
+
+    /// Shows the agent a model picker's "Manage models…" asked for, the way
+    /// Settings › Remote opens a paired Mac's sheet.
+    private func openPendingModels(_ proxy: ScrollViewProxy) {
+        guard let agentID = state.pendingModelSettingsAgentID else { return }
+        state.pendingModelSettingsAgentID = nil
+        modelsAgentID = agentID
+        // After this update lays the group out; on the first open there is
+        // nothing to scroll to before then.
+        DispatchQueue.main.async {
+            withAnimation { proxy.scrollTo(Self.modelsAnchor, anchor: .top) }
         }
     }
 

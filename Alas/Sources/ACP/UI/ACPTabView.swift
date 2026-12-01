@@ -1310,7 +1310,8 @@ private struct ACPSessionView: View {
                 if composerStackHeight != height { composerStackHeight = height }
             },
             openSkill: { openSkillFile($0) },
-            onStop: { [state, sessionId] in state.stopDelegatedChildren(of: sessionId) }
+            onStop: { [state, sessionId] in state.stopDelegatedChildren(of: sessionId) },
+            modelCuration: state.modelCurationControls(agentID: session.agentId)
         ) { text, attachments, intent, draft, onPromptFinished -> Bool in
             // `intent` is already resolved by the composer for keyboard
             // submits; the toolbar send button bypasses the keyboard
@@ -1483,8 +1484,10 @@ private struct ACPSessionView: View {
                 return candidate
             },
             agents: { [state, worktree, sessionId] in
-                await ACPAgentMentionCandidate.candidates(from: state.acpOrchestration.mentionableAgents(
-                    origin: .init(sessionId: sessionId, projectId: worktree.projectId, worktreeId: worktree.id)))
+                await ACPAgentMentionCandidate.candidates(
+                    from: state.acpOrchestration.mentionableAgents(
+                        origin: .init(sessionId: sessionId, projectId: worktree.projectId, worktreeId: worktree.id)),
+                    curation: state.config.agents.modelCuration)
             }
         )
     }
