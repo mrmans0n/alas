@@ -420,19 +420,15 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
         }
         .padding(.horizontal, scale.space[1])
         .padding(.vertical, scale.space[2])
-        .background(hovering ? theme.sidebarHoverFill : .clear, in: RoundedRectangle(cornerRadius: scale.radius.medium))
-        .overlay {
-            RoundedRectangle(cornerRadius: scale.radius.medium)
-                .strokeBorder(theme.color("line").opacity(hovering ? 0.75 : 0), lineWidth: 0.75)
-        }
         .padding(.top, 1) // design-literal: 1pt gap above a repo header, as in the local list
         .contentShape(Rectangle())
         .sidebarHover { hovering = $0 }
     }
 }
 
-/// A peer worktree, drawn with `WorktreeRowView`'s two-line metrics: branch
-/// plus agent and console tiles on line 1, status chip, diff and age on line 2.
+/// A peer worktree, drawn as `WorktreeRowView` draws a local one: glyph,
+/// branch, then agent and console tiles on line 1; status, commits, diff and
+/// age on line 2.
 private struct NativePeerWorktreeRow: View, Equatable {
     /// The closures only name the worktree, which `worktree` already identifies.
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -459,21 +455,25 @@ private struct NativePeerWorktreeRow: View, Equatable {
     private var textInset: CGFloat { Self.glyphSlotWidth + scale.space[2] }
 
     var body: some View {
-        let status = worktree.status
+        // An agent or a host operation speaks first; the working tree's own
+        // state fills in when they are quiet, as on a local row.
+        let loud = worktree.status
+        let dirty = worktree.dirtyState
+        let status = loud ?? WorktreeRowView.statusPresentation(harnessState: nil, worktreeStatus: dirty)
+        let leads = loud != nil || WorktreeRowPresentation.isStatusLoud(harnessState: nil, worktreeStatus: dirty)
         VStack(alignment: .leading, spacing: scale.space[0]) {
             HStack(spacing: scale.space[2]) {
-                Icon(name: "branch", size: Self.glyphSlotWidth,
-                     color: theme.color(status == NativePeerWorktreeGroup.running ? "add" : "fg-faint"))
-                Text(worktree.title)
+                leadingGlyph(leads ? status : nil)
+                    .frame(width: Self.glyphSlotWidth)
+                branchName
                     .font(isSelected ? scale.emphasisFont : scale.bodyFont)
-                    .foregroundColor(theme.color("fg"))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    // The full name, for when part of it is cut.
+                    .help(worktree.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 agentBadges
             }
             .frame(minHeight: HarnessSessionBadge.diameter)
-            secondLine(status: status)
+            secondLine(status: status, leads: leads, dirty: dirty)
         }
         .padding(.horizontal, scale.space[2])
         .padding(.vertical, scale.space[1])
@@ -482,20 +482,13 @@ private struct NativePeerWorktreeRow: View, Equatable {
             if isSelected {
                 RoundedRectangle(cornerRadius: scale.radius.medium)
                     .fill(theme.color("accent-soft"))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: scale.radius.medium)
-                            .strokeBorder(theme.color("accent").opacity(0.5), lineWidth: 0.5)
-                    )
             } else if hovering || isHighlighted {
                 RoundedRectangle(cornerRadius: scale.radius.medium)
                     .fill(theme.sidebarHoverFill)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: scale.radius.medium)
-                            .strokeBorder(theme.color("line").opacity(0.75), lineWidth: 0.75)
-                    )
             }
         }
         .contentShape(Rectangle())
+        .opacity(worktree.isPending ? 0.55 : 1)
         .sidebarHover { hovering = $0 }
         .onTapGesture(perform: onSelect)
         .accessibilityElement(children: .contain)
@@ -503,45 +496,87 @@ private struct NativePeerWorktreeRow: View, Equatable {
         .accessibilityAddTraits(.isButton)
     }
 
+    /// `WorktreeRowView.branchName`: a dim shared prefix when the whole name
+    /// fits, otherwise the leaf alone, cut in the middle.
+    private var branchName: some View {
+        let parts = WorktreeRowPresentation.nameParts(worktree.title)
+        let leaf = Text(parts.leaf).foregroundColor(theme.color("fg"))
+        return ViewThatFits(in: .horizontal) {
+            if !parts.prefix.isEmpty {
+                (Text(parts.prefix).foregroundColor(theme.color("fg-faint")) + leaf)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            leaf
+                .lineLimit(isSelected ? 2 : 1)
+                .truncationMode(.middle)
+        }
+    }
+
+    /// `WorktreeRowView.leadingGlyph`: main keeps its home icon with the dot
+    /// as a badge; elsewhere the dot replaces the branch icon.
     @ViewBuilder
-    private func secondLine(status: WorktreeRowView.StatusPresentation?) -> some View {
+    private func leadingGlyph(_ dotStatus: WorktreeRowView.StatusPresentation?) -> some View {
+        if worktree.isMain {
+            Icon(name: "home", size: Self.glyphSlotWidth, color: theme.color("fg-dim"))
+                .overlay(alignment: .bottomTrailing) {
+                    if let dotStatus {
+                        StatusDot(color: theme.color(dotStatus.colorToken), pulses: dotStatus.pulses)
+                            .offset(x: scale.space[0], y: scale.space[0])
+                    }
+                }
+        } else if let dotStatus {
+            StatusDot(color: theme.color(dotStatus.colorToken), pulses: dotStatus.pulses)
+        } else {
+            Icon(name: "branch", size: Self.glyphSlotWidth, color: theme.color("fg-dim"))
+        }
+    }
+
+    @ViewBuilder
+    private func secondLine(
+        status: WorktreeRowView.StatusPresentation?, leads: Bool, dirty: WorktreeDirtyState
+    ) -> some View {
         if status != nil {
             // Everything a row knows stays on screen: narrow sidebars drop the
             // time before the status word is cut short.
             ViewThatFits(in: .horizontal) {
-                secondLineContents(status: status, showsTime: true)
-                secondLineContents(status: status, showsTime: false)
+                secondLineContents(status: status, leads: leads, dirty: dirty, showsTime: true)
+                secondLineContents(status: status, leads: leads, dirty: dirty, showsTime: false)
             }
             .font(scale.metaFont)
             .foregroundColor(theme.color("fg-dim"))
             .padding(.leading, textInset)
         } else {
-            secondLineContents(status: nil, showsTime: true)
+            secondLineContents(status: nil, leads: false, dirty: dirty, showsTime: true)
                 .font(scale.metaFont)
                 .foregroundColor(theme.color("fg-dim"))
                 .padding(.leading, textInset)
         }
     }
 
+    private func statusNote(_ status: WorktreeRowView.StatusPresentation, leads: Bool) -> some View {
+        // A host's failure carries git's message, which can be long.
+        Text(status.note)
+            .fontWeight(leads ? .semibold : nil)
+            .foregroundColor(theme.color(status.colorToken))
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .layoutPriority(1)
+            .help(status.note)
+    }
+
     private func secondLineContents(
         status: WorktreeRowView.StatusPresentation?,
+        leads: Bool,
+        dirty: WorktreeDirtyState,
         showsTime: Bool
     ) -> some View {
         HStack(spacing: scale.space[2]) {
-            if let status {
-                HStack(spacing: 5) {
-                    StatusDot(color: theme.color(status.colorToken), pulses: status.pulses)
-                    // A host's failure carries git's message, which can be long.
-                    Text(status.note)
-                        .foregroundColor(theme.color(status.colorToken))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .layoutPriority(1)
-                .help(status.note)
+            if let status, leads {
+                statusNote(status, leads: true)
             } else if worktree.sessions.count == 1, let session = worktree.sessions.first {
-                // Nothing to report, so the chat's own title fills the slot a
-                // status chip would take.
+                // Nothing urgent to report, so the chat's own title fills the
+                // slot a leading status would take.
                 Text(session.title)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -550,9 +585,15 @@ private struct NativePeerWorktreeRow: View, Equatable {
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
+            if let status {
+                if !leads { statusNote(status, leads: false) }
+            } else if let summary = worktree.worktree, summary.commitCount > 0,
+                      WorktreeRowView.showsCommitCount(harnessState: nil, worktreeStatus: dirty, isMain: worktree.isMain) {
+                commitCount(summary.commitCount, comparisonRef: summary.comparisonRef)
+            }
             if let summary = worktree.worktree, summary.metricsAvailable,
                summary.addedLines > 0 || summary.deletedLines > 0 {
-                HStack(spacing: 5) {
+                HStack(spacing: scale.space[1]) {
                     if summary.addedLines > 0 {
                         Text("+" + WorktreeRowPresentation.compactCount(summary.addedLines)).foregroundColor(theme.color("add"))
                     }
@@ -562,19 +603,38 @@ private struct NativePeerWorktreeRow: View, Equatable {
                 }
                 .monospacedDigit()
                 .fixedSize()
+                // Large counts are shortened, so the exact figures live here.
+                .help("\(summary.addedLines) lines added, \(summary.deletedLines) lines deleted")
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(summary.addedLines) lines added, \(summary.deletedLines) lines deleted")
             }
             Spacer(minLength: 0)
-            if showsTime, worktree.updatedAt > 0 {
+            if showsTime, let lastActivity = worktree.lastActivity {
+                let date = Date(timeIntervalSince1970: lastActivity)
                 // Keeps aging on its own: a row only re-renders when its data changes.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(Self.relative(worktree.updatedAt, now: context.date))
+                    Text(WorktreeRowPresentation.compactAge(since: date, now: context.date))
                         .monospacedDigit()
+                        .foregroundColor(theme.color("fg-faint"))
                         .fixedSize()
+                        .help(Self.relativeDateFormatter.localizedString(for: date, relativeTo: context.date))
                 }
             }
         }
+    }
+
+    private func commitCount(_ count: Int, comparisonRef: String?) -> some View {
+        let label = "\(count) commit\(count == 1 ? "" : "s")"
+        let full = comparisonRef.map { "\(label) beyond \($0)" } ?? label
+        return HStack(spacing: scale.space[1]) {
+            Icon(name: "commit", size: 10, color: theme.color("fg-dim"))
+                .accessibilityHidden(true)
+            Text(label)
+        }
+        .fixedSize()
+        .help(full)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(full)
     }
 
     /// The worktree's tabs in the host's order, sharing the visible-badge limit.
@@ -684,13 +744,6 @@ private struct NativePeerWorktreeRow: View, Equatable {
         if NativePeerWorktreeGroup.waitingStatuses.contains(session.status) { return "Waiting" }
         if session.status == "streaming" { return "Running" }
         return nil
-    }
-
-    private static func relative(_ seconds: Int64, now: Date) -> String {
-        relativeDateFormatter.localizedString(
-            for: Date(timeIntervalSince1970: TimeInterval(seconds)),
-            relativeTo: now
-        )
     }
 
     private static let relativeDateFormatter: RelativeDateTimeFormatter = {

@@ -477,6 +477,7 @@ function handle(msg) {
       break;
     case "branchList":
     case "branchListFailed":
+      receiveIntegrateBranches(msg);
       worktreeCreation.receive(msg);
       break;
     case "worktreeSessionCreated":
@@ -503,6 +504,7 @@ function handle(msg) {
         unstaged: msg.unstaged || [],
         commits: msg.commits || [], commitsTruncated: !!msg.commitsTruncated,
         truncated: !!msg.truncated,
+        operation: msg.operation || null,
         loaded: true
       };
       renderChanges();
@@ -1168,9 +1170,10 @@ function renderChanges() {
         if (file.del) counts.append(el("span", "count-del", "−" + file.del));
         row.append(counts);
       }
+      const resolvable = file.conflict && activeCapabilities().includes("host.worktrees.operations.v1");
       if (git && section.stage) {
         const item = el("div", "change-item");
-        item.append(row, changeActions(section.stage, [file.path], false));
+        item.append(row, resolvable ? conflictActions(file) : changeActions(section.stage, [file.path], false));
         list.appendChild(item);
       } else {
         list.appendChild(row);
@@ -1300,13 +1303,14 @@ function renderGitBar() {
   const bar = $("git-bar");
   const shown = !!gitTarget() && changesState.loaded && !changesState.failed;
   bar.classList.toggle("hidden", !shown);
+  if (!shown || (integrateDraft && integrateDraft.sessionId !== currentSession)) integrateDraft = null;
   if (!shown) return closeCommitForm();
   const actions = $("git-actions");
   actions.innerHTML = "";
   const running = gitState.running;
   const staged = (changesState.staged || []).length;
   const button = (label, name, onclick, primary) => {
-    const node = el("button", "review-btn" + (primary ? " is-primary" : ""), running === name ? label + "…" : label);
+    const node = el("button", "review-btn" + (primary ? " is-primary" : ""), running === name ? label.replace(/…$/, "") + "…" : label);
     node.type = "button";
     node.disabled = !!running;
     node.onclick = onclick;
@@ -1319,8 +1323,131 @@ function renderGitBar() {
   button("Push", "push", () => runGit({ push: { forceWithLease: false } }));
   button("Pull", "pull", () => runGit({ pull: {} }));
   button("Fetch", "fetch", () => runGit({ fetch: {} }));
+  const caps = activeCapabilities();
+  const operation = changesState.operation;
+  if (!operation && caps.includes("host.worktrees.integrate.v1")) {
+    button("Merge…", "merge", () => openIntegrate("merge")).disabled = !!running || !!integrateDraft;
+    button("Rebase…", "rebase", () => openIntegrate("rebase")).disabled = !!running || !!integrateDraft;
+    if (integrateDraft) actions.append(integrateForm());
+  }
+  if (operation && caps.includes("host.worktrees.operations.v1")) actions.append(operationCard(operation));
   if (gitState.error) actions.append(el("p", "sheet-error", gitState.error));
   syncCommitForm();
+}
+
+// ---- Merge and rebase, and the operation they can leave paused on a conflict, as the Mac's card shows it.
+
+let integrateDraft = null;   // { kind: "merge"|"rebase", sessionId, projectId, branch, branches, error }
+
+function openIntegrate(kind) {
+  const summary = listedSessions.get(currentSession);
+  if (!summary || !summary.projectId) return;
+  integrateDraft = { kind, sessionId: currentSession, projectId: summary.projectId, branch: "", branches: null, error: "" };
+  send({ type: "listBranches", projectId: summary.projectId });
+  renderGitBar();
+}
+
+function receiveIntegrateBranches(msg) {
+  const draft = integrateDraft;
+  if (!draft || draft.branches || msg.projectId !== draft.projectId) return;
+  const own = (gitTarget() || {}).branch;
+  draft.branches = (msg.branches || []).filter(branch => branch && branch !== own);
+  draft.branch = draft.branches.includes(msg.preferredBase) ? msg.preferredBase : draft.branches[0] || "";
+  if (msg.type === "branchListFailed") draft.error = msg.message || "Could not load branches.";
+  else if (!draft.branches.length) draft.error = "No other branch to " + draft.kind + (draft.kind === "merge" ? " in." : " onto.");
+  renderGitBar();
+}
+
+function integrateForm() {
+  const draft = integrateDraft;
+  const form = el("div", "git-integrate");
+  form.append(el("span", "git-integrate-label", draft.kind === "merge" ? `Merge into ${(gitTarget() || {}).branch || "this branch"}:` : "Rebase onto:"));
+  if (!draft.branches) form.append(el("span", "perm-meta", "Loading branches…"));
+  else if (draft.branches.length) {
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", draft.kind === "merge" ? "Branch to merge" : "Branch to rebase onto");
+    for (const branch of draft.branches) select.append(new Option(branch, branch, false, branch === draft.branch));
+    select.onchange = () => { draft.branch = select.value; };
+    const go = el("button", "review-btn is-primary", draft.kind === "merge" ? "Merge" : "Rebase");
+    go.type = "button";
+    go.onclick = () => {
+      integrateDraft = null;
+      runGit(draft.kind === "merge" ? { merge: { branch: draft.branch } } : { rebase: { onto: draft.branch } });
+    };
+    form.append(select, go);
+  }
+  const cancel = el("button", "review-btn", "Cancel");
+  cancel.type = "button";
+  cancel.onclick = () => { integrateDraft = null; renderGitBar(); };
+  form.append(cancel);
+  if (draft.error) form.append(el("p", "sheet-error", draft.error));
+  return form;
+}
+
+// Worded as the Mac's operation card words it. `operation` is the host's MergeOperation.
+function operationTitle(operation) {
+  const [kind] = Object.keys(operation);
+  const body = operation[kind] || {};
+  if (kind === "merge") return `Merging ${body.sourceBranch ? body.sourceBranch + " " : ""}into current branch`;
+  if (kind === "rebase") {
+    const plan = body.plan || {};
+    const commits = plan.commits || [];
+    const current = commits.findIndex(commit => commit.state === "current");
+    const position = current >= 0 ? `commit ${current + 1} of ${commits.length}` : "in progress";
+    // A rebase onto a commit names it by its full SHA.
+    const onto = /^[0-9a-f]{40}$/.test(plan.ontoBranch || "") ? plan.ontoBranch.slice(0, 7) : plan.ontoBranch;
+    return `Rebasing ${[plan.sourceBranch, onto && "onto " + onto].filter(Boolean).join(" ")}`.trim() + ` · ${position}`;
+  }
+  const verb = kind === "cherryPick" ? "Cherry-picking" : "Reverting";
+  return `${verb} ${String(body.sha || "").slice(0, 7)} · ${body.summary || ""}`;
+}
+
+function operationCard(operation) {
+  const [kind] = Object.keys(operation);
+  const card = el("div", "git-operation");
+  card.append(el("span", "git-operation-title", operationTitle(operation)));
+  const conflicts = new Set([...(changesState.files || []), ...(changesState.staged || []), ...(changesState.unstaged || [])]
+    .filter(file => file.conflict).map(file => file.path)).size;
+  if (conflicts) card.append(el("span", "perm-meta", `Resolve ${conflicts} conflicted file${conflicts === 1 ? "" : "s"}, then continue.`));
+  const buttons = el("div", "git-operation-actions");
+  const add = (label, change, primary, disabled) => {
+    const node = el("button", "review-btn" + (primary ? " is-primary" : ""), gitState.running === Object.keys(change)[0] ? label + "…" : label);
+    node.type = "button";
+    node.disabled = !!gitState.running || disabled;
+    node.onclick = () => runGit(change);
+    buttons.append(node);
+  };
+  add("Continue", { continueOperation: { kind } }, true, conflicts > 0);
+  if (kind !== "merge") add("Skip", { skipOperation: { kind } });
+  add("Abort", { abortOperation: { kind } });
+  card.append(buttons);
+  return card;
+}
+
+// A conflicted file's ways out, as the Mac's Conflicts section offers them.
+function conflictActions(file) {
+  const box = el("span", "change-actions");
+  const path = file.path;
+  const add = (label, change, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label);
+    button.type = "button";
+    button.disabled = !!gitState.running;
+    button.onclick = (event) => { event.stopPropagation(); runGit(change); };
+    box.append(button);
+  };
+  switch (file.conflict) {
+    case "bothModified": case "bothAdded":
+      add("Use ours", { useOurs: { path } });
+      add("Use theirs", { useTheirs: { path } });
+      break;
+    case "addedByUs": add("Keep ours", { useOurs: { path } }); break;
+    case "addedByThem": add("Keep theirs", { useTheirs: { path } }); break;
+    case "deletedByUs": add("Keep theirs", { useTheirs: { path } }); add("Keep deleted", { keepDeleted: { path } }, true); break;
+    case "deletedByThem": add("Keep ours", { useOurs: { path } }); add("Keep deleted", { keepDeleted: { path } }, true); break;
+    case "bothDeleted": add("Keep deleted", { keepDeleted: { path } }, true); break;
+  }
+  if (file.conflict !== "bothDeleted") add("Mark resolved", { markResolved: { path } });
+  return box;
 }
 
 // Built once when it opens, so the list's redraws never take what's being typed.

@@ -287,6 +287,21 @@ struct NativePeerSidebarSnapshotTests {
         ) == expected.map(tab))
     }
 
+    @Test(arguments: [
+        ("a", CenterTabNavigationDirection.next, "b"),
+        ("c", .next, "a"),            // wraps forward
+        ("a", .previous, "c"),        // wraps back
+        ("x", .next, nil),            // not one of the tabs
+    ] as [(String, CenterTabNavigationDirection, String?)])
+    func tabShortcutsStepThroughThePeerTabsAndWrap(
+        selected: String, direction: CenterTabNavigationDirection, expected: String?
+    ) {
+        let tab = NativePeerTab.session
+        #expect(NativePeerWorktreeGroup.adjacentTab(
+            to: tab(selected), in: ["a", "b", "c"].map(tab), direction: direction
+        ) == expected.map(tab))
+    }
+
     private func hostWorktree(
         _ branch: String, project: String = "p", isMain: Bool = false, operation: WorktreeOperation? = nil
     ) -> PeerHostWorktree {
