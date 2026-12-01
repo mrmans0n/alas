@@ -872,6 +872,7 @@ public actor WorkspaceCheckoutCoordinator {
     public func markWorkspaceDeleted(workspaceID: UUID) async throws {
         try await store.mutate { state in
             for index in state.checkouts.indices where state.checkouts[index].workspaceID == workspaceID {
+                state.checkouts[index].formerWorkspaceID = state.checkouts[index].formerWorkspaceID ?? workspaceID
                 state.checkouts[index].workspaceID = nil
             }
         }

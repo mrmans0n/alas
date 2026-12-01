@@ -252,6 +252,13 @@ enum NativePeerTab: Hashable {
     case console(String)
 }
 
+/// A tab in the peer center strip: one the host owns, or a document this
+/// Mac opened over the worktree, as a local diff or file tab.
+enum NativePeerCenterTab: Hashable {
+    case host(NativePeerTab)
+    case document(NativePeerWorkspace.Document)
+}
+
 /// A peer worktree's tab with the session or console row it stands for.
 enum NativePeerTabRow: Identifiable {
     case session(RemoteSessionSummary)
@@ -450,9 +457,9 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
 
     /// The tab one step from `selected`, wrapping at either end as the local
     /// tab bar does; nil with a single tab or none selected.
-    static func adjacentTab(
-        to selected: NativePeerTab?, in tabs: [NativePeerTab], direction: CenterTabNavigationDirection
-    ) -> NativePeerTab? {
+    static func adjacentTab<Tab: Equatable>(
+        to selected: Tab?, in tabs: [Tab], direction: CenterTabNavigationDirection
+    ) -> Tab? {
         guard tabs.count > 1, let selected, let index = tabs.firstIndex(of: selected) else { return nil }
         let offset = direction == .next ? 1 : -1
         return tabs[(index + offset + tabs.count) % tabs.count]

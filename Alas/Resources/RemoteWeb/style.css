@@ -47,7 +47,14 @@ a:hover { color: var(--accent-hover); }
 .hidden { display: none !important; }   /* !important: beats .sheet's later display:flex */
 
 /* ---- Header: app title + connection pill on the list, nav bar in a session ---- */
-#bar { flex: 0 0 auto; z-index: 5; display: flex; align-items: center; gap: 10px; padding: calc(env(safe-area-inset-top) + 8px) 16px 10px; }
+#bar { flex: 0 0 auto; z-index: 5; display: flex; align-items: center; gap: 10px; padding: calc(env(safe-area-inset-top) + 8px) calc(16px + var(--wco-right)) 10px calc(16px + var(--wco-left)); }
+/* In Alas Lite the window controls overlay the top bar: it drags the window, and
+   its ends keep clear of the controls. Outside that window, env() falls back to 0. */
+#bar { -webkit-app-region: drag; app-region: drag; }
+#bar button, #bar input, #bar #status { -webkit-app-region: no-drag; app-region: no-drag; }
+:root { --wco-left: env(titlebar-area-x, 0px); --wco-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
+  /* The controls' height when they sit on the left, else 0. */
+  --wco-left-height: min(env(titlebar-area-height, 0px), env(titlebar-area-x, 0px) * 100); }
 #nav-title { flex: 1 1 auto; min-width: 0; font-size: 25px; font-weight: 700; letter-spacing: -0.025em; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Connection pill: dot + label, color driven by [data-state]. */
 #status.chip { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; border-radius: 999px; font-size: 11.5px; font-weight: 600; color: var(--mod-text); background: color-mix(in oklab, var(--mod) 13%, transparent); white-space: nowrap; }
@@ -58,13 +65,13 @@ a:hover { color: var(--accent-hover); }
 #status[data-state="bad"]::before { background: var(--del); }
 @keyframes pulse { 0%, 100% { box-shadow: 0 0 0 0 oklch(0.78 0.14 155 / 0.5); } 55% { box-shadow: 0 0 0 5px oklch(0.78 0.14 155 / 0); } }
 @media (max-width: 360px) {
-  #bar { gap: 7px; padding-left: 9px; padding-right: 9px; }
+  #bar { gap: 7px; padding-left: calc(9px + var(--wco-left)); padding-right: calc(9px + var(--wco-right)); }
   #status.chip { font-size: 0; gap: 0; padding: 7px; }
   #status.chip::before { width: 8px; height: 8px; }
   #status.chip .peer-icon { display: none; }   /* dot-only pill at this width */
 }
 
-#bar.is-detail { padding: calc(env(safe-area-inset-top) + 4px) 12px 8px; }
+#bar.is-detail { padding: calc(env(safe-area-inset-top) + 4px) calc(12px + var(--wco-right)) 8px calc(12px + var(--wco-left)); }
 #bar.is-detail #status[data-state="ok"] { display: none; }   /* the pill only earns its space when something is wrong */
 #back { flex: 0 0 auto; width: 38px; height: 38px; margin: 0 0 0 -4px; padding: 0; border: none; border-radius: 12px; background: none; color: var(--accent); display: grid; place-items: center; cursor: pointer; }
 #back:active { background: var(--fill); }
@@ -620,6 +627,38 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: rgba(0, 0, 0, 0.88); cursor: zoom-out; }
 .image-viewer img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.m-artifact { align-self: stretch; white-space: normal; }
+.artifact-card { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--bg-2); box-shadow: inset 0 0 0 0.5px var(--ring); }
+.artifact-card.is-openable { cursor: pointer; }
+.artifact-card.is-openable:active { background: var(--bg-3); }
+.artifact-card:focus-visible { outline: 1.5px solid var(--accent); outline-offset: -2px; }
+.artifact-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.artifact-title, .artifact-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+.artifact-detail { font-size: 12px; color: var(--fg-muted); }
+.artifact-open { flex: none; padding: 5px 11px; border-radius: 8px; background: var(--fill-strong); color: var(--fg); font-size: 12.5px; font-weight: 600; }
+/* A modal <dialog> in the top layer, filling the window: the UA's centered box, border and padding are undone. */
+.artifact-viewer { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; margin: 0; border: 0;
+  box-sizing: border-box; color: var(--fg); background: var(--bg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.artifact-viewer[open] { display: flex; flex-direction: column; }
+.artifact-viewer::backdrop { background: rgba(0, 0, 0, 0.88); }
+.artifact-viewer:focus { outline: none; }
+.artifact-viewer-bar { flex: none; display: flex; align-items: center; gap: 12px; padding: 10px 14px; box-shadow: inset 0 -0.5px 0 var(--line); }
+.artifact-viewer-heading { flex: 1; min-width: 0; }
+.artifact-viewer-title, .artifact-viewer-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.artifact-viewer-title { font-size: 15px; font-weight: 650; letter-spacing: -0.01em; color: var(--fg); }
+.artifact-viewer-detail { font-size: 12px; color: var(--fg-dim); }
+.artifact-viewer-close { flex: none; padding: 8px 14px; border: 0; border-radius: 10px; background: var(--fill-strong); color: var(--fg); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.artifact-viewer-close:focus-visible { outline: 1.5px solid var(--accent); outline-offset: 2px; }
+.artifact-viewer-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.artifact-viewer-frame { flex: 1; width: 100%; border: 0; background: transparent; }
+.artifact-viewer-markdown { width: 100%; max-width: 760px; box-sizing: border-box; margin: 0 auto; padding: 16px; }
+.artifact-viewer-image { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
+.artifact-viewer-note { margin: auto; padding: 16px; text-align: center; color: var(--fg-muted); }
+.artifact-viewer-file { margin: auto; padding: 16px; text-align: center; }
+.artifact-viewer-file-title { font-size: 15px; font-weight: 600; color: var(--fg); overflow-wrap: anywhere; }
+.artifact-viewer-file-size { margin-top: 4px; font-size: 13px; color: var(--fg-dim); }
 
 /* ---- Wide windows: the list stays as a sidebar beside the open session ---- */
 #empty-detail { display: none; }
@@ -649,8 +688,8 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
   .desk-only { display: grid; }
 
   /* Top bar: what is open, and the two pane toggles. */
-  #bar { grid-area: bar; padding: 6px 10px; min-height: 44px; gap: 8px; box-shadow: inset 0 -1px 0 var(--line); }
-  #bar.is-detail { padding: 6px 10px; }
+  #bar, #bar.is-detail { grid-area: bar; padding: 6px calc(10px + var(--wco-right)) 6px 10px; min-height: 44px; gap: 8px; box-shadow: inset 0 -1px 0 var(--line); }
+  body.side-collapsed #bar { padding-left: calc(10px + var(--wco-left)); }
   #back { display: none !important; }
   #nav-title { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--fg-muted); }
   #detail-title-block { flex-direction: row; align-items: baseline; gap: 10px; }
@@ -664,7 +703,7 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
   body:not(:has(#bar.is-detail)) #toggle-panel { display: none; }
 
   /* Sidebar */
-  #sessions, #settings { grid-area: side; grid-row: 1 / 4; padding: 10px 8px; box-shadow: inset -1px 0 0 var(--line); background: var(--bg-2); }
+  #sessions, #settings { grid-area: side; grid-row: 1 / 4; padding: calc(10px + var(--wco-left-height)) 8px 10px; box-shadow: inset -1px 0 0 var(--line); background: var(--bg-2); }
   main:has(#settings.hidden) #sessions.hidden { display: block !important; }
   #repo-search { height: 30px; border-radius: 7px; margin: 0 2px 8px; }
   #repo-search-input { font-size: 13px; }

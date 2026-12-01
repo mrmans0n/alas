@@ -521,6 +521,14 @@ public final class RemoteSessionGateway {
                 candidates = found.mentions
             }
             send(.mentionCandidates(sessionId: id, query: query, candidates: candidates))
+        case .readArtifact(let id, let path, let version):
+            let key = "readArtifact\u{0}\(id)\u{0}\(path)\u{0}\(version)"
+            guard inFlightFileRequests.insert(key).inserted else { return }
+            defer { inFlightFileRequests.remove(key) }
+            guard let host else {
+                return send(.artifactUnavailable(sessionId: id, path: path, version: version, reason: .notFound, byteSize: nil))
+            }
+            send(await host.artifacts.remoteRead(sessionID: id, path: path, version: version))
         case .readTranscriptImage(let id, let path):
             let key = "readTranscriptImage\u{0}\(id)\u{0}\(path)"
             guard inFlightFileRequests.insert(key).inserted else { return }

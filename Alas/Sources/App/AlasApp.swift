@@ -734,9 +734,9 @@ enum DesignCaptureBridge {
                 client.select(federated("invoice"))
                 await eventually { client.transcript?.messages.isEmpty == false }
                 if target == "peer-diff" {
-                    _ = client.open(.diff(path: "src/billing/Invoice.swift", stage: .unstaged))
+                    _ = client.openDocumentTab(.diff(path: "src/billing/Invoice.swift", stage: .unstaged))
                 } else if target == "peer-file" {
-                    _ = client.open(.file(path: "src/billing/InvoiceExporter.swift"))
+                    _ = client.openDocumentTab(.file(path: "src/billing/InvoiceExporter.swift"))
                 } else if target == "peer-new-session", let selection = client.selectedWorktree {
                     client.beginNewSession(in: selection)
                 }

@@ -183,9 +183,9 @@ ones to the kept area of their scope:
 
 - a worktree's scope is its Project, or the primary Project when the
   worktree's Project is a Linked Project;
-- a Workspace Checkout's scope is its Workspace. A checkout whose Workspace
-  was deleted no longer records the Workspace id, so its scope is the
-  checkout itself until a Former Workspace retains that id.
+- a Workspace Checkout's scope is its Workspace. A Former Workspace checkout
+  keeps its source Workspace's scope; only a checkout that became former
+  before Alas recorded that id falls back to the checkout itself.
 
 The kept area of a scope holds one ordinary store per gone owner, at
 `artifacts/kept/<scope>/<owner key>/`, with an `origin.json` naming the
@@ -298,19 +298,36 @@ Content is fetched when the card is opened. A host that serves it advertises
 - Answers: `artifactContents(sessionId, path, version, kind, data)`, or
   `artifactUnavailable` with reason `notFound`, `tooLarge` (with the byte
   size) or `unreadable`.
-- Limit: `RemoteTranscriptSync.maxMessageBytes`, 4 MiB. Above it the card
-  says to open the Artifact on the Mac.
+- Limit: `RemoteArtifactAccess.maxBytes`, 4 MiB, below the transcript's
+  frame budget once base64-encoded. Above it the host answers `tooLarge`
+  with the size and the card says to open the Artifact on the Mac.
+- The session id is resolved through the host's known sessions; the path
+  and Version address only that owner's store. A Version no longer kept, a
+  deleted Artifact and a removed owner are `notFound`; a blob that exists
+  but cannot be read is `unreadable`. A federated session on a peer without
+  `host.artifacts.v1` is answered `unreadable` by the relay.
 
 Viewers:
 
-- RemoteWeb opens HTML full screen in the `sandbox="allow-scripts"` `srcdoc`
-  iframe with the CSP `visual-aid.js` injects, Markdown through `md()`, and
-  images as an image. Other kinds show the title and size.
-- The iOS app and a paired Mac's transcript show the same in a sheet, the way
-  they expand a visual.
+- RemoteWeb opens a modal dialog: HTML in the `sandbox="allow-scripts"`
+  `srcdoc` iframe with the CSP `visual-aid.js` injects, Markdown through
+  `md()`, and images as an image. Other kinds show the title and size
+  without fetching the bytes.
+- The iOS app opens a full-screen cover, and a paired Mac's transcript a
+  sheet, with the same per-kind views.
 
 Without `host.artifacts.v1` the card shows its title and Version and does not
 open.
+
+### Unstyled documents
+
+A full HTML document is served as written, so one without styles of its own
+would draw black text over a dark theme. Wherever a client draws a full
+document over the theme background, it puts
+`@layer alas-defaults { :where(html) { color: var(--alas-text); } }` first
+in the document's head: the earliest layer and no specificity, so any rule
+of the document wins, layered or not. A document that sets a light
+background but no text color gets the theme's text color on it.
 
 ## Claude Code's Artifact tool
 

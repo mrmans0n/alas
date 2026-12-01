@@ -750,6 +750,7 @@
 		5A0AE37CBA893BD09558C27E /* CIStatusStrip.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8FAF07CCA81D986D1C30D05 /* CIStatusStrip.swift */; };
 		5A4E0AC26E28649FA00EE021 /* PluginFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4108290CAD16F9F1641A811 /* PluginFilesTests.swift */; };
 		5A79447DB28D0E2A68CB9DD2 /* ACPTurnChangesCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1F90168572AA0BB5F8A23F48 /* ACPTurnChangesCard.swift */; };
+		5AA1F59594416C7EB699E9CE /* ArtifactContentRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1B32232A76991A9A6BF604F /* ArtifactContentRenderer.swift */; };
 		5AB9EAF70AD5BC4168F50879 /* AppStateRunScheduleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 557D2AF77FB6A2FD7D662B20 /* AppStateRunScheduleTests.swift */; };
 		5ABD7DF29A68C38C8AA9EF37 /* MermaidRenderServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A107DA120039DD59C4F5CDD7 /* MermaidRenderServiceTests.swift */; };
 		5B02C8E213F6EA67BEB7E5BA /* ContentResultGroupViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97134381F91B44B46CAFE082 /* ContentResultGroupViewTests.swift */; };
@@ -3883,6 +3884,7 @@
 		E16C4F54FB3E390F80208DA1 /* AdvancedPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdvancedPane.swift; sourceTree = "<group>"; };
 		E18359181B4FD91C71547D43 /* ACPSessionRecapStrip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPSessionRecapStrip.swift; sourceTree = "<group>"; };
 		E1944B7BC9FC74CD09D816B6 /* DeleteFailedWorktreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteFailedWorktreeView.swift; sourceTree = "<group>"; };
+		E1B32232A76991A9A6BF604F /* ArtifactContentRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArtifactContentRenderer.swift; sourceTree = "<group>"; };
 		E1FD24B10ED0B3D4280F15E8 /* ProjectConfigAgentOverrideTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectConfigAgentOverrideTests.swift; sourceTree = "<group>"; };
 		E22E44126BAFC8F3B515BAC0 /* ScrollEventCapturingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollEventCapturingView.swift; sourceTree = "<group>"; };
 		E267334F2224961856D20BD8 /* AgentRunnerParseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRunnerParseTests.swift; sourceTree = "<group>"; };
@@ -7319,6 +7321,7 @@
 			isa = PBXGroup;
 			children = (
 				C0C205B7E6698D30183B06FF /* AppState+Artifacts.swift */,
+				E1B32232A76991A9A6BF604F /* ArtifactContentRenderer.swift */,
 				309BD8C2689470F45FBA9368 /* ArtifactFolderMonitor.swift */,
 				1E72D9200665AD746EEFC6F0 /* ArtifactHTMLView.swift */,
 				104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */,
@@ -8191,6 +8194,7 @@
 				33DA30A13B15E23387FDCD13 /* AppState+WorktreeCleanupReminders.swift in Sources */,
 				8FE765355607C57A9D3D6CEE /* AppState.swift in Sources */,
 				3B0629E55CC38A713F763AA8 /* AppearancePane.swift in Sources */,
+				5AA1F59594416C7EB699E9CE /* ArtifactContentRenderer.swift in Sources */,
 				CB60482E7D9B8E56A87DD69E /* ArtifactFolderMonitor.swift in Sources */,
 				1F065A67D2C15B2CABF0C01D /* ArtifactHTMLView.swift in Sources */,
 				32B8A3A4A4735EBFE4932A1F /* ArtifactKind+Display.swift in Sources */,

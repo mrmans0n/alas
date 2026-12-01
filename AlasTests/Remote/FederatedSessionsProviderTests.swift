@@ -267,6 +267,23 @@ struct FederatedSessionsProviderTests {
         #expect(links.sent(to: "srv-b") == (olderPeer ? [] : [.installAdapter(sessionId: "s1")]))
     }
 
+    /// An artifact read reaches a peer that serves it, with the peer's own
+    /// session id; an older peer, which would drop it, is answered here.
+    @Test(arguments: [false, true])
+    func anArtifactReadReachesOnlyAPeerThatServesIt(olderPeer: Bool) {
+        let links = FakeLinks()
+        if olderPeer { links.olderPeers = ["srv-b"] }
+        let provider = FederatedSessionsProvider(links: links)
+        let client = Client()
+        provider.attach(client.downstream)
+        links.goOnline("srv-b", name: "Mac B")
+        links.sent.removeAll()
+        #expect(provider.route(.readArtifact(sessionId: "srv-b:s1", path: "a.md", version: 2), from: client.downstream))
+        #expect(links.sent(to: "srv-b") == (olderPeer ? [] : [.readArtifact(sessionId: "s1", path: "a.md", version: 2)]))
+        #expect(client.received == (olderPeer ? [.artifactUnavailable(
+            sessionId: "srv-b:s1", path: "a.md", version: 2, reason: .unreadable, byteSize: nil)] : []))
+    }
+
     @Test func tabActionsForAPeerWithoutTheCapabilityFailWithoutBeingSent() {
         let links = FakeLinks()
         links.olderPeers = ["srv-b"]

@@ -217,7 +217,10 @@ function handleLinkStateChange(link) {
   refreshHubViews();
   if (link.role !== "active") return;
   switch (link.state) {
-    case "online": onActiveOpen(); break;
+    case "online":
+      onActiveOpen();
+      artifactReader.reconnected();   // a read in flight doesn't survive a dropped socket
+      break;
     case "offline": onActiveClose(); break;
     case "connecting":
       if (!everConnected && !escalated) { setStatus("Connecting…", "connecting"); showConnectingGate(); }
@@ -326,6 +329,8 @@ function refreshHubViews() {
 
 function send(obj) { links.sendActive(obj); }
 const transcriptImageLoader = createTranscriptImageLoader(send, applyTranscriptImage);
+const artifactReader = RemoteArtifacts.createReader({
+  send, canOpen: () => activeCapabilities().includes(RemoteArtifacts.CAPABILITY), show: showArtifactViewer });
 
 // --- pairing & switching -----------------------------------------------------
 
@@ -387,6 +392,7 @@ function resetServerScopedState() {
   notifiedOpen = null;
   failHostRequests();
   closeSideQuestion();   // while messages still reach the host that owns it
+  artifactReader.reset();   // the open artifact's host is the one being left
 }
 
 function switchServer(id) {
@@ -593,6 +599,10 @@ function handle(msg) {
       break;
     case "transcriptImage":
       transcriptImageLoader.receive(msg);
+      break;
+    case "artifactContents":
+    case "artifactUnavailable":
+      artifactReader.receive(msg);
       break;
     case "fileContents":
       if (msg.sessionId !== currentSession) break;
@@ -5645,6 +5655,8 @@ function renderMessage(m, sid, open) {
     node = renderVisualAid(m);
   } else if (m.kind === "fileEdit") {
     node = structCard("Edit", m.text || legacyFileEditPath(m.json) || "file", "");
+  } else if (m.kind === "artifact") {
+    node = artifactCard(m);
   } else if (m.kind === "plan") {
     node = structCard("Plan", "", planText(jparse(m.json)) || m.json || "");
   } else {
@@ -5709,6 +5721,179 @@ function showImageViewer(image) {
   };
   document.body.append(overlay);
 }
+
+// ---- Artifacts -----------------------------------------------------------
+let artifactViewer = null;   // { dialog, body, opener, url, frame, frameId } while an artifact is open
+const ARTIFACT_BLOCKED_TEXT = "Artifact blocked: it tried to leave the page.";
+
+// An artifact row's card: its title and "HTML · v3 · 12 KB". It opens only when the host serves artifacts.
+function artifactCard(m) {
+  const reference = RemoteArtifacts.parseReference(m.json);
+  if (!reference) return el("div", "msg m-agent", m.text || "");   // a malformed row shows its fallback text
+  const view = RemoteArtifacts.cardView(reference, activeCapabilities().includes(RemoteArtifacts.CAPABILITY));
+  const node = el("div", "msg m-artifact");
+  const card = el("div", "artifact-card");
+  const text = el("span", "artifact-text");
+  text.append(el("span", "artifact-title", view.title), el("span", "artifact-detail", view.detail));
+  card.append(text);
+  if (view.openable) {
+    const sessionId = currentSession;
+    card.classList.add("is-openable");
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    card.append(el("span", "artifact-open", "Open"));
+    card.onclick = () => artifactReader.open(reference, sessionId, card);
+    card.onkeydown = (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      card.click();
+    };
+  }
+  node.append(card);
+  return node;
+}
+
+// The full-screen viewer for one artifact Version, drawn from artifactReader's views. A modal <dialog> keeps
+// focus and assistive tech inside it; Close and Escape close it and return focus to its card.
+function showArtifactViewer(view) {
+  if (view.state === "closed") {
+    removeArtifactViewer(false);
+    return;
+  }
+  if (view.state === "loading" || (view.state === "file" && view.opener)) {
+    removeArtifactViewer(false);
+    openArtifactViewer(view.reference, view.opener);
+  }
+  if (!artifactViewer) return;
+  if (view.state === "loading") {
+    setArtifactViewerBody(el("p", "artifact-viewer-note", "Loading…"));
+  } else if (view.state === "file") {
+    setArtifactViewerBody(artifactFileNode(view.reference));
+  } else if (view.state === "unavailable") {
+    setArtifactViewerBody(el("p", "artifact-viewer-note", view.text));
+  } else if (view.state === "contents") {
+    let content;
+    try {
+      content = artifactContentNode(view);
+    } catch {
+      content = el("p", "artifact-viewer-note", RemoteArtifacts.unavailableText("unreadable"));
+    }
+    setArtifactViewerBody(content);
+  }
+}
+
+function openArtifactViewer(reference, opener) {
+  const dialog = el("dialog", "artifact-viewer");
+  dialog.setAttribute("aria-labelledby", "artifact-viewer-title");
+  const bar = el("div", "artifact-viewer-bar");
+  const heading = el("div", "artifact-viewer-heading");
+  const title = el("div", "artifact-viewer-title", reference.title);
+  title.id = "artifact-viewer-title";
+  heading.append(title, el("div", "artifact-viewer-detail", RemoteArtifacts.detailText(reference)));
+  const close = el("button", "artifact-viewer-close", "Close");
+  close.type = "button";
+  close.autofocus = true;
+  close.onclick = closeArtifactViewer;
+  bar.append(heading, close);
+  const body = el("div", "artifact-viewer-body");
+  dialog.append(bar, body);
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();   // the document's Escape would also close what is underneath
+    closeArtifactViewer();
+  });
+  // Escape with focus outside any control still reaches the dialog as a cancel.
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    closeArtifactViewer();
+  });
+  document.body.append(dialog);
+  artifactViewer = { dialog, body, opener, url: null, frame: null, frameId: null };
+  dialog.showModal();
+  close.focus();
+}
+
+function setArtifactViewerBody(node) {
+  artifactViewer.body.replaceChildren(node);
+  if (artifactViewer.frame && !artifactViewer.frame.isConnected) { artifactViewer.frame = null; artifactViewer.frameId = null; }
+}
+
+function artifactFileNode(reference) {
+  const file = el("div", "artifact-viewer-file");
+  file.append(el("div", "artifact-viewer-file-title", reference.title),
+    el("div", "artifact-viewer-file-size", RemoteArtifacts.formatSize(reference.byteSize)));
+  return file;
+}
+
+// HTML in the visual-aid sandbox, Markdown as transcript prose, images from a blob URL. Only these kinds reach
+// here (RemoteArtifacts.rendersBytes), so nothing else is decoded.
+function artifactContentNode({ reference, sessionId, kind, data }) {
+  const bytes = RemoteArtifacts.decodeBase64(data);
+  if (kind === "html") {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", RemoteVisualAid.SANDBOX);
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("title", reference.title);
+    frame.className = "artifact-viewer-frame";
+    // Registered before attaching, so the first load is counted.
+    RemoteVisualAid.guardFrameNavigation(frame, () => {
+      if (frame.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", ARTIFACT_BLOCKED_TEXT));
+    });
+    frame.srcdoc = RemoteVisualAid.buildDocument(RemoteArtifacts.decodeText(bytes), reference.id,
+      (source) => new DOMParser().parseFromString(source, "text/html"), "card");
+    artifactViewer.frame = frame;   // its bridge forwards Escape (see the message listener)
+    artifactViewer.frameId = reference.id;
+    return frame;
+  }
+  if (kind === "markdown") {
+    const node = el("div", "msg md artifact-viewer-markdown");
+    setMarkdown(node, RemoteArtifacts.decodeText(bytes));
+    // Local images arrive as placeholders, fetched from the artifact's session like transcript prose. The loader
+    // applies a reply only to a node still in the document, so a closed viewer or host switch drops it.
+    loadTranscriptImages(node, sessionId);
+    return node;
+  }
+  const url = URL.createObjectURL(new Blob([bytes], { type: RemoteArtifacts.imageType(reference.path) }));
+  artifactViewer.url = url;
+  const image = document.createElement("img");
+  image.className = "artifact-viewer-image";
+  image.alt = reference.title;
+  image.onerror = () => {
+    if (image.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", "This image can't be shown here."));
+  };
+  image.src = url;
+  return image;
+}
+
+function closeArtifactViewer() {
+  artifactReader.close();
+  removeArtifactViewer(true);
+}
+
+function removeArtifactViewer(restoreFocus) {
+  if (!artifactViewer) return;
+  const { dialog, opener, url } = artifactViewer;
+  artifactViewer = null;
+  if (dialog.open) dialog.close();
+  dialog.remove();
+  if (url) URL.revokeObjectURL(url);
+  if (restoreFocus && opener && opener.isConnected) opener.focus();
+}
+
+// Messages from the artifact's sandboxed page, sent by its bridge. Only the open viewer's own frame counts.
+// Escape closes the viewer. A navigation replaces the frame at once, as for visual aids: waiting for the next
+// document's load would let a stalled page show and run without the artifact's CSP.
+window.addEventListener("message", (event) => {
+  const viewer = artifactViewer;
+  if (!viewer || !viewer.frame) return;
+  const frameWindow = viewer.frame.contentWindow;
+  if (RemoteVisualAid.navigationFromMessage(event.data, viewer.frameId, event.source, frameWindow)) {
+    if (viewer.frame.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", ARTIFACT_BLOCKED_TEXT));
+    return;
+  }
+  if (RemoteVisualAid.escapeFromMessage(event.data, viewer.frameId, event.source, frameWindow)) closeArtifactViewer();
+});
 
 // ---- Visual aids ---------------------------------------------------------
 const visualCards = new Map();   // visualId -> card state

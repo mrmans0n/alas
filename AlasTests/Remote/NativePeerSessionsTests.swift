@@ -984,8 +984,8 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == previous)
     }
 
-    /// Opening another document closes the history, and so does moving to another worktree: a history
-    /// opened again after that ignores the answer to the one before.
+    /// Opening another document closes the history, and so does moving to another worktree or selecting
+    /// a document tab: a history opened again after that ignores the answer to the one before.
     @Test func navigatingAwayClosesAHostFileHistoryAndDropsItsLateAnswer() async throws {
         let host = try await historyHost()
         let client = host.client
@@ -1008,6 +1008,11 @@ struct NativePeerSessionsTests {
         try await eventually("current history") {
             client.openedFileHistory?.listing == .loaded(.init(entries: current, truncated: false))
         }
+        #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
+
+        // Selecting the tab of the very document the history shows still closes it.
+        client.openDocumentTab(.commitDiff(path: "b.txt", sha: "b2"))
+        #expect(client.openedFileHistory == nil)
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
@@ -1996,6 +2001,61 @@ struct NativePeerSessionsTests {
         for _ in 0..<RemoteAttachmentLimits.maxCount { client.addAttachment(png, name: nil) }
         #expect(client.addAttachment(png, name: nil) != nil)
         #expect(client.attachments.count == RemoteAttachmentLimits.maxCount)
+    }
+
+    @Test(arguments: [false, true])
+    func artifactCardsReadTheirVersionFromAPeerThatServesThem(serves: Bool) async throws {
+        let links = FakeLinks()
+        links.online("B", name: "Mac B")
+        let client = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: links),
+            peers: { [.init(serverId: "B", name: "Mac B", state: "online")] },
+            hosts: NativePeerHosts(supports: { _, capability in serves && capability == HostProtocolCapability.artifacts })
+        )
+        client.start()
+        defer { client.stop() }
+        links.receive(.sessionList(sessions: [row("s")]), from: "B")
+        client.select("B:s")
+        guard let reader = client.artifactReader() else {
+            #expect(!serves)
+            return
+        }
+        #expect(serves)
+        let reference = ACPArtifactReference(
+            id: UUID(), path: "notes/plan.md", version: 3, title: "Plan", kind: .markdown, byteSize: 4,
+            publishedAt: Date(), toolCallId: nil)
+        let asked = RemoteClientMessage.readArtifact(sessionId: "s", path: "notes/plan.md", version: 3)
+        func askedCount() -> Int { links.sent(to: "B").filter { $0 == asked }.count }
+        let read = Task { await reader.read(reference) }
+        try await eventually("the read") { askedCount() == 1 }
+        // Another Version's answer settles nothing.
+        links.receive(.artifactUnavailable(sessionId: "s", path: "notes/plan.md", version: 2, reason: .notFound, byteSize: nil),
+                      from: "B")
+        links.receive(.artifactContents(sessionId: "s", path: "notes/plan.md", version: 3, kind: .markdown,
+                                        data: Data("# Hi".utf8)), from: "B")
+        #expect(await read.value == .contents(ArtifactContent(kind: .markdown, data: Data("# Hi".utf8))))
+
+        // Closing the sheet cancels its read: it ends then, and a late answer settles nothing twice.
+        let closed = Task { await reader.read(reference) }
+        try await eventually("the second read") { askedCount() == 2 }
+        closed.cancel()
+        #expect(await closed.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
+        links.receive(.artifactContents(sessionId: "s", path: "notes/plan.md", version: 3, kind: .markdown,
+                                        data: Data("# Hi".utf8)), from: "B")
+
+        // A read cancelled before it starts is never sent.
+        let early = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await reader.read(reference)
+        }
+        #expect(await early.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
+        #expect(askedCount() == 2)
+
+        // Leaving the session ends a read its answer would no longer reach.
+        let left = Task { await reader.read(reference) }
+        try await eventually("the third read") { askedCount() == 3 }
+        client.clearSelection()
+        #expect(await left.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
     }
 
     @Test func promptsCarryOnlyTheMentionsStillInTheDraftAndDropStaleCandidates() {

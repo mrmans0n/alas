@@ -308,6 +308,9 @@ final class NativePeerSessions {
     @ObservationIgnored private var selectedWorktreeTabs: [NativePeerTab] = []
     /// The tab last used in each worktree during this app run.
     @ObservationIgnored private var lastTabs: [NativePeerWorktreeSelection: NativePeerTab] = [:]
+    /// The documents opened as tabs in each worktree during this app run.
+    /// They outlive switching tabs, which resets the workspace.
+    private var documentTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerWorkspace.Document]] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -594,19 +597,125 @@ final class NativePeerSessions {
         }
     }
 
+    /// The selected worktree's documents opened as tabs, after its host tabs.
+    var documentTabs: [NativePeerWorkspace.Document] {
+        selectedWorktree.flatMap { documentTabsByWorktree[$0] } ?? []
+    }
+
+    /// The document tab on screen: the open document, when it is one of the
+    /// tabs and no review, commit editor, history or preview covers it.
+    var activeDocumentTab: NativePeerWorkspace.Document? {
+        guard openedReview == nil, openedCommitEditor == nil, openedFileHistory == nil, openedWebPreview == nil,
+              let document = workspace.document, documentTabs.contains(document)
+        else { return nil }
+        return document
+    }
+
+    /// The strip's tabs in order, and the one on screen.
+    var centerTabs: [NativePeerCenterTab] {
+        (selectedWorktreeGroup?.tabs ?? []).map(NativePeerCenterTab.host) + documentTabs.map(NativePeerCenterTab.document)
+    }
+    var activeCenterTab: NativePeerCenterTab? {
+        activeDocumentTab.map(NativePeerCenterTab.document) ?? selectedTab.map(NativePeerCenterTab.host)
+    }
+
+    /// Opens `document` as a tab of the selected worktree, or returns to its tab.
+    @discardableResult
+    func openDocumentTab(_ document: NativePeerWorkspace.Document) -> Bool {
+        guard let selection = selectedWorktree else { return false }
+        if !canReadWorkspace {
+            // A console tab reads nothing: read through the worktree's
+            // session, else leave the console for the host's own channel.
+            if let session = selectedWorktreeGroup?.tabs.first(where: {
+                if case .session = $0 { true } else { false }
+            }) {
+                selectTab(session, in: selection)
+            } else if selectedWorktreeGroup?.host != nil, hosts?.canRead(serverId: selection.serverId) == true {
+                clearSelection()
+                selectedWorktree = selection
+                reloadWorkspace()
+            } else {
+                return false
+            }
+        }
+        // Choosing a tab outranks a history over it, even one on this document.
+        openedFileHistory = nil
+        // An open already in flight for it still leaves it the open document.
+        guard open(document) || workspace.document == document else { return false }
+        documentTabsByWorktree[selection] = NativePeerWorkspace.Document.opening(
+            document, in: documentTabsByWorktree[selection] ?? []
+        )
+        return true
+    }
+
+    /// Closes a document tab. The one on screen hands over to its neighbour,
+    /// or to the session underneath.
+    func closeDocumentTab(_ document: NativePeerWorkspace.Document) {
+        guard let selection = selectedWorktree else { return }
+        let wasActive = activeDocumentTab == document
+        let (remaining, next) = NativePeerWorkspace.Document.closing(document, in: documentTabsByWorktree[selection] ?? [])
+        documentTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+        guard wasActive else { return }
+        if let next {
+            open(next)
+        } else {
+            closeDocument()
+        }
+    }
+
+    /// Follows the host's stash list into the selected worktree's stash diff
+    /// tabs and the open document, all at once, so a dropped stash hands over
+    /// to a neighbour already on its new ref.
+    func followStashes(_ listed: [GitStash]) {
+        follow { NativePeerWorkspace.Document.followingStashes($0, showing: $1, listed: listed) }
+    }
+
+    /// Closes the tabs and open document of checkpoints no longer `listed`.
+    func followCheckpoints(_ listed: Set<CheckpointID>) {
+        follow { NativePeerWorkspace.Document.followingCheckpoints($0, showing: $1, listed: listed) }
+    }
+
+    private func follow(
+        _ reconcile: ([NativePeerWorkspace.Document], NativePeerWorkspace.Document?)
+            -> (tabs: [NativePeerWorkspace.Document], shown: NativePeerWorkspace.Document?)
+    ) {
+        let tabs = documentTabs
+        let shown = workspace.document
+        let followed = reconcile(tabs, shown)
+        if let selection = selectedWorktree, followed.tabs != tabs {
+            documentTabsByWorktree[selection] = followed.tabs.isEmpty ? nil : followed.tabs
+        }
+        guard followed.shown != shown else { return }
+        if let next = followed.shown {
+            open(next)
+        } else {
+            closeDocument()
+        }
+    }
+
+    func selectCenterTab(_ tab: NativePeerCenterTab) {
+        guard let selection = selectedWorktree else { return }
+        switch tab {
+        case .host(let host):
+            // The selected session's tab reveals it again from under a document.
+            selectTab(host, in: selection)
+        case .document(let document):
+            openDocumentTab(document)
+        }
+    }
+
     /// Steps through the selected worktree's tabs, as the local tab shortcuts do.
     func selectAdjacentTab(_ direction: CenterTabNavigationDirection) {
-        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
-              let tab = NativePeerWorktreeGroup.adjacentTab(to: selectedTab, in: tabs, direction: direction)
+        guard let tab = NativePeerWorktreeGroup.adjacentTab(to: activeCenterTab, in: centerTabs, direction: direction)
         else { return }
-        selectTab(tab, in: selection)
+        selectCenterTab(tab)
     }
 
     /// Selects the selected worktree's `number`th tab, counting from 1.
     func selectTab(number: Int) {
-        guard let selection = selectedWorktree, let tabs = selectedWorktreeGroup?.tabs,
-              tabs.indices.contains(number - 1) else { return }
-        selectTab(tabs[number - 1], in: selection)
+        let tabs = centerTabs
+        guard tabs.indices.contains(number - 1) else { return }
+        selectCenterTab(tabs[number - 1])
     }
 
     /// Points the worktree selection at whichever worktree holds `tab`.
@@ -799,6 +908,84 @@ final class NativePeerSessions {
             else { return nil }
             return data
         }
+    }
+
+    /// Artifact cards' reads awaiting their peer's answer. One answer settles
+    /// every read of its Version: the peer drops a repeat of one in flight.
+    @ObservationIgnored private var artifactReads: [UUID: PendingArtifactRead] = [:]
+    static let artifactReadTimeout: Duration = .seconds(60)
+
+    private struct PendingArtifactRead {
+        let sessionId: String
+        let path: String
+        let version: Int
+        let peerName: String
+        let continuation: CheckedContinuation<NativePeerArtifactRead, Never>
+        let timeout: Task<Void, Never>
+    }
+
+    /// Reads the selected session's artifact cards from its peer, or nil when
+    /// that peer does not serve them: its cards then do not open.
+    func artifactReader() -> NativePeerArtifactReader? {
+        guard let selectedSessionId, let peer = selectedPeer, peer.state.carriesSessions,
+              hosts?.servesArtifacts(serverId: peer.serverId) == true else { return nil }
+        return NativePeerArtifactReader(id: selectedSessionId) { [weak self] reference in
+            await self?.readArtifact(reference, sessionId: selectedSessionId)
+                ?? .unavailable(Self.peerUnavailableMessage)
+        }
+    }
+
+    /// Ends when the peer answers, the session is left, its peer goes away,
+    /// `artifactReadTimeout` passes, or the asking task is cancelled (its
+    /// sheet closed); each read is settled once.
+    private func readArtifact(_ reference: ACPArtifactReference, sessionId: String) async -> NativePeerArtifactRead {
+        guard let peerName = selectedPeer?.name else { return .unavailable(Self.peerUnavailableMessage) }
+        let id = UUID()
+        // Nobody shows a cancelled read's answer.
+        let cancelled = NativePeerArtifactRead.unavailable(Self.peerUnavailableMessage)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: cancelled)
+                    return
+                }
+                let timeout = Task { [weak self] in
+                    try? await Task.sleep(for: Self.artifactReadTimeout)
+                    guard !Task.isCancelled else { return }
+                    self?.finishArtifactRead(id, with: .unavailable(NativePeerArtifactRead.unansweredMessage(peerName: peerName)))
+                }
+                artifactReads[id] = PendingArtifactRead(
+                    sessionId: sessionId, path: reference.path, version: reference.version, peerName: peerName,
+                    continuation: continuation, timeout: timeout)
+                let sent = selectedSessionId == sessionId
+                    && routeWhileOnline { .readArtifact(sessionId: $0, path: reference.path, version: reference.version) }
+                if !sent { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
+            }
+        } onCancel: {
+            // Runs on the cancelling thread; the read is settled on the main actor, once.
+            Task { @MainActor [weak self] in self?.finishArtifactRead(id, with: cancelled) }
+        }
+    }
+
+    private func receiveArtifactAnswer(_ message: RemoteServerMessage) {
+        for (id, read) in artifactReads {
+            guard let answer = NativePeerArtifactRead(
+                message, sessionId: read.sessionId, path: read.path, version: read.version, peerName: read.peerName)
+            else { continue }
+            finishArtifactRead(id, with: answer)
+        }
+    }
+
+    /// Ends every read waiting on an answer that will not come: the session
+    /// was left or its peer went away.
+    private func failArtifactReads() {
+        for id in artifactReads.keys { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
+    }
+
+    private func finishArtifactRead(_ id: UUID, with result: NativePeerArtifactRead) {
+        guard let read = artifactReads.removeValue(forKey: id) else { return }
+        read.timeout.cancel()
+        read.continuation.resume(returning: result)
     }
 
     /// The selected worktree on a host that serves file bytes, whether or not a tab is open: only the host
@@ -1042,6 +1229,7 @@ final class NativePeerSessions {
         openedFileHistory = nil
         openedWebPreview = nil
         selectedSessionId = nil
+        failArtifactReads()
         transcript = nil
         snapshot = .init(groups: [], attentionRows: [])
         draft = ""
@@ -1110,6 +1298,7 @@ final class NativePeerSessions {
             return
         }
         if !group.state.carriesSessions || selectedRow == nil {
+            failArtifactReads()
             transcript?.markUnavailable()
             isFetchingOlderMessages = false
             workspace.markUnavailable()
@@ -1223,6 +1412,7 @@ final class NativePeerSessions {
             _ = federation.route(.unsubscribe(sessionId: selectedSessionId), from: downstream)
         }
         selectedSessionId = nil
+        failArtifactReads()
         // Any explicit navigation away (another peer session, a local
         // worktree) outranks auto-selecting a session created earlier.
         pendingSessionId = nil
@@ -2335,6 +2525,10 @@ final class NativePeerSessions {
         case .referenceSummaries(let sessionId, let entries):
             // Lookups wait on this whichever session is showing.
             receiveReferenceSummaries(sessionId: sessionId, entries: entries)
+            return
+        case .artifactContents, .artifactUnavailable:
+            // Settles the reads it answers, by session, path and Version.
+            receiveArtifactAnswer(message)
             return
         case .queueEditRestored(let sessionId, _, let text):
             // The edit was requested from the session it names; the reply

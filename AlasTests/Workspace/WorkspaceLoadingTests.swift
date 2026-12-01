@@ -662,6 +662,7 @@ struct WorkspaceLoadingTests {
         }
         #expect(stored.workspaces.isEmpty)
         #expect(stored.checkouts.first?.workspaceID == nil)
+        #expect(stored.checkouts.first?.formerWorkspaceID == workspace.id)
         #expect(stored.checkouts.first?.fallbackWorkspaceName == "Release")
         #expect(state.workspaceNavigationState.selectedWorkspaceID == nil)
     }

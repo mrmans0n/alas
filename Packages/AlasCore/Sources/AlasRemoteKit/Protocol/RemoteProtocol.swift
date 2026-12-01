@@ -435,6 +435,9 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
     case commitFileDiff(sessionId: String, sha: String, path: String)
     case readFile(sessionId: String, path: String)
     case readTranscriptImage(sessionId: String, path: String)
+    /// One Version of an artifact the session's owner published, answered by
+    /// `artifactContents` or `artifactUnavailable`; see `HostProtocolCapability.artifacts`.
+    case readArtifact(sessionId: String, path: String, version: Int)
     /// A skill command's `SKILL.md`, answered by `fileContents` with `path`
     /// set to the command, or `fileUnavailable`. The host reads only the
     /// file the session's own command list names.
@@ -481,7 +484,7 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
 }
 
 extension RemoteClientMessageOf: Codable {
-    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId }
+    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId, version }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -664,6 +667,10 @@ extension RemoteClientMessageOf: Codable {
         case "readTranscriptImage":
             self = .readTranscriptImage(sessionId: try c.decode(String.self, forKey: .sessionId),
                                         path: try c.decode(String.self, forKey: .path))
+        case "readArtifact":
+            self = .readArtifact(sessionId: try c.decode(String.self, forKey: .sessionId),
+                                 path: try c.decode(String.self, forKey: .path),
+                                 version: try c.decode(Int.self, forKey: .version))
         case "readFile":
             self = .readFile(sessionId: try c.decode(String.self, forKey: .sessionId),
                              path: try c.decode(String.self, forKey: .path))
@@ -893,6 +900,11 @@ extension RemoteClientMessageOf: Codable {
             try c.encode("readTranscriptImage", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encode(path, forKey: .path)
+        case .readArtifact(let s, let path, let version):
+            try c.encode("readArtifact", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(path, forKey: .path)
+            try c.encode(version, forKey: .version)
         case .readFile(let s, let path):
             try c.encode("readFile", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -998,6 +1010,8 @@ extension RemoteClientMessageOf {
             return "commitFileDiff\u{0}\(sessionId)\u{0}\(sha)\u{0}\(path)"
         case .readTranscriptImage(let sessionId, let path):
             return "readTranscriptImage\u{0}\(sessionId)\u{0}\(path)"
+        case .readArtifact(let sessionId, let path, let version):
+            return "readArtifact\u{0}\(sessionId)\u{0}\(path)\u{0}\(version)"
         case .readFile(let sessionId, let path):
             return "readFile\u{0}\(sessionId)\u{0}\(path)"
         case .readSkill(let sessionId, let command):
@@ -1133,6 +1147,12 @@ public enum RemoteServerMessageOf<ServerHost: Codable & Equatable & Sendable, Cl
     case fileBytes(sessionId: String, path: String, data: Data, byteSize: Int)
     /// Session-scoped browser image response, separate from editor file replies.
     case transcriptImage(sessionId: String, path: String, data: Data?)
+    /// The answer to `readArtifact`: the Version's bytes and the artifact's kind.
+    case artifactContents(sessionId: String, path: String, version: Int, kind: ArtifactKind, data: Data)
+    /// `readArtifact` was not answered with bytes; `byteSize` is set for `tooLarge`.
+    case artifactUnavailable(
+        sessionId: String, path: String, version: Int,
+        reason: RemoteArtifactUnavailableReason, byteSize: Int?)
     /// The answer to `readToolTerminal`: up to 8 KiB of the terminal's
     /// ANSI-stripped output and its exit status, or `retained: false` with
     /// empty text when the host no longer has the terminal.
@@ -1198,7 +1218,7 @@ extension RemoteServerMessageOf: Codable {
         case challenge, publicKey, signature
         case visualId
         case hook
-        case version, entries
+        case version, entries, kind
         case data
         case terminalId, exitCode, signal, retained
         case subagentId, found, state
@@ -1477,6 +1497,20 @@ extension RemoteServerMessageOf: Codable {
             self = .transcriptImage(sessionId: try c.decode(String.self, forKey: .sessionId),
                                     path: try c.decode(String.self, forKey: .path),
                                     data: try c.decodeIfPresent(Data.self, forKey: .data))
+        case "artifactContents":
+            self = .artifactContents(
+                sessionId: try c.decode(String.self, forKey: .sessionId),
+                path: try c.decode(String.self, forKey: .path),
+                version: try c.decode(Int.self, forKey: .version),
+                kind: try c.decode(ArtifactKind.self, forKey: .kind),
+                data: try c.decode(Data.self, forKey: .data))
+        case "artifactUnavailable":
+            self = .artifactUnavailable(
+                sessionId: try c.decode(String.self, forKey: .sessionId),
+                path: try c.decode(String.self, forKey: .path),
+                version: try c.decode(Int.self, forKey: .version),
+                reason: try c.decode(RemoteArtifactUnavailableReason.self, forKey: .reason),
+                byteSize: try c.decodeIfPresent(Int.self, forKey: .byteSize))
         case "toolTerminal":
             self = .toolTerminal(
                 sessionId: try c.decode(String.self, forKey: .sessionId),
@@ -1827,6 +1861,20 @@ extension RemoteServerMessageOf: Codable {
             try c.encode(s, forKey: .sessionId)
             try c.encode(path, forKey: .path)
             try c.encodeIfPresent(data, forKey: .data)
+        case .artifactContents(let s, let path, let version, let kind, let data):
+            try c.encode("artifactContents", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(path, forKey: .path)
+            try c.encode(version, forKey: .version)
+            try c.encode(kind, forKey: .kind)
+            try c.encode(data, forKey: .data)
+        case .artifactUnavailable(let s, let path, let version, let reason, let byteSize):
+            try c.encode("artifactUnavailable", forKey: .type)
+            try c.encode(s, forKey: .sessionId)
+            try c.encode(path, forKey: .path)
+            try c.encode(version, forKey: .version)
+            try c.encode(reason, forKey: .reason)
+            try c.encodeIfPresent(byteSize, forKey: .byteSize)
         case .toolTerminal(let s, let terminalId, let text, let truncated, let exitCode, let signal, let retained):
             try c.encode("toolTerminal", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -1913,6 +1961,8 @@ public enum HostProtocolCapability: Sendable {
     public static let worktreesReadV1 = "host.worktrees.read.v1"
     /// Hosts that serve transcript image files, including paths outside the worktree.
     public static let transcriptImagesV1 = "host.transcriptImages.v1"
+    /// Hosts that serve `readArtifact`.
+    public static let artifacts = "host.artifacts.v1"
     /// Hosts that serve the `fileBytes` read of `readWorktree`.
     public static let worktreesFileBytesV1 = "host.worktrees.fileBytes.v1"
     /// Hosts whose `fileBytes` read also takes the stash, checkpoint and

@@ -140,7 +140,8 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         presentation = visual.presentation
         locksNetworkAfterLoad = visual.question != nil
         self.themeVariables = themeVariables
-        documentThemeVariables = RemoteVisualAidWebPolicy.isFullDocument(visual.html) ? nil : themeVariables
+        let fullDocument = RemoteVisualAidWebPolicy.isFullDocument(visual.html)
+        documentThemeVariables = fullDocument ? nil : themeVariables
         schemeHandler = SchemeHandler(
             visualID: visual.id,
             document: RemoteVisualAidWebPolicy.document(
@@ -164,6 +165,13 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         controller.addUserScript(WKUserScript(
             source: RemoteVisualAidWebPolicy.bridgeScript,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.bridgeWorld))
+        // Only an embedded page draws over the transcript; a card's opaque web view keeps WebKit's own canvas,
+        // which the theme's text color would not read on in dark mode.
+        if fullDocument, visual.presentation == .embedded {
+            controller.addUserScript(WKUserScript(
+                source: Self.documentDefaultsScript(themeVariables),
+                injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.bridgeWorld))
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         #if DEBUG
         webView.isInspectable = true
@@ -197,6 +205,44 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         guard preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) else { return false }
         preferences.setValue(false, forKey: "peerConnectionEnabled")
         return preferences.value(forKey: "peerConnectionEnabled") as? Bool == false
+    }
+
+    /// An embedded full document is served as written over the transcript's own background, so one that sets no colors
+    /// would draw black text on a dark one. This adds the theme variables and the theme's text color
+    /// (`visual-aid.js` DOCUMENT_DEFAULTS_CSS) first in `<head>`, in zero-specificity rules inside the
+    /// earliest cascade layer: any rule of the document's own wins, layered or not, and only an unstyled one
+    /// changes. Later theme changes arrive through `pushTheme`. A document without a viewport meta would lay
+    /// out at desktop width and draw tiny, so it also gets the device-width one ahead of its own content.
+    private static func documentDefaultsScript(_ variables: [String: String]) -> String {
+        let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
+        let css = "@layer alas-defaults { :where(:root) { \(declarations) } :where(html) { color: var(--alas-text); } }"
+        // A JSON string is a JS string literal, so the CSS reaches the page as data, never as script.
+        let literal = (try? JSONEncoder().encode(css)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        // At document start the parser has made only the root; the head follows, and the style goes in once
+        // it does, ahead of anything the document put there. WebKit applies the viewport meta inserted last,
+        // so the default one goes in only when the parser has not already reached the document's own; one the
+        // document has further on comes after it and wins.
+        return """
+        (() => {
+          const style = document.createElement('style');
+          style.textContent = \(literal);
+          const viewport = document.createElement('meta');
+          viewport.name = 'viewport';
+          viewport.content = 'width=device-width, initial-scale=1';
+          const place = () => {
+            if (!document.head) return false;
+            if (document.querySelector('meta[name="viewport" i]')) {
+              document.head.prepend(style);
+            } else {
+              document.head.prepend(viewport, style);
+            }
+            return true;
+          };
+          if (place() || !document.documentElement) return;
+          const observer = new MutationObserver(() => { if (place()) observer.disconnect(); });
+          observer.observe(document.documentElement, { childList: true });
+        })();
+        """
     }
 
     func start() {

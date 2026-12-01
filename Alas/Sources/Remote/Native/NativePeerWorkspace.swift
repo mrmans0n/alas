@@ -55,6 +55,78 @@ struct NativePeerWorkspace: Equatable {
             }
         }
 
+        /// The tab title, as the local diff and editor tabs name theirs.
+        var tabTitle: String {
+            let name = (path as NSString).lastPathComponent
+            return switch self {
+            case .diff(_, .staged): "\(name) (staged)"
+            case .diff, .file, .skill: name
+            case .commitDiff(_, let sha): "\(name) (\(sha.prefix(7)))"
+            case .stashDiff: "\(name) (stash)"
+            case .checkpointDiff: "\(name) (checkpoint)"
+            }
+        }
+
+        /// The icon its local tab kind uses.
+        var tabIconName: String {
+            switch self {
+            case .diff, .commitDiff: "diff"
+            case .file, .skill: "code"
+            case .stashDiff: "archivebox"
+            case .checkpointDiff: "clock.arrow.circlepath"
+            }
+        }
+
+        /// `tabs` with `document` appended, unless it is already one of them.
+        static func opening(_ document: Self, in tabs: [Self]) -> [Self] {
+            tabs.contains(document) ? tabs : tabs + [document]
+        }
+
+        /// What shows once `document` closes: the tab before it, else the new
+        /// first one, else nothing (the session underneath).
+        static func closing(_ document: Self, in tabs: [Self]) -> (remaining: [Self], next: Self?) {
+            guard let index = tabs.firstIndex(of: document) else { return (tabs, nil) }
+            var remaining = tabs
+            remaining.remove(at: index)
+            return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
+        }
+
+        /// `tabs` and the `shown` document after the host's stash list changed:
+        /// a stash diff follows its stash to a new ref, and closes once the
+        /// stash is gone.
+        static func followingStashes(
+            _ tabs: [Self], showing shown: Self?, listed: [GitStash]
+        ) -> (tabs: [Self], shown: Self?) {
+            following(tabs, showing: shown) { tab in
+                guard case .stashDiff(let file, let stash) = tab else { return tab }
+                return listed.first { $0.sha == stash.sha }.map { .stashDiff(file: file, stash: HostStashRef($0)) }
+            }
+        }
+
+        /// `tabs` and the `shown` document after the host's checkpoints
+        /// changed: a deleted checkpoint's diffs close.
+        static func followingCheckpoints(
+            _ tabs: [Self], showing shown: Self?, listed: Set<CheckpointID>
+        ) -> (tabs: [Self], shown: Self?) {
+            following(tabs, showing: shown) { tab in
+                guard case .checkpointDiff(_, let id) = tab else { return tab }
+                return listed.contains(id) ? tab : nil
+            }
+        }
+
+        /// `tabs` and `shown`, each passed through `follow`, which moves a
+        /// document or drops it (nil). A dropped `shown` hands over as
+        /// `closing` does, to a neighbour already followed; nil shows nothing.
+        private static func following(
+            _ tabs: [Self], showing shown: Self?, by follow: (Self) -> Self?
+        ) -> (tabs: [Self], shown: Self?) {
+            let followed = tabs.compactMap(follow)
+            guard let shown else { return (followed, nil) }
+            if let kept = follow(shown) { return (followed, kept) }
+            guard let index = tabs.firstIndex(of: shown) else { return (followed, nil) }
+            return (followed, tabs[..<index].compactMap(follow).last ?? followed.first)
+        }
+
         var path: String {
             switch self {
             case .diff(let path, _), .commitDiff(let path, _), .file(let path), .checkpointDiff(let path, _): path

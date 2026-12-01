@@ -96,6 +96,10 @@ function createWindow() {
     icon: path.join(__dirname, "icon.png"),
     autoHideMenuBar: true,
     backgroundColor: "#1e1e1e",
+    // No system title bar: the window controls sit, see-through, in the page's
+    // top bar, which reserves their room with env(titlebar-area-*) and drags the window.
+    titleBarStyle: "hidden",
+    titleBarOverlay: { color: "#00000000", symbolColor: "#c9d1d9", height: 44 },
     webPreferences: { preload: path.join(__dirname, "preload.js") },
   });
   if (config.maximized) win.maximize();
@@ -127,6 +131,14 @@ function createWindow() {
     showSetup(`Couldn't reach ${new URL(url).host} (${description}). Check that alas-host is running there.`);
   });
   contents.on("context-menu", (_event, params) => showContextMenu(contents, params));
+  // Without a title bar there is no menu bar to reveal, so Alt pressed and
+  // released on its own opens the menu under the top bar instead.
+  let altAlone = false;
+  contents.on("before-input-event", (_event, input) => {
+    if (input.key !== "Alt") altAlone = false;
+    else if (input.type === "keyDown") altAlone = !input.control && !input.shift && !input.meta;
+    else if (altAlone && process.platform !== "darwin") Menu.getApplicationMenu().popup({ window: win, x: 8, y: 44 });
+  });
 
   connect(launchTarget || parseTarget(config.origin || DEFAULT_ORIGIN));
 }

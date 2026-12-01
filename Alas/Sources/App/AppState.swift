@@ -4425,6 +4425,7 @@ final class AppState {
                 }
                 state.workspaces.removeAll { $0.id == workspaceID }
                 for index in state.checkouts.indices where state.checkouts[index].workspaceID == workspaceID {
+                    state.checkouts[index].formerWorkspaceID = state.checkouts[index].formerWorkspaceID ?? workspaceID
                     state.checkouts[index].workspaceID = nil
                 }
             }

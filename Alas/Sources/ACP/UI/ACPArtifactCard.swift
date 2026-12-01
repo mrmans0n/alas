@@ -3,7 +3,7 @@ import SwiftUI
 /// The transcript row for one published artifact Version.
 struct ACPArtifactCard: View {
     let reference: ACPArtifactReference
-    /// Nil hides Open (a child or a peer transcript).
+    /// Nil hides Open (a child, or a peer that does not send its artifacts).
     var onOpen: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale

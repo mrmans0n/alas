@@ -11,9 +11,10 @@ const SHELL_ASSETS = [
   "/peer-icons.js?v=1",
   "/hub-registry.js?v=8",
   "/hub-links.js?v=3",
-  "/visual-aid.js?v=8",
+  "/visual-aid.js?v=9",
   "/transcript-markdown.js?v=2",
   "/turn-changes.js?v=1",
+  "/artifacts.js?v=1",
   "/peer-console.js?v=1",
   "/terminals.js?v=10",
   // terminals.js loads these on first use; cached so a cached shell can still open a reachable host's terminals.
