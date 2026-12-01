@@ -77,13 +77,19 @@ extension AppState {
         // Manual steps need no helper: with no check to run, they show right away.
         if steps.contains(where: { $0.check != nil }) {
             let vm = VMIdentity.parse(recordID: recordID)
-            guard await vmManager.waitForSetupHelper(recordID: recordID), isCurrentVMSignInRun(recordID, run),
-                  let client = vmManager.guestClient(for: vm.worktree, guest: vm.guest) else { return }
-            for step in steps {
-                guard let check = step.check else { continue }
-                let result = try? await client.run(check, timeoutSeconds: Self.vmSignInCheckTimeoutSeconds)
-                guard isCurrentVMSignInRun(recordID, run) else { return }
-                checks[step.id] = result.map { $0.timedOut ? .timedOut : ($0.exitCode == 0 ? .passed : .failed) } ?? .failed
+            let helperReady = await vmManager.waitForSetupHelper(recordID: recordID)
+            guard isCurrentVMSignInRun(recordID, run) else { return }
+            if helperReady, let client = vmManager.guestClient(for: vm.worktree, guest: vm.guest) {
+                for step in steps {
+                    guard let check = step.check else { continue }
+                    let result = try? await client.run(check, timeoutSeconds: Self.vmSignInCheckTimeoutSeconds)
+                    guard isCurrentVMSignInRun(recordID, run) else { return }
+                    checks[step.id] = result.map { $0.timedOut ? .timedOut : ($0.exitCode == 0 ? .passed : .failed) } ?? .failed
+                }
+            } else {
+                // The helper never answered, though this run is still the VM's: its checks count as
+                // timed out, so the steps and "Check again" stay in the tab instead of `.checking`.
+                for step in steps where step.check != nil { checks[step.id] = .timedOut }
             }
         }
         vmSignInChecks[recordID] = checks
