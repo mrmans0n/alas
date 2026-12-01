@@ -198,7 +198,7 @@ public final class ArtifactLibrary {
                         sessionId: String?) async throws -> ArtifactPublication {
         let publication = try await store.publish(
             relativePath: relativePath, file: file, title: title, note: note, sessionId: sessionId, at: Date())
-        await reload()
+        await reloadAfterPublish()
         return publication
     }
 
@@ -207,8 +207,16 @@ public final class ArtifactLibrary {
                         sessionId: String?) async throws -> ArtifactPublication {
         let publication = try await store.publish(
             relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: Date())
-        await reload()
+        await reloadAfterPublish()
         return publication
+    }
+
+    /// `reload`, and a folder on a Machine is scanned even when the index did not
+    /// change: it has no watcher, so a publish is when it catches up.
+    private func reloadAfterPublish() async {
+        let before = artifacts
+        await reload()
+        if remoteFolder != nil, artifacts == before { await refreshFolder() }
     }
 
     /// Throws `ArtifactPublishError.notFound` for an unknown path.

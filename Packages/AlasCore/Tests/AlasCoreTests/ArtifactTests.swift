@@ -1200,6 +1200,27 @@ private final class HashCounter: @unchecked Sendable {
         #expect(library.workingCopyStates["a.html"] == .same)
     }
 
+    /// A Machine folder has no watcher: even a publish that changes nothing scans it.
+    @Test func anUnchangedPublishOnAMachineRescansTheFolder() async throws {
+        let fixture = try ArtifactStoreFixture()
+        let folder = try ArtifactScratchFolder()
+        defer {
+            fixture.remove()
+            folder.remove()
+        }
+        let library = ArtifactLibrary(ownerKey: "owner", store: fixture.store, remoteRunner: localShell)
+        try folder.write("a.html", "one", at: 1)
+        _ = try await library.publish(relativePath: "a.html", bytes: Data("one".utf8), title: nil, note: nil, sessionId: nil)
+        library.attachFolder(machineURL(folder.url))
+        await library.refreshFolder()
+        #expect(library.folder.entries.map(\.path) == ["a.html"])
+        try folder.write("b.html", "b", at: 2)
+        let publication = try await library.publish(
+            relativePath: "a.html", bytes: Data("one".utf8), title: nil, note: nil, sessionId: nil)
+        #expect(publication.unchanged)
+        #expect(library.folder.entries.map(\.path) == ["b.html", "a.html"])
+    }
+
     @Test func anUnreachableMachineKeepsWhatIsShown() async throws {
         let fixture = try ArtifactStoreFixture()
         let folder = try ArtifactScratchFolder()
