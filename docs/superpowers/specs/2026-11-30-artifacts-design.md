@@ -136,9 +136,11 @@ CLI's remote tool scope. Alas reads the file on the Machine with the
 contained, bounded read (`RemotePathContainment.containedRead`) capped at
 `RemoteWorktreeFileAccess.maxFileBytes`, so containment, the symlink refusal
 and file types are checked on the Machine by the same script that reads the
-bytes. The stored path is the one the agent sent: a folder symlink inside
-the Artifacts Folder is not resolved, though the file is always inside the
-folder and never a final symlink.
+bytes. On a Machine every symlink below the Artifacts Folder is refused, not
+only a final one: a folder symlink is `symlink`, or `outside_artifacts_folder`
+when it leads out of the folder. The stored path is therefore the file's path
+on disk, which the folder listing shows. A missing Artifacts Folder is
+`not_found`, as locally.
 
 `ALAS_ARTIFACTS_DIR` holds the real path on the Machine for Machine agents,
 Machine worktree terminals, terminals an agent creates over SSH, and SSH

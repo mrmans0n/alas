@@ -1609,7 +1609,7 @@ private actor LocalShellMachine {
             let script = RemotePath.stripping(
                 host: host,
                 in: RemotePathContainment.containedReadScript(
-                    path: target, worktreeRoot: folder, maxBytes: maxBytes, followingFinalSymlink: false,
+                    path: target, worktreeRoot: folder, maxBytes: maxBytes, refusingSymlinks: true,
                     missingRootIsMissing: true))
             let result = try await Process.runData("/bin/sh", args: ["-c", script])
             await self.record(result.stdout.count)
@@ -1727,6 +1727,8 @@ private struct MachineArtifactsFixture {
         ("keys/id", "outside_artifacts_folder", true),
         ("keys", "symlink", true),
         ("reports-link", "symlink", true),
+        ("reports-link/file.html", "symlink", true),
+        ("reports-link/q3.md", "symlink", true),
         ("link.html", "symlink", true),
         ("missing.html", "not_found", true),
         ("reports", "unreadable", true),

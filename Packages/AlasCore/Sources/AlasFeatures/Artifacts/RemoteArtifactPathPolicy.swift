@@ -13,12 +13,13 @@ public typealias RemoteArtifactRead = @Sendable (_ host: String, _ path: String,
 /// the spelling; the Machine checks containment, symlinks and the file type
 /// physically in the same script that reads the bytes.
 public enum RemoteArtifactPathPolicy {
-    /// `RemotePathContainment.containedRead` by the rules of a local publish:
-    /// a final symlink is `.symlink` wherever it points, and a folder that
-    /// does not exist means the file does not either.
+    /// `RemotePathContainment.containedRead` by the rules of a local publish,
+    /// and stricter: a symlink in any component below the folder is
+    /// `.symlink`, so the stored path is the one the folder listing shows; a
+    /// folder that does not exist means the file does not either.
     public static let sshRead: RemoteArtifactRead = { host, path, folder, maxBytes in
         try await RemotePathContainment.containedRead(
-            host: host, path: path, worktreeRoot: folder, maxBytes: maxBytes, followingFinalSymlink: false,
+            host: host, path: path, worktreeRoot: folder, maxBytes: maxBytes, refusingSymlinks: true,
             missingRootIsMissing: true)
     }
 
@@ -28,7 +29,9 @@ public enum RemoteArtifactPathPolicy {
     }
 
     public struct Resolved: Equatable, Sendable {
-        /// Relative to the Artifacts Folder, as the caller spelled it.
+        /// Relative to the Artifacts Folder, as the caller spelled it: the
+        /// read refuses a symlinked folder, so this is the path on disk (up to
+        /// letter case, on a case-insensitive Machine).
         public let relativePath: String
         /// Virtual, like the folder.
         public let path: String

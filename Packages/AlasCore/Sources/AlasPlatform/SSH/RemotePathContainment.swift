@@ -149,33 +149,44 @@ public enum RemotePathContainment: Sendable {
     /// remote-side helper program doing `openat`-per-component plus
     /// `O_NOFOLLOW`, which is out of scope here.
     ///
-    /// `followingFinalSymlink: false` resolves only the parent and checks the
-    /// last component itself, so a symlink there is `.symlink` whatever it
-    /// points at (a directory, or outside the root). `missingRootIsMissing`
-    /// reports a root that does not exist as `.missing` instead of `.unreadable`.
-    /// The defaults keep the behavior worktree file reads rely on.
+    /// `refusingSymlinks` refuses a symlink in any component of `path` below
+    /// `worktreeRoot` as `.symlink`: the last one before anything is followed,
+    /// whatever it points at; the others once containment holds, so a folder
+    /// symlink out of the root is still `.outsideWorktree`. `path` must be
+    /// lexically inside `worktreeRoot`, as `containedRead` makes it.
+    /// `missingRootIsMissing` reports a root that does not exist as `.missing`
+    /// instead of `.unreadable`. The defaults keep the behavior worktree file
+    /// reads rely on.
     public static func containedReadScript(
-        path: String, worktreeRoot: String, maxBytes: Int, followingFinalSymlink: Bool = true,
+        path: String, worktreeRoot: String, maxBytes: Int, refusingSymlinks: Bool = false,
         missingRootIsMissing: Bool = false
     ) -> String {
-        let probeTarget = followingFinalSymlink ? path : (path as NSString).deletingLastPathComponent
-        let probe = containmentExcludingGitProbeCommand(path: probeTarget, worktreeRoot: worktreeRoot)
+        let probe = containmentExcludingGitProbeCommand(path: path, worktreeRoot: worktreeRoot)
         // `containmentExcludingGitProbeCommand` ends in `exit 0` on success
         // with `$full_phys` holding the resolved, contained, non-`.git`
         // path. Splice the read logic in place of that final `exit 0` so it
         // runs in the SAME shell, against the SAME `full_phys` variable,
         // rather than a separate script/round trip.
-        var probeWithoutFinalExit = probe.hasSuffix("exit 0")
+        var script = probe.hasSuffix("exit 0")
             ? String(probe.dropLast("exit 0".count))
             : probe
-        if !followingFinalSymlink {
-            // The last component joins the resolved parent unresolved, so the
-            // `[ -L ]` below sees it as it is.
-            let name = SSHCommand.shellQuote((path as NSString).lastPathComponent)
-            probeWithoutFinalExit += "case \(name) in .[Gg][Ii][Tt]) exit 7 ;; esac; full_phys=\"$full_phys\"/\(name); "
+        if refusingSymlinks, path.hasPrefix(worktreeRoot + "/") {
+            var components: [String] = []
+            var current = worktreeRoot
+            for name in path.dropFirst(worktreeRoot.count + 1).split(separator: "/") {
+                current += "/" + name
+                components.append(SSHCommand.shellQuote(current))
+            }
+            if let last = components.popLast() {
+                script = "[ -L \(last) ] && exit 8; " + script
+            }
+            if !components.isEmpty {
+                script += "for component in \(components.joined(separator: " ")); do "
+                    + "[ -L \"$component\" ] && exit 8; done; "
+            }
         }
         if missingRootIsMissing {
-            probeWithoutFinalExit = "[ -d \(SSHCommand.shellQuote(worktreeRoot)) ] || exit 13; " + probeWithoutFinalExit
+            script = "[ -d \(SSHCommand.shellQuote(worktreeRoot)) ] || exit 13; " + script
         }
         // Reads ONE byte past `maxBytes`: `stat`'s size header can go stale
         // if the file grows between it and this `head` call (a concurrently
@@ -193,7 +204,7 @@ public enum RemotePathContainment: Sendable {
         // indefinitely waiting for a writer that will never come, stalling
         // this request (and, since the connection serializes messages, every
         // later one) until the process watchdog eventually kills it.
-        return probeWithoutFinalExit + """
+        return script + """
         [ -L "$full_phys" ] && exit 8; \
         [ -d "$full_phys" ] && exit 9; \
         [ -e "$full_phys" ] || exit 10; \
@@ -210,7 +221,7 @@ public enum RemotePathContainment: Sendable {
     /// so an oversized file never gets fully read remotely just to be told
     /// "too large".
     public static func containedRead(
-        host: String, path: String, worktreeRoot: String, maxBytes: Int, followingFinalSymlink: Bool = true,
+        host: String, path: String, worktreeRoot: String, maxBytes: Int, refusingSymlinks: Bool = false,
         missingRootIsMissing: Bool = false
     ) async throws -> ContainedReadOutcome {
         let target = try lexicallyResolveInsideWorktree(path: path, worktreeRoot: worktreeRoot)
@@ -218,7 +229,7 @@ public enum RemotePathContainment: Sendable {
             host: host, cwd: nil,
             command: containedReadScript(
                 path: target, worktreeRoot: worktreeRoot, maxBytes: maxBytes,
-                followingFinalSymlink: followingFinalSymlink, missingRootIsMissing: missingRootIsMissing))
+                refusingSymlinks: refusingSymlinks, missingRootIsMissing: missingRootIsMissing))
         if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
             throw RemoteFileAccessError.connectionFailed(result.stderr)
         }
