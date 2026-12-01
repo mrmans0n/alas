@@ -277,6 +277,8 @@ a:hover { color: var(--accent-hover); }
 
 /* ---- Composer / drive bar ---- */
 #drivebar { flex: 0 0 auto; padding: 8px 12px calc(10px + env(safe-area-inset-bottom)); background: var(--bg-bar); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: inset 0 0.5px 0 var(--line); }
+#agent-issue { max-height: 30vh; overflow-y: auto; white-space: pre-line; }
+#agent-issue .change-action { margin-left: 4px; }
 /* Take-over PILL: a compact, no-typing way to grab the lease. Sits above the
    always-present composer (the composer itself also auto-takes on any action). */
 #takeover { display: block; margin: 0 auto 8px; padding: 7px 16px; border: none; border-radius: 999px; background: color-mix(in oklab, var(--accent) 16%, transparent); box-shadow: inset 0 0 0 0.5px color-mix(in oklab, var(--accent) 55%, transparent); color: var(--fg); font-size: 13px; font-weight: 600; cursor: pointer; }

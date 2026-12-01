@@ -263,6 +263,11 @@ function onActiveOpen() {
 
 function onActiveClose() {
   failCreateOnDisconnect();
+  // A dropped socket may have lost an install request: offer Install again once
+  // back (a host still installing clears the issue in its next session config),
+  // and disable it until then.
+  adapterInstallRequested = null;
+  renderConfigAffordances();
   sideQuestionDisconnected();
   staleSends();
   terminals.disconnected();
@@ -679,6 +684,10 @@ function renderSessions(sessions) {
   const sections = filterVisibleSections(allSections);
   renderRepoFilterCounts(allSections);
   sections.forEach(section => list.appendChild(renderSection(section)));
+  // Projects show here once they have a session, so a fresh host would
+  // otherwise list nothing at all.
+  if (!allSections.length) list.append(el("p", "placeholder-card", "No sessions yet. Start one with New session."));
+  else if (!sections.length) list.append(el("p", "placeholder-card", "No sessions match."));
   if (currentSession) { setDetailTitle(currentSession); updateChangesTabBadge(); }
   markCurrentSession();
 }
@@ -6996,10 +7005,41 @@ function renderConfigAffordances() {
   const issue = cfg && cfg.agentIssue;
   $("agent-issue").textContent = issue ? issue.message : "";
   $("agent-issue").classList.toggle("hidden", !issue);
+  if (issue && offersAdapterInstall(issue)) $("agent-issue").append(" ", adapterInstallButton(issue));
   renderConfigSheet();
   renderUsage();
   renderSlash();
   renderQueue();
+}
+
+// A missing adapter Alas manages, on a host that installs it, as the phone offers.
+// ponytail: mirrors ACPManagedAdapterDescriptor's agents; a new managed agent shows no Install until added here.
+let adapterInstallRequested = null;   // "<sessionId>\n<issue message>" while that install runs
+
+function offersAdapterInstall(issue) {
+  const session = listedSessions.get(currentSession);
+  // Not for a session a gateway relays (`serverId`): the host relays the request only to a
+  // peer that serves it, and hello doesn't say which peers do, so the click could be dropped.
+  return issue.kind === "needsSetup" && !!session && !session.serverId
+    && ["claude", "codex", "pi"].includes(session.agentId)
+    && activeCapabilities().includes("peerAdapterInstall.v1");
+}
+
+function adapterInstallButton(issue) {
+  const key = currentSession + "\n" + issue.message;
+  const installing = adapterInstallRequested === key;
+  const button = el("button", "change-action", installing ? "Installing…" : "Install");
+  button.type = "button";
+  // A send while reconnecting is dropped; marking it would leave "Installing…" for good.
+  const online = () => (links.activeLink() || {}).state === "online";
+  button.disabled = installing || !online();
+  button.onclick = () => {
+    if (!online()) return;
+    adapterInstallRequested = key;
+    send({ type: "installAdapter", sessionId: currentSession });
+    renderConfigAffordances();
+  };
+  return button;
 }
 
 // --- Context usage ring (mirrors ACPContextUsageButton) ---

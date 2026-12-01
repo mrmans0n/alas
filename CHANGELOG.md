@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Claude's Artifact tool.** Claude sessions now start with Claude Code's own Artifact tool on and its browser auto-open off, unless `CLAUDE_CODE_ARTIFACT` or `CLAUDE_CODE_ARTIFACT_AUTO_OPEN` is already set. Claude is told to keep using Alas artifacts and to use its Artifact tool, which publishes to claude.ai, only when you ask for a link to share.
 - **Artifacts on iPhone, the web and paired Macs.** An artifact card in a session transcript now opens the artifact on iPhone, in the web client and in a paired Mac's transcript when the host supports it: HTML in the visual-aid sandbox, Markdown rendered, images as images, and anything else by title and size. Versions over 4 MiB ask you to open them on the Mac. A full HTML document without styles of its own now reads in the theme's text color everywhere.
 
 ## [0.24.13] - 2026-12-01
