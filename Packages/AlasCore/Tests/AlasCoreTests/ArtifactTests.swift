@@ -408,8 +408,9 @@ private struct ArtifactScratchFolder {
         }
     }
 
-    /// A folder that is there but cannot be entered is a failure, not a missing file.
-    @Test func aFolderThatCannotBeEnteredFails() async throws {
+    /// A folder that is there but cannot be entered is a failure, not a
+    /// missing file. Root enters any folder.
+    @Test(.enabled(if: getuid() != 0)) func aFolderThatCannotBeEnteredFails() async throws {
         let fixture = try ArtifactFolderFixture()
         let fileManager = FileManager.default
         try fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: fixture.folder.path)
@@ -1213,7 +1214,9 @@ private final class HashCounter: @unchecked Sendable {
         await library.refreshFolder()
         #expect(library.workingCopyStates["a.html"] == .edited)
         #expect(machine.reads == reads + 1)
-        // Unreadable once, then readable with the same size and modification time: read again.
+        // Unreadable once, then readable with the same size and modification
+        // time: read again. Root reads a mode-0 file, so it can't be made unreadable.
+        guard getuid() != 0 else { return }
         try folder.write("a.html", "one", at: 3)
         let path = folder.url.appendingPathComponent("a.html").path
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
