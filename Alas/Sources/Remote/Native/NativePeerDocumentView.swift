@@ -537,6 +537,9 @@ struct NativePeerReviewView: View {
     let selection: NativePeerReviewSelection
     var codeFontFamily: String = ""
     var codeFontSize: CGFloat = 13
+    /// The client's review openings while this review is on screen, nil while
+    /// it is hidden behind another tab: each change reads the host again.
+    var openings: Int?
     let onClose: () -> Void
 
     private enum DiffLoad {
@@ -628,6 +631,11 @@ struct NativePeerReviewView: View {
         // diff event if that bites. Until then the refresh button reloads.
         .task(id: DiffLoadKey(target: review?.summary.record.target, generation: reloadGeneration)) {
             await loadDiff()
+        }
+        // Kept mounted behind other tabs, a review reads the host again when
+        // it returns, as Reload does, so the composer keeps its text.
+        .onChange(of: openings) { _, openings in
+            if openings != nil { reloadGeneration += 1 }
         }
     }
 

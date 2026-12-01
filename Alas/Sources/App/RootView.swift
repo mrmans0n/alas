@@ -478,7 +478,7 @@ struct RootView: View {
         if let hosts = client.hosts {
             ForEach(client.reviewTabs, id: \.tabKey) { review in
                 let shown = client.openedReview?.tabKey == review.tabKey
-                peerReviewView(review, hosts: hosts, client: client)
+                peerReviewView(review, hosts: hosts, openings: shown ? client.reviewOpenings : nil, client: client)
                     .opacity(shown ? 1 : 0)
                     .allowsHitTesting(shown)
                     .disabled(!shown)
@@ -489,13 +489,14 @@ struct RootView: View {
     }
 
     private func peerReviewView(
-        _ review: NativePeerReviewSelection, hosts: NativePeerHosts, client: NativePeerSessions
+        _ review: NativePeerReviewSelection, hosts: NativePeerHosts, openings: Int?, client: NativePeerSessions
     ) -> some View {
         NativePeerReviewView(
             hosts: hosts,
             selection: review,
             codeFontFamily: state.config.code.fontFamily,
             codeFontSize: CGFloat(state.config.code.fontSize),
+            openings: openings,
             onClose: { client.closeReviewTab() }
         )
         // A new review starts from fresh state, so a reply to the
@@ -508,7 +509,7 @@ struct RootView: View {
         if let review = client.openedReview {
             // A review tab draws in `peerReviewTabs`; one without a tab draws here.
             if let hosts = client.hosts, !client.reviewTabs.contains(where: { $0.tabKey == review.tabKey }) {
-                peerReviewView(review, hosts: hosts, client: client)
+                peerReviewView(review, hosts: hosts, openings: client.reviewOpenings, client: client)
             } else {
                 Color.clear
             }

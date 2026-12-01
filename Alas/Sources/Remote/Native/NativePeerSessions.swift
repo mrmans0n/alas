@@ -396,6 +396,9 @@ final class NativePeerSessions {
     private var hostFileRefusals: [NativePeerHostFile: String] = [:]
     /// A host review opened over the center pane, as a document is.
     private(set) var openedReview: NativePeerReviewSelection?
+    /// Bumped each time a review is opened or its tab selected, so a review
+    /// kept mounted behind other tabs reads the host again when it returns.
+    private(set) var reviewOpenings = 0
     /// A host commit opened in the commit editor over the center pane.
     private(set) var openedCommitEditor: NativePeerCommitEditorSelection?
     /// A host file's history opened over the center pane, its selected row's diff the open document.
@@ -2209,6 +2212,7 @@ final class NativePeerSessions {
         openedFileHistory = nil
         openedWebPreview = nil
         openedReview = NativePeerReviewSelection(serverId: serverId, worktree: worktree, sessionID: sessionID)
+        reviewOpenings += 1
     }
 
     /// Selects the host worktree, then opens its review `sessionID`, as a
