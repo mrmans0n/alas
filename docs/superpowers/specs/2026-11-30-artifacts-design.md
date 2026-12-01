@@ -300,6 +300,11 @@ set. Alas sets `CLAUDE_CODE_ARTIFACT=1` and `CLAUDE_CODE_ARTIFACT_AUTO_OPEN=0`
 in the Claude adapter's launch environment, each only when the user has not
 set it. The preamble says Alas artifacts are local and Claude's publish to
 claude.ai, so the agent uses Claude's only when the user asks for a link.
+`ACPClaudeLaunchPolicy` holds the rule; `ACPSessionManager` applies it next
+to the launch controls on every attach. A value in the agent's settings
+(`extraEnv`) or in Alas's own environment counts as set; for an SSH launch
+only `extraEnv` counts. Claude Code applies its settings files' `env` after
+the process environment, so a value there still wins.
 
 Check on a live session before shipping: the three tools appear in the init
 tool list, a publish renders as an ordinary tool call with its link, no
