@@ -53,6 +53,12 @@ struct VMFirstBootSetup {
         do {
             result = try await runPlaybook(recordID, playbook)
         } catch {
+            // Checked first: a run that couldn't be stopped is never just interrupted.
+            if error is VMPlaybookRunner.StopFailed {
+                return .failed(VMSetupFailure(
+                    exitCode: nil, timedOut: false,
+                    summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again."))
+            }
             if error is TakenOver || error is CancellationError || manager.runningVMs[recordID] == nil {
                 return .interrupted
             }

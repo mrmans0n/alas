@@ -22,6 +22,8 @@ struct VMPlaybookRunnerTests {
         var running = true
         /// Thrown by the launcher's start command.
         var startError: (any Error)?
+        /// What the launcher's stop command exits with.
+        var stopExitCode: Int32 = 0
     }
 
     private func guest(_ fake: Guest) -> VMPlaybookGuest {
@@ -30,7 +32,8 @@ struct VMPlaybookRunnerTests {
             run: { command, _ in
                 fake.commands.append(command)
                 if command.hasSuffix(" start"), let error = fake.startError { throw error }
-                return VMGuestRunResult(exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false)
+                let exitCode = command.hasSuffix(" stop") ? fake.stopExitCode : 0
+                return VMGuestRunResult(exitCode: exitCode, stdout: "", stderr: "", truncated: false, timedOut: false)
             },
             isRunning: { fake.running })
     }
@@ -136,6 +139,27 @@ struct VMPlaybookRunnerTests {
         #expect(runner.progress["vm"] == nil)
     }
 
+    /// A listed file swapped for a symlink out of the source after resolution is never copied
+    /// into the VM-visible share, and the run leaves nothing there.
+    @Test func aPlaybookFileSwappedForAnEscapingSymlinkIsNeverStaged() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fake = Guest()
+        let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
+        let outside = root.appendingPathComponent("secret.yml")
+        try Data("- hosts: localhost\n".utf8).write(to: outside)
+        let listed = source.appendingPathComponent("roles/My Role/tasks/main.yml")
+        try FileManager.default.removeItem(at: listed)
+        try FileManager.default.createSymbolicLink(at: listed, withDestinationURL: outside)
+
+        await #expect(throws: VMPlaybookRunner.StartFailed.self) {
+            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+        }
+        #expect(fake.commands.isEmpty)
+        let staging = transfer.appendingPathComponent(".alas-provision", isDirectory: true)
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []).isEmpty)
+    }
+
     /// A run cancelled while it fetched uv returns to a VM that may have started again: the
     /// staging is the newer run's, so it touches nothing and sends nothing.
     @Test func aRunCancelledWhileFetchingUVLeavesTheStagingAlone() async throws {
@@ -162,7 +186,9 @@ struct VMPlaybookRunnerTests {
         #expect(runner.progress["vm"] == nil)
     }
 
-    enum Ending: CaseIterable { case cancelledWhileStarting, cancelled, deadline, vmStopped }
+    enum Ending: CaseIterable {
+        case cancelledWhileStarting, cancelled, deadline, vmStopped, cancelledButStopFails, deadlineButStopFails
+    }
 
     /// A run that doesn't end by itself is stopped in the guest, unless the VM itself is gone.
     @Test(arguments: Ending.allCases)
@@ -174,11 +200,12 @@ struct VMPlaybookRunnerTests {
         var clock = Date(timeIntervalSince1970: 0)
         runner.now = { clock }
         if ending == .cancelledWhileStarting { fake.startError = CancellationError() }
+        if ending == .cancelledButStopFails || ending == .deadlineButStopFails { fake.stopExitCode = 1 }
         runner.sleep = { _ in
             switch ending {
             case .cancelledWhileStarting: Issue.record("A run that never started was polled")
-            case .cancelled: throw CancellationError()
-            case .deadline: clock = clock.addingTimeInterval(2 * 60 * 60)
+            case .cancelled, .cancelledButStopFails: throw CancellationError()
+            case .deadline, .deadlineButStopFails: clock = clock.addingTimeInterval(2 * 60 * 60)
             case .vmStopped: fake.running = false
             }
         }
@@ -192,6 +219,8 @@ struct VMPlaybookRunnerTests {
             #expect(error is CancellationError)
         case (.deadline, .success(let result)): #expect(result.timedOut && result.exitCode == nil)
         case (.vmStopped, .failure(let error)): #expect((error as? VMGuestClient.Failure) == .stopped)
+        case (.cancelledButStopFails, .failure(let error)), (.deadlineButStopFails, .failure(let error)):
+            #expect(error is VMPlaybookRunner.StopFailed)
         default: Issue.record("Unexpected outcome \(outcome) for \(ending)")
         }
         #expect(fake.commands.last?.hasSuffix("provision.sh' stop") == (ending != .vmStopped))

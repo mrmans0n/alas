@@ -48,6 +48,14 @@ final class VMPlaybookRunner {
         var errorDescription: String? { message }
     }
 
+    /// The run had to end (cancelled, timed out, or failed), but the guest couldn't stop it: the
+    /// detached playbook may still be changing the VM.
+    struct StopFailed: LocalizedError {
+        var errorDescription: String? {
+            "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again."
+        }
+    }
+
     /// Runs in progress, by registry id.
     private(set) var progress: [String: Progress] = [:]
 
@@ -98,22 +106,23 @@ final class VMPlaybookRunner {
                         summary: code == 0 ? nil : VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
                 }
                 if now().timeIntervalSince(started) >= deadline {
-                    await stop(launcher, in: guest)
+                    guard await stop(launcher, in: guest) else { throw StopFailed() }
                     return VMPlaybookResult(
                         exitCode: nil, timedOut: true,
                         summary: VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
                 }
             }
         } catch {
-            if guest.isRunning() { await stop(launcher, in: guest) }
+            if error is StopFailed { throw error }
+            if guest.isRunning(), !(await stop(launcher, in: guest)) { throw StopFailed() }
             if Task.isCancelled || (error as? VMGuestClient.Failure) == .cancelled { throw CancellationError() }
             throw error
         }
     }
 
-    /// Unstructured, so a cancelled run still reaches the guest.
-    private func stop(_ launcher: String, in guest: VMPlaybookGuest) async {
-        await Task { _ = try? await guest.run("\(launcher) stop", 30) }.value
+    /// Unstructured, so a cancelled run still reaches the guest. Whether the guest stopped it.
+    private func stop(_ launcher: String, in guest: VMPlaybookGuest) async -> Bool {
+        await Task { (try? await guest.run("\(launcher) stop", 30))?.exitCode == 0 }.value
     }
 
     /// Copies the run's files into `<transfer>/.alas-provision/<runID>/`, removing earlier runs.
@@ -128,33 +137,49 @@ final class VMPlaybookRunner {
         let staging = guest.transferHost.appendingPathComponent(Self.stagingDirectory, isDirectory: true)
         try? fm.removeItem(at: staging)
         let host = staging.appendingPathComponent(runID, isDirectory: true)
+        do {
+            try stageFiles(playbook, from: source, into: host, uv: uv, resources: resources, context: context, guest: guest.guest)
+        } catch {
+            // Nothing of a run that can't start stays in the VM-visible share.
+            try? fm.removeItem(at: host)
+            throw error
+        }
+        return host
+    }
+
+    private func stageFiles(
+        _ playbook: VMPlaybook, from source: URL, into host: URL, uv: URL, resources: URL, context: VMPlaybookContext,
+        guest: VMGuestOS
+    ) throws {
+        let fm = FileManager.default
+        let changed = StartFailed(message: "The playbook changed while Alas was copying it. Run it again.")
         let files = host.appendingPathComponent("vm", isDirectory: true)
         try fm.createDirectory(at: files, withIntermediateDirectories: true)
         for path in playbook.files {
+            // Checked again here: the source may have changed while uv downloaded.
+            guard let file = RepoConfigStore.confinedRegularFile(
+                source.appendingPathComponent(path), under: source, checkout: nil) else { throw changed }
             let destination = files.appendingPathComponent(path)
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try fm.copyItem(at: source.appendingPathComponent(path).resolvingSymlinksInPath(), to: destination)
+            try Data(contentsOf: file).write(to: destination)
         }
         // The fingerprint was taken from the checkout earlier: run only the bytes it names.
-        let copied = VMPlaybookResolver.resolve(directory: files, checkout: nil, guest: guest.guest, runnerTag: runnerTag)
-        guard copied.playbook?.fingerprint == playbook.fingerprint else {
-            throw StartFailed(message: "The playbook changed while Alas was copying it. Run it again.")
-        }
+        let copied = VMPlaybookResolver.resolve(directory: files, checkout: nil, guest: guest, runnerTag: runnerTag)
+        guard copied.playbook?.fingerprint == playbook.fingerprint else { throw changed }
         try fm.copyItem(at: uv, to: host.appendingPathComponent("uv"))
         for name in ["provision.sh", "requirements.txt"] {
             try fm.copyItem(at: resources.appendingPathComponent(name), to: host.appendingPathComponent(name))
         }
         let env = """
-            ALAS_GUEST_OS='\(guest.guest.wireName)'
+            ALAS_GUEST_OS='\(guest.wireName)'
             ALAS_ENTRY='\(playbook.entry)'
             ALAS_RUNNER_ID='\(runnerID)'
             ALAS_PYTHON='\(VMPlaybookPins.python)'
 
             """
         try Data(env.utf8).write(to: host.appendingPathComponent("run.env"))
-        try JSONSerialization.data(withJSONObject: Self.variables(guest: guest.guest, context: context), options: [.sortedKeys])
+        try JSONSerialization.data(withJSONObject: Self.variables(guest: guest, context: context), options: [.sortedKeys])
             .write(to: host.appendingPathComponent("alas-vars.json"))
-        return host
     }
 
     static func variables(guest: VMGuestOS, context: VMPlaybookContext) -> [String: Any] {

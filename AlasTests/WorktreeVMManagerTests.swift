@@ -1786,6 +1786,27 @@ final class WorktreeVMManagerTests {
         #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
     }
 
+    /// A run the guest couldn't stop may still be changing the VM: never just interrupted, even
+    /// when its VM stopped since.
+    @Test func aRunTheGuestCouldNotStopIsAFailure() async throws {
+        try addRecord("/repo/a")
+        let manager = makeManager()
+        _ = try await manager.startVM(worktreeID: "/repo/a")
+        let setup = VMFirstBootSetup(
+            manager: manager, waitForHelper: { _ in true },
+            runPlaybook: { recordID, _ in
+                await manager.stopVM(worktreeID: recordID)
+                throw VMPlaybookRunner.StopFailed()
+            })
+
+        let outcome = await setup.run(recordID: "/repo/a", playbook: Self.playbook)
+
+        #expect(outcome == .playbookFailed(VMSetupFailure(
+            exitCode: nil, timedOut: false,
+            summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.")))
+        #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
+    }
+
     /// A run that lost the VM's setup to a later start, after waiting for the helper or during
     /// its playbook, neither runs the playbook nor takes a clean point in the VM started after it.
     @Test(arguments: [false, true])

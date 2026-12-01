@@ -212,7 +212,9 @@ extension AppState {
         vmPlaybookRuns[recordID] = run
         defer { if vmPlaybookRuns[recordID] == run { vmPlaybookRuns[recordID] = nil } }
         let result = await run.result
-        // A takeover cancels the run, which then ends as cancelled or with the guest's answer.
+        // A takeover cancels the run, which then ends as cancelled or with the guest's answer;
+        // a run the guest couldn't stop is reported as such either way.
+        if case .failure(let error) = result, error is VMPlaybookRunner.StopFailed { throw error }
         if vmTakenOver.contains(recordID) { throw VMFirstBootSetup.TakenOver() }
         return try result.get()
     }
