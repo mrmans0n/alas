@@ -696,7 +696,9 @@ private struct ArtifactStoreFixture {
         let staleInode = try Self.inode(of: stale)
         let race = LockRace()
         let finished = DispatchSemaphore(value: 0)
-        DispatchQueue.global().async {
+        // Its own thread: the global queue's few threads can all be blocked
+        // by other tests for longer than the wait below allows.
+        Thread.detachNewThread {
             race.finish(sawNewcomer: try? files.withLock { race.newcomerHolds })
             finished.signal()
         }
