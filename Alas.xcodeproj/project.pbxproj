@@ -350,6 +350,7 @@
 		295EF629FAAA46FCD6802F4E /* ScrollEventCapturingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E22E44126BAFC8F3B515BAC0 /* ScrollEventCapturingView.swift */; };
 		299AA8790F7FAED2FB84979C /* DeviceFrameFingerprintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 190659F6C9991F6D67200A4B /* DeviceFrameFingerprintTests.swift */; };
 		29B03005C017F3F40B4034B0 /* RepositoryImportServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB12D651DACE6AED9923BAC3 /* RepositoryImportServiceTests.swift */; };
+		29F36E14C5CB6E4C88B9DE78 /* VMPlaybookPins.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BE17EB598C7B7C6CF8B7996 /* VMPlaybookPins.swift */; };
 		2A0E3B915DF645A8545D9B0B /* SpacesManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51B868809675C4110044C92E /* SpacesManager.swift */; };
 		2A18F8265F467BF33AD69159 /* ProjectGitWatcherTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E3A9C194105E52A72293855 /* ProjectGitWatcherTests.swift */; };
 		2A19A7B4B392979989E25EC0 /* ACPDiffGenerator.swift in Sources */ = {isa = PBXBuildFile; fileRef = B71D8A91D3A2BD4A522DD9AD /* ACPDiffGenerator.swift */; };
@@ -1072,6 +1073,7 @@
 		8723FD954481CDFA5B2916DF /* RemoteStatusFingerprintTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF0CB94DB8949712B0274413 /* RemoteStatusFingerprintTests.swift */; };
 		873535DE3342024BD7AA057E /* ShortcutReservations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8942D0F47DBCFFB3549EE775 /* ShortcutReservations.swift */; };
 		8744A1DB40A1EC0D01D4C895 /* AlasGhostty.Config.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82F696636690652C48CE87D9 /* AlasGhostty.Config.swift */; };
+		8754BC16B5705A43CED3B8E6 /* VMProvision in Resources */ = {isa = PBXBuildFile; fileRef = 353143C22030512CA0084B14 /* VMProvision */; };
 		8774B56A03D474AF1B11FF08 /* WorkspaceCheckoutRemoteInvocationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9110E1C886ADC873C72C06E5 /* WorkspaceCheckoutRemoteInvocationTests.swift */; };
 		8775C1FD6CE74B0555D778A3 /* Carbon.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 8DD66F449B380BC74B373647 /* Carbon.framework */; };
 		87A20CF7F67C277344D97D45 /* RemoteQueueProjectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98DE51A11B5F4C7A84D715B4 /* RemoteQueueProjectionTests.swift */; };
@@ -1561,6 +1563,7 @@
 		C57BECCAC94025DB94D752B8 /* MergedReviewRequestTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1002ED416A96D64EC80B7AF /* MergedReviewRequestTests.swift */; };
 		C5B8A1CF2C3F457B29DB0ED5 /* NativePeerSessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EC7A7FADAE75035931404FA /* NativePeerSessionView.swift */; };
 		C5D023439B549F7372462F87 /* RemoteDeviceSharingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32F3227B0D65AC45A506E0F6 /* RemoteDeviceSharingSettings.swift */; };
+		C5EA766ECE107A83EDD30D9B /* VMUVCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = D235B0A1D80658DC7DAF4A2E /* VMUVCache.swift */; };
 		C63537C93AF87D90FC1AC4BB /* WorktreeCleanupReminderPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44EFCFA0443CA5B9B023ECB3 /* WorktreeCleanupReminderPolicyTests.swift */; };
 		C653712419D5B5A78AA53E84 /* AgentsPaneTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB5E3661944CDA65ABCCB826 /* AgentsPaneTests.swift */; };
 		C679AA50F077B1EBC0D4CC82 /* MCPAttachmentPlannerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 532AA1B8AD5E8139D2EEE948 /* MCPAttachmentPlannerTests.swift */; };
@@ -1689,6 +1692,7 @@
 		D57EB5733286B9E762F67698 /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA1EC032FDD03ED4A86B96A8 /* SettingsWindow.swift */; };
 		D66C4645D23AC11B97B79489 /* DiffHighlightPrewarmer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EFAD7C8BA328957C381C3B0 /* DiffHighlightPrewarmer.swift */; };
 		D675E5B1E5E95E7239F3A89F /* InstallRecipeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDB4C80D9DD6DA28DE182955 /* InstallRecipeTests.swift */; };
+		D69080B3FDEF18CC2D9FF89B /* VMUVCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF65A7FD38AFCBD8AEF71D1E /* VMUVCacheTests.swift */; };
 		D6D8AE009601D3A71C19C34C /* session-update-context-compaction-unknown.json in Resources */ = {isa = PBXBuildFile; fileRef = EA5C852BB7704D7714C28E3A /* session-update-context-compaction-unknown.json */; };
 		D70B9B1A92771F7E71A092B7 /* RunScriptFailurePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200B570859DFA8572F150B85 /* RunScriptFailurePresentationTests.swift */; };
 		D7201A9F55E26C033F188DE8 /* ACPRemoteAdapterInstallerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28E0789D49881A17137010D0 /* ACPRemoteAdapterInstallerTests.swift */; };
@@ -2087,10 +2091,10 @@
 		2712E12EE8A4AD5B52367A67 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-vm-guest";
+			dstPath = "alas-host";
 			dstSubfolderSpec = 7;
 			files = (
-				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
+				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2108,10 +2112,10 @@
 		DF16EBE2557E441D41DDC075 /* Embed Dependencies */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
-			dstPath = "alas-host";
+			dstPath = "alas-vm-guest";
 			dstSubfolderSpec = 7;
 			files = (
-				EEC769084EDF915C1A64519F /* AlasHost in Embed Dependencies */,
+				4E3DCCD78EA9291794E64710 /* AlasVMGuest.app in Embed Dependencies */,
 			);
 			name = "Embed Dependencies";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -2553,6 +2557,7 @@
 		34971259AB0FE69892952670 /* DiffReviewRenderBudget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiffReviewRenderBudget.swift; sourceTree = "<group>"; };
 		34AC28A28C8E0990208E09C8 /* AppState+PromptCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppState+PromptCards.swift"; sourceTree = "<group>"; };
 		3519B5A28746C49C35D9DAF9 /* SearchInputRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchInputRow.swift; sourceTree = "<group>"; };
+		353143C22030512CA0084B14 /* VMProvision */ = {isa = PBXFileReference; lastKnownFileType = folder; name = VMProvision; path = Alas/Resources/VMProvision; sourceTree = SOURCE_ROOT; };
 		35543E9F4994774A3743BC12 /* EditorBufferStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorBufferStoreTests.swift; sourceTree = "<group>"; };
 		355C44C36494D5E96823EAE1 /* VMChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMChrome.swift; sourceTree = "<group>"; };
 		357E351CD19F456081F4496D /* MachinesPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MachinesPane.swift; sourceTree = "<group>"; };
@@ -3337,6 +3342,7 @@
 		9B465A2A4B23154DA780FA44 /* RightRailSizingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RightRailSizingTests.swift; sourceTree = "<group>"; };
 		9BB18B529D24C1BAE68B443B /* StartupRecoveryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartupRecoveryTests.swift; sourceTree = "<group>"; };
 		9BD6824B96B8D081AE057710 /* AccessibilityOverlayLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessibilityOverlayLayout.swift; sourceTree = "<group>"; };
+		9BE17EB598C7B7C6CF8B7996 /* VMPlaybookPins.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMPlaybookPins.swift; sourceTree = "<group>"; };
 		9C165BAAF80F9B4A5949BD39 /* RightPaneTransitionalView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RightPaneTransitionalView.swift; sourceTree = "<group>"; };
 		9C23523ADF5366AC99AA8D40 /* AgentAvailabilityStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentAvailabilityStoreTests.swift; sourceTree = "<group>"; };
 		9C45A26ADB0D1CCFBB5BEAE8 /* TerminalSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSession.swift; sourceTree = "<group>"; };
@@ -3599,6 +3605,7 @@
 		BF3AC3A1F7C5649E75015293 /* CreatingWorktreeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatingWorktreeView.swift; sourceTree = "<group>"; };
 		BF3BF7346CB31C6CC3E93C76 /* WorktreeBranchNameTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreeBranchNameTests.swift; sourceTree = "<group>"; };
 		BF3F87CE04B7E98606BF76CA /* CursorInstallerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorInstallerTests.swift; sourceTree = "<group>"; };
+		BF65A7FD38AFCBD8AEF71D1E /* VMUVCacheTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMUVCacheTests.swift; sourceTree = "<group>"; };
 		BF72CF0EA2F684D6ED3B43F5 /* ChatFontCatalogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatFontCatalogTests.swift; sourceTree = "<group>"; };
 		BF8AE6CFBE8F9273E41629DC /* ACPToolCallGroupRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPToolCallGroupRow.swift; sourceTree = "<group>"; };
 		BFD267BE3F08611B376F3CC7 /* EditorConflictBanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorConflictBanner.swift; sourceTree = "<group>"; };
@@ -3747,6 +3754,7 @@
 		D1DEAAB259F42D58F63D906F /* DeviceFrameFingerprint.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceFrameFingerprint.swift; sourceTree = "<group>"; };
 		D1EEF06CBA4C4EED4F49ADCC /* RunActivityPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunActivityPresentationTests.swift; sourceTree = "<group>"; };
 		D21EB351ED41C599F3094A75 /* SessionSummaryActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionSummaryActivityTests.swift; sourceTree = "<group>"; };
+		D235B0A1D80658DC7DAF4A2E /* VMUVCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VMUVCache.swift; sourceTree = "<group>"; };
 		D236AE13489004F65637392A /* ACPImageThumbnailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPImageThumbnailTests.swift; sourceTree = "<group>"; };
 		D2438AFEE107483060F43105 /* NativePeerTranscriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePeerTranscriptTests.swift; sourceTree = "<group>"; };
 		D28AEE8E4821977FDAF13960 /* FileSnapshotTabView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FileSnapshotTabView.swift; sourceTree = "<group>"; };
@@ -4834,6 +4842,7 @@
 				AF2DB338CB6309A753612B8A /* VMGuestServiceTests.swift */,
 				1471B3F3028207AC3139B6DE /* VMHelperUpdaterTests.swift */,
 				CA2CB1CFE73EDF0BDA6C8E18 /* VMTabScreenTests.swift */,
+				BF65A7FD38AFCBD8AEF71D1E /* VMUVCacheTests.swift */,
 				CF0005D9107053886C37A3AC /* WarningCharacterTests.swift */,
 				D539F34969F540B8294BDC35 /* WebPreviewAutomationBrowserTests.swift */,
 				D7C271886E724E534C2D44BD /* WebPreviewAutomationRoutingTests.swift */,
@@ -4926,8 +4935,10 @@
 				DBF265AB1A28E9ED5920F831 /* VMGuestPatcher.swift */,
 				2F0A93B24210931575BE814B /* VMHelperUpdater.swift */,
 				89E9A67AC72EBDE6BA75A8A2 /* VMIdleSweeper.swift */,
+				9BE17EB598C7B7C6CF8B7996 /* VMPlaybookPins.swift */,
 				5734014E30C7981BB7C01699 /* VMSlotCard.swift */,
 				F140C7CC4EE7707DFC5557B2 /* VMTabScreen.swift */,
+				D235B0A1D80658DC7DAF4A2E /* VMUVCache.swift */,
 				025657437F58CAE1E6E832D9 /* WorktreeVMManager.swift */,
 			);
 			path = VM;
@@ -7150,6 +7161,7 @@
 				F1A58F7A93F1809B98179ABB /* MCPLogo-LICENSE.txt */,
 				B586C7A794B846F3AD9228BD /* RemoteWeb */,
 				BEFDF1D7C500A42645A7FF12 /* VisualAid */,
+				353143C22030512CA0084B14 /* VMProvision */,
 				0BE492BC7AD3C4B64A352747 /* WhatsNew */,
 				41A58031DA4CFC5D1958EB92 /* CodeThemes */,
 				38D881696AC9EF68024880FA /* Lottie */,
@@ -7707,6 +7719,7 @@
 				7B40CBC3854BB00A00B41568 /* LocalTextModelManifest.json in Resources */,
 				6DB690F830F4F1F4DE66A077 /* MCPLogo-LICENSE.txt in Resources */,
 				F1AB5B4DF8A59DF85D585058 /* RemoteWeb in Resources */,
+				8754BC16B5705A43CED3B8E6 /* VMProvision in Resources */,
 				8B14CBC398D991822B643A1E /* VisualAid in Resources */,
 				64894683EAF69BBA86043CFD /* WhatsNew in Resources */,
 				8A4646E61460DEFB048C1345 /* ayu-light.json in Resources */,
@@ -8786,8 +8799,10 @@
 				AC3988E601103A1001CD5FAD /* VMGuestPatcher.swift in Sources */,
 				1AE53218A37CA5AA053571C6 /* VMHelperUpdater.swift in Sources */,
 				8E63E480F08A8E0FF1649E1F /* VMIdleSweeper.swift in Sources */,
+				29F36E14C5CB6E4C88B9DE78 /* VMPlaybookPins.swift in Sources */,
 				8A1186CB26D2E5172DB3BEB1 /* VMSlotCard.swift in Sources */,
 				56DEFFA9CA11863AB0F88EFB /* VMTabScreen.swift in Sources */,
+				C5EA766ECE107A83EDD30D9B /* VMUVCache.swift in Sources */,
 				C245DDADA1D81810E9302134 /* VerdictSheet.swift in Sources */,
 				DAA0AFA398C02EC663708825 /* ViewDragOut.swift in Sources */,
 				F39817F2E326967DB7CFDA09 /* VirtualMachineTabView.swift in Sources */,
@@ -9845,6 +9860,7 @@
 				6842A416A8EBECAD7711B167 /* VMGuestServiceTests.swift in Sources */,
 				CEA1C5AD43AD79AB976C7103 /* VMHelperUpdaterTests.swift in Sources */,
 				DC7A064D521B8A7C2BE77B78 /* VMTabScreenTests.swift in Sources */,
+				D69080B3FDEF18CC2D9FF89B /* VMUVCacheTests.swift in Sources */,
 				9D7DD578147C591E0403BEAD /* VisualAidWebPolicyTests.swift in Sources */,
 				0294BEA9FB3A117314ED0C48 /* WarningCharacterTests.swift in Sources */,
 				61E502981D902F018F464831 /* WebPageMetadataFetcherTests.swift in Sources */,
