@@ -122,10 +122,11 @@ struct NativePeerRightPaneView: View {
             else { return }
             handle(RightPaneRailAction.resolve(tapped: tab, active: shownTab(in: tabs), collapsed: collapsed), tabs: tabs)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .alasShowPeerRightPaneTab)) { notification in
-            guard let raw = notification.object as? String, let tab = RightPaneTab(rawValue: raw), tabs.contains(tab)
-            else { return }
-            handle(collapsed ? .expand(tab) : .select(tab), tabs: tabs)
+        .onChange(of: state.pendingPeerRightPaneTab, initial: true) { _, pending in
+            guard let pending else { return }
+            state.pendingPeerRightPaneTab = nil
+            guard tabs.contains(pending) else { return }
+            handle(collapsed ? .expand(pending) : .select(pending), tabs: tabs)
         }
         .onChange(of: client.selectedWorktree) { _, _ in
             openPaths = []

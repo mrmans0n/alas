@@ -1577,7 +1577,7 @@ private struct RootBaseHandlers: ViewModifier {
                 // A covering peer worktree runs its scripts from its Run tab.
                 if state.peerCoversCenterPane {
                     if state.peerServesRuns {
-                        NotificationCenter.default.post(name: .alasShowPeerRightPaneTab, object: RightPaneTab.run.rawValue)
+                        state.showPeerRightPaneTab(.run)
                     }
                     return
                 }
@@ -1687,8 +1687,6 @@ extension Notification.Name {
     static let alasToggleRightPane   = Notification.Name("AlasToggleRightPane")
     /// Object carries the target `RightPaneTab.rawValue`.
     static let alasSelectRightPaneTab = Notification.Name("AlasSelectRightPaneTab")
-    /// Shows a peer right pane tab, expanding the pane, without toggling it closed.
-    static let alasShowPeerRightPaneTab = Notification.Name("AlasShowPeerRightPaneTab")
     static let alasCreateProject     = Notification.Name("AlasCreateProject")
     static let alasNewWorktree       = Notification.Name("AlasNewWorktree")
     static let alasFocusMainWorktree = Notification.Name("AlasFocusMainWorktree")

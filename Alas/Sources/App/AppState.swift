@@ -1508,6 +1508,19 @@ final class AppState {
         return client.hosts?.servesRuns(serverId: selection.serverId) == true
     }
 
+    /// A right-pane tab a menu command asked the peer pane to show. Held
+    /// here, not posted, so a pane that was hidden picks it up as it appears.
+    var pendingPeerRightPaneTab: RightPaneTab?
+
+    /// Shows the right pane and asks the peer pane to bring `tab` forward.
+    func showPeerRightPaneTab(_ tab: RightPaneTab) {
+        if !config.rightPaneVisible {
+            config.rightPaneVisible = true
+            _ = saveConfig()
+        }
+        pendingPeerRightPaneTab = tab
+    }
+
     /// New File on the covering peer worktree: asks for a path relative to
     /// it, as a remote project's New File does.
     func newPeerHostFile() {
