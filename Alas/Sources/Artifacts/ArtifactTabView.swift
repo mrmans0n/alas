@@ -21,6 +21,11 @@ struct ArtifactTabView: View {
             ?? state.host.artifacts.library(forOwnerKey: tab.ownerKey)
         let owner = folderOwner
         content(library: library, owner: owner)
+            // A kept library does not follow its store (that would recreate a deleted
+            // one), so another instance's merge into it is read whenever the tab shows.
+            .task(id: tab.id) {
+                if tab.keptScope != nil { await library.reload() }
+            }
             .task(id: owner?.ownerKey) {
                 guard let owner else { return }
                 state.retainArtifactFolder(owner)
