@@ -18,6 +18,8 @@ struct AgentModelPicker: View {
     /// Asks the selected agent for its real models before any session of it
     /// has run; see `AppState.previewACPAgentOptions`.
     var previewOptions: ((String) async -> Void)? = nil
+    /// Pin and hide for the selected agent's models.
+    var modelCuration: ((String) -> ModelCurationControls)? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -97,8 +99,10 @@ struct AgentModelPicker: View {
     /// Models the selected agent advertised in earlier sessions.
     private func modelChip(agentID: String) -> some View {
         let models = modelCatalog.models(for: agentID)
+        let modelItems = models.map { ACPSelectChip.Item(id: $0.id, name: $0.name, description: nil) }
+        let curated = modelCuration?(agentID).curate(modelItems, currentID: selectedModelID)
         var items = [ACPSelectChip.Item(id: Self.agentDefaultItemID, name: Self.agentDefaultLabel, description: nil)]
-        items += models.map { ACPSelectChip.Item(id: $0.id, name: $0.name, description: nil) }
+        items += curated?.items ?? modelItems
         if let selectedModelID, !models.contains(where: { $0.id == selectedModelID }) {
             items.append(ACPSelectChip.Item(id: selectedModelID, name: "\(selectedModelID) · not listed", description: nil))
         }
@@ -114,7 +118,8 @@ struct AgentModelPicker: View {
             fillsWidth: false,
             onSelect: { item in
                 choice = .agent(id: agentID, modelID: item.id == Self.agentDefaultItemID ? nil : item.id)
-            }
+            },
+            curationActions: curated?.actions
         )
         .disabled(items.count == 1)
         .accessibilityLabel("Model")

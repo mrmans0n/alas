@@ -15,7 +15,10 @@ import AlasSessions
 @MainActor
 public enum RemoteSessionConfigProjection: Sendable {
     /// `codeHost` is the session's worktree repository, when it has one.
-    public static func config(sessionId: String, session: ACPSession, codeHost: RemoteCodeHost? = nil) -> RemoteSessionConfig {
+    public static func config(
+        sessionId: String, session: ACPSession, codeHost: RemoteCodeHost? = nil,
+        modelCuration: AgentModelCuration? = nil
+    ) -> RemoteSessionConfig {
         var config = RemoteSessionConfig(
             sessionId: sessionId,
             models: session.availableModels.map { RemoteModelInfo(id: $0.id, name: $0.name) },
@@ -24,7 +27,8 @@ public enum RemoteSessionConfigProjection: Sendable {
             currentMode: session.currentMode,
             autoRunEnabled: session.autoRunEnabled,
             acceptsImages: session.promptCapabilities.image)
-        config.chips = chips(session.chipState, configOptions: session.availableConfigOptions)
+        config.chips = chips(session.chipState, configOptions: session.availableConfigOptions,
+                             agentID: session.agentId, curation: modelCuration)
         config.supportsSteering = session.supportsSteering
         config.availableCommands = session.promptSuggestions.map {
             // The skill's path stays here; `readSkill` reads it by command.
@@ -133,9 +137,13 @@ public enum RemoteSessionConfigProjection: Sendable {
         return quota.modelUsage.map { RemoteTokenUsage(label: $0.model, tokens: $0.tokenCount.displayTotal) }
     }
 
-    public nonisolated static func chips(_ state: ACPChipState, configOptions: [ACPConfigOption]) -> RemoteChipState {
+    /// The model chip arrives curated: the viewer shows the host's pins and
+    /// hidden models without editing them.
+    public nonisolated static func chips(
+        _ state: ACPChipState, configOptions: [ACPConfigOption], agentID: String, curation: AgentModelCuration?
+    ) -> RemoteChipState {
         RemoteChipState(
-            model: state.models.map(chip),
+            model: state.models.map { chip($0.curated(agentID: agentID, curation: curation)) },
             thinking: state.thinking.map(chip),
             mode: state.mode.map(chip),
             parameters: state.parameters.map {

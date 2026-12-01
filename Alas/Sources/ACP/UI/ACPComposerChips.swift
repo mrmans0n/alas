@@ -11,6 +11,9 @@ struct ACPComposerChips {
     let configOptions: [ACPConfigOption]
     let onSelect: (ChipSpec, String) -> Void
     let onConfigValue: (String, ACPConfigValue) -> Void
+    /// Pin and hide for the model chip; nil on a peer's composer, which
+    /// shows the host's curation as it is.
+    var modelCuration: ModelCurationControls? = nil
 
     @ViewBuilder
     func fastModeToggle() -> some View {
@@ -165,7 +168,8 @@ struct ACPComposerChips {
              placeholder: "Model",
              accent: theme.color("syntax-keyword"),
              searchDescriptions: false,
-             searchIdentifiers: false)
+             searchIdentifiers: false,
+             curation: modelCuration)
     }
 
     @ViewBuilder
@@ -273,23 +277,27 @@ struct ACPComposerChips {
                       searchDescriptions: Bool = true,
                       searchIdentifiers: Bool = true,
                       fillsWidth: Bool = false,
-                      fallbackIcon: ACPSelectChip.Icon? = nil) -> some View {
-        ACPSelectChip(
+                      fallbackIcon: ACPSelectChip.Icon? = nil,
+                      curation: ModelCurationControls? = nil) -> some View {
+        let items = spec.options.map {
+            ACPSelectChip.Item(
+                id: $0.id, name: $0.name, description: itemDescription($0),
+                icon: $0.kind.map { .system($0.iconSystemName) },
+                badge: $0.id == spec.recommendedId ? "Recommended" : nil)
+        }
+        let curated = curation?.curate(items, currentID: spec.currentId)
+        return ACPSelectChip(
             label: label,
             placeholder: placeholder,
             accent: accent,
-            items: spec.options.map {
-                ACPSelectChip.Item(
-                    id: $0.id, name: $0.name, description: itemDescription($0),
-                    icon: $0.kind.map { .system($0.iconSystemName) },
-                    badge: $0.id == spec.recommendedId ? "Recommended" : nil)
-            },
+            items: curated?.items ?? items,
             selectedId: spec.currentId,
             searchDescriptions: searchDescriptions,
             searchIdentifiers: searchIdentifiers,
             fillsWidth: fillsWidth,
             fallbackIcon: fallbackIcon,
-            onSelect: { item in onSelect(spec, item.id) }
+            onSelect: { item in onSelect(spec, item.id) },
+            curationActions: curated?.actions
         )
     }
 

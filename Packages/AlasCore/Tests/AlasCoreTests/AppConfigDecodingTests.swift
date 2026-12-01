@@ -106,6 +106,28 @@ struct AppConfigDecodingTests {
         #expect(decoded == config)
     }
 
+    /// A missing or malformed curation reads as none and keeps the agents
+    /// block beside it; a saved one reads back as written.
+    @Test(arguments: [
+        #"{"agents":{"chatFontSize":15}}"#,
+        #"{"agents":{"chatFontSize":15,"modelCuration":"junk"}}"#,
+    ])
+    func modelCurationDefaultsToNoneWithoutLosingTheAgentsBlock(_ json: String) throws {
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(config.agents.modelCuration.isEmpty)
+        #expect(config.agents.chatFontSize == 15)
+    }
+
+    @Test func modelCurationSurvivesConfigurationRoundTrip() throws {
+        var curation = AgentModelCuration()
+        curation.pin("opus")
+        curation.setNewModels(.hide, knownKeys: ["opus", "sonnet"])
+        var config = AppConfig.defaults
+        config.agents.modelCuration = ["claude": curation]
+        let reloaded = try JSONDecoder().decode(AppConfig.self, from: JSONEncoder().encode(config))
+        #expect(reloaded.agents.modelCuration == ["claude": curation])
+    }
+
     @Test(arguments: [
         (nil as HostReachability?, false, false, nil as HostRemoteListen?),
         (nil, true, false, HostRemoteListen(port: 8765, loopbackOnly: true, tailscaleServe: false)),

@@ -230,6 +230,8 @@ struct ShipReviewContext {
     /// What the reviewer menus offer.
     let agents: [AgentDefinition]
     let modelCatalog: ACPAgentModelCatalog
+    /// Pin and hide for the reviewer's models.
+    let modelCuration: @MainActor (String) -> ModelCurationControls
     private let project: ProjectCodeReviewSettings?
     private let global: CodeReviewSettings
     /// Empty when the owning session's agent is unknown.
@@ -251,6 +253,7 @@ struct ShipReviewContext {
         agents = RepositoryAgentMenuPolicy.acpAgents(from: state.enabledAgents(forProjectId: worktree.projectId))
         modelCatalog = state.acpModelCatalog
         knownAgents = state.agentRegistry.agents
+        modelCuration = { [state] in state.modelCurationControls(agentID: $0) }
     }
 
     /// The record while a ship's push waits on review before any request
@@ -305,7 +308,8 @@ struct ShipReviewContext {
             detail: "every fix too",
             isDisabled: isDisabled,
             setEnabled: { shipReviewer.setEnabled($0, for: id) },
-            setReviewer: { shipReviewer.setReviewer($0, for: id) }
+            setReviewer: { shipReviewer.setReviewer($0, for: id) },
+            modelCuration: modelCuration
         )
     }
 
@@ -786,7 +790,8 @@ private struct ShepherdPopover: View {
                 detail: review.roundsDetail,
                 isDisabled: false,
                 setEnabled: { shipReviewEnabled = $0 },
-                setReviewer: { shipReviewer = $0 }
+                setReviewer: { shipReviewer = $0 },
+                modelCuration: review.modelCuration
             ))
         }
         .padding(.horizontal, scale.space[3])

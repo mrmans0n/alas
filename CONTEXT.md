@@ -128,3 +128,18 @@ _Avoid_: Shared, uploaded
 **Version**:
 An immutable copy of an Artifact's bytes that Alas stores when the Artifact is published, numbered from 1.
 _Avoid_: Revision, snapshot
+
+**Model Curation**:
+A user's per-agent choice of pinned and hidden models, applied by every model picker.
+_Avoid_: Favorites, model filter
+
+**Pinned Model**:
+A model pickers list first, in the user's order.
+_Avoid_: Favorite
+
+**Hidden Model**:
+A model pickers leave out unless a search matches it or it is the current selection. Hiding never stops a session from using it.
+_Avoid_: Disabled model
+
+**Model Key**:
+The identity Model Curation stores for a model: its id, except for Cursor, where it is the variant base without the bracketed attributes.

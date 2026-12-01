@@ -510,6 +510,9 @@ final class AppState {
     var pendingSettingsSection: SettingsSection?
     /// The paired Mac whose sheet Settings › Remote opens next, by `serverId`.
     var pendingPairedMacServerId: String?
+    /// The agent whose models Settings › Agents shows next, set by a model
+    /// picker's "Manage models…". The caller shows the Settings window.
+    var pendingModelSettingsAgentID: String?
 
     /// Opens Settings › Remote on one paired Mac's sheet. The caller shows
     /// the Settings window.

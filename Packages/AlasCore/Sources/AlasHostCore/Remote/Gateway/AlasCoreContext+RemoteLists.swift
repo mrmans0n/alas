@@ -13,15 +13,20 @@ private let logger = Logger(subsystem: "io.nlopez.alas", category: "RemoteLists"
 /// branches, as the host knows them.
 extension AlasCoreContext {
     /// Enabled ACP agents in launch order, with the models and thinking
-    /// levels they advertised. An agent that cannot run on an SSH host lists
-    /// those projects as unavailable.
+    /// levels they advertised, models arranged by the agent's curation. An
+    /// agent that cannot run on an SSH host lists those projects as unavailable.
     func remoteAgentOptions() -> [RemoteAgentOption] {
         let enabled = Dictionary(environment.enabledAgents().map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = ACPLaunchCatalog.specs.compactMap { enabled[$0.agentID] }
         let sshProjectIDs = projects.projects.filter { $0.host != nil }.map(\.id)
         let catalog = environment.modelCatalog
+        let curation = environment.configuration().agents.modelCuration
         return ordered.enumerated().map { index, agent in
-            let models = catalog?.models(for: agent.id) ?? []
+            let cached = catalog?.models(for: agent.id) ?? []
+            let byID = Dictionary(cached.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let models = ModelCuration.arrange(
+                ids: cached.map(\.id), agentID: agent.id, curation: curation[agent.id], currentID: nil
+            ).listed.compactMap { byID[$0] }
             let efforts = catalog?.efforts(for: agent.id)?.levels ?? []
             let unavailable = agent.canRunOnRemoteHost ? [] : sshProjectIDs
             return RemoteAgentOption(

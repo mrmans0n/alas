@@ -4,6 +4,7 @@ import AlasModel
 import AlasPlatform
 import AlasFeatures
 import AlasCode
+import AlasACP
 
 /// A session the composer can attach as context (see `ACPSessionReference`).
 public struct ACPSessionMentionCandidate: Identifiable, Hashable, Sendable {
@@ -73,11 +74,19 @@ public struct ACPAgentMentionCandidate: Identifiable, Hashable, Sendable {
     public var id: String { modelId.map { "\(agentId)\u{0}\($0)" } ?? agentId }
     public var displayName: String { modelName.map { "\(agentName) · \($0)" } ?? agentName }
 
-    /// Each available agent, followed by each model it offers.
-    public static func candidates(from agents: [ACPDelegationAgentSummary]) -> [ACPAgentMentionCandidate] {
+    /// Each available agent, followed by the models it offers: pinned ones
+    /// first, hidden ones left out.
+    public static func candidates(
+        from agents: [ACPDelegationAgentSummary], curation: [String: AgentModelCuration] = [:]
+    ) -> [ACPAgentMentionCandidate] {
         agents.filter(\.available).flatMap { agent in
-            [ACPAgentMentionCandidate(agentId: agent.id, agentName: agent.displayName)]
-                + agent.modelCatalog.models.map {
+            let models = agent.modelCatalog.models
+            let byID = Dictionary(models.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let listed = ModelCuration.arrange(
+                ids: models.map(\.id), agentID: agent.id, curation: curation[agent.id], currentID: nil
+            ).listed.compactMap { byID[$0] }
+            return [ACPAgentMentionCandidate(agentId: agent.id, agentName: agent.displayName)]
+                + listed.map {
                     ACPAgentMentionCandidate(
                         agentId: agent.id, agentName: agent.displayName, modelId: $0.id, modelName: $0.name)
                 }

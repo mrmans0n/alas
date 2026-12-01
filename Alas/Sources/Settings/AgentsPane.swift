@@ -9,6 +9,11 @@ struct AgentsPane: View {
     @State private var editing: EditTarget?
     @State private var registryBrowser: RegistryBrowserRequest?
     @State private var piAdapterState: PiMCPAdapterInspector.State = .unknown
+    /// The agent the Models group shows.
+    @State private var modelsAgentID: String?
+    /// Where the pane is scrolled to, by view id; set to show the Models group.
+    @State private var scrolledTo: String?
+    private static let modelsAnchor = "agent-models"
 
     /// Opens the ACP registry sheet, optionally pre-searched for one agent.
     struct RegistryBrowserRequest: Identifiable {
@@ -75,6 +80,9 @@ struct AgentsPane: View {
                     }
                 }
 
+                AgentModelsSection(state: state, agentID: $modelsAgentID)
+                    .id(Self.modelsAnchor)
+
                 SettingsGroup(title: "Harness") {
                     SettingsRow(name: "Expose Alas tools to agents",
                                 desc: "Give chat agents an MCP server with Alas actions: open files, manage worktrees, and open reviews. Applies to newly connected sessions.") {
@@ -124,9 +132,15 @@ struct AgentsPane: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, scale.space[5]).padding(.vertical, scale.space[5])
         }
-        .onAppear { piAdapterState = PiMCPAdapterInspector.state() }
+        .scrollPosition(id: $scrolledTo, anchor: .top)
+        .onAppear {
+            piAdapterState = PiMCPAdapterInspector.state()
+            openPendingModels()
+        }
+        .onChange(of: state.pendingModelSettingsAgentID) { openPendingModels() }
         .sheet(item: $editing) { target in
             AgentEditView(
                 state: state,
@@ -141,6 +155,19 @@ struct AgentsPane: View {
                 onDismiss: { registryBrowser = nil }
             )
         }
+    }
+
+    /// Shows the agent a model picker's "Manage models…" asked for, the way
+    /// Settings › Remote opens a paired Mac's sheet.
+    private func openPendingModels() {
+        guard let agentID = state.pendingModelSettingsAgentID else { return }
+        state.pendingModelSettingsAgentID = nil
+        modelsAgentID = agentID
+        // Cleared first so a second request scrolls again; set after this
+        // update lays the group out, since on the first open there is
+        // nothing to scroll to before then.
+        scrolledTo = nil
+        DispatchQueue.main.async { withAnimation { scrolledTo = Self.modelsAnchor } }
     }
 
     private var autoLaunchPicker: some View {

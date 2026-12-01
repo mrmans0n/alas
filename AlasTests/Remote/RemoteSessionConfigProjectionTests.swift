@@ -18,7 +18,7 @@ struct RemoteSessionConfigProjectionTests {
         ]
         let state = ACPChipState.normalize(agentId: "codex", availableModels: [], currentModel: nil,
                                            availableModes: [], currentMode: nil, configOptions: options)
-        let chips = RemoteSessionConfigProjection.chips(state, configOptions: options)
+        let chips = RemoteSessionConfigProjection.chips(state, configOptions: options, agentID: "codex", curation: nil)
         #expect(chips.model?.source == "config")
         #expect(chips.model?.configId == "model")
         #expect(chips.model?.currentId == "gpt")
@@ -32,7 +32,8 @@ struct RemoteSessionConfigProjectionTests {
                             options: [.init(id: "a", name: "A", description: nil)],
                             currentId: "b", recommendedId: "a")
         let chips = RemoteSessionConfigProjection.chips(
-            ACPChipState(models: spec, parameters: [], autoRun: .ignored), configOptions: [])
+            ACPChipState(models: spec, parameters: [], autoRun: .ignored), configOptions: [],
+            agentID: "codex", curation: nil)
         #expect(chips.model?.recommendedId == "a")
 
         let older = try JSONDecoder().decode(RemoteChip.self, from: Data(#"{"source":"model","options":[]}"#.utf8))
@@ -45,10 +46,22 @@ struct RemoteSessionConfigProjectionTests {
             availableModels: [ACPModelInfo(id: "opus", name: "Opus", description: nil)], currentModel: "opus",
             availableModes: [ACPModeInfo(id: "plan", name: "Plan", description: nil)], currentMode: "plan",
             configOptions: [])
-        let chips = RemoteSessionConfigProjection.chips(state, configOptions: [])
+        let chips = RemoteSessionConfigProjection.chips(state, configOptions: [], agentID: "claude", curation: nil)
         #expect(chips.model?.source == "model")
         #expect(chips.model?.configId == nil)
         #expect(chips.mode?.source == "mode")
+    }
+
+    /// A phone gets the host's curation: pins first, hidden models gone,
+    /// except the one the session is on.
+    @Test func modelChipArrivesCuratedAndKeepsAHiddenCurrentModel() {
+        let options = [select("model", category: "model", current: "old", ["old", "mid", "new", "junk"])]
+        let state = ACPChipState.normalize(agentId: "codex", availableModels: [], currentModel: nil,
+                                           availableModes: [], currentMode: nil, configOptions: options)
+        let curation = AgentModelCuration(pinned: ["new"], visibility: .allExcept(hidden: ["old", "junk"]))
+        let chips = RemoteSessionConfigProjection.chips(state, configOptions: options, agentID: "codex", curation: curation)
+        #expect(chips.model?.options.map(\.id) == ["new", "old", "mid"])
+        #expect(chips.model?.currentId == "old")
     }
 
     /// Host quota becomes the rows the popover lists (per model, or one

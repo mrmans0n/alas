@@ -181,6 +181,7 @@ public final class HostSubscription {
     private let onCancel: (HostSubscription) -> Void
     private let liveSession: (String) -> (SessionOwnerID, ACPSession, ACPSessionManager)?
     private let turnCaptionsEnabled: () -> Bool
+    private let modelCuration: (String) -> AgentModelCuration?
     private var followed: [String: FollowedSession] = [:]
     private let reviewFollows: (follow: (String) -> Void, unfollow: (String) -> Void)
     private var followedWorktrees: Set<String> = []
@@ -203,6 +204,7 @@ public final class HostSubscription {
         pendingLimit: Int,
         liveSession: @escaping (String) -> (SessionOwnerID, ACPSession, ACPSessionManager)? = { _ in nil },
         turnCaptionsEnabled: @escaping () -> Bool = { false },
+        modelCuration: @escaping (String) -> AgentModelCuration? = { _ in nil },
         reviewFollows: (follow: (String) -> Void, unfollow: (String) -> Void) = ({ _ in }, { _ in }),
         fileFollows: HostEventLog.FileFollows = ({ _, _ in }, { _, _ in }),
         onCancel: @escaping (HostSubscription) -> Void
@@ -214,6 +216,7 @@ public final class HostSubscription {
         self.pendingLimit = pendingLimit
         self.liveSession = liveSession
         self.turnCaptionsEnabled = turnCaptionsEnabled
+        self.modelCuration = modelCuration
         self.onCancel = onCancel
     }
 
@@ -240,7 +243,8 @@ public final class HostSubscription {
         // Retained before the old follow lets go, so the log keeps its epoch.
         let previous = followed[sessionID]
         followed[sessionID] = FollowedSession(
-            owner: owner, session: session, manager: manager, from: revision, turnCaptionsEnabled: turnCaptionsEnabled
+            owner: owner, session: session, manager: manager, from: revision, turnCaptionsEnabled: turnCaptionsEnabled,
+            modelCuration: modelCuration
         ) { [weak self] in
             self?.scheduleWake()
         }
@@ -399,6 +403,8 @@ final class HostEventLog {
     var liveSession: (String) -> (SessionOwnerID, ACPSession, ACPSessionManager)? = { _ in nil }
     /// Whether followed sessions carry their turn captions, per the host's settings.
     var turnCaptionsEnabled: () -> Bool = { false }
+    /// Each agent's Model Curation, per the host's settings.
+    var modelCuration: (String) -> AgentModelCuration? = { _ in nil }
     /// Counts a subscription's follow of a worktree's review status.
     var reviewFollows: (follow: (String) -> Void, unfollow: (String) -> Void) = ({ _ in }, { _ in })
     typealias FileFollows = (follow: @MainActor (Worktree, String) async -> Void, unfollow: (_ worktreeID: String, _ path: String) -> Void)
@@ -439,7 +445,7 @@ final class HostEventLog {
     func subscribe(after: HostCursor) -> HostSubscription {
         let subscription = HostSubscription(
             after: after, pendingLimit: pendingLimit, liveSession: liveSession,
-            turnCaptionsEnabled: turnCaptionsEnabled, reviewFollows: reviewFollows,
+            turnCaptionsEnabled: turnCaptionsEnabled, modelCuration: modelCuration, reviewFollows: reviewFollows,
             fileFollows: fileFollows
         ) { [weak self] in
             self?.subscriptions.removeValue(forKey: ObjectIdentifier($0))
@@ -510,6 +516,7 @@ final class HostEventSource {
             return nil
         }
         log.turnCaptionsEnabled = { [weak core] in core?.environment.configuration().turnCaptionsEnabled ?? false }
+        log.modelCuration = { [weak core] in core?.environment.configuration().agents.modelCuration[$0] }
         log.reviewFollows = (
             follow: { [weak core] in core?.followReviewStatus($0) },
             unfollow: { [weak core] in core?.unfollowReviewStatus($0) }
