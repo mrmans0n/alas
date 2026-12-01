@@ -1999,7 +1999,7 @@ struct NativePeerSessionsTests {
     }
 
     @Test(arguments: [false, true])
-    func artifactCardsReadTheirVersionFromAPeerThatServesThem(serves: Bool) async {
+    func artifactCardsReadTheirVersionFromAPeerThatServesThem(serves: Bool) async throws {
         let links = FakeLinks()
         links.online("B", name: "Mac B")
         let client = NativePeerSessions(
@@ -2020,19 +2020,35 @@ struct NativePeerSessionsTests {
             id: UUID(), path: "notes/plan.md", version: 3, title: "Plan", kind: .markdown, byteSize: 4,
             publishedAt: Date(), toolCallId: nil)
         let asked = RemoteClientMessage.readArtifact(sessionId: "s", path: "notes/plan.md", version: 3)
+        func askedCount() -> Int { links.sent(to: "B").filter { $0 == asked }.count }
         let read = Task { await reader.read(reference) }
-        for _ in 0..<100 where !links.sent(to: "B").contains(asked) { await Task.yield() }
-        #expect(links.sent(to: "B").contains(asked))
+        try await eventually("the read") { askedCount() == 1 }
         // Another Version's answer settles nothing.
         links.receive(.artifactUnavailable(sessionId: "s", path: "notes/plan.md", version: 2, reason: .notFound, byteSize: nil),
                       from: "B")
         links.receive(.artifactContents(sessionId: "s", path: "notes/plan.md", version: 3, kind: .markdown,
                                         data: Data("# Hi".utf8)), from: "B")
-        #expect(await read.value == .contents(kind: .markdown, data: Data("# Hi".utf8)))
+        #expect(await read.value == .contents(ArtifactContent(kind: .markdown, data: Data("# Hi".utf8))))
+
+        // Closing the sheet cancels its read: it ends then, and a late answer settles nothing twice.
+        let closed = Task { await reader.read(reference) }
+        try await eventually("the second read") { askedCount() == 2 }
+        closed.cancel()
+        #expect(await closed.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
+        links.receive(.artifactContents(sessionId: "s", path: "notes/plan.md", version: 3, kind: .markdown,
+                                        data: Data("# Hi".utf8)), from: "B")
+
+        // A read cancelled before it starts is never sent.
+        let early = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await reader.read(reference)
+        }
+        #expect(await early.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
+        #expect(askedCount() == 2)
 
         // Leaving the session ends a read its answer would no longer reach.
         let left = Task { await reader.read(reference) }
-        for _ in 0..<100 where links.sent(to: "B").filter({ $0 == asked }).count < 2 { await Task.yield() }
+        try await eventually("the third read") { askedCount() == 3 }
         client.clearSelection()
         #expect(await left.value == .unavailable(NativePeerSessions.peerUnavailableMessage))
     }

@@ -262,17 +262,18 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         PluginWebPolicy.cssVariables(theme).merging(layoutVariables) { _, layout in layout }
     }
 
-    /// One zero-specificity rule, so a document without styles reads in the theme's text colour while any
-    /// rule of its own, `*` included (the style goes first), wins.
-    private static let documentDefaultsStyle = ":where(html) { color: var(--alas-text); }"
+    /// One zero-specificity rule in the earliest cascade layer, so a document without styles reads in the
+    /// theme's text colour while any rule of its own, layered or not, wins. As iOS and RemoteWeb add it.
+    private static let documentDefaultsStyle = "@layer alas-defaults { :where(html) { color: var(--alas-text); } }"
 
+    /// First in `<head>`, so the layer is declared before the document's own; the root's children stay as written.
+    /// The parser always makes a head, and the page is loaded by the time the theme is pushed.
     private static let documentDefaultsScript = """
-    if (!document.getElementById('alas-document-defaults')) {
-      const style = document.createElement('style');
-      style.id = 'alas-document-defaults';
-      style.textContent = css;
-      (document.head || document.documentElement).prepend(style);
-    }
+    if (!document.head || document.getElementById('alas-document-defaults')) return;
+    const style = document.createElement('style');
+    style.id = 'alas-document-defaults';
+    style.textContent = css;
+    document.head.prepend(style);
     """
 
     private func pushTheme() {

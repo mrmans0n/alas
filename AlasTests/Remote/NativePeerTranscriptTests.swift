@@ -279,7 +279,7 @@ struct NativePeerTranscriptTests {
         }
         let bytes = Data("<p>hi</p>".utf8)
         #expect(answer(.artifactContents(sessionId: "B:s", path: "a.html", version: 2, kind: .html, data: bytes))
-            == .contents(kind: .html, data: bytes))
+            == .contents(ArtifactContent(kind: .html, data: bytes)))
         #expect(answer(.artifactContents(sessionId: "B:t", path: "a.html", version: 2, kind: .html, data: bytes)) == nil)
         #expect(answer(.artifactContents(sessionId: "B:s", path: "b.html", version: 2, kind: .html, data: bytes)) == nil)
         #expect(answer(.artifactUnavailable(sessionId: "B:s", path: "a.html", version: 1, reason: .notFound, byteSize: nil))

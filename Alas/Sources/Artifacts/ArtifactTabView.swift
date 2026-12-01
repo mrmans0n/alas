@@ -77,7 +77,7 @@ private struct ArtifactContentView: View {
     @Environment(\.designScale) private var scale
     @Environment(\.theme) private var theme
     @State private var showsSource = false
-    @State private var content: Data?
+    @State private var content: ArtifactContent?
     @State private var contentKey: ContentKey?
     @State private var loadError: String?
     @State private var failure: String?
@@ -178,11 +178,11 @@ private struct ArtifactContentView: View {
                 guard !Task.isCancelled else { return }
                 // Any file in the folder bumps the revision; bytes that did not
                 // change keep the loaded key, so the page is not rebuilt.
-                if data == content, Self.isRefresh(of: contentKey, to: key) {
+                if data == content?.data, Self.isRefresh(of: contentKey, to: key) {
                     loadError = nil
                     return
                 }
-                content = data
+                content = ArtifactContent(kind: kind, data: data)
                 contentKey = key
                 loadError = nil
             } catch {
@@ -279,7 +279,7 @@ private struct ArtifactContentView: View {
     }
 
     private func saveCopy() {
-        guard let content else { return }
+        guard let content = content?.data else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = exportName
         panel.directoryURL = exportRoot ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
@@ -304,7 +304,7 @@ private struct ArtifactContentView: View {
     }
 
     private func openExternally(inBrowser: Bool) {
-        guard let content else { return }
+        guard let content = content?.data else { return }
         let name = exportName
         run {
             let file = try await Task.detached { try Self.writeForBrowser(content, name: name) }.value
@@ -340,7 +340,7 @@ private struct ArtifactContentView: View {
 
     private func copySource() {
         guard let content else { return }
-        Clipboard.copy(String(decoding: content, as: UTF8.self))
+        Clipboard.copy(content.text ?? String(decoding: content.data, as: UTF8.self))
     }
 
     /// The tab then shows its unavailable state: the kept store no longer lists the path.
@@ -366,7 +366,7 @@ private struct ArtifactContentView: View {
             ArtifactUnavailableView(message: loadError)
         } else if let content {
             ArtifactContentRenderer(
-                kind: kind, content: content, path: tab.path, byteSize: byteSize, showsSource: showsSource,
+                content: content, path: tab.path, byteSize: byteSize, showsSource: showsSource,
                 pageID: contentKey, typography: typography)
         } else {
             ProgressView()

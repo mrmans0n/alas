@@ -766,8 +766,8 @@ private struct NativePeerArtifactSheet: View {
 
     @ViewBuilder private var content: some View {
         switch read {
-        case .contents(let kind, let data)?:
-            ArtifactContentRenderer(kind: kind, content: data, path: reference.path, typography: typography)
+        case .contents(let content)?:
+            ArtifactContentRenderer(content: content, path: reference.path, typography: typography)
         case .unavailable(let message)?:
             ContentUnavailableView("Artifact unavailable", systemImage: "doc.richtext", description: Text(message))
         case nil:

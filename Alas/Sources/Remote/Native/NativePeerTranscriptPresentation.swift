@@ -115,10 +115,10 @@ struct NativePeerArtifactReader {
     let read: @MainActor (ACPArtifactReference) async -> NativePeerArtifactRead
 }
 
-/// A peer's answer to an artifact card's read: the Version's bytes, or why
-/// there are none, as the viewer says it.
+/// A peer's answer to an artifact card's read: the Version, its text decoded
+/// once here, or why there is none, as the viewer says it.
 enum NativePeerArtifactRead: Equatable {
-    case contents(kind: ArtifactKind, data: Data)
+    case contents(ArtifactContent)
     case unavailable(String)
 
     /// What `message` answers to a read of `path` at `version` in `sessionId`,
@@ -127,7 +127,7 @@ enum NativePeerArtifactRead: Equatable {
         switch message {
         case .artifactContents(let id, let answered, let number, let kind, let data)
             where id == sessionId && answered == path && number == version:
-            self = .contents(kind: kind, data: data)
+            self = .contents(ArtifactContent(kind: kind, data: data))
         case .artifactUnavailable(let id, let answered, let number, let reason, let byteSize)
             where id == sessionId && answered == path && number == version:
             self = .unavailable(Self.message(reason, byteSize: byteSize, peerName: peerName))

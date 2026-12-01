@@ -826,21 +826,35 @@ final class NativePeerSessions {
         }
     }
 
+    /// Ends when the peer answers, the session is left, its peer goes away,
+    /// `artifactReadTimeout` passes, or the asking task is cancelled (its
+    /// sheet closed); each read is settled once.
     private func readArtifact(_ reference: ACPArtifactReference, sessionId: String) async -> NativePeerArtifactRead {
         guard let peerName = selectedPeer?.name else { return .unavailable(Self.peerUnavailableMessage) }
         let id = UUID()
-        return await withCheckedContinuation { continuation in
-            let timeout = Task { [weak self] in
-                try? await Task.sleep(for: Self.artifactReadTimeout)
-                guard !Task.isCancelled else { return }
-                self?.finishArtifactRead(id, with: .unavailable(NativePeerArtifactRead.unansweredMessage(peerName: peerName)))
+        // Nobody shows a cancelled read's answer.
+        let cancelled = NativePeerArtifactRead.unavailable(Self.peerUnavailableMessage)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: cancelled)
+                    return
+                }
+                let timeout = Task { [weak self] in
+                    try? await Task.sleep(for: Self.artifactReadTimeout)
+                    guard !Task.isCancelled else { return }
+                    self?.finishArtifactRead(id, with: .unavailable(NativePeerArtifactRead.unansweredMessage(peerName: peerName)))
+                }
+                artifactReads[id] = PendingArtifactRead(
+                    sessionId: sessionId, path: reference.path, version: reference.version, peerName: peerName,
+                    continuation: continuation, timeout: timeout)
+                let sent = selectedSessionId == sessionId
+                    && routeWhileOnline { .readArtifact(sessionId: $0, path: reference.path, version: reference.version) }
+                if !sent { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
             }
-            artifactReads[id] = PendingArtifactRead(
-                sessionId: sessionId, path: reference.path, version: reference.version, peerName: peerName,
-                continuation: continuation, timeout: timeout)
-            let sent = selectedSessionId == sessionId
-                && routeWhileOnline { .readArtifact(sessionId: $0, path: reference.path, version: reference.version) }
-            if !sent { finishArtifactRead(id, with: .unavailable(Self.peerUnavailableMessage)) }
+        } onCancel: {
+            // Runs on the cancelling thread; the read is settled on the main actor, once.
+            Task { @MainActor [weak self] in self?.finishArtifactRead(id, with: cancelled) }
         }
     }
 
