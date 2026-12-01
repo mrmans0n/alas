@@ -278,6 +278,11 @@
         const link = event.target instanceof Element && event.target.closest("a[href], area[href]");
         if (link && link.getAttribute("href") !== null) event.preventDefault();
       }, true);
+      // A viewer the frame fills closes on Escape, which the parent never sees while focus is in here. A page
+      // that handles Escape itself (and prevents the default) keeps it.
+      addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) parent.postMessage({ alasVisual: true, id, escape: true }, "*");
+      });
     })();`;
   }
 
@@ -320,11 +325,14 @@
   }
 
   // A full document draws over the page's dark background, so it gets the theme as the Mac pushes it, plus a
-  // text color for a document that sets none. Every selector is :where(), zero specificity, and the sheet comes
-  // before the document's own styles: any rule the document writes wins, and only an unstyled one changes.
-  // The dark color scheme matches the page's, which keeps the frame transparent over it.
-  const DOCUMENT_DEFAULTS_CSS = `:where(:root) { color-scheme: dark;${THEME_VARIABLES} }
-  :where(html) { color: var(--alas-text); }`;
+  // text color for a document that sets none. Every selector is :where(), zero specificity, inside the first
+  // cascade layer the document sees (the sheet comes before its own styles): any rule the document writes wins,
+  // layered or not, and only an unstyled document changes. The dark color scheme matches the page's, which keeps
+  // the frame transparent over it.
+  const DOCUMENT_DEFAULTS_CSS = `@layer alas-defaults {
+  :where(:root) { color-scheme: dark;${THEME_VARIABLES} }
+  :where(html) { color: var(--alas-text); }
+  }`;
 
   // Fragments are wrapped like frame.html, with the presentation as the root class. Full documents are the
   // agent's own and stay as written, as on the Mac, with DOCUMENT_DEFAULTS_CSS ahead of them.
@@ -397,6 +405,12 @@
   // The source document is unloading because it navigated itself. Same trust rule as heightFromMessage.
   function navigationFromMessage(data, expectedId, source, expectedSource) {
     return !!data && data.alasVisual === true && data.id === expectedId && data.navigating === true &&
+      !!expectedSource && source === expectedSource;
+  }
+
+  // Escape pressed inside the source document. Same trust rule as heightFromMessage.
+  function escapeFromMessage(data, expectedId, source, expectedSource) {
+    return !!data && data.alasVisual === true && data.id === expectedId && data.escape === true &&
       !!expectedSource && source === expectedSource;
   }
 
@@ -571,6 +585,6 @@
     CSP, SANDBOX, HEIGHT_MIN, HEIGHT_MAX, EMBEDDED_HEIGHT_MAX, NOTE_MAX, MAX_LIVE_FRAMES, FAILED_TEXT, BLOCKED_TEXT, FRAME_CSS, DOCUMENT_DEFAULTS_CSS,
     isFullDocument, presentationOf, buildDocument, parseVisual, clampHeight, heightFromMessage, toggleSelection, noteLength, canSubmit,
     buildResponse, answerView, rejectionText, admitFrame, touchFrame, releaseFrame, nextCardState, shouldMount, trimNote, guardFrameNavigation, stashDraft, restoreDraft, restoreSubmitted,
-    shouldSwallowLinkClick, applyRejection, newRequestId, navigationFromMessage,
+    shouldSwallowLinkClick, applyRejection, newRequestId, navigationFromMessage, escapeFromMessage,
   };
 })();

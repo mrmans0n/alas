@@ -66,8 +66,14 @@
     return /\.svg$/i.test(String(path)) ? "image/svg+xml" : "";
   }
 
-  // One viewer at a time. `show` gets { state: "loading", reference, opener } when a card opens, then
-  // { state: "contents", reference, kind, data } or { state: "unavailable", reference, text } for its answer.
+  // Only these kinds draw their bytes; any other is shown as its title and size, which the card already has.
+  function rendersBytes(kind) {
+    return kind === "html" || kind === "markdown" || kind === "image";
+  }
+
+  // One viewer at a time. `show` gets { state: "loading", reference, opener } when a card that draws its bytes
+  // opens, then { state: "contents", reference, kind, data } or { state: "unavailable", reference, text } for its
+  // answer. A file of another kind opens as { state: "file", reference, opener } without a request.
   // An answer for anything but the open Version, or after close, is ignored.
   function createReader({ send, canOpen, show }) {
     let pending = null;   // { sessionId, reference } while the open viewer waits for its bytes
@@ -76,9 +82,14 @@
         message.path === pending.reference.path && message.version === pending.reference.version;
     }
     return {
-      // True when the card opened: the host serves artifacts and the request went out.
+      // True when the card opened: the host serves artifacts and, for a kind that draws, the request went out.
       open(reference, sessionId, opener) {
         if (!reference || !sessionId || canOpen() !== true) return false;
+        if (!rendersBytes(reference.kind)) {
+          pending = null;
+          show({ state: "file", reference, opener });
+          return true;
+        }
         pending = { sessionId, reference };
         send({ type: "readArtifact", sessionId, path: reference.path, version: reference.version });
         show({ state: "loading", reference, opener });
@@ -89,8 +100,10 @@
         if (!matches(message)) return true;
         const { reference } = pending;
         pending = null;
+        const kind = kindOf(message.kind);
         if (message.type === "artifactContents" && typeof message.data === "string") {
-          show({ state: "contents", reference, kind: kindOf(message.kind), data: message.data });
+          // The host's kind decides; bytes of a kind that does not draw are never decoded.
+          show(rendersBytes(kind) ? { state: "contents", reference, kind, data: message.data } : { state: "file", reference });
         } else {
           show({ state: "unavailable", reference, text: unavailableText(message.type === "artifactUnavailable" ? message.reason : null, message.byteSize) });
         }
@@ -102,6 +115,6 @@
 
   globalThis.RemoteArtifacts = {
     CAPABILITY, KIND_NAMES, kindOf, parseReference, formatSize, detailText, cardView, unavailableText,
-    decodeBase64, decodeText, imageType, createReader,
+    decodeBase64, decodeText, imageType, rendersBytes, createReader,
   };
 })();

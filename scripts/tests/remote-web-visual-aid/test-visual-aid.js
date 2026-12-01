@@ -74,6 +74,17 @@ assert.equal(V.navigationFromMessage({ alasVisual: true, id: ID, height: 300 }, 
 assert.equal(V.navigationFromMessage(nav(), ID, undefined, undefined), false, "no frame window");
 assert.equal(V.navigationFromMessage(null, ID, win, win), false);
 
+// Escape inside a frame closes the viewer it fills, and only when its own window sends it.
+const esc = (extra = {}) => ({ alasVisual: true, id: ID, escape: true, ...extra });
+assert.equal(V.escapeFromMessage(esc(), ID, win, win), true);
+assert.equal(V.escapeFromMessage(esc(), ID, other, win), false, "wrong source");
+assert.equal(V.escapeFromMessage(esc({ id: "other" }), ID, win, win), false, "wrong id");
+assert.equal(V.escapeFromMessage(esc({ alasVisual: undefined }), ID, win, win), false, "missing marker");
+assert.equal(V.escapeFromMessage(esc({ escape: "yes" }), ID, win, win), false, "not an Escape");
+assert.equal(V.escapeFromMessage(nav(), ID, win, win), false, "a navigation");
+assert.equal(V.escapeFromMessage(esc(), ID, undefined, undefined), false, "no frame window");
+assert.equal(V.escapeFromMessage(null, ID, win, win), false);
+
 // Selection and submit rules.
 assert.deepEqual(V.toggleSelection(question(false), ["a"], "b"), ["b"]);
 assert.deepEqual(V.toggleSelection(question(false), ["a"], "a"), ["a"]);
@@ -336,6 +347,8 @@ assert.ok(inserted[2].textContent.includes(JSON.stringify(ID)), "the bridge scri
   assert.ok(bridge.includes("navigating: true") && bridge.includes(", true);"), "capture phase");
   assert.ok(!bridge.includes('addEventListener("beforeunload"'), "beforeunload also fires for 204 and download navigations");
   assert.ok(bridge.indexOf("pagehide") < bridge.indexOf("ResizeObserver"), "registered before anything else in the bridge");
+  assert.match(bridge, /addEventListener\("keydown", \(event\) => \{\s*if \(event\.key === "Escape" && !event\.defaultPrevented\) parent\.postMessage\(\{ alasVisual: true, id, escape: true \}, "\*"\);/,
+    "the bridge forwards an Escape the page did not handle");
   assert.ok(inserted.indexOf(inserted[2]) < inserted.length, "the bridge is prepended ahead of agent content");
 }
 assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubDoc(true)));
@@ -377,9 +390,9 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
   assert.match(rule(".alas-embedded body"), /font: var\(--alas-font-size\) var\(--alas-font-sans\); line-height: 1\.45/);
 }
 
-// A full document gets the theme's text color through a zero-specificity sheet ahead of its own styles, so an
-// unstyled document reads on the dark page and a document's own html/body color wins. Fragments get frame.html's
-// styles instead.
+// A full document gets the theme's text color through a zero-specificity sheet in the first cascade layer, ahead
+// of its own styles, so an unstyled document reads on the dark page and any color the document sets wins, layered
+// or not. Fragments get frame.html's styles instead.
 {
   const build = (html) => {
     const nodes = [];
@@ -397,8 +410,14 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
   const defaults = unstyled[3];
   assert.equal(defaults.tag, "style");
   assert.equal(defaults.textContent, V.DOCUMENT_DEFAULTS_CSS);
-  assert.match(V.DOCUMENT_DEFAULTS_CSS, /:where\(html\) \{ color: var\(--alas-text\); \}/);
-  assert.match(V.DOCUMENT_DEFAULTS_CSS, /:where\(:root\) \{ color-scheme: dark;[^}]*--alas-text: oklch\(0\.94 0\.012 220\);/,
+
+  // Everything is inside one layer: an unlayered rule would beat every layered rule the document writes.
+  const layer = /^@layer alas-defaults \{([\s\S]*)\}$/.exec(V.DOCUMENT_DEFAULTS_CSS);
+  assert.ok(layer, "the whole sheet is the alas-defaults layer");
+  const inner = layer[1];
+  assert.doesNotMatch(inner, /@layer/);
+  assert.match(inner, /:where\(html\) \{ color: var\(--alas-text\); \}/);
+  assert.match(inner, /:where\(:root\) \{ color-scheme: dark;[^}]*--alas-text: oklch\(0\.94 0\.012 220\);/,
     "the variable the rule reads is defined, with the page's color scheme so the frame stays transparent");
 
   // A styled document gets the same sheet, and it never wins: every selector is :where(), which has zero
@@ -406,12 +425,19 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
   // <style>, so `html { color }` beats it on specificity and `body { color }` on the element itself.
   const styled = build("<!DOCTYPE html><html><head><style>html { color: #111; background: #fff; } body { color: #222; }</style></head><body>x</body></html>");
   assert.equal(styled[3].textContent, V.DOCUMENT_DEFAULTS_CSS);
-  const selectors = [...V.DOCUMENT_DEFAULTS_CSS.matchAll(/([^{}]+)\{[^}]*\}/g)].map((m) => m[1].trim());
+  const selectors = [...inner.matchAll(/([^{}]+)\{[^}]*\}/g)].map((m) => m[1].trim());
   assert.deepEqual(selectors, [":where(:root)", ":where(html)"]);
   assert.doesNotMatch(V.DOCUMENT_DEFAULTS_CSS, /!important|\bbody\b/);
-  const properties = [...V.DOCUMENT_DEFAULTS_CSS.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1].split(";"))
+  const properties = [...inner.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1].split(";"))
     .map((declaration) => declaration.split(":")[0].trim()).filter((p) => p && !p.startsWith("--alas-"));
   assert.deepEqual(properties, ["color-scheme", "color"], "only the color scheme, the text color and theme variables");
+
+  // A document that puts its own color in a layer keeps it: the sheet is prepended, so alas-defaults is the first
+  // layer declared, and a later layer (`theme`) wins over it. Unlayered, the default rule would win instead.
+  const layered = "<!DOCTYPE html><html><head><style>@layer theme { html { color: black } }</style></head><body>x</body></html>";
+  const layeredNodes = build(layered);
+  assert.equal(layeredNodes.length, 4);
+  assert.equal(layeredNodes[3].textContent, V.DOCUMENT_DEFAULTS_CSS, "the defaults sheet is prepended ahead of the document's layer");
 
   assert.equal(build("<p>fragment</p>").length, 3, "a fragment gets frame.html's styles, not the defaults");
 }

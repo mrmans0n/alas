@@ -96,6 +96,30 @@ const reference = A.parseReference(row.json);
   assert.equal(shown.length, 1);
 }
 
+// A file that does not draw opens with its title and size and sends no request; its bytes are never fetched.
+{
+  const file = A.parseReference(referenceJSON({ kind: "other", path: "data.bin", byteSize: 2_000_000 }));
+  const { r, sent, shown } = reader({ value: true });
+  assert.equal(r.open(file, "peer/s1", "card"), true);
+  assert.deepEqual(sent, [], "no readArtifact for a kind that does not draw");
+  assert.deepEqual(shown, [{ state: "file", reference: file, opener: "card" }]);
+  assert.equal(A.formatSize(file.byteSize), "2 MB");
+  r.receive({ type: "artifactContents", sessionId: "peer/s1", path: "data.bin", version: 3, kind: "other", data: "AAAA" });
+  assert.equal(shown.length, 1, "nothing was pending");
+  const off = reader({ value: false });
+  assert.equal(off.r.open(file, "peer/s1", "card"), false, "without the capability it does not open either");
+  assert.deepEqual(off.shown, []);
+  assert.deepEqual(["html", "markdown", "image", "other"].map(A.rendersBytes), [true, true, true, false]);
+}
+
+// Bytes the host labels with a kind that does not draw reach the viewer as a file, undecoded.
+{
+  const { r, shown } = reader({ value: true });
+  r.open(reference, "peer/s1", "card");
+  r.receive({ type: "artifactContents", sessionId: "peer/s1", path: "reports/summary.html", version: 3, kind: "other", data: "not base64!" });
+  assert.deepEqual(shown.at(-1), { state: "file", reference });
+}
+
 assert.equal(A.imageType("a/b.SVG"), "image/svg+xml");
 assert.equal(A.imageType("a/b.png"), "");
 
