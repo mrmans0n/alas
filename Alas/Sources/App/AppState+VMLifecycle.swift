@@ -215,8 +215,11 @@ extension AppState {
         // A takeover cancels the run, which then ends as cancelled or with the guest's answer;
         // a run the guest couldn't stop is reported as such either way.
         if case .failure(let error) = result, error is VMPlaybookRunner.StopFailed {
-            // Until the VM stops, which ends it.
-            if vmManager.runningVMs[recordID] != nil { vmPlaybookMayStillRun.insert(recordID) }
+            // Until the VM stops, which ends it. A run its VM's stop already released (a later boot
+            // may be running) says nothing about the VM running now.
+            if vmPlaybookRuns[recordID] == run, vmManager.runningVMs[recordID] != nil {
+                vmPlaybookMayStillRun.insert(recordID)
+            }
             throw error
         }
         if vmTakenOver.contains(recordID) { throw VMFirstBootSetup.TakenOver() }
