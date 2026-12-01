@@ -31,7 +31,11 @@ public enum ACPInstallError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .unsupportedAgent(let agentID): return "No ACP adapter installer is available for \(agentID)."
-        case .nonZeroExit(let code, let stderr): return "install failed (exit \(code)): \(stderr)"
+        case .nonZeroExit(let code, let stderr):
+            // npm prints a stack trace after its message; the message is what a person can act on.
+            let message = stderr.split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.contains("    at ") }.joined(separator: "\n")
+            return "install failed (exit \(code)): \(message)"
         case .unusableAfterInstall(let reason): return "npm finished, but the adapter is still unusable: \(reason)"
         }
     }
