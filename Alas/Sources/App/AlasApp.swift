@@ -171,6 +171,14 @@ struct AlasApp: App {
         }
     }
 
+    /// Launch Agent and its chat variant: a covering peer worktree opens its
+    /// host's New Session sheet instead of the local launcher.
+    private var canLaunchAgent: Bool {
+        state.peerCoversCenterPane
+            ? state.nativePeerSessions?.canBeginNewSession == true
+            : state.hasSessionTarget
+    }
+
     @CommandsBuilder
     private var appCommands: some Commands {
         CommandGroup(replacing: .newItem) {
@@ -178,6 +186,7 @@ struct AlasApp: App {
                 NotificationCenter.default.post(name: .alasNewFile, object: nil)
             }
             .keyboardShortcut("n", modifiers: .command)
+            .disabled(state.peerCoversCenterPane && !state.canCreatePeerHostFile)
         }
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
@@ -328,13 +337,13 @@ struct AlasApp: App {
                                                 object: AgentLauncherRequest.picker)
             }
             .keyboardShortcut(state.shortcut(for: .launchAgent))
-            .disabled(!state.hasSessionTarget || state.peerCoversCenterPane)
+            .disabled(!canLaunchAgent)
             Button("Launch Agent in Chat…") {
                 NotificationCenter.default.post(name: .alasOpenAgentLauncher,
                                                 object: AgentLauncherRequest.locked(.acp))
             }
             .keyboardShortcut(state.shortcut(for: .launchAgentInChat))
-            .disabled(!state.hasSessionTarget || state.peerCoversCenterPane)
+            .disabled(!canLaunchAgent)
             Button("Launch Agent in Terminal…") {
                 NotificationCenter.default.post(name: .alasOpenAgentLauncher,
                                                 object: AgentLauncherRequest.locked(.terminal))
@@ -349,7 +358,7 @@ struct AlasApp: App {
                 NotificationCenter.default.post(name: .alasReopenClosedTab, object: nil)
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
-            .disabled(!state.canReopenClosedTab)
+            .disabled(!state.canReopenClosedTab || state.peerCoversCenterPane)
             Divider()
             Button("Select Previous Tab") {
                 NotificationCenter.default.post(
@@ -412,7 +421,9 @@ struct AlasApp: App {
                 NotificationCenter.default.post(name: .alasNewWorktree, object: nil)
             }
             .keyboardShortcut(state.shortcut(for: .newWorktree))
-            .disabled(state.worktreeProjects.isEmpty)
+            .disabled(state.peerCoversCenterPane
+                ? state.nativePeerSessions?.canBeginNewSession != true
+                : state.worktreeProjects.isEmpty)
             Button("Focus Main Worktree") {
                 NotificationCenter.default.post(name: .alasFocusMainWorktree, object: nil)
             }
@@ -431,7 +442,7 @@ struct AlasApp: App {
                 NotificationCenter.default.post(name: .alasOpenRunScriptPalette, object: nil)
             }
             .keyboardShortcut(state.shortcut(for: .runScript))
-            .disabled(state.userProjects.isEmpty || state.peerCoversCenterPane)
+            .disabled(state.peerCoversCenterPane ? !state.peerServesRuns : state.userProjects.isEmpty)
             Divider()
             Button("Refresh Worktrees") {
                 NotificationCenter.default.post(name: .alasRefreshWorktrees, object: nil)

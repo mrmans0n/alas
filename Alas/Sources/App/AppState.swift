@@ -1497,6 +1497,53 @@ final class AppState {
     /// review, and run script palettes — which all act on it — stay closed.
     var peerCoversCenterPane: Bool { nativePeerSessions?.coversCenterPane == true }
 
+    /// Whether New File makes the file on the covering peer worktree's host.
+    var canCreatePeerHostFile: Bool { nativePeerSessions?.hostFileTarget != nil }
+
+    /// Whether Run Script opens the covering peer worktree's Run tab.
+    var peerServesRuns: Bool {
+        guard let client = nativePeerSessions, let selection = client.selectedWorktree,
+              client.selectedWorktreeGroup?.host != nil
+        else { return false }
+        return client.hosts?.servesRuns(serverId: selection.serverId) == true
+    }
+
+    /// New File on the covering peer worktree: asks for a path relative to
+    /// it, as a remote project's New File does.
+    func newPeerHostFile() {
+        guard canCreatePeerHostFile, let path = promptForRemoteRelativePath(
+            title: "New File",
+            message: "Enter a path relative to the host worktree.",
+            defaultValue: "untitled.txt",
+            confirmTitle: "Create",
+            errorTitle: "New File Failed"
+        ) else { return }
+        createPeerHostFile(at: path)
+    }
+
+    /// Makes an empty file at `path` on the covering peer worktree's host, then opens it.
+    func createPeerHostFile(at path: String) {
+        guard let client = nativePeerSessions, let target = client.hostFileTarget, let hosts = client.hosts else { return }
+        Task { @MainActor in
+            do {
+                _ = try await hosts.writeFile(path, text: "", expected: nil, in: target.worktree, serverId: target.serverId)
+            } catch RemoteFileAccessError.saveConflict {
+                showFileActionError(title: "New File Failed", message: "\(path) already exists on the host.")
+                return
+            } catch {
+                showFileActionError(title: "New File Failed", message: error.localizedDescription)
+                return
+            }
+            // Another worktree selected meanwhile: opening `path` there would show a different file.
+            guard let current = client.hostFileTarget, current.serverId == target.serverId,
+                  current.worktree.snapshot.worktree.id == target.worktree.snapshot.worktree.id
+            else { return }
+            // A root reload also re-lists every expanded folder; a loaded folder alone won't list again.
+            client.reloadWorkspace()
+            client.openDocumentTab(.file(path: path))
+        }
+    }
+
     func openSearchOverlay() {
         guard !peerCoversCenterPane else { return }
         reviewPalette.close()
@@ -10706,7 +10753,9 @@ final class AppState {
     }
 
     var hasActiveEditorTab: Bool {
-        guard case .editor = activeTab else { return false }
+        // The local editor stays active under a covering peer worktree, which
+        // Save As and Rename must not reach.
+        guard !peerCoversCenterPane, case .editor = activeTab else { return false }
         return true
     }
 

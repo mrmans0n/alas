@@ -1793,6 +1793,15 @@ final class NativePeerSessions {
         beginNewSession(peer: target.peer, repo: target.repo, fixedWorktree: target.worktree)
     }
 
+    /// Whether the selected worktree's host takes a new session, as Launch Agent and New Worktree ask.
+    var canBeginNewSession: Bool { selectedWorktree.flatMap(newSessionTarget(in:)) != nil }
+
+    /// New Worktree on the selected worktree's repo: the New Session sheet, starting in a new worktree.
+    func beginNewWorktreeSession() {
+        guard let selection = selectedWorktree, let target = newSessionTarget(in: selection) else { return }
+        beginNewSession(peer: target.peer, repo: target.repo, preferredMode: .new)
+    }
+
     func createNewSession(worktreeId: String?, agentId: String, modelId: String?, effortId: String?) {
         guard let request = newSession, request.phase != .creating, let downstream,
               let worktreeId = request.fixedWorktreeId ?? worktreeId else { return }

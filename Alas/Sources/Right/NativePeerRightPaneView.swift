@@ -122,6 +122,11 @@ struct NativePeerRightPaneView: View {
             else { return }
             handle(RightPaneRailAction.resolve(tapped: tab, active: shownTab(in: tabs), collapsed: collapsed), tabs: tabs)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .alasShowPeerRightPaneTab)) { notification in
+            guard let raw = notification.object as? String, let tab = RightPaneTab(rawValue: raw), tabs.contains(tab)
+            else { return }
+            handle(collapsed ? .expand(tab) : .select(tab), tabs: tabs)
+        }
         .onChange(of: client.selectedWorktree) { _, _ in
             openPaths = []
             gitError = nil
@@ -1352,28 +1357,10 @@ struct NativePeerRightPaneView: View {
 
     /// Asks for a name and makes an empty file in `directory` on the host, then opens it.
     private func createHostFile(in directory: String) {
-        guard let target = client.hostFileTarget, let hosts = client.hosts,
+        guard client.hostFileTarget != nil,
               let name = state.promptForChildName(title: "New File", defaultValue: "untitled.txt")
         else { return }
-        let path = AppState.childPath(name: name, directoryPath: directory)
-        Task {
-            do {
-                _ = try await hosts.writeFile(path, text: "", expected: nil, in: target.worktree, serverId: target.serverId)
-            } catch RemoteFileAccessError.saveConflict {
-                state.showFileActionError(title: "New File Failed", message: "\(path) already exists on the host.")
-                return
-            } catch {
-                state.showFileActionError(title: "New File Failed", message: error.localizedDescription)
-                return
-            }
-            // Another worktree selected meanwhile: opening `path` there would show a different file.
-            guard let current = client.hostFileTarget, current.serverId == target.serverId,
-                  current.worktree.snapshot.worktree.id == target.worktree.snapshot.worktree.id
-            else { return }
-            // A root reload also re-lists every expanded folder; a loaded folder alone won't list again.
-            client.reloadWorkspace()
-            client.openDocumentTab(.file(path: path))
-        }
+        state.createPeerHostFile(at: AppState.childPath(name: name, directoryPath: directory))
     }
 
     /// Asks for a name and makes a folder in `directory` on the host.
