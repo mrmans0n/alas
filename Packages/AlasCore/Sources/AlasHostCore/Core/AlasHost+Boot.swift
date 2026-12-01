@@ -119,7 +119,10 @@ extension AlasHost {
                 onChildBlocked: { blocker in
                     Task { @MainActor in await builtCore?.orchestration.childBlocked(blocker) }
                 },
-                delegationPeerNames: { ACPDelegationPeerInfo.delegationNames(builtCore?.delegationPeers?.peers ?? []) }
+                delegationPeerNames: { ACPDelegationPeerInfo.delegationNames(builtCore?.delegationPeers?.peers ?? []) },
+                isFolderWorktree: { worktree in
+                    builtCore?.projects.projects.first { $0.id == worktree.projectId }?.isFolder == true
+                }
             ),
             environment: environment,
             harness: harness,

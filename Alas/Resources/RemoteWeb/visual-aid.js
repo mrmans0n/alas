@@ -334,6 +334,74 @@
   :where(html) { color: var(--alas-text); }
   }`;
 
+  // For a full document that paints an opaque background but lets its text inherit the theme's color from the
+  // root: near-black or near-white, whichever reads better on that background, or null when the inherited color
+  // already contrasts enough (3:1) or the background is not one opaque color. Colors are sRGB [r, g, b, alpha],
+  // 0-255 and 0-1, or null; `backgrounds` go from the innermost element out (body, then root), and the first that
+  // paints anything decides. The same function as RemoteVisualAidWebPolicy.readableTextFunction on the Mac and
+  // iPhone.
+  function readableText(backgrounds, text) {
+    const luminance = ([r, g, b]) => {
+      const linear = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    const painted = backgrounds.find((color) => color && color[3] > 0);
+    if (!painted || painted[3] < 1) return null;
+    const background = luminance(painted);
+    if (text && text[3] > 0 && contrast(luminance(text), background) >= 3) return null;
+    return contrast(0, background) >= contrast(1, background) ? "#111111" : "#f5f5f5";
+  }
+
+  // Runs in the document with the DOCUMENT_DEFAULTS_CSS sheet: a second sheet after it, in the same
+  // zero-specificity layer, carries readableText's color for the root, so any color rule of the document's own
+  // still wins. Computed colors keep the space they were written in (oklch(), color()), so each is painted into
+  // a 1x1 canvas and read back as sRGB. A background image or gradient paints over the color, so a document with
+  // one keeps the inherited text. It checks once the document's styles apply and again whenever the inline style
+  // or class of the root or the body changes: a theme push arrives on the root, and an interactive page may
+  // restyle its body. The same as RemoteVisualAidWebPolicy.installReadableTextFunction.
+  function installReadableText(defaults) {
+    const override = document.createElement("style");
+    defaults.after(override);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const srgb = (value) => {
+      if (!context || !value) return null;
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = "transparent";
+      context.fillStyle = value;
+      context.fillRect(0, 0, 1, 1);
+      const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const watched = { attributes: true, attributeFilter: ["style", "class"] };
+    const observer = new MutationObserver(() => check());
+    let observedBody = null;
+    const check = () => {
+      override.textContent = "";
+      const root = document.documentElement;
+      const body = document.body;
+      if (body && body !== observedBody) {
+        observer.observe(body, watched);
+        observedBody = body;
+      }
+      if ([body, root].some((element) => element && getComputedStyle(element).backgroundImage !== "none")) return;
+      const color = readableText(
+        [body ? srgb(getComputedStyle(body).backgroundColor) : null, srgb(getComputedStyle(root).backgroundColor)],
+        srgb(getComputedStyle(body || root).color));
+      if (color) override.textContent = `@layer alas-defaults { :where(html) { color: ${color}; } }`;
+    };
+    document.addEventListener("DOMContentLoaded", check);
+    addEventListener("load", check);
+    observer.observe(document.documentElement, watched);
+    if (document.readyState !== "loading") check();
+  }
+
+  // Placed right after the defaults sheet, which it finds as its previous sibling.
+  const READABLE_TEXT_SCRIPT =
+    `(() => { ${readableText} ${installReadableText} installReadableText(document.currentScript.previousElementSibling); })();`;
+
   // Fragments are wrapped like frame.html, with the presentation as the root class. Full documents are the
   // agent's own and stay as written, as on the Mac, with DOCUMENT_DEFAULTS_CSS ahead of them.
   function buildDocument(html, id, parse, presentation) {
@@ -361,7 +429,9 @@
     if (fullDocument) {
       const defaults = doc.createElement("style");
       defaults.textContent = DOCUMENT_DEFAULTS_CSS;
-      injected.push(defaults);
+      const readable = doc.createElement("script");
+      readable.textContent = READABLE_TEXT_SCRIPT;
+      injected.push(defaults, readable);
     }
     head.prepend(...injected);
     const doctype = doc.doctype ? serializeDoctype(doc.doctype) : "";
@@ -583,6 +653,7 @@
 
   globalThis.RemoteVisualAid = {
     CSP, SANDBOX, HEIGHT_MIN, HEIGHT_MAX, EMBEDDED_HEIGHT_MAX, NOTE_MAX, MAX_LIVE_FRAMES, FAILED_TEXT, BLOCKED_TEXT, FRAME_CSS, DOCUMENT_DEFAULTS_CSS,
+    READABLE_TEXT_SCRIPT, readableText,
     isFullDocument, presentationOf, buildDocument, parseVisual, clampHeight, heightFromMessage, toggleSelection, noteLength, canSubmit,
     buildResponse, answerView, rejectionText, admitFrame, touchFrame, releaseFrame, nextCardState, shouldMount, trimNote, guardFrameNavigation, stashDraft, restoreDraft, restoreSubmitted,
     shouldSwallowLinkClick, applyRejection, newRequestId, navigationFromMessage, escapeFromMessage,

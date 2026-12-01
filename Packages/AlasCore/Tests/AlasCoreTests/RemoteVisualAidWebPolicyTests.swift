@@ -1,6 +1,9 @@
 import Foundation
 import Testing
 @testable import AlasCore
+#if canImport(JavaScriptCore)
+import JavaScriptCore
+#endif
 
 /// File scope so `@Test(arguments:)` can interpolate it.
 private let visualHost = "6f0c2d4e-8b1a-4c3d-9e5f-1a2b3c4d5e6f"
@@ -149,4 +152,29 @@ struct RemoteVisualAidWebPolicyTests {
             }
         }
     }
+
+    #if canImport(JavaScriptCore)
+    /// The same cases as the web client's `readableText` (`test-visual-aid.js`): a document that paints an
+    /// opaque background gets text that reads on it unless the inherited colour already does. Colours are
+    /// sRGB `[r, g, b, alpha]`, as the page reads them back from a canvas.
+    @Test(arguments: [
+        ([[255, 255, 255, 1], [0, 0, 0, 0]], [238, 240, 242, 1], "#111111"),
+        ([[0, 0, 0, 0], [250, 250, 250, 1]], [238, 240, 242, 1], "#111111"),
+        ([[17, 24, 39, 1], [0, 0, 0, 0]], [34, 34, 34, 1], "#f5f5f5"),
+        ([[255, 255, 255, 1], [0, 0, 0, 0]], [17, 17, 17, 1], nil),
+        ([[119, 119, 119, 1], [0, 0, 0, 0]], [238, 240, 242, 1], nil),
+        ([[0, 0, 0, 0], [0, 0, 0, 0]], [238, 240, 242, 1], nil),
+        ([[255, 255, 255, 0.5], [0, 0, 0, 0]], [238, 240, 242, 1], nil),
+        ([nil, [0, 0, 0, 0]], [238, 240, 242, 1], nil),
+        ([[255, 255, 255, 1], [0, 0, 0, 0]], nil, "#111111"),
+    ] as [([[Double]?], [Double]?, String?)])
+    func readableText(backgrounds: [[Double]?], text: [Double]?, expected: String?) throws {
+        let context = try #require(JSContext())
+        context.evaluateScript(RemoteVisualAidWebPolicy.readableTextFunction)
+        let arguments: [Any] = [backgrounds.map { $0 as Any? ?? NSNull() }, text as Any? ?? NSNull()]
+        let result = try #require(context.objectForKeyedSubscript("alasReadableText")?.call(withArguments: arguments))
+        #expect(context.exception == nil)
+        #expect((result.isNull ? nil : result.toString()) == expected)
+    }
+    #endif
 }

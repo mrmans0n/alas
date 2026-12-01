@@ -405,11 +405,13 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
     return nodes;
   };
   const unstyled = build("<!DOCTYPE html><html><body><p>plain</p></body></html>");
-  assert.equal(unstyled.length, 4);
+  assert.equal(unstyled.length, 5);
   assert.equal(unstyled[0].httpEquiv, "Content-Security-Policy", "the CSP stays first");
   const defaults = unstyled[3];
   assert.equal(defaults.tag, "style");
   assert.equal(defaults.textContent, V.DOCUMENT_DEFAULTS_CSS);
+  assert.equal(unstyled[4].tag, "script");
+  assert.equal(unstyled[4].textContent, V.READABLE_TEXT_SCRIPT, "the readable-text check follows the defaults sheet");
 
   // Everything is inside one layer: an unlayered rule would beat every layered rule the document writes.
   const layer = /^@layer alas-defaults \{([\s\S]*)\}$/.exec(V.DOCUMENT_DEFAULTS_CSS);
@@ -436,10 +438,28 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
   // layer declared, and a later layer (`theme`) wins over it. Unlayered, the default rule would win instead.
   const layered = "<!DOCTYPE html><html><head><style>@layer theme { html { color: black } }</style></head><body>x</body></html>";
   const layeredNodes = build(layered);
-  assert.equal(layeredNodes.length, 4);
+  assert.equal(layeredNodes.length, 5);
   assert.equal(layeredNodes[3].textContent, V.DOCUMENT_DEFAULTS_CSS, "the defaults sheet is prepended ahead of the document's layer");
 
   assert.equal(build("<p>fragment</p>").length, 3, "a fragment gets frame.html's styles, not the defaults");
+}
+
+// readableText picks text for a document that paints its own background and lets its text inherit the theme's.
+// The same cases as RemoteVisualAidWebPolicyTests.readableText, against the Mac and iPhone copy.
+const clear = [0, 0, 0, 0];
+const themeText = [238, 240, 242, 1];
+for (const [backgrounds, text, expected] of [
+  [[[255, 255, 255, 1], clear], themeText, "#111111"],
+  [[clear, [250, 250, 250, 1]], themeText, "#111111"],
+  [[[17, 24, 39, 1], clear], [34, 34, 34, 1], "#f5f5f5"],
+  [[[255, 255, 255, 1], clear], [17, 17, 17, 1], null],
+  [[[119, 119, 119, 1], clear], themeText, null],
+  [[clear, clear], themeText, null],
+  [[[255, 255, 255, 0.5], clear], themeText, null],
+  [[null, clear], themeText, null],
+  [[[255, 255, 255, 1], clear], null, "#111111"],
+]) {
+  assert.equal(V.readableText(backgrounds, text), expected, `${JSON.stringify(backgrounds)} with ${text}`);
 }
 
 console.log("visual-aid tests passed");

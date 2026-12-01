@@ -211,8 +211,10 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
     /// would draw black text on a dark one. This adds the theme variables and the theme's text color
     /// (`visual-aid.js` DOCUMENT_DEFAULTS_CSS) first in `<head>`, in zero-specificity rules inside the
     /// earliest cascade layer: any rule of the document's own wins, layered or not, and only an unstyled one
-    /// changes. Later theme changes arrive through `pushTheme`. A document without a viewport meta would lay
-    /// out at desktop width and draw tiny, so it also gets the device-width one ahead of its own content.
+    /// changes. A document that paints its own background but sets no text color gets one that reads on it
+    /// instead (`RemoteVisualAidWebPolicy.readableTextFunction`). Later theme changes arrive through
+    /// `pushTheme`. A document without a viewport meta would lay out at desktop width and draw tiny, so it
+    /// also gets the device-width one ahead of its own content.
     private static func documentDefaultsScript(_ variables: [String: String]) -> String {
         let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
         let css = "@layer alas-defaults { :where(:root) { \(declarations) } :where(html) { color: var(--alas-text); } }"
@@ -224,6 +226,8 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         // document has further on comes after it and wins.
         return """
         (() => {
+          \(RemoteVisualAidWebPolicy.readableTextFunction)
+          \(RemoteVisualAidWebPolicy.installReadableTextFunction)
           const style = document.createElement('style');
           style.textContent = \(literal);
           const viewport = document.createElement('meta');
@@ -236,6 +240,7 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
             } else {
               document.head.prepend(viewport, style);
             }
+            alasInstallReadableText(style);
             return true;
           };
           if (place() || !document.documentElement) return;

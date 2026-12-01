@@ -132,6 +132,76 @@ public enum RemoteVisualAidWebPolicy: Sendable {
     })();
     """
 
+    /// JavaScript defining `alasReadableText(backgrounds, text)`: for a full document that paints an opaque
+    /// background but lets its text inherit the theme's colour from the root, near-black or near-white,
+    /// whichever reads better on that background, or null when the inherited colour already contrasts
+    /// enough (3:1) or the background is not one opaque colour. Colours are sRGB `[r, g, b, alpha]`, 0–255
+    /// and 0–1, or null; `backgrounds` go from the innermost element out (body, then root), and the first
+    /// that paints anything decides. `visual-aid.js` `readableText` is the same function for the web client.
+    public static let readableTextFunction = #"""
+    function alasReadableText(backgrounds, text) {
+      const luminance = ([r, g, b]) => {
+        const linear = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      };
+      const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const painted = backgrounds.find((color) => color && color[3] > 0);
+      if (!painted || painted[3] < 1) return null;
+      const background = luminance(painted);
+      if (text && text[3] > 0 && contrast(luminance(text), background) >= 3) return null;
+      return contrast(0, background) >= contrast(1, background) ? "#111111" : "#f5f5f5";
+    }
+    """#
+
+    /// JavaScript defining `alasInstallReadableText(defaults)`, run where `readableTextFunction` is defined,
+    /// with the document-defaults `<style>` once it is placed: a second style after it, in the same
+    /// zero-specificity layer, carries `alasReadableText`'s colour for the root, so any colour rule of the
+    /// document's own still wins. Computed colours keep the space they were written in (`oklch()`,
+    /// `color()`), so each is painted into a 1×1 canvas and read back as sRGB. A background image or
+    /// gradient paints over the colour, so a document with one keeps the inherited text. It checks once
+    /// the document's styles apply and again whenever the inline style or class of the root or the body
+    /// changes: a theme push arrives on the root, and an interactive page may restyle its body.
+    /// `visual-aid.js` `installReadableText` is the same for the web client.
+    public static let installReadableTextFunction = #"""
+    function alasInstallReadableText(defaults) {
+      const override = document.createElement("style");
+      defaults.after(override);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+      const srgb = (value) => {
+        if (!context || !value) return null;
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = "transparent";
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+        return [r, g, b, a / 255];
+      };
+      const watched = { attributes: true, attributeFilter: ["style", "class"] };
+      const observer = new MutationObserver(() => check());
+      let observedBody = null;
+      const check = () => {
+        override.textContent = "";
+        const root = document.documentElement;
+        const body = document.body;
+        if (body && body !== observedBody) {
+          observer.observe(body, watched);
+          observedBody = body;
+        }
+        if ([body, root].some((element) => element && getComputedStyle(element).backgroundImage !== "none")) return;
+        const color = alasReadableText(
+          [body ? srgb(getComputedStyle(body).backgroundColor) : null, srgb(getComputedStyle(root).backgroundColor)],
+          srgb(getComputedStyle(body || root).color));
+        if (color) override.textContent = `@layer alas-defaults { :where(html) { color: ${color}; } }`;
+      };
+      document.addEventListener("DOMContentLoaded", check);
+      addEventListener("load", check);
+      observer.observe(document.documentElement, watched);
+      if (document.readyState !== "loading") check();
+    }
+    """#
+
     /// The height a visual's surface takes for the content it reports: cards cap at `maxCardHeight` and
     /// scroll inside, embedded visuals grow with the transcript up to `maxEmbeddedHeight`.
     public static func contentHeight(forContentHeight height: Double, presentation: ACPVisualAid.Presentation) -> Double {

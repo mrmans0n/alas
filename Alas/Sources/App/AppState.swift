@@ -13659,9 +13659,11 @@ final class AppState {
             return self.config.remote.serverId
         }
         let mgrRemoteHost = mgr.remoteHost
+        // A folder project runs no git, even when its folder is a repository's root.
+        let excludesArtifacts = !isFolderWorktree(worktree)
         mgr.alasCLIEnvProvider = { [weak self] worktreePath, sessionId in
             guard let self else { return nil }
-            if mgrRemoteHost == nil {
+            if mgrRemoteHost == nil, excludesArtifacts {
                 // Best effort: never hold the session launch on git.
                 let worktreeURL = URL(fileURLWithPath: worktreePath)
                 Task.detached { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
@@ -13678,7 +13680,7 @@ final class AppState {
                 basePATH: ACPProcessEnvironment.augmented()["PATH"]
             )
         }
-        if !isFolderWorktree(worktree) {
+        if excludesArtifacts {
             mgr.remoteArtifactsExclusion = { host, worktreePath in
                 await ArtifactFolderGitExclusion.shared.ensure(host: host, worktreePath: worktreePath)
             }
