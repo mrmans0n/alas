@@ -573,7 +573,15 @@ private struct NativePeerRowView: View {
     var visualForm: (ACPVisualAid) -> ACPUserInputFormState? = { _ in nil }
     var visualStatus: (UUID) -> ACPVisualAidSendStatus = { _ in ACPVisualAidSendStatus() }
     @State private var showsVisualPreview = false
-    @State private var showsArtifact = false
+    /// The card's Version as it was tapped: a republish replaces the row's
+    /// reference under an open sheet, which keeps showing what it opened.
+    @State private var openedArtifact: OpenedArtifact?
+
+    private struct OpenedArtifact: Identifiable {
+        let id = UUID()
+        let reference: ACPArtifactReference
+        let reader: NativePeerArtifactReader
+    }
 
     static func promptCard(_ json: String) -> ACPPromptCard? {
         try? JSONDecoder().decode(ACPPromptCard.self, from: Data(json.utf8))
@@ -672,12 +680,12 @@ private struct NativePeerRowView: View {
                 incident: ACPFailureIncident(record: .init(remote: incident), endedTurn: incident.endedTurn),
                 actions: .readOnly)
         case .artifact(let reference):
-            ACPArtifactCard(reference: reference, onOpen: artifactReader.map { _ in { showsArtifact = true } })
-                .sheet(isPresented: $showsArtifact) {
-                    if let artifactReader {
-                        NativePeerArtifactSheet(reference: reference, reader: artifactReader, typography: typography) {
-                            showsArtifact = false
-                        }
+            ACPArtifactCard(
+                reference: reference,
+                onOpen: artifactReader.map { reader in { openedArtifact = OpenedArtifact(reference: reference, reader: reader) } })
+                .sheet(item: $openedArtifact) { opened in
+                    NativePeerArtifactSheet(reference: opened.reference, reader: opened.reader, typography: typography) {
+                        openedArtifact = nil
                     }
                 }
         case .systemNotice(let text):
