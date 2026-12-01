@@ -202,19 +202,23 @@ extension AppState {
             guest: vm.guest, transferHost: vmManager.transferDirectory(forWorktree: vm.worktree, guest: vm.guest),
             run: { try await client.run($0, timeoutSeconds: $1) },
             isRunning: { [vmManager] in vmManager.runningVMs[recordID] != nil })
-        let source = URL(fileURLWithPath: project.path, isDirectory: true)
-            .appendingPathComponent(VMPlaybookResolver.relativeDirectory, isDirectory: true)
+        let checkout = URL(fileURLWithPath: project.path, isDirectory: true)
+        let source = checkout.appendingPathComponent(VMPlaybookResolver.relativeDirectory, isDirectory: true)
         let context = VMPlaybookContext(kind: .worktree, projectName: project.name, hasWorktreeShare: true)
         let run = Task { [vmManager] in
             try await vmManager.playbookRunner.run(
-                recordID: recordID, playbook: playbook, source: source, context: context, in: guest)
+                recordID: recordID, playbook: playbook, source: source, checkout: checkout, context: context, in: guest)
         }
         vmPlaybookRuns[recordID] = run
         defer { if vmPlaybookRuns[recordID] == run { vmPlaybookRuns[recordID] = nil } }
         let result = await run.result
         // A takeover cancels the run, which then ends as cancelled or with the guest's answer;
         // a run the guest couldn't stop is reported as such either way.
-        if case .failure(let error) = result, error is VMPlaybookRunner.StopFailed { throw error }
+        if case .failure(let error) = result, error is VMPlaybookRunner.StopFailed {
+            // Until the VM stops, which ends it.
+            if vmManager.runningVMs[recordID] != nil { vmPlaybookMayStillRun.insert(recordID) }
+            throw error
+        }
         if vmTakenOver.contains(recordID) { throw VMFirstBootSetup.TakenOver() }
         return try result.get()
     }

@@ -9,6 +9,8 @@ struct VMSetupFailure: Equatable {
     var timedOut: Bool
     /// From the run's log, or why it couldn't start.
     var summary: String?
+    /// The guest couldn't stop the run: it may still change the VM until the VM stops.
+    var mayStillRun = false
 }
 
 /// A new VM's first boot: once its guest helper answers, runs the project's playbook for the
@@ -57,7 +59,8 @@ struct VMFirstBootSetup {
             if error is VMPlaybookRunner.StopFailed {
                 return .failed(VMSetupFailure(
                     exitCode: nil, timedOut: false,
-                    summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again."))
+                    summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.",
+                    mayStillRun: true))
             }
             if error is TakenOver || error is CancellationError || manager.runningVMs[recordID] == nil {
                 return .interrupted

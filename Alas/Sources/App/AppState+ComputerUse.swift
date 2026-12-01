@@ -587,6 +587,8 @@ extension AppState {
         // playbook run ends first, so it can't follow, or wipe the staging of, the next start's.
         vmPlaybookRuns.removeValue(forKey: recordID)?.cancel()
         vmSetupRuns[recordID] = nil
+        // Stopping the VM ended any playbook run the guest couldn't stop.
+        vmPlaybookMayStillRun.remove(recordID)
         // Likewise a sign-in check in flight; the next start checks again.
         forgetVMSignIn(recordID: recordID)
         vmTakeOvers.vmStopped(recordID)

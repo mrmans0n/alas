@@ -87,7 +87,7 @@ struct VMPlaybookRunnerTests {
         }
 
         let result = try await runner.run(
-            recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+            recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(fake))
 
         #expect(result == VMPlaybookResult(exitCode: 0, timedOut: false, summary: nil))
         let run = try runDirectory()
@@ -118,7 +118,7 @@ struct VMPlaybookRunnerTests {
         }
 
         let result = try await runner.run(
-            recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(Guest()))
+            recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(Guest()))
 
         #expect(result == VMPlaybookResult(exitCode: 2, timedOut: false, summary: "fatal: [localhost]: FAILED! => {}"))
         #expect(!FileManager.default.fileExists(atPath: stale.path))
@@ -133,7 +133,8 @@ struct VMPlaybookRunnerTests {
         try Data("- hosts: localhost\n  tasks: []\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
 
         await #expect(throws: VMPlaybookRunner.StartFailed.self) {
-            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+            try await runner.run(
+                recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(fake))
         }
         #expect(fake.commands.isEmpty)
         #expect(runner.progress["vm"] == nil)
@@ -153,11 +154,40 @@ struct VMPlaybookRunnerTests {
         try FileManager.default.createSymbolicLink(at: listed, withDestinationURL: outside)
 
         await #expect(throws: VMPlaybookRunner.StartFailed.self) {
-            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+            try await runner.run(
+                recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(fake))
         }
         #expect(fake.commands.isEmpty)
-        let staging = transfer.appendingPathComponent(".alas-provision", isDirectory: true)
-        #expect(((try? FileManager.default.contentsOfDirectory(atPath: staging.path)) ?? []).isEmpty)
+        try expectNothingStaged()
+    }
+
+    /// `.alas/vm` swapped for a symlink out of the checkout after resolution is never copied.
+    @Test func aPlaybookDirectorySwappedOutOfTheCheckoutIsNeverStaged() async throws {
+        let outside = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vm-playbook-outside-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let fake = Guest()
+        let runner = try makeRunner()
+        let playbook = try resolvedPlaybook()
+        try FileManager.default.moveItem(at: source, to: outside)
+        try FileManager.default.createSymbolicLink(at: source, withDestinationURL: outside)
+
+        await #expect(throws: VMPlaybookRunner.StartFailed.self) {
+            try await runner.run(
+                recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(fake))
+        }
+        #expect(fake.commands.isEmpty)
+        try expectNothingStaged()
+    }
+
+    /// Neither the transfer share nor the private staging beside it holds anything of the run.
+    private func expectNothingStaged() throws {
+        #expect(((try? FileManager.default.contentsOfDirectory(atPath: transfer.path)) ?? []).isEmpty)
+        let beside = try FileManager.default.contentsOfDirectory(atPath: transfer.deletingLastPathComponent().path)
+        #expect(!beside.contains { $0.hasPrefix(".alas-provision-staging-") })
     }
 
     /// A run cancelled while it fetched uv returns to a VM that may have started again: the
@@ -176,7 +206,8 @@ struct VMPlaybookRunnerTests {
         }
         let context = baseContext
         let run = Task { [source] in
-            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: context, in: guest(fake))
+            try await runner.run(
+                recordID: "vm", playbook: playbook, source: source, checkout: root, context: context, in: guest(fake))
         }
 
         await #expect(throws: CancellationError.self) { try await run.value }
@@ -211,7 +242,8 @@ struct VMPlaybookRunnerTests {
         }
 
         let outcome = await Result {
-            try await runner.run(recordID: "vm", playbook: playbook, source: source, context: baseContext, in: guest(fake))
+            try await runner.run(
+                recordID: "vm", playbook: playbook, source: source, checkout: root, context: baseContext, in: guest(fake))
         }
 
         switch (ending, outcome) {

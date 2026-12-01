@@ -193,6 +193,9 @@ final class WorktreeVMManager {
     @ObservationIgnored private var generalizedShutdowns: [String: Int] = [:]
     private(set) var projectBaseRevision = 0
     private(set) var projectDraftSetupErrors: [UUID: String] = [:]
+    /// Drafts whose playbook run the guest couldn't stop: it may still change the draft until
+    /// the draft VM stops, so its setup can't run again before then.
+    private(set) var projectDraftMayStillRun: Set<UUID> = []
     private var projectDraftRuns: [UUID: DraftSetupRun] = [:]
     private struct DraftSetupRun {
         let token: UUID
@@ -210,7 +213,7 @@ final class WorktreeVMManager {
             runPlaybook: { [self] id, playbook in
                 guard let client = guestClient(recordID: id) else { throw VMGuestClient.Failure.stopped }
                 return try await playbookRunner.run(
-                    recordID: id, playbook: playbook, source: source, context: context,
+                    recordID: id, playbook: playbook, source: source, checkout: nil, context: context,
                     in: VMPlaybookGuest(
                         guest: guest, transferHost: projectDraftTransferDirectory(draftID),
                         run: { try await client.run($0, timeoutSeconds: $1) },
@@ -2576,6 +2579,8 @@ final class WorktreeVMManager {
         if !pausing.contains(id), !publishingDrafts.contains(id) { clearOwner(id) }
         if let draft = VMIdentity.projectDraftID(recordID: id) {
             projectDraftRuns.removeValue(forKey: draft)?.task.cancel()
+            // Stopping the VM ended any playbook run the guest couldn't stop.
+            projectDraftMayStillRun.remove(draft)
         }
         if diskOperations.contains(id) { stoppedForDiskOperation.insert(id) } else { onVMStopped(id) }
     }
@@ -2776,6 +2781,9 @@ extension WorktreeVMManager {
               let generation = try registry.read().records.first(where: { $0.id == id })?.bootGeneration else {
             throw VMError(message: "Start the draft before running its playbook")
         }
+        guard !projectDraftMayStillRun.contains(draftID) else {
+            throw VMError(message: "Restart the draft before running its playbook again")
+        }
         if let run = projectDraftRuns[draftID] { return run.task }
         projectDraftSetupErrors[draftID] = nil
         let token = UUID()
@@ -2792,6 +2800,7 @@ extension WorktreeVMManager {
             switch result {
             case .succeeded: next = .ready
             case .failed(let failure):
+                if failure.mayStillRun { projectDraftMayStillRun.insert(draftID) }
                 next = .failed(exitCode: failure.exitCode, summary: failure.summary, timedOut: failure.timedOut)
             case .helperUnavailable:
                 next = .failed(exitCode: nil, summary: "The VM's guest helper didn't answer.", timedOut: false)

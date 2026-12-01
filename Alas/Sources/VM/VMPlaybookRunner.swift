@@ -73,11 +73,14 @@ final class VMPlaybookRunner {
     private static let progressTailBytes: UInt64 = 64 * 1024
     private static let summaryTailBytes: UInt64 = 1024 * 1024
 
+    /// `checkout` is the repository `source` must stay inside; nil for a snapshot in Alas's own
+    /// store.
     func run(
-        recordID: String, playbook: VMPlaybook, source: URL, context: VMPlaybookContext, in guest: VMPlaybookGuest
+        recordID: String, playbook: VMPlaybook, source: URL, checkout: URL?, context: VMPlaybookContext,
+        in guest: VMPlaybookGuest
     ) async throws -> VMPlaybookResult {
         let runID = UUID().uuidString
-        let host = try await stage(playbook, from: source, runID: runID, context: context, guest: guest)
+        let host = try await stage(playbook, from: source, checkout: checkout, runID: runID, context: context, guest: guest)
         let launcher = "/bin/sh '\(VMComputerUseRoute.transferGuestPath(for: guest.guest))/\(Self.stagingDirectory)/\(runID)/provision.sh'"
         let log = host.appendingPathComponent("log")
         // Cancelled while staging: the VM stopped, and a newer run may own it now.
@@ -125,31 +128,44 @@ final class VMPlaybookRunner {
         await Task { (try? await guest.run("\(launcher) stop", 30))?.exitCode == 0 }.value
     }
 
-    /// Copies the run's files into `<transfer>/.alas-provision/<runID>/`, removing earlier runs.
+    /// Stages the run in a host-private directory beside the transfer share, checks it there, and
+    /// only then renames it to `<transfer>/.alas-provision/<runID>/`, removing earlier runs. The
+    /// guest never sees files that fail the checks.
     private func stage(
-        _ playbook: VMPlaybook, from source: URL, runID: String, context: VMPlaybookContext, guest: VMPlaybookGuest
+        _ playbook: VMPlaybook, from source: URL, checkout: URL?, runID: String, context: VMPlaybookContext,
+        guest: VMPlaybookGuest
     ) async throws -> URL {
         guard let resources else { throw StartFailed(message: "Alas is missing its VMProvision resources.") }
         let uv = try await uvBinary(guest.guest)
         // The await can return after a cancellation: the staging may be a newer run's by now.
         try Task.checkCancellation()
         let fm = FileManager.default
-        let staging = guest.transferHost.appendingPathComponent(Self.stagingDirectory, isDirectory: true)
-        try? fm.removeItem(at: staging)
+        let transfer = guest.transferHost
+        // Same volume as the share, so the rename below is atomic; outside it, so the guest
+        // can't see it.
+        let privateHost = transfer.deletingLastPathComponent()
+            .appendingPathComponent(".alas-provision-staging-\(runID)", isDirectory: true)
+        let staging = transfer.appendingPathComponent(Self.stagingDirectory, isDirectory: true)
         let host = staging.appendingPathComponent(runID, isDirectory: true)
         do {
-            try stageFiles(playbook, from: source, into: host, uv: uv, resources: resources, context: context, guest: guest.guest)
+            try stageFiles(
+                playbook, from: source, checkout: checkout, into: privateHost, uv: uv, resources: resources,
+                context: context, guest: guest.guest)
+            try? fm.removeItem(at: staging)
+            try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+            guard Darwin.rename(privateHost.path, host.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
         } catch {
-            // Nothing of a run that can't start stays in the VM-visible share.
-            try? fm.removeItem(at: host)
+            try? fm.removeItem(at: privateHost)
             throw error
         }
         return host
     }
 
     private func stageFiles(
-        _ playbook: VMPlaybook, from source: URL, into host: URL, uv: URL, resources: URL, context: VMPlaybookContext,
-        guest: VMGuestOS
+        _ playbook: VMPlaybook, from source: URL, checkout: URL?, into host: URL, uv: URL, resources: URL,
+        context: VMPlaybookContext, guest: VMGuestOS
     ) throws {
         let fm = FileManager.default
         let changed = StartFailed(message: "The playbook changed while Alas was copying it. Run it again.")
@@ -158,7 +174,7 @@ final class VMPlaybookRunner {
         for path in playbook.files {
             // Checked again here: the source may have changed while uv downloaded.
             guard let file = RepoConfigStore.confinedRegularFile(
-                source.appendingPathComponent(path), under: source, checkout: nil) else { throw changed }
+                source.appendingPathComponent(path), under: source, checkout: checkout) else { throw changed }
             let destination = files.appendingPathComponent(path)
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data(contentsOf: file).write(to: destination)

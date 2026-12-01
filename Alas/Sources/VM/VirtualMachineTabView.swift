@@ -540,7 +540,9 @@ struct VirtualMachineTabView: View {
     }
 
     private func setupFailureCallout(_ failure: VMSetupFailure) -> some View {
+        // A run the guest couldn't stop may still change the VM: nothing more until a restart.
         let busy = state.vmSetupsRunning.contains(recordID) || vms.diskOperations.contains(recordID)
+            || state.vmPlaybookMayStillRun.contains(recordID)
         return VMCallout(message: VMTabScreen.setupFailureMessage(failure)) {
             EmptyView()
         } actions: {

@@ -1803,8 +1803,31 @@ final class WorktreeVMManagerTests {
 
         #expect(outcome == .playbookFailed(VMSetupFailure(
             exitCode: nil, timedOut: false,
-            summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.")))
+            summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.",
+            mayStillRun: true)))
         #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
+    }
+
+    /// A draft whose run the guest couldn't stop can't retry until its VM stops, which ends it.
+    @Test func aDraftRunTheGuestCouldNotStopHoldsRetriesUntilTheDraftStops() async throws {
+        try makeSealedGoldens()
+        let manager = makeManager()
+        manager.makeDraftSetup = { manager in
+            VMFirstBootSetup(
+                manager: manager, waitForHelper: { _ in true },
+                runPlaybook: { _, _ in throw VMPlaybookRunner.StopFailed() })
+        }
+        let draft = try await prepareDraft(manager, playbook: playbookSnapshot("stuck"))
+        _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
+        await eventually { !manager.isProjectDraftSettingUp(draft.id) }
+        #expect(manager.projectDraftMayStillRun == [draft.id])
+        await #expect(throws: WorktreeVMManager.VMError.self) {
+            try await manager.retryProjectDraftSetup(projectID: "p1", draftID: draft.id)
+        }
+
+        #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
+        await eventually { manager.projectDraftMayStillRun.isEmpty }
+        #expect(manager.projectDraftMayStillRun.isEmpty)
     }
 
     /// A run that lost the VM's setup to a later start, after waiting for the helper or during

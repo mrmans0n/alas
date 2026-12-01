@@ -201,7 +201,7 @@ struct ProjectVMBaseWindow: View {
             ) {} actions: {
                 AlasButton(title: "Retry", compact: true) {
                     perform { try await boot(.draft(draft.id, retrySetup: true)) }
-                }.vmDisabled(busy || record.runningElsewhere != nil)
+                }.vmDisabled(busy || record.runningElsewhere != nil || vms.projectDraftMayStillRun.contains(draft.id))
             }
         } else if draft.setup == .obsolete {
             VMCallout(
@@ -210,7 +210,7 @@ struct ProjectVMBaseWindow: View {
         } else if draft.setup == .pending, vms.projectDraftSetupErrors[draft.id] != nil {
             AlasButton(title: "Retry Setup", compact: true) {
                 perform { try await vms.retryProjectDraftSetup(projectID: projectID, guest: guest, draftID: draft.id) }
-            }.vmDisabled(busy || record.runningElsewhere != nil)
+            }.vmDisabled(busy || record.runningElsewhere != nil || vms.projectDraftMayStillRun.contains(draft.id))
         }
         if let vm = vms.runningVMs[recordID] {
             Text("Sign-in steps run in each worktree VM, not in the base, so no credentials reach a disk other VMs clone.")
