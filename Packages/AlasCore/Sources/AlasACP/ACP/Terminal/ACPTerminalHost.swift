@@ -53,7 +53,7 @@ public final class ACPTerminalHost: ChangeTracking {
         do {
             let term: ACPTerminal
             if let host = executionHost(forResolvedCwd: cwd) {
-                let script = ACPRemoteLaunch.terminalCommand(command: p.command, args: p.args ?? [], env: agentRequestedEnv(p.env), cwd: cwd)
+                let script = ACPRemoteLaunch.terminalCommand(command: p.command, args: p.args ?? [], env: remoteTerminalEnv(p.env), cwd: cwd)
                 let ssh = SSHCommand(host: host, mode: .batch)
                 term = try ACPTerminal(id: id, command: SSHCommand.executable, args: ["-tt"] + ssh.argv(remoteScript: SSHCommand.remoteScript(command: script)), env: ProcessInfo.processInfo.environment, cwd: FileManager.default.temporaryDirectory.path, outputByteLimit: limit, normalizesCRLF: true)
             } else {
@@ -161,6 +161,17 @@ public final class ACPTerminalHost: ChangeTracking {
             out[v.name] = v.value
         }
         return out
+    }
+
+    /// Session env keys that hold values valid on the Machine, so they
+    /// cross SSH into an agent's remote terminal; the rest describe this Mac.
+    public static let remoteSessionEnvKeys: Set<String> = ["ALAS_ARTIFACTS_DIR"]
+
+    /// The env of a remote `terminal/create`: the session's Machine-side keys,
+    /// then the agent's requested pairs, which win.
+    public func remoteTerminalEnv(_ env: [ACPEnvVar]?) -> [String: String] {
+        sessionEnv.filter { Self.remoteSessionEnvKeys.contains($0.key) }
+            .merging(agentRequestedEnv(env)) { _, requested in requested }
     }
 
     private func metadataTerminal(terminalId: String, cwd: String?) -> ACPTerminal {

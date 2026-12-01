@@ -95,8 +95,9 @@ public enum ACPRemoteLaunch: Sendable {
         "bin=\(SSHCommand.shellQuote(binary)); prefix=$(npm prefix -g 2>/dev/null) && [ -n \"$prefix\" ] && p=\"$prefix/bin/$bin\" && [ -x \"$p\" ] && printf '%s\\n' \"$p\""
     }
 
-    /// Remote script for an agent `terminal/create`. Only agent-requested
-    /// env pairs cross the connection; sorting keeps the result deterministic.
+    /// Remote script for an agent `terminal/create`. Only the pairs in `env`
+    /// cross the connection (`ACPTerminalHost.remoteTerminalEnv`); sorting
+    /// keeps the result deterministic.
     public static func terminalCommand(
         command: String,
         args: [String],

@@ -26,9 +26,7 @@ public final class AlasCoreContext {
     /// Where artifact stores live. Tests point it at a scratch directory.
     @ObservationIgnored public var artifactsRoot: URL = Paths.artifactsRoot
     /// How publishing reads a file on a Machine. Tests run the same script in a local shell.
-    @ObservationIgnored public var artifactRemoteRead: RemoteArtifactRead = { host, path, folder, maxBytes in
-        try await RemotePathContainment.containedRead(host: host, path: path, worktreeRoot: folder, maxBytes: maxBytes)
-    }
+    @ObservationIgnored public var artifactRemoteRead: RemoteArtifactRead = RemoteArtifactPathPolicy.sshRead
     /// One artifact library per Session Owner key, created on first use.
     @ObservationIgnored private var artifactLibraries: [String: ArtifactLibrary] = [:]
     /// The libraries of gone owners' kept stores, by scope directory then owner key.
@@ -623,11 +621,11 @@ public final class AlasCoreContext {
             manager.sessionHooksProvider = { config().agents.sessionHooks(for: $0) }
             manager.remoteServerIdProvider = { config().remote.serverId }
             if let delegationPeerNames { manager.delegationPeerNamesProvider = delegationPeerNames }
+            manager.remoteArtifactsExclusion = {
+                await ArtifactFolderGitExclusion.shared.ensure(host: $0, worktreePath: $1)
+            }
             if let alasTools {
                 manager.alasCLIEnvProvider = { await alasTools.environment(worktreePath: $0, sessionId: $1) }
-                manager.remoteArtifactsExclusion = {
-                    await ArtifactFolderGitExclusion.shared.ensure(host: $0, worktreePath: $1)
-                }
             }
             return manager
         }
