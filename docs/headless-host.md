@@ -87,8 +87,7 @@ alas-host pair
 client in its own window. Each release has it as an AppImage and a `.deb`
 for x64 and arm64 (`alas-lite-<version>-<arch>`). Install the `.deb` with
 `sudo apt install ./alas-lite-<version>-<arch>.deb`, or make the AppImage
-executable and run it (Ubuntu 24.04 and later block an AppImage's sandbox, so
-there run it with `--no-sandbox`, or use the `.deb`). Alas Lite opens the host
+executable and run it. Alas Lite opens the host
 on `127.0.0.1:8765`; for another host or the first pairing, paste the link
 `pair` printed into **File › Connect to Host…** (Ctrl+Shift+O), or launch it
 with the link as its argument. It has its own launcher entry, remembers the

@@ -4,6 +4,7 @@
 // spelling suggestions, links in the default browser, notifications from a
 // plain-http LAN host, and a remembered window size.
 const { app, BrowserWindow, Menu, clipboard, ipcMain, screen, session, shell } = require("electron");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
 const { isLoopback, parseTarget } = require("./target");
@@ -54,11 +55,21 @@ function connect(target) {
   config.origin = target.origin;
   saveConfig();
   if (needsSecureSwitch(target.origin) && target.origin !== startOrigin) {
-    // Same flags (an AppImage may need --no-sandbox), new address. An
-    // AppImage runs from a temporary mount, so relaunch the image itself.
-    const args = process.argv.slice(1).filter(arg => !/^https?:\/\//i.test(arg));
+    // Same flags, new address.
+    const args = [...process.argv.slice(1).filter(arg => !/^https?:\/\//i.test(arg)), target.url];
     saveWindow();
-    app.relaunch({ execPath: process.env.APPIMAGE || process.execPath, args: [...args, target.url] });
+    if (process.env.APPIMAGE) {
+      // app.relaunch's helper runs from the AppImage's temporary mount, which
+      // goes away with this process. Start the image again once this exits,
+      // without the descriptors it inherits from here (the mount's among them,
+      // which would keep the old mount alive).
+      const relaunch = 'while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; '
+        + 'for fd in /proc/$$/fd/*; do fd=${fd##*/}; [ "$fd" -gt 2 ] && eval "exec $fd>&-"; done 2>/dev/null; exec "$@"';
+      spawn("/bin/bash", ["-c", relaunch, String(process.pid), process.env.APPIMAGE, ...args],
+        { detached: true, stdio: "ignore" }).unref();
+    } else {
+      app.relaunch({ args });
+    }
     app.exit(0);
     return;
   }
