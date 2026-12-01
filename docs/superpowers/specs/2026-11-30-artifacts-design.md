@@ -131,8 +131,20 @@ There is no list tool. An agent lists its folder with `ls`.
 
 ### SSH sessions
 
-`artifact_publish` joins `RemoteVisualMCPBridge.relayedToolNames`. Alas reads
-the file through `RemoteWorktreeFileAccess`.
+`artifact_publish` joins `RemoteVisualMCPBridge.relayedToolNames` and the
+CLI's remote tool scope. Alas reads the file on the Machine with the
+contained, bounded read (`RemotePathContainment.containedRead`) capped at
+`RemoteWorktreeFileAccess.maxFileBytes`, so containment, the symlink refusal
+and file types are checked on the Machine by the same script that reads the
+bytes. The stored path is the one the agent sent: a folder symlink inside
+the Artifacts Folder is not resolved, though the file is always inside the
+folder and never a final symlink.
+
+`ALAS_ARTIFACTS_DIR` holds the real path on the Machine for Machine agents,
+Machine worktree terminals, terminals an agent creates over SSH, and SSH
+Workspace Checkout agents and terminals. A Machine git worktree gets the
+`info/exclude` entry over SSH. Agents and shells that were already running
+before this change get the variable on their next start.
 
 ### Preamble
 
@@ -206,8 +218,8 @@ adds no row.
 
 ### Right rail
 
-A new `RightPaneTab.artifacts` for local owners, not for peer worktrees.
-Machines get it in slice 4. Three sections:
+A new `RightPaneTab.artifacts` for local owners and Machines, not for peer
+worktrees. Three sections:
 
 - **Published**: title, kind, latest Version, time, and a mark when the
   working copy differs from the latest Version.
@@ -226,7 +238,11 @@ from the rail adds no transcript card.
 
 The list follows the folder through a `WorktreeWatcher` on the owner root
 while the rail or an artifact tab is shown, so it also sees the folder being
-created.
+created. On a Machine there is no watcher: the list and an open Working copy
+refresh when the rail or tab becomes visible, after each publish, and from
+the rail's Refresh button, with one SSH command that lists the folder. Reveal
+in Finder is not offered there, and Delete deletes the file instead of
+moving it to the Trash, which its confirmation says.
 
 ### Tab
 
