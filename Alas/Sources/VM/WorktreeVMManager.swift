@@ -121,7 +121,8 @@ final class WorktreeVMManager {
 
     @ObservationIgnored private let registry: WorktreeVMRegistry
     @ObservationIgnored let root: URL
-    @ObservationIgnored private let projectBases: ProjectVMBaseStore
+    @ObservationIgnored private let macOSProjectBases: ProjectVMBaseStore
+    @ObservationIgnored private let linuxProjectBases: ProjectVMBaseStore
     @ObservationIgnored private let start: StartVM
     @ObservationIgnored private let ownerLabel: String
     /// True for worktrees that live on a remote host; their VM would have to
@@ -180,6 +181,10 @@ final class WorktreeVMManager {
     @ObservationIgnored private var cleanlyShutDown: [String: Int] = [:]
     /// Retain the registry owner between the stop callback and the project state commit.
     @ObservationIgnored private var publishingDrafts: Set<String> = []
+    /// Linux drafts whose guest Alas shut down with the generalizing poweroff, keyed to the boot
+    /// generation of that run like `cleanlyShutDown`. Only such a disk may become a base: a guest
+    /// shut down any other way keeps its machine-id and SSH host keys, which clones would share.
+    @ObservationIgnored private var generalizedShutdowns: [String: Int] = [:]
     private(set) var projectBaseRevision = 0
     private(set) var projectDraftSetupErrors: [UUID: String] = [:]
     private var projectDraftRuns: [UUID: DraftSetupRun] = [:]
@@ -243,7 +248,8 @@ final class WorktreeVMManager {
     ) {
         self.registry = registry
         self.root = root
-        self.projectBases = ProjectVMBaseStore(root: root)
+        self.macOSProjectBases = ProjectVMBaseStore(root: root, guest: .macOS)
+        self.linuxProjectBases = ProjectVMBaseStore(root: root, guest: .linux)
         self.ownerLabel = ownerLabel
         self.helperDirectory = helperDirectory
         self.linuxHelperDirectory = linuxHelperDirectory
@@ -519,20 +525,33 @@ final class WorktreeVMManager {
 
     private nonisolated static let projectBasePrefix = "project-base:"
 
-    enum MacOSSource { case projectBase, shared, unavailable }
+    /// Where a new VM of a guest is cloned from.
+    enum VMSource { case projectBase, shared, unavailable }
 
-    func macOSSource(worktreeID: String) throws -> MacOSSource {
-        if let owner = projectVMOwner(worktreeID), try projectBases.status(projectID: owner.projectID).base != nil {
-            return .projectBase
-        }
-        return availableGolden() == nil ? .unavailable : .shared
+    private func projectBases(_ guest: VMGuestOS) -> ProjectVMBaseStore {
+        guest == .macOS ? macOSProjectBases : linuxProjectBases
     }
 
-    /// A named guest command may opt in to the saved project base, never to the default.
-    func createFromProjectBaseIfPresent(worktreeID: String) throws -> Bool {
-        guard !isRemoteWorktree(worktreeID), let owner = projectVMOwner(worktreeID),
-              try projectBases.status(projectID: owner.projectID).base != nil else { return false }
-        return try createMacOSVM(worktreeID, fromTemplate: false, sharedAllowed: false)
+    func vmSource(worktreeID: String, guest: VMGuestOS = .macOS) throws -> VMSource {
+        if let owner = projectVMOwner(worktreeID), try projectBases(guest).status(projectID: owner.projectID).base != nil {
+            return .projectBase
+        }
+        return sharedImageExists(guest) ? .shared : .unavailable
+    }
+
+    /// A guest command may opt in to a saved project base, never to the default. The first of
+    /// `guests` whose project base exists gets a VM; returns that guest.
+    func createFromProjectBaseIfPresent(worktreeID: String, guests: [VMGuestOS]) throws -> VMGuestOS? {
+        guard !isRemoteWorktree(worktreeID), let owner = projectVMOwner(worktreeID) else { return nil }
+        for guest in guests {
+            guard try projectBases(guest).status(projectID: owner.projectID).base != nil else { continue }
+            let created = switch guest {
+            case .macOS: try createMacOSVM(worktreeID, fromTemplate: false, sharedAllowed: false)
+            case .linux: try createLinuxVM(worktreeID: worktreeID, fromTemplate: false, sharedAllowed: false)
+            }
+            if created { return guest }
+        }
+        return nil
     }
 
     /// Clones the selected source without booting. An existing record wins over source selection.
@@ -543,8 +562,10 @@ final class WorktreeVMManager {
         guard !isRemoteWorktree(worktreeID) else {
             throw VMError(message: "VMs are only available for worktrees on this Mac, not on a remote host")
         }
-        if guest == .linux { return try createLinuxVM(worktreeID: worktreeID, fromTemplate: fromTemplate) }
-        _ = try createMacOSVM(worktreeID, fromTemplate: fromTemplate, sharedAllowed: true)
+        switch guest {
+        case .macOS: _ = try createMacOSVM(worktreeID, fromTemplate: fromTemplate, sharedAllowed: true)
+        case .linux: _ = try createLinuxVM(worktreeID: worktreeID, fromTemplate: fromTemplate, sharedAllowed: true)
+        }
     }
 
     private func createMacOSVM(_ id: String, fromTemplate: Bool, sharedAllowed: Bool) throws -> Bool {
@@ -567,20 +588,7 @@ final class WorktreeVMManager {
     private func cloneMacOS(
         _ id: String, to destination: URL, records: [WorktreeVMRecord], fromTemplate: Bool, sharedAllowed: Bool = true
     ) throws -> String? {
-        if let owner = projectVMOwner(id), let base = try projectBases.withProject(owner.projectID, {
-            guard $0.state.base != nil else { return nil as ProjectVMBaseStore.Base? }
-            do {
-                let base = try $0.cloneBase(to: destination, identity: Self.newMacIdentity())
-                let bundle = VMBundle(url: destination)
-                try writeCleanPoint(id, bundle: bundle, setupScriptHash: base?.provenance.scriptHash)
-                return base
-            } catch {
-                try? FileManager.default.removeItem(at: destination)
-                throw error
-            }
-        }) {
-            return Self.projectBasePrefix + base.id.uuidString
-        }
+        if let build = try cloneProjectBase(id, guest: .macOS, to: destination) { return build }
         guard sharedAllowed else { return nil }
         guard let golden = availableGolden() else {
             throw VMError(message: "Install and finish setting up the golden macOS image first")
@@ -616,62 +624,112 @@ final class WorktreeVMManager {
         return build
     }
 
+    /// Clones the project's saved base of `guest`, if it has one, giving the clone that disk as its
+    /// clean point and no first-boot setup. Returns the record's `goldenBuild`. The caller holds
+    /// the registry lock; the store's lock is taken inside it.
+    private func cloneProjectBase(_ worktreeID: String, guest: VMGuestOS, to destination: URL) throws -> String? {
+        guard let owner = projectVMOwner(worktreeID) else { return nil }
+        let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
+        let base = try projectBases(guest).withProject(owner.projectID) { transaction -> ProjectVMBaseStore.Base? in
+            guard transaction.state.base != nil else { return nil }
+            do {
+                let base = try transaction.cloneBase(to: destination, identity: Self.newCloneIdentity(guest))
+                try writeCleanPoint(id, bundle: VMBundle(url: destination), setupScriptHash: base?.provenance.scriptHash)
+                return base
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw error
+            }
+        }
+        return base.map { Self.projectBasePrefix + $0.id.uuidString }
+    }
+
     private static func newMacIdentity() throws -> VMBundle.CloneIdentity {
         try .init(machineIdentifier: newMachineIdentifier(), macAddress: VZMACAddress.randomLocallyAdministered().string)
     }
 
-    /// Clones the newest sealed Linux golden for `worktreeID`, like `createVM`
-    /// does for macOS. A sealed Linux golden never changes or goes away (it
-    /// has no customize flow, and setup only removes unsealed bundles), so
-    /// unlike the macOS golden it needs no registry record to protect a clone
-    /// in flight; it is re-checked under the lock all the same.
-    private func createLinuxVM(worktreeID: String, fromTemplate: Bool) throws {
+    /// A fresh identity for a bootable clone of `guest`.
+    private static func newCloneIdentity(_ guest: VMGuestOS) throws -> VMBundle.CloneIdentity {
+        switch guest {
+        case .macOS:
+            return try newMacIdentity()
+        case .linux:
+            #if arch(arm64)
+            return LinuxVMBundle.newIdentity()
+            #else
+            throw VMError(message: unsupportedMessage)
+            #endif
+        }
+    }
+
+    /// Creates `worktreeID`'s Linux VM like `createMacOSVM` does its macOS one. Returns whether the
+    /// worktree has one afterwards: false when `sharedAllowed` is off and it has no project base.
+    private func createLinuxVM(worktreeID: String, fromTemplate: Bool, sharedAllowed: Bool) throws -> Bool {
         #if arch(arm64)
-        let root = root
         let id = VMIdentity.recordID(worktree: worktreeID, guest: .linux)
-        guard let golden = LinuxGoldenInstaller.availableGolden(root: root) else {
-            guard try !(vmsExist && registry.snapshot().contains { $0.id == id }) else { return }
+        // Without any source nothing is written, so users who never set up a VM get no VM directory.
+        guard try vmSource(worktreeID: worktreeID, guest: .linux) != .unavailable else {
+            guard try !(vmsExist && registry.snapshot().contains { $0.id == id }) else { return true }
             throw VMError(message: "Set up the Ubuntu image first")
         }
         let destination = Self.bundleURL(forWorktree: worktreeID, guest: .linux, root: root)
-        try registry.update(syncingLinuxAliasFor: worktreeID) { records in
-            guard !records.contains(where: { $0.id == id }) else { return }
-            guard golden.isSealed, LinuxGoldenInstaller.availableGolden(root: root)?.url == golden.url else {
-                throw VMError(message: "The Ubuntu image changed. Try again.")
-            }
+        return try registry.update(syncingLinuxAliasFor: worktreeID) { records in
+            guard !records.contains(where: { $0.id == id }) else { return true }
             if FileManager.default.fileExists(atPath: destination.path) {
                 try FileManager.default.removeItem(at: destination)
             }
-            let fromTemplate = !fromTemplate ? nil : (try? Self.withTemplatesLocked(root: root) {
-                matchingTemplate(
-                    worktreeID: worktreeID, guest: .linux, goldenBuild: golden.url.lastPathComponent,
-                    goldenSealedMarker: golden.sealedMarker
-                ).flatMap { template in
-                    cloneFromTemplate(id, template: template, to: destination) {
-                        VMBundle(url: try LinuxVMBundle.cloneForWorktree(
-                            golden: golden, to: destination, diskFrom: template.slot.appendingPathComponent("disk.img")).url)
-                    }
-                }
-            }) ?? nil
-            let bundle: LinuxVMBundle
-            if let fromTemplate {
-                bundle = LinuxVMBundle(url: fromTemplate.url)
-            } else {
-                do {
-                    bundle = try LinuxVMBundle.cloneForWorktree(golden: golden, to: destination)
-                } catch let error as NSError
-                    where error.domain == NSPOSIXErrorDomain && [Int(EXDEV), Int(ENOTSUP)].contains(error.code)
-                {
-                    throw VMError(message: "The Ubuntu image and worktree VMs must be on the same APFS volume (\(error.localizedDescription))")
-                }
-                try Self.markFirstBootPending(VMBundle(url: bundle.url))
-                Self.writeGoldenStamp(of: golden.sealedMarker, into: VMBundle(url: bundle.url))
-            }
-            let now = Date()
+            guard let build = try cloneLinux(worktreeID, to: destination, fromTemplate: fromTemplate,
+                                             sharedAllowed: sharedAllowed) else { return false }
+            let date = now()
             records.append(WorktreeVMRecord(
-                id: id, guestOS: .linux, goldenBuild: VMIdentity.linuxGoldenPrefix + golden.url.lastPathComponent,
-                bundlePath: bundle.url.path, createdAt: now, lastUsedAt: now))
+                id: id, guestOS: .linux, goldenBuild: build, bundlePath: destination.path, createdAt: date, lastUsedAt: date))
+            return true
         }
+        #else
+        throw VMError(message: Self.unsupportedMessage)
+        #endif
+    }
+
+    /// Clones `worktreeID`'s Linux VM into `destination`: from the project's saved Linux base, else
+    /// from a matching template or the newest sealed Ubuntu golden. A sealed Linux golden never
+    /// changes (it has no customize flow, and setup only removes unsealed bundles), so unlike the
+    /// macOS golden it needs no registry record to protect a clone in flight. The caller holds the
+    /// registry lock. Returns the record's `goldenBuild`; nil when only the golden could serve and
+    /// `sharedAllowed` is off.
+    private func cloneLinux(
+        _ worktreeID: String, to destination: URL, fromTemplate: Bool, sharedAllowed: Bool = true
+    ) throws -> String? {
+        #if arch(arm64)
+        if let build = try cloneProjectBase(worktreeID, guest: .linux, to: destination) { return build }
+        guard sharedAllowed else { return nil }
+        guard let golden = LinuxGoldenInstaller.availableGolden(root: root) else {
+            throw VMError(message: "Set up the Ubuntu image first")
+        }
+        let id = VMIdentity.recordID(worktree: worktreeID, guest: .linux)
+        let root = root
+        let cloned = !fromTemplate ? nil : (try? Self.withTemplatesLocked(root: root) {
+            matchingTemplate(
+                worktreeID: worktreeID, guest: .linux, goldenBuild: golden.url.lastPathComponent,
+                goldenSealedMarker: golden.sealedMarker
+            ).flatMap { template in
+                cloneFromTemplate(id, template: template, to: destination) {
+                    VMBundle(url: try LinuxVMBundle.cloneForWorktree(
+                        golden: golden, to: destination, diskFrom: template.slot.appendingPathComponent("disk.img")).url)
+                }
+            }
+        }) ?? nil
+        if cloned == nil {
+            do {
+                let bundle = VMBundle(url: try LinuxVMBundle.cloneForWorktree(golden: golden, to: destination).url)
+                try Self.markFirstBootPending(bundle)
+                Self.writeGoldenStamp(of: golden.sealedMarker, into: bundle)
+            } catch let error as NSError
+                where error.domain == NSPOSIXErrorDomain && [Int(EXDEV), Int(ENOTSUP)].contains(error.code)
+            {
+                throw VMError(message: "The Ubuntu image and worktree VMs must be on the same APFS volume (\(error.localizedDescription))")
+            }
+        }
+        return VMIdentity.linuxGoldenPrefix + golden.url.lastPathComponent
         #else
         throw VMError(message: Self.unsupportedMessage)
         #endif
@@ -863,7 +921,7 @@ final class WorktreeVMManager {
                     throw VMError(message: "A project setup VM is saving or changing its disk. Wait and try quitting again.")
                 }
                 guard await pauseVM(recordID: id) == .stopped else {
-                    throw VMError(message: "A project setup VM didn't shut down. Shut it down in macOS, then quit Alas.")
+                    throw VMError(message: "A project setup VM didn't shut down. Shut it down from inside the VM, then quit Alas.")
                 }
             }
         } catch {
@@ -1145,52 +1203,45 @@ final class WorktreeVMManager {
         }
     }
 
-    /// Deletes the VM and clones it again from the base image, as a new VM: its next boot is a
-    /// first boot. Does not start it.
+    /// Clones the VM again from its source, as a new VM, and only then discards the old one: its
+    /// next boot is a first boot, unless a project base gave it its clean point. Does not start it.
     func resetFromScratch(worktreeID: String, guest: VMGuestOS = .macOS) async throws {
         let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
         try await withDiskOperation(id) {
-            if guest == .macOS {
-                try await replaceMacOSVM(worktreeID)
-                return
-            }
-            guard LinuxGoldenInstaller.availableGolden(root: root) != nil else {
-                throw VMError(message: "The Ubuntu image isn't available to clone the VM from")
-            }
-            if let reason = await deleteVM(worktreeID: worktreeID, guest: guest) {
-                throw VMError(message: "Couldn't delete the VM: \(reason)")
-            }
-            try createVM(worktreeID: worktreeID, guest: guest, fromTemplate: false)
-            logger.notice("Reset VM \(id, privacy: .public) from scratch")
+            try await replaceVM(worktreeID, guest: guest)
         }
     }
 
-    private func replaceMacOSVM(_ id: String) async throws {
-        guard !isRemoteWorktree(id) else { throw VMError(message: "This worktree is on a remote host") }
-        guard try macOSSource(worktreeID: id) != .unavailable else {
-            throw VMError(message: "There is no macOS base image to clone this VM from")
-        }
+    private func replaceVM(_ worktreeID: String, guest: VMGuestOS) async throws {
+        guard !isRemoteWorktree(worktreeID) else { throw VMError(message: "This worktree is on a remote host") }
+        let noSource = VMError(message: guest == .macOS
+            ? "There is no macOS base image to clone this VM from"
+            : "The Ubuntu image isn't available to clone the VM from")
+        guard try vmSource(worktreeID: worktreeID, guest: guest) != .unavailable else { throw noSource }
+        let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
         let old = try registry.read().records.first { $0.id == id }
         guard !diskClaims.contains(id) else { throw VMError(message: "The VM's disk is already open") }
         try await stop(id, force: true)
-        let canonical = Self.bundleURL(forWorktree: id, root: root)
+        let canonical = Self.bundleURL(forWorktree: worktreeID, guest: guest, root: root)
         let destination = canonical.deletingLastPathComponent()
             .appendingPathComponent(canonical.lastPathComponent + ".reset-" + UUID().uuidString, isDirectory: true)
         do {
-            try registry.update(syncingLinuxAliasFor: id) { records in
+            try registry.update(syncingLinuxAliasFor: worktreeID) { records in
                 let index = records.firstIndex { $0.id == id }
                 let current = index.map { records[$0] }
                 guard current?.bundlePath == old?.bundlePath, current?.bootGeneration == old?.bootGeneration,
                       current?.runOwner == nil else {
                     throw VMError(message: "The VM changed or is running in another Alas. Try again.")
                 }
-                guard let build = try cloneMacOS(id, to: destination, records: records, fromTemplate: false) else {
-                    throw VMError(message: "There is no macOS base image to clone this VM from")
+                let build = switch guest {
+                case .macOS: try cloneMacOS(worktreeID, to: destination, records: records, fromTemplate: false)
+                case .linux: try cloneLinux(worktreeID, to: destination, fromTemplate: false)
                 }
+                guard let build else { throw noSource }
                 let date = now()
                 let replacement = WorktreeVMRecord(
-                    id: id, goldenBuild: build, bundlePath: destination.path, createdAt: date, lastUsedAt: date,
-                    bootGeneration: current?.bootGeneration)
+                    id: id, guestOS: guest, goldenBuild: build, bundlePath: destination.path, createdAt: date,
+                    lastUsedAt: date, bootGeneration: current?.bootGeneration)
                 if let index { records[index] = replacement } else { records.append(replacement) }
             }
         } catch {
@@ -1203,7 +1254,8 @@ final class WorktreeVMManager {
             try? registry.withSnapshotLocked { records in
                 guard !records.contains(where: { $0.bundlePath == old.bundlePath }) else { return }
                 try? FileManager.default.removeItem(atPath: old.bundlePath)
-                try? FileManager.default.removeItem(at: transferDirectory(forWorktree: id, guest: .macOS, bundlePath: old.bundlePath))
+                try? FileManager.default.removeItem(
+                    at: transferDirectory(forWorktree: worktreeID, guest: guest, bundlePath: old.bundlePath))
             }
         }
         logger.notice("Reset VM \(id, privacy: .public) from scratch")
@@ -1991,32 +2043,35 @@ final class WorktreeVMManager {
             var referenced = Set(foreign.lazy.map(Self.projectBundlePath))
             referenced.formUnion(records.lazy.filter { !$0.bundlePath.isEmpty }.map { Self.projectBundlePath($0.bundlePath) })
             let owned = Set(records.lazy.filter { $0.runOwner != nil }.map(\.id))
-            let projects = try projectBases.list(recoveringUnselected: { [self] url, draftID in
-                let path = Self.projectBundlePath(url.path)
-                if let draftID {
-                    let id = VMIdentity.projectDraftRecordID(draftID)
-                    guard !isBusyHere(id), !owned.contains(id) else { return }
-                }
-                guard !referenced.contains(where: { Self.projectPathsOverlap($0, path) }) else { return }
-                try? FileManager.default.removeItem(at: url)
-            })
             let me = VMRunOwner.current(label: ownerLabel)
             var summaries: [VMBundleSummary] = []
-            for entry in projects {
-                let project = entry.state.projectID
-                let orphan = liveProjectIDs.map { !$0.contains(project) } ?? false
-                if let base = entry.state.base, let url = entry.baseURL {
-                    summaries.append(.init(id: Self.projectBasePrefix + base.id.uuidString, kind: .projectBase,
-                        guest: .macOS, name: project, worktreeID: nil, url: url, runningHere: false, runningElsewhere: nil,
-                        isOrphan: orphan, leftovers: [], projectID: project, projectGeneration: base.id))
-                }
-                if let draft = entry.state.draft, let url = entry.draftURL {
-                    let id = VMIdentity.projectDraftRecordID(draft.id)
-                    let owner = records.first { $0.id == id }?.runOwner
-                    let elsewhere = owner.flatMap { me.map($0.isSameProcess(as:)) == true ? nil : $0.label }
-                    summaries.append(.init(id: id, kind: .projectDraft, guest: .macOS, name: project, worktreeID: nil,
-                        url: url, runningHere: isBusyHere(id), runningElsewhere: elsewhere, isOrphan: orphan,
-                        fromOtherBuild: foreign.contains(url.path), leftovers: [], projectID: project, projectGeneration: draft.id))
+            for guest in [VMGuestOS.macOS, .linux] {
+                let projects = try projectBases(guest).list(recoveringUnselected: { [self] url, draftID in
+                    let path = Self.projectBundlePath(url.path)
+                    if let draftID {
+                        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
+                        guard !isBusyHere(id), !owned.contains(id) else { return }
+                    }
+                    guard !referenced.contains(where: { Self.projectPathsOverlap($0, path) }) else { return }
+                    try? FileManager.default.removeItem(at: url)
+                })
+                for entry in projects {
+                    let project = entry.state.projectID
+                    let orphan = liveProjectIDs.map { !$0.contains(project) } ?? false
+                    if let base = entry.state.base, let url = entry.baseURL {
+                        summaries.append(.init(id: Self.projectBasePrefix + base.id.uuidString, kind: .projectBase,
+                            guest: guest, name: project, worktreeID: nil, url: url, runningHere: false, runningElsewhere: nil,
+                            isOrphan: orphan, leftovers: [], projectID: project, projectGeneration: base.id))
+                    }
+                    if let draft = entry.state.draft, let url = entry.draftURL {
+                        let id = VMIdentity.projectDraftRecordID(draft.id, guest: guest)
+                        let owner = records.first { $0.id == id }?.runOwner
+                        let elsewhere = owner.flatMap { me.map($0.isSameProcess(as:)) == true ? nil : $0.label }
+                        summaries.append(.init(id: id, kind: .projectDraft, guest: guest, name: project, worktreeID: nil,
+                            url: url, runningHere: isBusyHere(id), runningElsewhere: elsewhere, isOrphan: orphan,
+                            fromOtherBuild: foreign.contains(url.path), leftovers: [], projectID: project,
+                            projectGeneration: draft.id))
+                    }
                 }
             }
             return summaries
@@ -2512,7 +2567,7 @@ final class WorktreeVMManager {
     }
 }
 
-// MARK: - Project macOS base
+// MARK: - Project bases
 
 extension WorktreeVMManager {
     enum ProjectDraftMode {
@@ -2525,16 +2580,19 @@ extension WorktreeVMManager {
         case needsSharedBase
     }
 
-    func projectBaseStatus(projectID: String) throws -> ProjectVMBaseStore.State {
-        try projectBases.status(projectID: projectID)
+    func projectBaseStatus(projectID: String, guest: VMGuestOS = .macOS) throws -> ProjectVMBaseStore.State {
+        try projectBases(guest).status(projectID: projectID)
     }
 
-    func projectDraftRecordStatus(draftID: UUID) -> RecordStatus {
-        recordStatus(recordID: VMIdentity.projectDraftRecordID(draftID))
+    func projectDraftRecordStatus(draftID: UUID, guest: VMGuestOS = .macOS) -> RecordStatus {
+        recordStatus(recordID: VMIdentity.projectDraftRecordID(draftID, guest: guest))
     }
 
-    func projectIDForDraft(_ draftID: UUID) -> String? {
-        (try? projectBases.list())?.first { $0.state.draft?.id == draftID }?.state.projectID
+    /// The project whose draft VM `recordID` is.
+    func projectIDForDraft(recordID: String) -> String? {
+        guard let draftID = VMIdentity.projectDraftID(recordID: recordID) else { return nil }
+        let guest = VMIdentity.parse(recordID: recordID).guest
+        return (try? projectBases(guest).list())?.first { $0.state.draft?.id == draftID }?.state.projectID
     }
 
     func projectDraftTransferDirectory(_ id: UUID) -> URL {
@@ -2542,24 +2600,44 @@ extension WorktreeVMManager {
             .appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
-    func isProjectDraftSharedBaseReady() -> Bool {
-        (try? registry.withSnapshotLocked { sharedSourceForProjectDraft($0) != nil }) == true
+    func isProjectDraftSharedBaseReady(guest: VMGuestOS = .macOS) -> Bool {
+        (try? registry.withSnapshotLocked { sharedSourceForProjectDraft($0, guest: guest) != nil }) == true
     }
 
-    private func sharedSourceForProjectDraft(_ records: [WorktreeVMRecord]) -> (bundle: VMBundle, sealedAt: Date)? {
-        guard !goldenRunsAnywhere(records), let golden = availableGolden(),
-              let sealedAt = Self.sealedAt(golden.sealedMarker) else { return nil }
+    /// The shared image a new draft of `guest` clones, with when it was sealed. A macOS golden is
+    /// usable only while no Alas customizes it; a sealed Linux golden never changes.
+    private func sharedSourceForProjectDraft(
+        _ records: [WorktreeVMRecord], guest: VMGuestOS
+    ) -> (bundle: VMBundle, sealedAt: Date)? {
+        let golden: VMBundle?
+        switch guest {
+        case .macOS:
+            guard !goldenRunsAnywhere(records) else { return nil }
+            golden = availableGolden()
+        case .linux:
+            golden = LinuxGoldenInstaller.availableGolden(root: root).map { VMBundle(url: $0.url) }
+        }
+        guard let golden, let sealedAt = Self.sealedAt(golden.sealedMarker) else { return nil }
         return (golden, sealedAt)
     }
 
-    func prepareProjectDraft(projectID: String, script: String?, mode: ProjectDraftMode = .customize) async throws -> ProjectDraftPreparation {
+    private func sharedImageExists(_ guest: VMGuestOS) -> Bool {
+        switch guest {
+        case .macOS: availableGolden() != nil
+        case .linux: LinuxGoldenInstaller.availableGolden(root: root) != nil
+        }
+    }
+
+    func prepareProjectDraft(
+        projectID: String, guest: VMGuestOS = .macOS, script: String?, mode: ProjectDraftMode = .customize
+    ) async throws -> ProjectDraftPreparation {
         let selectedScript = VMCleanPoint.scriptHash(script) == nil ? nil : script
         switch mode {
         case .customize, .rebuild(expectedDraft: nil):
-            return try selectProjectDraft(projectID: projectID, script: selectedScript, mode: mode)
+            return try selectProjectDraft(projectID: projectID, guest: guest, script: selectedScript, mode: mode)
         case .rebuild(expectedDraft: let draftID?):
-            guard availableGolden() != nil else { return .needsSharedBase }
-            let id = VMIdentity.projectDraftRecordID(draftID)
+            guard sharedImageExists(guest) else { return .needsSharedBase }
+            let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
             return try await withDiskOperation(id) {
                 guard !isProjectDraftSettingUp(draftID) else { throw VMError(message: "Wait for the setup script to finish") }
                 if let pause = pauses[id] { _ = await pause.value }
@@ -2568,14 +2646,16 @@ extension WorktreeVMManager {
                         throw VMError(message: "The draft is still running. Shut it down before rebuilding.")
                     }
                 }
-                return try selectProjectDraft(projectID: projectID, script: selectedScript, mode: mode)
+                return try selectProjectDraft(projectID: projectID, guest: guest, script: selectedScript, mode: mode)
             }
         }
     }
 
-    private func selectProjectDraft(projectID: String, script: String?, mode: ProjectDraftMode) throws -> ProjectDraftPreparation {
+    private func selectProjectDraft(
+        projectID: String, guest: VMGuestOS, script: String?, mode: ProjectDraftMode
+    ) throws -> ProjectDraftPreparation {
         let result: ProjectDraftPreparation = try registry.withSnapshotLocked { records in
-            try projectBases.withProject(projectID) { transaction in
+            try projectBases(guest).withProject(projectID) { transaction in
                 let expected: UUID?
                 let source: ProjectVMBaseStore.DraftSource
                 switch mode {
@@ -2584,60 +2664,69 @@ extension WorktreeVMManager {
                     expected = nil
                 case .rebuild(let draftID):
                     guard transaction.state.draft?.id == draftID else { throw ProjectVMBaseStore.Failure.changed }
-                    if let draftID { try requireStoppedDraft(draftID, records: records) }
+                    if let draftID { try requireStoppedDraft(draftID, guest: guest, records: records) }
                     expected = draftID
                 }
                 if case .customize = mode, transaction.state.base != nil {
                     source = .saved
                 } else {
-                    guard let (golden, sealedAt) = sharedSourceForProjectDraft(records) else { return .needsSharedBase }
+                    guard let (golden, sealedAt) = sharedSourceForProjectDraft(records, guest: guest) else {
+                        return .needsSharedBase
+                    }
                     source = .shared(bundle: golden, provenance: .init(
                         sharedBuild: golden.url.lastPathComponent, sharedSealedAt: sealedAt,
                         scriptHash: VMCleanPoint.scriptHash(script)), script: script)
                 }
-                let draft = try transaction.replaceDraft(expected: expected, source: source, identity: Self.newMacIdentity())
+                let draft = try transaction.replaceDraft(
+                    expected: expected, source: source, identity: Self.newCloneIdentity(guest))
                 return .draft(draft)
             }
         }
         if case .draft = result {
-            collectRetiredProjectDrafts(projectID)
+            collectRetiredProjectDrafts(projectID, guest: guest)
             projectBaseRevision &+= 1
         }
         return result
     }
 
     func startProjectDraft(
-        projectID: String, draftID: UUID, retrySetup: Bool = false, pausing other: String? = nil
+        projectID: String, guest: VMGuestOS = .macOS, draftID: UUID, retrySetup: Bool = false, pausing other: String? = nil
     ) async throws -> VMStartOutcome {
-        let id = VMIdentity.projectDraftRecordID(draftID)
-        guard try projectBaseStatus(projectID: projectID).draft?.id == draftID else { throw ProjectVMBaseStore.Failure.changed }
+        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
+        guard try projectBaseStatus(projectID: projectID, guest: guest).draft?.id == draftID else {
+            throw ProjectVMBaseStore.Failure.changed
+        }
         if let other { try await pauseForSlot(other) }
         let outcome = try await startRecorded(id: id) { [self] records in
-            try projectBases.withProject(projectID) { transaction in
+            try projectBases(guest).withProject(projectID) { transaction in
                 let bundle = try transaction.selectedDraftBundle(id: draftID)
                 guard let draft = transaction.state.draft else { throw ProjectVMBaseStore.Failure.changed }
                 if let record = records.first(where: { $0.id == id }) {
                     guard record.bundlePath == bundle.url.path else { throw ProjectVMBaseStore.Failure.changed }
                 } else {
-                    records.append(.init(id: id, goldenBuild: id, bundlePath: bundle.url.path,
+                    records.append(.init(id: id, guestOS: guest, goldenBuild: id, bundlePath: bundle.url.path,
                                          createdAt: draft.createdAt, lastUsedAt: now()))
                 }
             }
         }
-        if case .running = outcome { _ = try scheduleDraftSetup(projectID: projectID, draftID: draftID, retry: retrySetup) }
+        if case .running = outcome {
+            _ = try scheduleDraftSetup(projectID: projectID, guest: guest, draftID: draftID, retry: retrySetup)
+        }
         return outcome
     }
 
-    func retryProjectDraftSetup(projectID: String, draftID: UUID) async throws {
-        let run = try scheduleDraftSetup(projectID: projectID, draftID: draftID, retry: true)
+    func retryProjectDraftSetup(projectID: String, guest: VMGuestOS = .macOS, draftID: UUID) async throws {
+        let run = try scheduleDraftSetup(projectID: projectID, guest: guest, draftID: draftID, retry: true)
         await run?.value
     }
 
-    private func scheduleDraftSetup(projectID: String, draftID: UUID, retry: Bool) throws -> Task<Void, Never>? {
-        guard let draft = try projectBaseStatus(projectID: projectID).draft, draft.id == draftID else {
+    private func scheduleDraftSetup(
+        projectID: String, guest: VMGuestOS, draftID: UUID, retry: Bool
+    ) throws -> Task<Void, Never>? {
+        guard let draft = try projectBaseStatus(projectID: projectID, guest: guest).draft, draft.id == draftID else {
             throw ProjectVMBaseStore.Failure.changed
         }
-        let id = VMIdentity.projectDraftRecordID(draftID)
+        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
         guard let script = draft.script, draft.setup != .ready, retry || draft.setup == .pending else { return nil }
         guard !diskOperations.contains(id), !pausing.contains(id), runningVMs[id] != nil,
               let generation = try registry.read().records.first(where: { $0.id == id })?.bootGeneration else {
@@ -2665,7 +2754,7 @@ extension WorktreeVMManager {
             do {
                 try registry.withSnapshotLocked { records in
                     try requireOwnedDraftBoot(id, generation: generation, records: records)
-                    try projectBases.withProject(projectID) { try $0.setDraftSetup(id: draftID, setup: next) }
+                    try projectBases(guest).withProject(projectID) { try $0.setDraftSetup(id: draftID, setup: next) }
                 }
                 projectBaseRevision &+= 1
             } catch {
@@ -2676,10 +2765,10 @@ extension WorktreeVMManager {
         return task
     }
 
-    func saveProjectBase(projectID: String, draftID: UUID) async throws -> ProjectVMBaseStore.Base {
-        let id = VMIdentity.projectDraftRecordID(draftID)
+    func saveProjectBase(projectID: String, guest: VMGuestOS = .macOS, draftID: UUID) async throws -> ProjectVMBaseStore.Base {
+        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
         let base = try await withDiskOperation(id) {
-            guard let draft = try projectBaseStatus(projectID: projectID).draft, draft.id == draftID else {
+            guard let draft = try projectBaseStatus(projectID: projectID, guest: guest).draft, draft.id == draftID else {
                 throw ProjectVMBaseStore.Failure.changed
             }
             guard draft.setup == .ready, !isProjectDraftSettingUp(draftID) else { throw ProjectVMBaseStore.Failure.notReady }
@@ -2693,78 +2782,106 @@ extension WorktreeVMManager {
             }
             if let vm = running {
                 guard await shutDownProjectDraft(id, vm: vm) else {
-                    throw VMError(message: "The draft did not shut down. Shut down macOS and try again.")
+                    throw VMError(message: guest == .linux
+                        ? "The draft did not shut down. Try saving again."
+                        : "The draft did not shut down. Shut down macOS and try again.")
                 }
             } else {
-                guard cleanlyShutDown[id] != nil else { throw Self.projectDraftNeedsCleanStop }
+                guard cleanlyShutDown[id] != nil else { throw Self.projectDraftNeedsCleanStop(guest) }
                 try claimDisk(id: id)
                 claimed = true
             }
-            guard let generation = cleanlyShutDown[id], runningVMs[id] == nil else { throw Self.projectDraftNeedsCleanStop }
+            guard let generation = cleanlyShutDown[id], runningVMs[id] == nil else {
+                throw Self.projectDraftNeedsCleanStop(guest)
+            }
+            // Clones of a Linux disk that wasn't generalized would share its machine-id and SSH host keys.
+            guard guest == .macOS || generalizedShutdowns[id] == generation else {
+                throw Self.projectDraftNeedsCleanStop(guest)
+            }
             return try registry.withSnapshotLocked { records in
                 try requireOwnedDraftBoot(id, generation: generation, records: records)
-                return try projectBases.withProject(projectID) { transaction in
+                return try projectBases(guest).withProject(projectID) { transaction in
                     let bundle = try transaction.selectedDraftBundle(id: draftID)
                     guard !FileManager.default.fileExists(atPath: Self.savedStateURL(of: bundle).path) else {
-                        throw Self.projectDraftNeedsCleanStop
+                        throw Self.projectDraftNeedsCleanStop(guest)
                     }
                     return try transaction.publish(expectedDraft: draftID, savedAt: now())
                 }
             }
         }
-        collectRetiredProjectDrafts(projectID)
+        collectRetiredProjectDrafts(projectID, guest: guest)
         projectBaseRevision &+= 1
         return base
     }
 
     func discardProjectDraft(
-        projectID: String, draftID: UUID, stillOrphaned: (() throws -> Bool)? = nil
+        projectID: String, guest: VMGuestOS = .macOS, draftID: UUID, stillOrphaned: (() throws -> Bool)? = nil
     ) async throws {
-        let id = VMIdentity.projectDraftRecordID(draftID)
+        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
         try await withDiskOperation(id) {
-            guard try projectBaseStatus(projectID: projectID).draft?.id == draftID else { throw ProjectVMBaseStore.Failure.changed }
+            guard try projectBaseStatus(projectID: projectID, guest: guest).draft?.id == draftID else {
+                throw ProjectVMBaseStore.Failure.changed
+            }
             if let stillOrphaned, try !stillOrphaned() { throw ProjectVMBaseStore.Failure.changed }
             try await stop(id, force: true)
             try registry.withSnapshotLocked { records in
                 if let stillOrphaned, try !stillOrphaned() { throw ProjectVMBaseStore.Failure.changed }
-                try requireStoppedDraft(draftID, records: records)
-                try projectBases.withProject(projectID) { try $0.discard(expectedDraft: draftID) }
+                try requireStoppedDraft(draftID, guest: guest, records: records)
+                try projectBases(guest).withProject(projectID) { try $0.discard(expectedDraft: draftID) }
             }
         }
-        collectRetiredProjectDrafts(projectID)
+        collectRetiredProjectDrafts(projectID, guest: guest)
         projectBaseRevision &+= 1
     }
 
-    func removeProjectBase(projectID: String, baseID: UUID, stillOrphaned: (() throws -> Bool)? = nil) throws {
+    func removeProjectBase(
+        projectID: String, guest: VMGuestOS = .macOS, baseID: UUID, stillOrphaned: (() throws -> Bool)? = nil
+    ) throws {
         try registry.withSnapshotLocked { _ in
             if let stillOrphaned, try !stillOrphaned() { throw ProjectVMBaseStore.Failure.changed }
-            try projectBases.withProject(projectID) { try $0.removeBase(expectedBase: baseID) }
+            try projectBases(guest).withProject(projectID) { try $0.removeBase(expectedBase: baseID) }
         }
-        collectRetiredProjectDrafts(projectID)
+        collectRetiredProjectDrafts(projectID, guest: guest)
         projectBaseRevision &+= 1
     }
 
-    private static var projectDraftNeedsCleanStop: VMError {
-        VMError(message: "Alas didn't observe a clean shutdown. Start the draft, then shut down macOS and try again.")
+    private static func projectDraftNeedsCleanStop(_ guest: VMGuestOS) -> VMError {
+        VMError(message: guest == .linux
+            ? "Alas didn't shut Ubuntu down itself, so the disk isn't ready for new VMs. Start the draft, then click Save as Project Base again."
+            : "Alas didn't observe a clean shutdown. Start the draft, then shut down macOS and try again.")
     }
 
+    /// Asks the draft's guest to shut down, through its helper where it answers. A Linux guest is
+    /// generalized on the way when its helper took the command, recorded in `generalizedShutdowns`.
     private func shutDownProjectDraft(_ id: String, vm: RunningVM) async -> Bool {
-        let command = GoldenProvisioner.shutdownCommand(account: .alas)
-        guard await vm.stopGracefully(requestingShutdown: { [self] in await sendGuestShutdown(id, command) },
-                                      timeout: GoldenProvisioner.shutdownTimeout) else { return false }
+        let linux = VMIdentity.parse(recordID: id).guest == .linux
+        let command = linux ? VMGuestClient.generalizingPoweroffCommand : GoldenProvisioner.shutdownCommand(account: .alas)
+        var sent = false
+        let send: @MainActor () async -> Bool = { [self] in
+            sent = await sendGuestShutdown(id, command)
+            return sent
+        }
+        guard await vm.stopGracefully(requestingShutdown: send, timeout: GoldenProvisioner.shutdownTimeout) else {
+            return false
+        }
         didStop(id)
+        if linux, sent, let generation = cleanlyShutDown[id] {
+            generalizedShutdowns[id] = generation
+        } else {
+            generalizedShutdowns.removeValue(forKey: id)
+        }
         return true
     }
 
     private func requireOwnedDraftBoot(_ id: String, generation: Int, records: [WorktreeVMRecord]) throws {
         guard let record = records.first(where: { $0.id == id }), record.bootGeneration == generation,
               let owner = record.runOwner, let me = VMRunOwner.current(label: ownerLabel), owner.isSameProcess(as: me) else {
-            throw Self.projectDraftNeedsCleanStop
+            throw Self.projectDraftNeedsCleanStop(VMIdentity.parse(recordID: id).guest)
         }
     }
 
-    private func requireStoppedDraft(_ draftID: UUID, records: [WorktreeVMRecord]) throws {
-        let id = VMIdentity.projectDraftRecordID(draftID)
+    private func requireStoppedDraft(_ draftID: UUID, guest: VMGuestOS, records: [WorktreeVMRecord]) throws {
+        let id = VMIdentity.projectDraftRecordID(draftID, guest: guest)
         guard !diskClaims.contains(id), runningVMs[id] == nil, !starting.contains(id) else {
             throw VMError(message: "The project draft is busy")
         }
@@ -2773,14 +2890,14 @@ extension WorktreeVMManager {
         }
     }
 
-    private func collectRetiredProjectDrafts(_ projectID: String) {
+    private func collectRetiredProjectDrafts(_ projectID: String, guest: VMGuestOS) {
         do {
             try registry.updateSeeingForeignBundles(quarantining: false) { records, foreign in
                 let foreignPaths = foreign.map(Self.projectBundlePath)
-                try projectBases.withProject(projectID) { transaction in
+                try projectBases(guest).withProject(projectID) { transaction in
                     try transaction.visitUnselected { url, draftID in
                         let path = Self.projectBundlePath(url.path)
-                        let recordID = draftID.map(VMIdentity.projectDraftRecordID)
+                        let recordID = draftID.map { VMIdentity.projectDraftRecordID($0, guest: guest) }
                         if let recordID, isBusyHere(recordID) || records.contains(where: { $0.id == recordID && $0.runOwner != nil }) {
                             return
                         }
@@ -2800,6 +2917,7 @@ extension WorktreeVMManager {
                         try? FileManager.default.removeItem(at: projectDraftTransferDirectory(draftID))
                         records.removeAll { $0.id == retiredID }
                         cleanlyShutDown.removeValue(forKey: retiredID)
+                        generalizedShutdowns.removeValue(forKey: retiredID)
                         projectDraftSetupErrors[draftID] = nil
                     }
                 }

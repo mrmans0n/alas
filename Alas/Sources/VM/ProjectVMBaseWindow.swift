@@ -4,11 +4,19 @@ import SwiftUI
 import Virtualization
 
 struct ProjectVMBaseWindow: View {
-    static let sceneID = "project-macos-base"
+    static let sceneID = "project-vm-base"
+
+    /// The scene's value: whose base of which guest the window customizes.
+    struct Target: Codable, Hashable {
+        let projectID: String
+        let guest: VMGuestOS
+    }
 
     let state: AppState
     let projectID: String
+    let guest: VMGuestOS
     @ObservedObject private var installer: GoldenImageInstaller
+    @ObservedObject private var linuxInstaller: LinuxGoldenInstaller
     @Environment(\.designScale) private var scale
     @Environment(\.theme) private var theme
     @Environment(\.scenePhase) private var scenePhase
@@ -37,11 +45,13 @@ struct ProjectVMBaseWindow: View {
             }
         }
 
-        var message: String {
-            switch self {
+        func message(guest: VMGuestOS) -> String {
+            let image = guest == .linux ? "Ubuntu image" : "shared macOS image"
+            let kind = guest == .linux ? "Linux" : "macOS"
+            return switch self {
             case .discard: "The draft's changes are deleted. The saved project base stays in use."
-            case .rebuild: "Use the current shared macOS image and guest setup script. The saved base stays in use until you save the new draft."
-            case .remove: "New macOS VMs and Reset from scratch will use the default again. Existing VMs are unchanged."
+            case .rebuild: "Use the current \(image) and guest setup script. The saved base stays in use until you save the new draft."
+            case .remove: "New \(kind) VMs and Reset from scratch will use the default again. Existing VMs are unchanged."
             }
         }
     }
@@ -55,10 +65,12 @@ struct ProjectVMBaseWindow: View {
         let candidates: [String]
     }
 
-    init(state: AppState, projectID: String) {
+    init(state: AppState, target: Target) {
         self.state = state
-        self.projectID = projectID
+        projectID = target.projectID
+        guest = target.guest
         _installer = ObservedObject(wrappedValue: state.goldenImageInstaller)
+        _linuxInstaller = ObservedObject(wrappedValue: state.linuxGoldenInstaller)
     }
 
     private var vms: WorktreeVMManager { state.vmManager }
@@ -66,6 +78,10 @@ struct ProjectVMBaseWindow: View {
         guard WorktreeVMManager.isSupported else { return nil }
         return state.projects.first { $0.id == projectID && $0.host == nil && !$0.isFolder }
     }
+
+    private var isLinux: Bool { guest == .linux }
+    private var kind: String { isLinux ? "Linux" : "macOS" }
+    private var sharedImage: String { isLinux ? "Ubuntu image" : "shared macOS base" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -90,8 +106,8 @@ struct ProjectVMBaseWindow: View {
         }
         .frame(minWidth: 640, minHeight: 440)
         .background(theme.color("bg-1"))
-        .navigationTitle(project.map { "\($0.name) · macOS Base" } ?? "Project macOS Base")
-        .task(id: projectID) {
+        .navigationTitle(project.map { "\($0.name) · \(kind) Base" } ?? "Project \(kind) Base")
+        .task(id: Target(projectID: projectID, guest: guest)) {
             refresh()
             if project != nil { prepare(.customize) }
         }
@@ -99,23 +115,24 @@ struct ProjectVMBaseWindow: View {
         .onChange(of: scenePhase) {
             if scenePhase == .active {
                 refresh()
-                installer.reloadFromDisk()
+                reloadSharedImage()
                 continueIfSharedBaseReady()
             }
         }
         .onChange(of: installer.phase) { continueIfSharedBaseReady() }
+        .onChange(of: linuxInstaller.phase) { continueIfSharedBaseReady() }
         .alert(confirm?.title ?? "", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                presenting: confirm) { action in
             Button(actionLabel(action), role: .destructive) { execute(action) }
             Button("Cancel", role: .cancel) {}
         } message: { action in
-            Text(action.message)
+            Text(action.message(guest: guest))
         }
     }
 
     private func header(_ project: ProjectConfig) -> some View {
         VStack(alignment: .leading, spacing: scale.space[2]) {
-            ProjectVMBaseStatusText(state: state, project: project, selection: selection)
+            ProjectVMBaseStatusText(state: state, project: project, guest: guest, selection: selection)
             Text("Do not copy credentials to the guest disk. Future worktree VMs inherit its files.")
                 .font(scale.metaFont).foregroundStyle(theme.color("warn"))
             HStack {
@@ -132,9 +149,9 @@ struct ProjectVMBaseWindow: View {
                     AlasButton(title: "Rebuild from Shared Base…", style: .subtle, compact: true) { confirm = .rebuild(draft.id) }
                         .vmDisabled(busy || vms.isProjectDraftSettingUp(draft.id))
                     Spacer()
-                    let elsewhere = vms.projectDraftRecordStatus(draftID: draft.id).runningElsewhere
+                    let elsewhere = vms.projectDraftRecordStatus(draftID: draft.id, guest: guest).runningElsewhere
                     AlasButton(title: busy ? "Working…" : "Save as Project Base", style: .primary, compact: true) {
-                        perform { _ = try await vms.saveProjectBase(projectID: projectID, draftID: draft.id) }
+                        perform { _ = try await vms.saveProjectBase(projectID: projectID, guest: guest, draftID: draft.id) }
                     }
                     .vmDisabled(busy || draft.setup != .ready || vms.isProjectDraftSettingUp(draft.id) || elsewhere != nil)
                 } else {
@@ -162,8 +179,8 @@ struct ProjectVMBaseWindow: View {
 
     @ViewBuilder
     private func draftContent(_ draft: ProjectVMBaseStore.Draft) -> some View {
-        let recordID = VMIdentity.projectDraftRecordID(draft.id)
-        let record = vms.projectDraftRecordStatus(draftID: draft.id)
+        let recordID = VMIdentity.projectDraftRecordID(draft.id, guest: guest)
+        let record = vms.projectDraftRecordStatus(draftID: draft.id, guest: guest)
         if vms.isProjectDraftSettingUp(draft.id) {
             VMCallout(tone: .info, title: "Running the guest setup script", message: "Save is available after the script succeeds.")
         } else if case .failed(let exitCode) = draft.setup {
@@ -175,7 +192,7 @@ struct ProjectVMBaseWindow: View {
             }
         } else if draft.setup == .pending, vms.projectDraftSetupErrors[draft.id] != nil {
             AlasButton(title: "Retry Setup", compact: true) {
-                perform { try await vms.retryProjectDraftSetup(projectID: projectID, draftID: draft.id) }
+                perform { try await vms.retryProjectDraftSetup(projectID: projectID, guest: guest, draftID: draft.id) }
             }.vmDisabled(busy || record.runningElsewhere != nil)
         }
         if let vm = vms.runningVMs[recordID] {
@@ -197,11 +214,11 @@ struct ProjectVMBaseWindow: View {
     private var sharedSetup: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("The shared macOS base is needed to create this draft.").font(scale.metaFont)
+                Text("The \(sharedImage) is needed to create this draft.").font(scale.metaFont)
                 Spacer()
-                if VMSetupSteps.position(of: installer.phase) != nil {
+                if sharedSetupRunning {
                     AlasButton(title: "Cancel Setup", style: .subtle, compact: true) {
-                        installer.cancelSetup()
+                        if isLinux { linuxInstaller.cancel() } else { installer.cancelSetup() }
                         sharedIntent = nil
                     }
                 } else {
@@ -209,12 +226,20 @@ struct ProjectVMBaseWindow: View {
                 }
             }
             .padding(scale.space[3])
-            SharedMacOSSetupView(installer: installer, vms: vms, build: awaitingBuild, display: { displays.shared }, finishing: busy,
-                start: { build in perform { try await boot(.shared(build)) } },
-                finish: { build in perform {
-                    try await SharedMacOSSetupView.finish(build: build, vms: vms, installer: installer)
-                } })
+            if isLinux {
+                SharedLinuxSetupView(installer: linuxInstaller)
+            } else {
+                SharedMacOSSetupView(installer: installer, vms: vms, build: awaitingBuild, display: { displays.shared }, finishing: busy,
+                    start: { build in perform { try await boot(.shared(build)) } },
+                    finish: { build in perform {
+                        try await SharedMacOSSetupView.finish(build: build, vms: vms, installer: installer)
+                    } })
+            }
         }
+    }
+
+    private var sharedSetupRunning: Bool {
+        isLinux ? VMSetupSteps.position(of: linuxInstaller.phase) != nil : VMSetupSteps.position(of: installer.phase) != nil
     }
 
     private var awaitingBuild: String? {
@@ -242,7 +267,8 @@ struct ProjectVMBaseWindow: View {
         let result: VMStartOutcome
         switch target {
         case .draft(let draft, let retrySetup):
-            result = try await vms.startProjectDraft(projectID: projectID, draftID: draft, retrySetup: retrySetup, pausing: candidate)
+            result = try await vms.startProjectDraft(
+                projectID: projectID, guest: guest, draftID: draft, retrySetup: retrySetup, pausing: candidate)
         case .shared(let build):
             if let candidate {
                 result = .running(try await vms.startVM(worktreeID: WorktreeVMManager.goldenIDPrefix + build, pausing: candidate))
@@ -266,24 +292,29 @@ struct ProjectVMBaseWindow: View {
 
     private func prepareDraft(_ mode: WorktreeVMManager.ProjectDraftMode) async throws {
         guard let project else { return }
-        switch try await vms.prepareProjectDraft(projectID: projectID, script: state.effectiveVMGuestSetupScript(for: project), mode: mode) {
+        let script = state.effectiveVMGuestSetupScript(for: project)
+        switch try await vms.prepareProjectDraft(projectID: projectID, guest: guest, script: script, mode: mode) {
         case .draft(let draft):
             sharedIntent = nil
             try await boot(.draft(draft.id))
         case .needsSharedBase:
             sharedIntent = mode
-            installer.reloadFromDisk()
+            reloadSharedImage()
         }
     }
 
+    private func reloadSharedImage() {
+        if isLinux { linuxInstaller.reloadFromDisk() } else { installer.reloadFromDisk() }
+    }
+
     private func continueIfSharedBaseReady() {
-        guard !busy, let intent = sharedIntent, vms.isProjectDraftSharedBaseReady() else { return }
+        guard !busy, let intent = sharedIntent, vms.isProjectDraftSharedBaseReady(guest: guest) else { return }
         sharedIntent = nil
         prepare(intent)
     }
 
     private func refresh() {
-        do { selection = try vms.projectBaseStatus(projectID: projectID) }
+        do { selection = try vms.projectBaseStatus(projectID: projectID, guest: guest) }
         catch {
             selection = nil
             errorMessage = error.localizedDescription
@@ -314,9 +345,12 @@ struct ProjectVMBaseWindow: View {
 
     private func execute(_ action: Confirmation) {
         switch action {
-        case .discard(let draft): perform { try await vms.discardProjectDraft(projectID: projectID, draftID: draft) }
-        case .rebuild(let draft): prepare(.rebuild(expectedDraft: draft))
-        case .remove(let base): perform { try vms.removeProjectBase(projectID: projectID, baseID: base) }
+        case .discard(let draft):
+            perform { try await vms.discardProjectDraft(projectID: projectID, guest: guest, draftID: draft) }
+        case .rebuild(let draft):
+            prepare(.rebuild(expectedDraft: draft))
+        case .remove(let base):
+            perform { try vms.removeProjectBase(projectID: projectID, guest: guest, baseID: base) }
         }
     }
 }
@@ -324,32 +358,36 @@ struct ProjectVMBaseWindow: View {
 struct ProjectVMBaseStatusText: View {
     let state: AppState
     let project: ProjectConfig
+    let guest: VMGuestOS
     let selection: ProjectVMBaseStore.State?
     @Environment(\.designScale) private var scale
     @Environment(\.theme) private var theme
+
+    private var kind: String { guest == .linux ? "Linux" : "macOS" }
+    private var sharedImage: String { guest == .linux ? "Ubuntu image" : "shared macOS image" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: scale.space[1]) {
             if let selection {
                 if let base = selection.base {
-                    Text("Saved project base · \(base.savedAt.formatted(date: .abbreviated, time: .shortened))")
-                    Text("New macOS VMs and Reset from scratch use this base without running the setup script.")
-                    if let shared = WorktreeVMManager.currentGolden(.macOS, root: state.vmManager.root) {
+                    Text("Saved \(kind) project base · \(base.savedAt.formatted(date: .abbreviated, time: .shortened))")
+                    Text("New \(kind) VMs and Reset from scratch use this base without running the setup script.")
+                    if let shared = WorktreeVMManager.currentGolden(guest, root: state.vmManager.root) {
                         if shared.build != base.provenance.sharedBuild || shared.sealedAt != base.provenance.sharedSealedAt {
-                            Text("The shared macOS image has changed since this base was prepared.")
+                            Text("The \(sharedImage) has changed since this base was prepared.")
                         }
                     } else {
-                        Text("The shared macOS image is unavailable. The saved project base still works.")
+                        Text("The \(sharedImage) is unavailable. The saved project base still works.")
                     }
                     if VMCleanPoint.scriptHash(state.effectiveVMGuestSetupScript(for: project)) != base.provenance.scriptHash {
                         Text("The guest setup script has changed since this base was prepared.")
                     }
                 } else {
-                    Text("New macOS VMs use the default base and guest setup script.")
+                    Text("New \(kind) VMs use the default base and guest setup script.")
                 }
-                if selection.draft != nil { Text("Project base draft saved on this Mac.") }
+                if selection.draft != nil { Text("\(kind) project base draft saved on this Mac.") }
             } else {
-                Text("Project base status is unavailable.")
+                Text("\(kind) project base status is unavailable.")
             }
         }
         .font(scale.metaFont)

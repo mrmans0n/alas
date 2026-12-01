@@ -122,6 +122,18 @@ import Testing
         #expect(parsed.guest == guest)
     }
 
+    /// A Linux draft's id names its guest, so it boots as Linux and takes no macOS slot; a macOS
+    /// draft keeps the id registries already hold.
+    @Test(arguments: [VMGuestOS.macOS, .linux])
+    func projectDraftIDsNameTheirGuest(guest: VMGuestOS) {
+        let draft = UUID()
+        let id = VMIdentity.projectDraftRecordID(draft, guest: guest)
+        #expect(VMIdentity.projectDraftID(recordID: id) == draft)
+        #expect(VMIdentity.parse(recordID: id).guest == guest)
+        #expect(guest == .linux || id == "project-draft:\(draft.uuidString)")
+        #expect(VMIdentity.projectDraftID(recordID: "/w/project-draft:\(draft.uuidString)") == nil)
+    }
+
     @Test(arguments: [
         ([VMGuestOS.linux], true), ([.linux, .macOS], false), ([.macOS], false), ([], false),
     ])

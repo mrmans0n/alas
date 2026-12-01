@@ -1505,6 +1505,7 @@
 		BE7AAB0C61C7D1ED4B0479CA /* FileContextMenuActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF737AC27636853CA933B0E1 /* FileContextMenuActions.swift */; };
 		BE7FA8E07C4A1FC48267C64D /* ACPAdapterUpdateStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1BC298112812E38C99E0B71 /* ACPAdapterUpdateStoreTests.swift */; };
 		BE8D8C61549F6630E7C7B89A /* ACPTurnDiffTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC8C45893D9727A1E3532852 /* ACPTurnDiffTabView.swift */; };
+		BEC5372E5097DEDFD0F68FD9 /* SharedLinuxSetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1009983CF68D62C1A114D1D7 /* SharedLinuxSetupView.swift */; };
 		BEDFCA98CA9C992302618128 /* ProjectsManagerHeadUpdatesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD708EEB35D93A7E7150981D /* ProjectsManagerHeadUpdatesTests.swift */; };
 		BEF1C5E442CA7EB29929FCC6 /* FileSearchRankerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F2F50B2E7675F40749566F54 /* FileSearchRankerTests.swift */; };
 		BEF575D260C79BD830798BDD /* AppState+NextPromptSuggestions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79A2359B8406A9094561C922 /* AppState+NextPromptSuggestions.swift */; };
@@ -2245,6 +2246,7 @@
 		0FB91182CAC794B0BEDD222D /* ACPThoughtView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPThoughtView.swift; sourceTree = "<group>"; };
 		100091C8ABC3F3FA66C744E9 /* HoverHighlightFeatureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoverHighlightFeatureTests.swift; sourceTree = "<group>"; };
 		1003EEEA51DA385A0DD57CA0 /* ThemeStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeStoreTests.swift; sourceTree = "<group>"; };
+		1009983CF68D62C1A114D1D7 /* SharedLinuxSetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedLinuxSetupView.swift; sourceTree = "<group>"; };
 		104CDA2F947731A820E2AE79 /* ArtifactKind+Display.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArtifactKind+Display.swift"; sourceTree = "<group>"; };
 		10602801D3FA990E60CB072D /* ACPQueueHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPQueueHeader.swift; sourceTree = "<group>"; };
 		10E6555B18FE1822F3815D18 /* RemotePairingApprovalIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemotePairingApprovalIntegrationTests.swift; sourceTree = "<group>"; };
@@ -4909,6 +4911,7 @@
 				65B0C020A325ADB904F19E2C /* ProjectVMBaseWindow.swift */,
 				D8B2490CC7E16F98A53A8DE3 /* ResumableDownload.swift */,
 				F4D0638B08DC886A68F75760 /* RunningVM.swift */,
+				1009983CF68D62C1A114D1D7 /* SharedLinuxSetupView.swift */,
 				458F5DF4FC98C70EAB3571FE /* SharedMacOSSetupView.swift */,
 				143995043B72B58B5F32ABCE /* VirtualMachineTabView.swift */,
 				94C8B6E06B264113E7D00BF2 /* VMAutoStarter.swift */,
@@ -8717,6 +8720,7 @@
 				730DA64B474FF176336B9E0B /* SettingsNavView.swift in Sources */,
 				8ACF2EE38E46F72F5466DB01 /* SettingsRow.swift in Sources */,
 				D57EB5733286B9E762F67698 /* SettingsWindow.swift in Sources */,
+				BEC5372E5097DEDFD0F68FD9 /* SharedLinuxSetupView.swift in Sources */,
 				8BA6BB453CFEE0FB6B618BD3 /* SharedMacOSSetupView.swift in Sources */,
 				441A193179F93B4368179A36 /* ShortcutBinding+SwiftUI.swift in Sources */,
 				724F35133677956CC64E7466 /* ShortcutChip.swift in Sources */,

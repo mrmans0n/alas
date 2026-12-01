@@ -17,12 +17,14 @@ enum VMComputerUseRoute: Equatable {
     /// The worktree has a macOS and a Linux VM and the call named neither.
     case ambiguous(worktreeID: String)
 
-    /// An unqualified shell call never uses the host. Unqualified computer use still can.
-    func permitsProjectBaseCreation(vmRun: Bool) -> Bool {
+    /// The guests whose saved project base a call may create a VM from, in order: the one it
+    /// named, or for an unqualified shell call, which never uses the host, either. Unqualified
+    /// computer use still can use the host.
+    func projectBaseGuests(vmRun: Bool) -> [VMGuestOS] {
         switch self {
-        case .vmMissing(.macOS): true
-        case .desktop: vmRun
-        default: false
+        case .vmMissing(let guest): [guest]
+        case .desktop: vmRun ? [.macOS, .linux] : []
+        default: []
         }
     }
 

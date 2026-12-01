@@ -100,7 +100,7 @@ helper.
    Settings, relaunch the guest app, and confirm both rows say **Granted**.
    Do not edit the privacy database or change the VM Guest helper's grants.
 3. Click **Save as Project Base** in the host setup window. Wait for **Saved
-   project base**. Create a new linked worktree only after saving, then cold
+   macOS project base**. Create a new linked worktree only after saving, then cold
    boot its macOS VM. In the isolated profile's `vms/registry.json`, confirm the
    new VM record references the saved generation (`goldenBuild` is
    `project-base:<generation>` and `bootGeneration` is `1`).

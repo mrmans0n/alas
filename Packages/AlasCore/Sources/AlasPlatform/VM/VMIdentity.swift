@@ -14,13 +14,16 @@ public enum VMIdentity {
     private static let linuxPrefix = "linux:"
     private static let projectDraftPrefix = "project-draft:"
 
-    public static func projectDraftRecordID(_ id: UUID) -> String {
-        projectDraftPrefix + id.uuidString
+    /// A project base draft's registry id. It reads like a worktree VM id of the pseudo-worktree
+    /// `project-draft:<uuid>`, so `parse` names its guest and `recordID` round-trips it.
+    public static func projectDraftRecordID(_ id: UUID, guest: VMGuestOS = .macOS) -> String {
+        recordID(worktree: projectDraftPrefix + id.uuidString, guest: guest)
     }
 
     public static func projectDraftID(recordID: String) -> UUID? {
-        guard recordID.hasPrefix(projectDraftPrefix) else { return nil }
-        return UUID(uuidString: String(recordID.dropFirst(projectDraftPrefix.count)))
+        let worktree = parse(recordID: recordID).worktree
+        guard worktree.hasPrefix(projectDraftPrefix) else { return nil }
+        return UUID(uuidString: String(worktree.dropFirst(projectDraftPrefix.count)))
     }
 
     public static func recordID(worktree: String, guest: VMGuestOS) -> String {
