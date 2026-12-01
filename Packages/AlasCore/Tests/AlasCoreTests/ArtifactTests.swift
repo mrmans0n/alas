@@ -1115,6 +1115,15 @@ private final class HashCounter: @unchecked Sendable {
         await library.refreshFolder()
         #expect(library.workingCopyStates["a.html"] == .edited)
         #expect(machine.reads == reads + 1)
+        // Unreadable once, then readable with the same size and modification time: read again.
+        try folder.write("a.html", "one", at: 3)
+        let path = folder.url.appendingPathComponent("a.html").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: path)
+        await library.refreshFolder()
+        #expect(library.workingCopyStates["a.html"] == .unreadable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path)
+        await library.refreshFolder()
+        #expect(library.workingCopyStates["a.html"] == .same)
     }
 
     @Test func anUnreachableMachineKeepsWhatIsShown() async throws {

@@ -52,16 +52,17 @@ public struct ArtifactWorkingCopies: Sendable {
     }
 
     /// The same comparison for a folder on a Machine. `read` returns a file's
-    /// bytes, or nil when it is too large or unreadable; when it throws, the
-    /// file is not recorded and the error is passed on.
+    /// bytes, or nil when it is too large or unreadable. A file that could not
+    /// be read is not recorded, so the next pass reads it again even with the
+    /// same size and modification time; when `read` throws, the error is passed on.
     public mutating func state(of artifact: Artifact, entry: ArtifactFolderEntry?, limit: Int,
                                read: (String) async throws -> Data?) async throws -> ArtifactWorkingCopyState {
         switch lookup(artifact, entry: entry, limit: limit) {
         case .decided(let state):
             return state
         case .hash(let entry):
-            let digest = try await read(entry.path).map { WorktreeFileVersion.contentHash(of: $0) }
-            return record(artifact, entry: entry, digest: digest)
+            guard let bytes = try await read(entry.path) else { return .unreadable }
+            return record(artifact, entry: entry, digest: WorktreeFileVersion.contentHash(of: bytes))
         }
     }
 
