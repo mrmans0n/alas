@@ -403,7 +403,10 @@ struct RootView: View {
                         onArchiveSession: { state.archivePeerSession($0) }
                     )
                 }
-                peerCenterContent(client)
+                ZStack {
+                    peerCenterContent(client)
+                    peerReviewTabs(client)
+                }
             }
         } else {
             worktreeCenterContent(
@@ -468,19 +471,46 @@ struct RootView: View {
         return nil
     }
 
+    /// Every open review tab, the selected one shown. The others stay
+    /// mounted, hidden, so their unsent comments and summaries survive.
+    @ViewBuilder
+    private func peerReviewTabs(_ client: NativePeerSessions) -> some View {
+        if let hosts = client.hosts {
+            ForEach(client.reviewTabs, id: \.tabKey) { review in
+                let shown = client.openedReview?.tabKey == review.tabKey
+                peerReviewView(review, hosts: hosts, client: client)
+                    .opacity(shown ? 1 : 0)
+                    .allowsHitTesting(shown)
+                    .disabled(!shown)
+                    .accessibilityHidden(!shown)
+            }
+        }
+    }
+
+    private func peerReviewView(
+        _ review: NativePeerReviewSelection, hosts: NativePeerHosts, client: NativePeerSessions
+    ) -> some View {
+        NativePeerReviewView(
+            hosts: hosts,
+            selection: review,
+            codeFontFamily: state.config.code.fontFamily,
+            codeFontSize: CGFloat(state.config.code.fontSize),
+            onClose: { client.closeReviewTab() }
+        )
+        // A new review starts from fresh state, so a reply to the
+        // previous one lands nowhere.
+        .id(review.tabKey)
+    }
+
     @ViewBuilder
     private func peerCenterContent(_ client: NativePeerSessions) -> some View {
-        if let review = client.openedReview, let hosts = client.hosts {
-            NativePeerReviewView(
-                hosts: hosts,
-                selection: review,
-                codeFontFamily: state.config.code.fontFamily,
-                codeFontSize: CGFloat(state.config.code.fontSize),
-                onClose: { client.closeReviewTab() }
-            )
-            // A new review starts from fresh state, so a reply to the
-            // previous one lands nowhere.
-            .id("\(review.serverId)/\(review.worktree.snapshot.worktree.id)/\(review.sessionID)")
+        if let review = client.openedReview {
+            // A review tab draws in `peerReviewTabs`; one without a tab draws here.
+            if let hosts = client.hosts, !client.reviewTabs.contains(where: { $0.tabKey == review.tabKey }) {
+                peerReviewView(review, hosts: hosts, client: client)
+            } else {
+                Color.clear
+            }
         } else if let editor = client.openedCommitEditor, let hosts = client.hosts {
             let worktree = editor.worktree.snapshot.worktree
             CommitEditorTabView(
