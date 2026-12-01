@@ -1071,7 +1071,9 @@ final class VMPlaybookRunner {
     @ObservationIgnored var deadline: TimeInterval = 2 * 60 * 60
 
     static let stagingDirectory = ".alas-provision"
-    private static let logTailBytes: UInt64 = 64 * 1024
+    /// What progress reads each poll, and what a failure summary reads once.
+    private static let progressTailBytes: UInt64 = 64 * 1024
+    private static let summaryTailBytes: UInt64 = 1024 * 1024
 
     func run(
         recordID: String, playbook: VMPlaybook, source: URL, context: VMPlaybookContext, in guest: VMPlaybookGuest
@@ -1092,15 +1094,20 @@ final class VMPlaybookRunner {
             while true {
                 try await sleep(pollInterval)
                 guard guest.isRunning() else { throw VMGuestClient.Failure.stopped }
-                let tail = Self.tail(of: log)
-                progress[recordID]?.step = VMPlaybookLog.currentStep(in: tail)
+                // A tail that names no step (one long task's output) keeps the last one shown.
+                if let step = VMPlaybookLog.currentStep(in: Self.tail(of: log, bytes: Self.progressTailBytes)) {
+                    progress[recordID]?.step = step
+                }
                 if let code = Self.exitCode(in: host) {
                     return VMPlaybookResult(
-                        exitCode: code, timedOut: false, summary: code == 0 ? nil : VMPlaybookLog.failureSummary(in: tail))
+                        exitCode: code, timedOut: false,
+                        summary: code == 0 ? nil : VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
                 }
                 if now().timeIntervalSince(started) >= deadline {
                     await stop(launcher, in: guest)
-                    return VMPlaybookResult(exitCode: nil, timedOut: true, summary: VMPlaybookLog.failureSummary(in: tail))
+                    return VMPlaybookResult(
+                        exitCode: nil, timedOut: true,
+                        summary: VMPlaybookLog.failureSummary(in: Self.tail(of: log, bytes: Self.summaryTailBytes)))
                 }
             }
         } catch {
@@ -1169,12 +1176,20 @@ final class VMPlaybookRunner {
         return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    private static func tail(of log: URL) -> String {
+    /// The log's last `bytes`, starting at a line: a tail that begins mid-line drops that fragment,
+    /// so text inside a long line is never read as a step or a failure.
+    private static func tail(of log: URL, bytes: UInt64) -> String {
         guard let handle = try? FileHandle(forReadingFrom: log) else { return "" }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
-        try? handle.seek(toOffset: size > logTailBytes ? size - logTailBytes : 0)
-        return String(decoding: (try? handle.readToEnd()) ?? Data(), as: UTF8.self)
+        let offset = size > bytes ? size - bytes : 0
+        try? handle.seek(toOffset: offset)
+        var data = (try? handle.readToEnd()) ?? Data()
+        if offset > 0 {
+            guard let newline = data.firstIndex(of: UInt8(ascii: "\n")) else { return "" }
+            data = data[data.index(after: newline)...]
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 }
 ```
