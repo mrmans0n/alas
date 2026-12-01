@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Claude's Artifact tool.** Claude sessions now start with Claude Code's own Artifact tool on and its browser auto-open off, unless `CLAUDE_CODE_ARTIFACT` or `CLAUDE_CODE_ARTIFACT_AUTO_OPEN` is already set. Claude is told to keep using Alas artifacts and to use its Artifact tool, which publishes to claude.ai, only when you ask for a link to share.
+
 ## [0.24.13] - 2026-12-01
 
 ### ✨ Features
