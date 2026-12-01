@@ -479,10 +479,10 @@ struct RunScheduleEditorView: View {
     /// A saved model the catalog no longer lists stays selectable as such.
     private func modelChip(agentID: String) -> some View {
         let models = state.acpModelCatalog.models(for: agentID)
-        let curation = state.modelCurationControls(agentID: agentID)
         let modelItems = models.map { ACPSelectChip.Item(id: $0.id, name: $0.name, description: nil) }
+        let curated = state.modelCurationControls(agentID: agentID).curate(modelItems, currentID: draft.modelID)
         var items = [ACPSelectChip.Item(id: Self.defaultItemID, name: "Agent default", description: nil)]
-        items += curation.arrange(modelItems, currentID: draft.modelID)
+        items += curated.items
         if let modelID = draft.modelID, !models.contains(where: { $0.id == modelID }) {
             items.append(ACPSelectChip.Item(id: modelID, name: "\(modelID) · not listed", description: nil))
         }
@@ -499,7 +499,7 @@ struct RunScheduleEditorView: View {
             onSelect: { item in
                 draft.modelID = item.id == Self.defaultItemID ? nil : item.id
             },
-            curationActions: curation.actions
+            curationActions: curated.actions
         )
         .disabled(items.count == 1)
         .accessibilityLabel("Model")

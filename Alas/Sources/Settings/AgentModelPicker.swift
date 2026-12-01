@@ -99,10 +99,10 @@ struct AgentModelPicker: View {
     /// Models the selected agent advertised in earlier sessions.
     private func modelChip(agentID: String) -> some View {
         let models = modelCatalog.models(for: agentID)
-        let curation = modelCuration?(agentID)
         let modelItems = models.map { ACPSelectChip.Item(id: $0.id, name: $0.name, description: nil) }
+        let curated = modelCuration?(agentID).curate(modelItems, currentID: selectedModelID)
         var items = [ACPSelectChip.Item(id: Self.agentDefaultItemID, name: Self.agentDefaultLabel, description: nil)]
-        items += curation?.arrange(modelItems, currentID: selectedModelID) ?? modelItems
+        items += curated?.items ?? modelItems
         if let selectedModelID, !models.contains(where: { $0.id == selectedModelID }) {
             items.append(ACPSelectChip.Item(id: selectedModelID, name: "\(selectedModelID) · not listed", description: nil))
         }
@@ -119,7 +119,7 @@ struct AgentModelPicker: View {
             onSelect: { item in
                 choice = .agent(id: agentID, modelID: item.id == Self.agentDefaultItemID ? nil : item.id)
             },
-            curationActions: curation?.actions
+            curationActions: curated?.actions
         )
         .disabled(items.count == 1)
         .accessibilityLabel("Model")

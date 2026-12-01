@@ -285,18 +285,19 @@ struct ACPComposerChips {
                 icon: $0.kind.map { .system($0.iconSystemName) },
                 badge: $0.id == spec.recommendedId ? "Recommended" : nil)
         }
+        let curated = curation?.curate(items, currentID: spec.currentId)
         return ACPSelectChip(
             label: label,
             placeholder: placeholder,
             accent: accent,
-            items: curation?.arrange(items, currentID: spec.currentId) ?? items,
+            items: curated?.items ?? items,
             selectedId: spec.currentId,
             searchDescriptions: searchDescriptions,
             searchIdentifiers: searchIdentifiers,
             fillsWidth: fillsWidth,
             fallbackIcon: fallbackIcon,
             onSelect: { item in onSelect(spec, item.id) },
-            curationActions: curation?.actions
+            curationActions: curated?.actions
         )
     }
 

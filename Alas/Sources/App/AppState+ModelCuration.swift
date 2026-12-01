@@ -5,7 +5,6 @@ extension AppState {
         ModelCurationControls(
             agentID: agentID,
             curation: config.agents.modelCuration[agentID],
-            knownKeys: modelCurationKnownKeys(agentID: agentID),
             update: { [weak self] change in self?.updateModelCuration(agentID: agentID, change) },
             requestSettings: { [weak self] in self?.requestModelSettings(agentID: agentID) }
         )

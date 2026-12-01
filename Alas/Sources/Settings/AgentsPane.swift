@@ -11,6 +11,8 @@ struct AgentsPane: View {
     @State private var piAdapterState: PiMCPAdapterInspector.State = .unknown
     /// The agent the Models group shows.
     @State private var modelsAgentID: String?
+    /// Where the pane is scrolled to, by view id; set to show the Models group.
+    @State private var scrolledTo: String?
     private static let modelsAnchor = "agent-models"
 
     /// Opens the ACP registry sheet, optionally pre-searched for one agent.
@@ -78,14 +80,8 @@ struct AgentsPane: View {
                     }
                 }
 
-                // A reader inside the scroll view still scrolls it, and keeps
-                // the pane's layout as it was.
-                ScrollViewReader { proxy in
-                    AgentModelsSection(state: state, agentID: $modelsAgentID)
-                        .id(Self.modelsAnchor)
-                        .onAppear { openPendingModels(proxy) }
-                        .onChange(of: state.pendingModelSettingsAgentID) { openPendingModels(proxy) }
-                }
+                AgentModelsSection(state: state, agentID: $modelsAgentID)
+                    .id(Self.modelsAnchor)
 
                 SettingsGroup(title: "Harness") {
                     SettingsRow(name: "Expose Alas tools to agents",
@@ -136,9 +132,15 @@ struct AgentsPane: View {
                     }
                 }
             }
+            .scrollTargetLayout()
             .padding(.horizontal, scale.space[5]).padding(.vertical, scale.space[5])
         }
-        .onAppear { piAdapterState = PiMCPAdapterInspector.state() }
+        .scrollPosition(id: $scrolledTo, anchor: .top)
+        .onAppear {
+            piAdapterState = PiMCPAdapterInspector.state()
+            openPendingModels()
+        }
+        .onChange(of: state.pendingModelSettingsAgentID) { openPendingModels() }
         .sheet(item: $editing) { target in
             AgentEditView(
                 state: state,
@@ -157,15 +159,15 @@ struct AgentsPane: View {
 
     /// Shows the agent a model picker's "Manage models…" asked for, the way
     /// Settings › Remote opens a paired Mac's sheet.
-    private func openPendingModels(_ proxy: ScrollViewProxy) {
+    private func openPendingModels() {
         guard let agentID = state.pendingModelSettingsAgentID else { return }
         state.pendingModelSettingsAgentID = nil
         modelsAgentID = agentID
-        // After this update lays the group out; on the first open there is
+        // Cleared first so a second request scrolls again; set after this
+        // update lays the group out, since on the first open there is
         // nothing to scroll to before then.
-        DispatchQueue.main.async {
-            withAnimation { proxy.scrollTo(Self.modelsAnchor, anchor: .top) }
-        }
+        scrolledTo = nil
+        DispatchQueue.main.async { withAnimation { scrolledTo = Self.modelsAnchor } }
     }
 
     private var autoLaunchPicker: some View {
