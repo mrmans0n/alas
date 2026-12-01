@@ -1097,13 +1097,17 @@ private struct ProjectDialog: View {
                         .foregroundColor(theme.color("fg-muted"))
                 }
             }
-            // A playbook may have been edited in another app.
+            // A playbook may have been edited in another app, while this or another section showed.
+            .onAppear(perform: reloadVMPlaybooks)
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                if case .edit(let original) = mode {
-                    loadVMPlaybooks(state.projects.first { $0.id == original.id } ?? original)
-                }
+                reloadVMPlaybooks()
             }
         }
+    }
+
+    private func reloadVMPlaybooks() {
+        guard case .edit(let original) = mode else { return }
+        loadVMPlaybooks(state.projects.first { $0.id == original.id } ?? original)
     }
 
     /// Resolves both guests' playbooks; the resolver reads the trees, so this never runs in `body`.

@@ -138,6 +138,17 @@ struct VirtualMachineTabView: View {
             ?? awaitingSetupBuild.flatMap { vms.helperUpdateFailures[StartTarget.golden(build: $0).id] }
     }
 
+    /// Why the project's playbook can't run, on the screens of a VM that runs it: one not cloned
+    /// from a project base, or one Create would make from the shared image.
+    private var invalidPlaybookReason: String? {
+        guard case .invalid(let reason) = playbook else { return nil }
+        switch screen {
+        case .running, .stopped, .paused: return record.fromProjectBase ? nil : reason
+        case .createVM: return projectBaseAvailable ? nil : reason
+        default: return nil
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if screen != .loading { statusBar }
@@ -156,8 +167,7 @@ struct VirtualMachineTabView: View {
             }
             if case .running = screen, let failure = state.vmSetupFailures[recordID] {
                 setupFailureCallout(failure)
-            } else if case .running = screen, case .invalid(let reason) = playbook {
-                // The failure callout already says why a run couldn't start.
+            } else if let reason = invalidPlaybookReason {
                 VMCallout(message: "This VM's playbook can't run: \(reason)")
             }
             if let issue = state.vmCleanPointIssues[recordID] {
