@@ -4,6 +4,11 @@ extension FocusedValues {
     @Entry var reviewFind: DiffReviewFindRequest?
 }
 
+extension EnvironmentValues {
+    /// False for a review kept mounted behind another tab: Find goes to what is on screen.
+    @Entry var reviewTakesFind = true
+}
+
 @MainActor
 @Observable
 final class DiffReviewFindRequest {

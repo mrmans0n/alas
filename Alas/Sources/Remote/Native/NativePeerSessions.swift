@@ -311,11 +311,17 @@ final class NativePeerSessions {
     /// The documents, histories and reviews opened as tabs in each worktree
     /// during this app run. They outlive switching tabs, which resets the workspace.
     private var localTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerCenterTab]] = [:]
-    /// A review tab's title, by session, as its opener named it.
-    private var reviewTabTitles: [String: String] = [:]
-    /// What each review tab shows, by session, so its view stays alive
-    /// while another tab is selected.
-    private var reviewTabSelections: [String: NativePeerReviewSelection] = [:]
+    /// A review tab, by the worktree whose strip holds it: two hosts with a
+    /// checkout at the same path share their review session ids.
+    private struct ReviewTabKey: Hashable {
+        let worktree: NativePeerWorktreeSelection
+        let sessionID: String
+    }
+    /// A review tab's title, as its opener named it.
+    private var reviewTabTitles: [ReviewTabKey: String] = [:]
+    /// What each review tab shows, so its view stays alive while another tab
+    /// is selected.
+    private var reviewTabSelections: [ReviewTabKey: NativePeerReviewSelection] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -612,16 +618,20 @@ final class NativePeerSessions {
     }
 
     func reviewTabTitle(_ sessionID: String) -> String {
-        reviewTabTitles[sessionID] ?? "Review"
+        selectedWorktree.flatMap { reviewTabTitles[ReviewTabKey(worktree: $0, sessionID: sessionID)] } ?? "Review"
     }
 
     /// Every open review tab, in any worktree. Their views stay mounted, so
     /// an unsent comment survives selecting another tab.
     var reviewTabs: [NativePeerReviewSelection] {
-        localTabsByWorktree.values.joined().compactMap {
-            if case .review(let sessionID) = $0 { reviewTabSelections[sessionID] } else { nil }
+        localTabsByWorktree.flatMap { worktree, tabs in
+            tabs.compactMap {
+                if case .review(let sessionID) = $0 {
+                    reviewTabSelections[ReviewTabKey(worktree: worktree, sessionID: sessionID)]
+                } else { nil }
+            }
         }
-        .sorted { $0.sessionID < $1.sessionID }
+        .sorted { $0.tabKey < $1.tabKey }
     }
 
     /// The local tab on screen: the open review, history or document when it
@@ -687,9 +697,11 @@ final class NativePeerSessions {
 
     /// Opens host review `sessionID` as a tab, read again from the host.
     func openReviewTab(_ sessionID: String, title: String? = nil, serverId: String, worktree: PeerHostWorktree) {
-        if let title { reviewTabTitles[sessionID] = title }
         openReview(sessionID, serverId: serverId, worktree: worktree)
-        reviewTabSelections[sessionID] = openedReview
+        guard let selection = selectedWorktree else { return }
+        let key = ReviewTabKey(worktree: selection, sessionID: sessionID)
+        if let title { reviewTabTitles[key] = title }
+        reviewTabSelections[key] = openedReview
         noteLocalTab(.review(sessionID: sessionID))
     }
 
@@ -701,8 +713,9 @@ final class NativePeerSessions {
         let (remaining, next) = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? [])
         localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
         if case .review(let sessionID) = tab {
-            reviewTabSelections[sessionID] = nil
-            reviewTabTitles[sessionID] = nil
+            let key = ReviewTabKey(worktree: selection, sessionID: sessionID)
+            reviewTabSelections[key] = nil
+            reviewTabTitles[key] = nil
         }
         guard wasActive else { return }
         openedReview = nil

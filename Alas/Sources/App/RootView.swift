@@ -483,6 +483,7 @@ struct RootView: View {
                     .allowsHitTesting(shown)
                     .disabled(!shown)
                     .accessibilityHidden(!shown)
+                    .environment(\.reviewTakesFind, shown)
             }
         }
     }
