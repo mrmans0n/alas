@@ -667,9 +667,21 @@ final class NativePeerSessions {
     /// tabs and the open document, all at once, so a dropped stash hands over
     /// to a neighbour already on its new ref.
     func followStashes(_ listed: [GitStash]) {
+        follow { NativePeerWorkspace.Document.followingStashes($0, showing: $1, listed: listed) }
+    }
+
+    /// Closes the tabs and open document of checkpoints no longer `listed`.
+    func followCheckpoints(_ listed: Set<CheckpointID>) {
+        follow { NativePeerWorkspace.Document.followingCheckpoints($0, showing: $1, listed: listed) }
+    }
+
+    private func follow(
+        _ reconcile: ([NativePeerWorkspace.Document], NativePeerWorkspace.Document?)
+            -> (tabs: [NativePeerWorkspace.Document], shown: NativePeerWorkspace.Document?)
+    ) {
         let tabs = documentTabs
         let shown = workspace.document
-        let followed = NativePeerWorkspace.Document.followingStashes(tabs, showing: shown, listed: listed)
+        let followed = reconcile(tabs, shown)
         if let selection = selectedWorktree, followed.tabs != tabs {
             documentTabsByWorktree[selection] = followed.tabs.isEmpty ? nil : followed.tabs
         }

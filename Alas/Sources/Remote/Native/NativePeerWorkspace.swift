@@ -93,16 +93,33 @@ struct NativePeerWorkspace: Equatable {
 
         /// `tabs` and the `shown` document after the host's stash list changed:
         /// a stash diff follows its stash to a new ref, and closes once the
-        /// stash is gone. A closed one that was shown hands over as `closing`
-        /// does, to a neighbour already following its own stash; nil shows
-        /// nothing.
+        /// stash is gone.
         static func followingStashes(
             _ tabs: [Self], showing shown: Self?, listed: [GitStash]
         ) -> (tabs: [Self], shown: Self?) {
-            func follow(_ tab: Self) -> Self? {
+            following(tabs, showing: shown) { tab in
                 guard case .stashDiff(let file, let stash) = tab else { return tab }
                 return listed.first { $0.sha == stash.sha }.map { .stashDiff(file: file, stash: HostStashRef($0)) }
             }
+        }
+
+        /// `tabs` and the `shown` document after the host's checkpoints
+        /// changed: a deleted checkpoint's diffs close.
+        static func followingCheckpoints(
+            _ tabs: [Self], showing shown: Self?, listed: Set<CheckpointID>
+        ) -> (tabs: [Self], shown: Self?) {
+            following(tabs, showing: shown) { tab in
+                guard case .checkpointDiff(_, let id) = tab else { return tab }
+                return listed.contains(id) ? tab : nil
+            }
+        }
+
+        /// `tabs` and `shown`, each passed through `follow`, which moves a
+        /// document or drops it (nil). A dropped `shown` hands over as
+        /// `closing` does, to a neighbour already followed; nil shows nothing.
+        private static func following(
+            _ tabs: [Self], showing shown: Self?, by follow: (Self) -> Self?
+        ) -> (tabs: [Self], shown: Self?) {
             let followed = tabs.compactMap(follow)
             guard let shown else { return (followed, nil) }
             if let kept = follow(shown) { return (followed, kept) }

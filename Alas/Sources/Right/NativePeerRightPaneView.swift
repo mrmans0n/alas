@@ -1123,9 +1123,7 @@ struct NativePeerRightPaneView: View {
         checkpointPages = checkpointPages.filter { ids.contains($0.key) }
         checkpoints = listed
         checkpointRestoreInterrupted = read.interruptedRestore
-        if case .checkpointDiff(_, let shown)? = client.workspace.document, !ids.contains(shown) {
-            client.closeDocument()
-        }
+        client.followCheckpoints(ids)
     }
 
     /// Opens or closes checkpoint `id`'s files; an open checkpoint is read on the host.

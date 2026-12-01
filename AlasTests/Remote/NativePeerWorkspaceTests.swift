@@ -75,6 +75,19 @@ struct NativePeerWorkspaceTests {
         #expect(followed.shown == stashTab("stash@{0}", "older"))
     }
 
+    @Test func aDeletedCheckpointClosesItsTabsAndHandsOverToANeighbour() {
+        typealias Document = NativePeerWorkspace.Document
+        let kept = CheckpointID(), deleted = CheckpointID()
+        let tabs: [Document] = [
+            .checkpointDiff(path: "a", checkpointID: kept),
+            .checkpointDiff(path: "a", checkpointID: deleted),
+            .checkpointDiff(path: "b", checkpointID: deleted),
+        ]
+        let followed = Document.followingCheckpoints(tabs, showing: tabs[2], listed: [kept])
+        #expect(followed.tabs == [tabs[0]])
+        #expect(followed.shown == tabs[0])
+    }
+
     @Test func commitFilesLoadOnceAndRetryAfterDisconnect() {
         var workspace = NativePeerWorkspace()
         let started = workspace.beginCommitFilesLoad(sha: "abc1234")
