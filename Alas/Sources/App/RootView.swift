@@ -435,6 +435,33 @@ struct RootView: View {
     }
 
     /// The selected peer tab's content. A peer review or document opens over it.
+    /// The local empty tab's actions a peer worktree can serve: a shell on
+    /// its host, then a session.
+    private func peerEmptyTabActions(
+        _ client: NativePeerSessions, selection: NativePeerWorktreeSelection
+    ) -> [EmptyTabAction] {
+        var actions: [EmptyTabAction] = []
+        if let consoles = client.consoles, consoles.canOpen(serverId: selection.serverId),
+           let worktreeId = client.selectedWorktreeGroup?.peerWorktreeId {
+            actions.append(EmptyTabAction(
+                icon: "terminal",
+                title: "New Terminal",
+                subtitle: "Open a shell in this worktree",
+                shortcut: state.binding(for: .newTerminalTab)?.displayString,
+                action: { consoles.openTerminal(serverId: selection.serverId, worktreeId: worktreeId) }
+            ))
+        }
+        if let target = client.newSessionTarget(in: selection) {
+            actions.append(EmptyTabAction(
+                icon: "sparkle",
+                title: "New Session",
+                subtitle: "Pick an agent on \(target.peer.name)",
+                action: { client.beginNewSession(in: selection) }
+            ))
+        }
+        return actions
+    }
+
     @ViewBuilder
     private func peerCenterContent(_ client: NativePeerSessions) -> some View {
         if let review = client.openedReview, let hosts = client.hosts {
@@ -534,16 +561,9 @@ struct RootView: View {
             )
             .id(viewer.attachmentId)
         } else if let selection = client.selectedWorktree {
-            if let target = client.newSessionTarget(in: selection) {
-                EmptyTabView(
-                    subtitle: "Start working in this worktree on \(target.peer.name).",
-                    actions: [EmptyTabAction(
-                        icon: "sparkle",
-                        title: "New Session",
-                        subtitle: "Pick an agent on \(target.peer.name)",
-                        action: { client.beginNewSession(in: selection) }
-                    )]
-                )
+            let actions = peerEmptyTabActions(client, selection: selection)
+            if let peerName = client.activePeer?.name, !actions.isEmpty {
+                EmptyTabView(subtitle: "Start working in this worktree on \(peerName).", actions: actions)
             } else {
                 EmptyTabView(subtitle: "This peer can't start sessions right now.", actions: [])
             }
@@ -1390,6 +1410,12 @@ private struct RootBaseHandlers: ViewModifier {
         let gAdjacent = fReopenClosedTab
             .onReceive(NotificationCenter.default.publisher(for: .alasActivateAdjacentTab)) { notification in
                 guard let direction = notification.object as? CenterTabNavigationDirection else { return }
+                // A peer worktree covers the hidden local selection: step
+                // through its tabs rather than the local ones underneath.
+                if let client = state.nativePeerSessions, client.coversCenterPane {
+                    client.selectAdjacentTab(direction)
+                    return
+                }
                 state.activateAdjacentCenterTab(
                     direction,
                     worktreeId: selectedWorktree()?.id,
@@ -1399,6 +1425,10 @@ private struct RootBaseHandlers: ViewModifier {
         let g = gAdjacent
             .onReceive(NotificationCenter.default.publisher(for: .alasActivateTabByNumber)) { notification in
                 guard let number = notification.object as? Int else { return }
+                if let client = state.nativePeerSessions, client.coversCenterPane {
+                    client.selectTab(number: number)
+                    return
+                }
                 state.activateCenterTabNumber(
                     number,
                     worktreeId: selectedWorktree()?.id,

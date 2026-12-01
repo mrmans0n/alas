@@ -340,7 +340,6 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
     /// The host's own record of the worktree, for a peer serving the host channel.
     var host: PeerHostWorktree?
 
-    /// An agent mid-turn; the only status that tints the branch icon.
     static let running = WorktreeRowView.StatusPresentation(note: "running", colorToken: "add", pulses: true)
     static let waitingStatuses: Set<String> = ["awaitingPermission", "awaitingInput"]
 
@@ -445,6 +444,16 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
         return previous[..<index].reversed().first(where: current.contains) ?? current.first
     }
 
+    /// The tab one step from `selected`, wrapping at either end as the local
+    /// tab bar does; nil with a single tab or none selected.
+    static func adjacentTab(
+        to selected: NativePeerTab?, in tabs: [NativePeerTab], direction: CenterTabNavigationDirection
+    ) -> NativePeerTab? {
+        guard tabs.count > 1, let selected, let index = tabs.firstIndex(of: selected) else { return nil }
+        let offset = direction == .next ? 1 : -1
+        return tabs[(index + offset + tabs.count) % tabs.count]
+    }
+
     var updatedAt: Int64 { sessions.map(\.updatedAt).max() ?? 0 }
     var attentionCount: Int { sessions.count { Self.waitingStatuses.contains($0.status) } }
 
@@ -469,6 +478,29 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
         }
         if sessions.contains(where: { $0.status == "streaming" }) { return Self.running }
         return nil
+    }
+
+    /// The working tree as the host last measured it. Only a session's or a
+    /// console's summary carries metrics; an idle host record is unknown.
+    var dirtyState: WorktreeDirtyState {
+        guard let summary = worktree, summary.metricsAvailable else { return .unknown }
+        return summary.changedFileCount > 0 || summary.conflictCount > 0
+            ? .dirty(fileCount: summary.changedFileCount, conflictCount: summary.conflictCount)
+            : .clean
+    }
+
+    /// The host is still working on the worktree, so the row dims as a local one does.
+    var isPending: Bool {
+        switch host?.snapshot.operation {
+        case .creating, .preparingDelete, .deleting, .archiving: true
+        case .createFailed, .launchFailed, .deleteFailed, nil: false
+        }
+    }
+
+    /// The newer of the worktree's own activity and its sessions', in seconds.
+    var lastActivity: Double? {
+        let latest = max(worktree?.lastActivity ?? 0, Double(updatedAt))
+        return latest > 0 ? latest : nil
     }
 
     /// The wording of `WorktreeRowView.statusText`.
