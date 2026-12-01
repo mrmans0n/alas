@@ -1164,6 +1164,23 @@ extension RemoteServerPane {
                 .disabled(isAddingPeer || peerLink.trimmingCharacters(in: .whitespaces).isEmpty)
         }
         .padding(.top, scale.space[2])
+        .task {
+            // While this tab is open, drop a pairing link from the clipboard into
+            // the empty field: one already there now, or one copied later.
+            var seenChangeCount = -1
+            while !Task.isCancelled {
+                let pasteboard = NSPasteboard.general
+                if pasteboard.changeCount != seenChangeCount {
+                    seenChangeCount = pasteboard.changeCount
+                    if peerLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                       let text = pasteboard.string(forType: .string),
+                       RemotePairingLink.parse(text) != nil {
+                        peerLink = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
     }
 
     @ViewBuilder private var sshTab: some View {
