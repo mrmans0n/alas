@@ -356,7 +356,8 @@
   // Runs in the document with the DOCUMENT_DEFAULTS_CSS sheet: a second sheet after it, in the same
   // zero-specificity layer, carries readableText's color for the root, so any color rule of the document's own
   // still wins. Computed colors keep the space they were written in (oklch(), color()), so each is painted into
-  // a 1x1 canvas and read back as sRGB. It checks once the document's styles apply and again whenever the root's
+  // a 1x1 canvas and read back as sRGB. A background image or gradient paints over the color, so a document with
+  // one keeps the inherited text. It checks once the document's styles apply and again whenever the root's
   // inline style or class changes. The same as RemoteVisualAidWebPolicy.installReadableTextFunction.
   function installReadableText(defaults) {
     const override = document.createElement("style");
@@ -377,6 +378,7 @@
       override.textContent = "";
       const root = document.documentElement;
       const body = document.body;
+      if ([body, root].some((element) => element && getComputedStyle(element).backgroundImage !== "none")) return;
       const color = readableText(
         [body ? srgb(getComputedStyle(body).backgroundColor) : null, srgb(getComputedStyle(root).backgroundColor)],
         srgb(getComputedStyle(body || root).color));

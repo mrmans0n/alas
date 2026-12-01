@@ -157,9 +157,10 @@ public enum RemoteVisualAidWebPolicy: Sendable {
     /// with the document-defaults `<style>` once it is placed: a second style after it, in the same
     /// zero-specificity layer, carries `alasReadableText`'s colour for the root, so any colour rule of the
     /// document's own still wins. Computed colours keep the space they were written in (`oklch()`,
-    /// `color()`), so each is painted into a 1×1 canvas and read back as sRGB. It checks once the
-    /// document's styles apply and again whenever the root's inline style or class changes, which is how a
-    /// theme push arrives. `visual-aid.js` `installReadableText` is the same for the web client.
+    /// `color()`), so each is painted into a 1×1 canvas and read back as sRGB. A background image or
+    /// gradient paints over the colour, so a document with one keeps the inherited text. It checks once
+    /// the document's styles apply and again whenever the root's inline style or class changes, which is
+    /// how a theme push arrives. `visual-aid.js` `installReadableText` is the same for the web client.
     public static let installReadableTextFunction = #"""
     function alasInstallReadableText(defaults) {
       const override = document.createElement("style");
@@ -180,6 +181,7 @@ public enum RemoteVisualAidWebPolicy: Sendable {
         override.textContent = "";
         const root = document.documentElement;
         const body = document.body;
+        if ([body, root].some((element) => element && getComputedStyle(element).backgroundImage !== "none")) return;
         const color = alasReadableText(
           [body ? srgb(getComputedStyle(body).backgroundColor) : null, srgb(getComputedStyle(root).backgroundColor)],
           srgb(getComputedStyle(body || root).color));
