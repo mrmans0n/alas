@@ -98,14 +98,18 @@ public struct RemoteArtifactFolder: Sendable {
         return Self.parseListing(result.stdout)
     }
 
-    /// `RemotePathContainment.containedRead` with the folder as the root:
-    /// containment, symlink and file-type checks and a read of at most
-    /// `maxBytes + 1` bytes, in one command. Throws `ContainmentError` for a
-    /// path that leaves the folder as written.
+    /// `RemotePathContainment.containedRead` with the folder as the root, by
+    /// the rules of a Machine publish: containment, a symlink anywhere below
+    /// the folder refused (a listed folder may have been replaced by one since
+    /// the listing), file-type checks and a read of at most `maxBytes + 1`
+    /// bytes, in one command. A folder that is gone has no file. Throws
+    /// `ContainmentError` for a path that leaves the folder as written.
     public func read(_ relativePath: String, maxBytes: Int) async throws -> RemotePathContainment.ContainedReadOutcome {
         let target = try RemotePathContainment.lexicallyResolveInsideWorktree(path: relativePath, worktreeRoot: folder)
         let result = try await runner(
-            host, RemotePathContainment.containedReadScript(path: target, worktreeRoot: folder, maxBytes: maxBytes))
+            host, RemotePathContainment.containedReadScript(
+                path: target, worktreeRoot: folder, maxBytes: maxBytes, refusingSymlinks: true,
+                missingRootIsMissing: true))
         if RemoteExec.isConnectionFailure(exitCode: result.exitCode) {
             throw RemoteFileAccessError.connectionFailed(result.stderr)
         }

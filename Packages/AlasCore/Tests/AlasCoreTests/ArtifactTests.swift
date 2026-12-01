@@ -375,8 +375,8 @@ private struct ArtifactScratchFolder {
     }
 
     /// A listed folder replaced by a symlink to another folder since the
-    /// listing does not lead the delete to that folder's file.
-    @Test func aFolderReplacedByASymlinkIsRefused() async throws {
+    /// listing leads neither the Working copy nor Delete to that folder's file.
+    @Test func aFolderReplacedByASymlinkIsNeitherReadNorDeleted() async throws {
         let fixture = try ArtifactFolderFixture()
         defer { fixture.remove() }
         let fileManager = FileManager.default
@@ -387,6 +387,11 @@ private struct ArtifactScratchFolder {
         try fileManager.createSymbolicLink(
             at: fixture.folder.appendingPathComponent("reports"), withDestinationURL: other)
 
+        let outcome = try await machineFolder(fixture.folder).read("reports/q3.md", maxBytes: 1024)
+        guard case .symlink = outcome else {
+            Issue.record("expected symlink, got \(outcome)")
+            return
+        }
         await #expect(throws: RemoteArtifactFolder.RemovalError.symlink("reports/q3.md")) {
             try await machineFolder(fixture.folder).remove("reports/q3.md")
         }
