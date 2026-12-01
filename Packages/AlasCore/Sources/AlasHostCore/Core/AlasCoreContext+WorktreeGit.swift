@@ -87,7 +87,9 @@ extension AlasCoreContext {
             let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
             let (local, remotes): (ReviewLoopLocalState, [GitRemote])
             do {
-                (local, remotes) = try await Self.localReviewState(at: root, baseBranch: loop.currentBaseBranch)
+                (local, remotes) = try await Self.localReviewState(
+                    at: root, baseBranch: loop.currentBaseBranch, preferLocalBase: loop.baseBranchIsUserChoice
+                )
             } catch {
                 throw HostError.failed(message: "The branch's push target could not be read: \(error.localizedDescription)")
             }

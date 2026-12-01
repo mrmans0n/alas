@@ -85,7 +85,7 @@ extension RightPaneState {
     /// Update the base branch, record it in the recent list, and refresh.
     func selectBaseBranch(_ branch: String) {
         baseBranch = branch
-        reviewLoop.updateBaseBranch(branch)
+        reviewLoop.updateBaseBranch(branch, userChoice: true)
         userOverrodeBaseBranch = true
         behindBase = nil
         recentBaseBranches.removeAll { $0 == branch }

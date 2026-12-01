@@ -230,6 +230,15 @@ struct ReviewLoopStateTests {
         #expect(received.first?.2 == snapshot)
     }
 
+    /// A settings change replaces a pick, so its base resolves as configured again.
+    @Test(arguments: [true, false])
+    func aBaseUpdateRecordsWhetherTheUserPickedIt(userChoice: Bool) {
+        let state = ReviewLoopState(worktreePath: URL(fileURLWithPath: "/tmp/alas-review-loop-pick"), baseBranch: "main")
+        state.updateBaseBranch("develop", userChoice: true)
+        state.updateBaseBranch("release", userChoice: userChoice)
+        #expect(state.baseBranchIsUserChoice == userChoice)
+    }
+
     @Test func baseChangeInvalidatesAnInFlightRefresh() {
         let state = ReviewLoopState(
             worktreePath: URL(fileURLWithPath: "/tmp/alas-review-loop-base-change"),

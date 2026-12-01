@@ -156,6 +156,8 @@ struct RightPaneStateBaseBranchTests {
         state.selectBaseBranch("develop")
 
         #expect(state.behindBase == nil)
+        // The host's own probe then resolves the pick as the pane does, local branch first.
+        #expect(state.reviewLoop.baseBranchIsUserChoice)
     }
 
     @Test func selectBaseBranchTriggersRefresh() async throws {

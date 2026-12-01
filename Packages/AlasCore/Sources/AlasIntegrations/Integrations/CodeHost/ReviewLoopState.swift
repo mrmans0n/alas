@@ -58,8 +58,12 @@ public final class ReviewLoopState {
 
     /// The base branch currently used for review lookup/creation.
     public var currentBaseBranch: String { baseBranch }
+    /// Whether the base is one the user picked, which resolves to its local
+    /// branch before a remote-tracking one, as the pane's own probe does.
+    public private(set) var baseBranchIsUserChoice = false
 
-    public func updateBaseBranch(_ branch: String) {
+    public func updateBaseBranch(_ branch: String, userChoice: Bool = false) {
+        baseBranchIsUserChoice = userChoice
         guard branch != baseBranch else { return }
         baseBranch = branch
         forget()
