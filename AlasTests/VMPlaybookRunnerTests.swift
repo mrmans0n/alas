@@ -20,6 +20,8 @@ struct VMPlaybookRunnerTests {
     @MainActor private final class Guest {
         var commands: [String] = []
         var running = true
+        /// Thrown by the launcher's start command.
+        var startError: (any Error)?
     }
 
     private func guest(_ fake: Guest) -> VMPlaybookGuest {
@@ -27,6 +29,7 @@ struct VMPlaybookRunnerTests {
             guest: .macOS, transferHost: transfer,
             run: { command, _ in
                 fake.commands.append(command)
+                if command.hasSuffix(" start"), let error = fake.startError { throw error }
                 return VMGuestRunResult(exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false)
             },
             isRunning: { fake.running })
@@ -107,7 +110,7 @@ struct VMPlaybookRunnerTests {
         #expect(!FileManager.default.fileExists(atPath: stale.path))
     }
 
-    enum Ending: CaseIterable { case cancelled, deadline, vmStopped }
+    enum Ending: CaseIterable { case cancelledWhileStarting, cancelled, deadline, vmStopped }
 
     /// A run that doesn't end by itself is stopped in the guest, unless the VM itself is gone.
     @Test(arguments: Ending.allCases)
@@ -117,8 +120,10 @@ struct VMPlaybookRunnerTests {
         let runner = try makeRunner()
         var clock = Date(timeIntervalSince1970: 0)
         runner.now = { clock }
+        if ending == .cancelledWhileStarting { fake.startError = CancellationError() }
         runner.sleep = { _ in
             switch ending {
+            case .cancelledWhileStarting: Issue.record("A run that never started was polled")
             case .cancelled: throw CancellationError()
             case .deadline: clock = clock.addingTimeInterval(2 * 60 * 60)
             case .vmStopped: fake.running = false
@@ -130,7 +135,8 @@ struct VMPlaybookRunnerTests {
         }
 
         switch (ending, outcome) {
-        case (.cancelled, .failure(let error)): #expect(error is CancellationError)
+        case (.cancelled, .failure(let error)), (.cancelledWhileStarting, .failure(let error)):
+            #expect(error is CancellationError)
         case (.deadline, .success(let result)): #expect(result.timedOut && result.exitCode == nil)
         case (.vmStopped, .failure(let error)): #expect((error as? VMGuestClient.Failure) == .stopped)
         default: Issue.record("Unexpected outcome \(outcome) for \(ending)")
@@ -221,6 +227,10 @@ struct VMPlaybookRunnerTests {
         }
         let pgid = try String(contentsOf: run.appendingPathComponent("pgid"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let group = try #require(Int32(pgid))
+        try #require(group > 1 && group != getpgrp())
+        // Whatever happens below, never leave the run's `sleep 300` behind.
+        defer { kill(-group, SIGKILL) }
 
         let stop = await helperRun("/bin/sh '\(run.path)/provision.sh' stop")
 

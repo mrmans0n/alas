@@ -73,11 +73,12 @@ final class VMPlaybookRunner {
         progress[recordID] = Progress(step: nil, log: log, startedAt: started)
         defer { progress[recordID] = nil }
 
-        let start = try await guest.run("\(launcher) start", 60)
-        guard start.exitCode == 0 else {
-            throw StartFailed(message: "The playbook launcher didn't start: \(start.stderr.isEmpty ? start.stdout : start.stderr)")
-        }
         do {
+            let start = try await guest.run("\(launcher) start", 60)
+            try Task.checkCancellation()
+            guard start.exitCode == 0 else {
+                throw StartFailed(message: "The playbook launcher didn't start: \(start.stderr.isEmpty ? start.stdout : start.stderr)")
+            }
             while true {
                 try await sleep(pollInterval)
                 guard guest.isRunning() else { throw VMGuestClient.Failure.stopped }
@@ -99,6 +100,7 @@ final class VMPlaybookRunner {
             }
         } catch {
             if guest.isRunning() { await stop(launcher, in: guest) }
+            if Task.isCancelled || (error as? VMGuestClient.Failure) == .cancelled { throw CancellationError() }
             throw error
         }
     }
