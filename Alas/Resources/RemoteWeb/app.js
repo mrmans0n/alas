@@ -321,6 +321,8 @@ function refreshHubViews() {
 
 function send(obj) { links.sendActive(obj); }
 const transcriptImageLoader = createTranscriptImageLoader(send, applyTranscriptImage);
+const artifactReader = RemoteArtifacts.createReader({
+  send, canOpen: () => activeCapabilities().includes(RemoteArtifacts.CAPABILITY), show: showArtifactViewer });
 
 // --- pairing & switching -----------------------------------------------------
 
@@ -588,6 +590,10 @@ function handle(msg) {
       break;
     case "transcriptImage":
       transcriptImageLoader.receive(msg);
+      break;
+    case "artifactContents":
+    case "artifactUnavailable":
+      artifactReader.receive(msg);
       break;
     case "fileContents":
       if (msg.sessionId !== currentSession) break;
@@ -5636,6 +5642,8 @@ function renderMessage(m, sid, open) {
     node = renderVisualAid(m);
   } else if (m.kind === "fileEdit") {
     node = structCard("Edit", m.text || legacyFileEditPath(m.json) || "file", "");
+  } else if (m.kind === "artifact") {
+    node = artifactCard(m);
   } else if (m.kind === "plan") {
     node = structCard("Plan", "", planText(jparse(m.json)) || m.json || "");
   } else {
@@ -5699,6 +5707,144 @@ function showImageViewer(image) {
     if (placeholder.isConnected) placeholder.replaceWith(image);
   };
   document.body.append(overlay);
+}
+
+// ---- Artifacts -----------------------------------------------------------
+let artifactViewer = null;   // { overlay, body, opener, url } while an artifact is open
+const ARTIFACT_BLOCKED_TEXT = "Artifact blocked: it tried to leave the page.";
+
+// An artifact row's card: its title and "HTML · v3 · 12 KB". It opens only when the host serves artifacts.
+function artifactCard(m) {
+  const reference = RemoteArtifacts.parseReference(m.json);
+  if (!reference) return el("div", "msg m-agent", m.text || "");   // a malformed row shows its fallback text
+  const view = RemoteArtifacts.cardView(reference, activeCapabilities().includes(RemoteArtifacts.CAPABILITY));
+  const node = el("div", "msg m-artifact");
+  const card = el("div", "artifact-card");
+  const text = el("span", "artifact-text");
+  text.append(el("span", "artifact-title", view.title), el("span", "artifact-detail", view.detail));
+  card.append(text);
+  if (view.openable) {
+    const sessionId = currentSession;
+    card.classList.add("is-openable");
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    card.append(el("span", "artifact-open", "Open"));
+    card.onclick = () => artifactReader.open(reference, sessionId, card);
+    card.onkeydown = (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      card.click();
+    };
+  }
+  node.append(card);
+  return node;
+}
+
+// The full-screen viewer for one artifact Version, drawn from artifactReader's views. Close and Escape close it
+// and return focus to its card.
+function showArtifactViewer(view) {
+  if (view.state === "loading") {
+    removeArtifactViewer(false);
+    openArtifactViewer(view.reference, view.opener);
+    setArtifactViewerBody(el("p", "artifact-viewer-note", "Loading…"));
+  } else if (artifactViewer && view.state === "unavailable") {
+    setArtifactViewerBody(el("p", "artifact-viewer-note", view.text));
+  } else if (artifactViewer && view.state === "contents") {
+    let content;
+    try {
+      content = artifactContentNode(view);
+    } catch {
+      content = el("p", "artifact-viewer-note", RemoteArtifacts.unavailableText("unreadable"));
+    }
+    setArtifactViewerBody(content);
+  }
+}
+
+function openArtifactViewer(reference, opener) {
+  const overlay = el("div", "artifact-viewer");
+  overlay.setAttribute("role", "dialog");
+  overlay.setAttribute("aria-modal", "true");
+  overlay.setAttribute("aria-labelledby", "artifact-viewer-title");
+  overlay.tabIndex = -1;   // a click on the viewer keeps focus in it, so Escape still reaches it
+  const bar = el("div", "artifact-viewer-bar");
+  const heading = el("div", "artifact-viewer-heading");
+  const title = el("div", "artifact-viewer-title", reference.title);
+  title.id = "artifact-viewer-title";
+  heading.append(title, el("div", "artifact-viewer-detail", RemoteArtifacts.detailText(reference)));
+  const close = el("button", "artifact-viewer-close", "Close");
+  close.type = "button";
+  close.onclick = closeArtifactViewer;
+  bar.append(heading, close);
+  const body = el("div", "artifact-viewer-body");
+  overlay.append(bar, body);
+  overlay.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();   // the document's Escape would also close what is underneath
+    closeArtifactViewer();
+  });
+  document.body.append(overlay);
+  artifactViewer = { overlay, body, opener, url: null };
+  close.focus();
+}
+
+function setArtifactViewerBody(node) {
+  artifactViewer.body.replaceChildren(node);
+}
+
+// HTML in the visual-aid sandbox, Markdown as transcript prose, images from a blob URL, anything else as its
+// title and size.
+function artifactContentNode({ reference, kind, data }) {
+  const bytes = RemoteArtifacts.decodeBase64(data);
+  if (kind === "html") {
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", RemoteVisualAid.SANDBOX);
+    frame.setAttribute("referrerpolicy", "no-referrer");
+    frame.setAttribute("title", reference.title);
+    frame.className = "artifact-viewer-frame";
+    // Registered before attaching, so the first load is counted.
+    RemoteVisualAid.guardFrameNavigation(frame, () => {
+      if (frame.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", ARTIFACT_BLOCKED_TEXT));
+    });
+    frame.srcdoc = RemoteVisualAid.buildDocument(RemoteArtifacts.decodeText(bytes), reference.id,
+      (source) => new DOMParser().parseFromString(source, "text/html"), "card");
+    return frame;
+  }
+  if (kind === "markdown") {
+    const node = el("div", "msg md artifact-viewer-markdown");
+    setMarkdown(node, RemoteArtifacts.decodeText(bytes));
+    return node;
+  }
+  if (kind === "image") {
+    const url = URL.createObjectURL(new Blob([bytes], { type: RemoteArtifacts.imageType(reference.path) }));
+    artifactViewer.url = url;
+    const image = document.createElement("img");
+    image.className = "artifact-viewer-image";
+    image.alt = reference.title;
+    image.onerror = () => {
+      if (image.isConnected) setArtifactViewerBody(el("p", "artifact-viewer-note", "This image can't be shown here."));
+    };
+    image.src = url;
+    return image;
+  }
+  const file = el("div", "artifact-viewer-file");
+  file.append(el("div", "artifact-viewer-file-title", reference.title),
+    el("div", "artifact-viewer-file-size", RemoteArtifacts.formatSize(bytes.length)));
+  return file;
+}
+
+function closeArtifactViewer() {
+  artifactReader.close();
+  removeArtifactViewer(true);
+}
+
+function removeArtifactViewer(restoreFocus) {
+  if (!artifactViewer) return;
+  const { overlay, opener, url } = artifactViewer;
+  artifactViewer = null;
+  overlay.remove();
+  if (url) URL.revokeObjectURL(url);
+  if (restoreFocus && opener && opener.isConnected) opener.focus();
 }
 
 // ---- Visual aids ---------------------------------------------------------

@@ -377,4 +377,43 @@ assert.throws(() => V.buildDocument("<p>x</p>", "</script><script>", () => stubD
   assert.match(rule(".alas-embedded body"), /font: var\(--alas-font-size\) var\(--alas-font-sans\); line-height: 1\.45/);
 }
 
+// A full document gets the theme's text color through a zero-specificity sheet ahead of its own styles, so an
+// unstyled document reads on the dark page and a document's own html/body color wins. Fragments get frame.html's
+// styles instead.
+{
+  const build = (html) => {
+    const nodes = [];
+    const doc = stubDoc(true);
+    doc.head.prepend = (...prepended) => nodes.push(...prepended);
+    V.buildDocument(html, ID, (source) => {
+      if (V.isFullDocument(html)) assert.equal(source, html, "the document stays as written");
+      return doc;
+    }, "embedded");
+    return nodes;
+  };
+  const unstyled = build("<!DOCTYPE html><html><body><p>plain</p></body></html>");
+  assert.equal(unstyled.length, 4);
+  assert.equal(unstyled[0].httpEquiv, "Content-Security-Policy", "the CSP stays first");
+  const defaults = unstyled[3];
+  assert.equal(defaults.tag, "style");
+  assert.equal(defaults.textContent, V.DOCUMENT_DEFAULTS_CSS);
+  assert.match(V.DOCUMENT_DEFAULTS_CSS, /:where\(html\) \{ color: var\(--alas-text\); \}/);
+  assert.match(V.DOCUMENT_DEFAULTS_CSS, /:where\(:root\) \{ color-scheme: dark;[^}]*--alas-text: oklch\(0\.94 0\.012 220\);/,
+    "the variable the rule reads is defined, with the page's color scheme so the frame stays transparent");
+
+  // A styled document gets the same sheet, and it never wins: every selector is :where(), which has zero
+  // specificity, it sets nothing on body and nothing !important, and prepending puts it before the document's own
+  // <style>, so `html { color }` beats it on specificity and `body { color }` on the element itself.
+  const styled = build("<!DOCTYPE html><html><head><style>html { color: #111; background: #fff; } body { color: #222; }</style></head><body>x</body></html>");
+  assert.equal(styled[3].textContent, V.DOCUMENT_DEFAULTS_CSS);
+  const selectors = [...V.DOCUMENT_DEFAULTS_CSS.matchAll(/([^{}]+)\{[^}]*\}/g)].map((m) => m[1].trim());
+  assert.deepEqual(selectors, [":where(:root)", ":where(html)"]);
+  assert.doesNotMatch(V.DOCUMENT_DEFAULTS_CSS, /!important|\bbody\b/);
+  const properties = [...V.DOCUMENT_DEFAULTS_CSS.matchAll(/\{([^}]*)\}/g)].flatMap((m) => m[1].split(";"))
+    .map((declaration) => declaration.split(":")[0].trim()).filter((p) => p && !p.startsWith("--alas-"));
+  assert.deepEqual(properties, ["color-scheme", "color"], "only the color scheme, the text color and theme variables");
+
+  assert.equal(build("<p>fragment</p>").length, 3, "a fragment gets frame.html's styles, not the defaults");
+}
+
 console.log("visual-aid tests passed");
