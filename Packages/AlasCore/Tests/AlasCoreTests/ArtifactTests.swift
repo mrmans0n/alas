@@ -1215,3 +1215,280 @@ private struct ArtifactsAPIFixture {
         #expect(live.id != gone.id)
     }
 }
+
+// MARK: - Machines
+
+@Suite struct RemoteArtifactPathPolicyTests {
+    static let folder = "/.alas-remote/mini/home/me/repo/.alas/artifacts"
+
+    @Test(arguments: [
+        ("status.html", "status.html"),
+        ("  reports/q3.md\n", "reports/q3.md"),
+        ("./status.html", "status.html"),
+        ("reports/../status.html", "status.html"),
+        ("/home/me/repo/.alas/artifacts/status.html", "status.html"),
+        ("/.alas-remote/mini/home/me/repo/.alas/artifacts/reports/q3.md", "reports/q3.md"),
+    ])
+    func resolvesPathsInsideTheFolder(path: String, relativePath: String) throws {
+        let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: Self.folder).get()
+        #expect(resolved.relativePath == relativePath)
+        #expect(resolved.path == Self.folder + "/" + relativePath)
+    }
+
+    @Test(arguments: [
+        ("../secret.txt", "outside_artifacts_folder"),
+        ("reports/../../secret.txt", "outside_artifacts_folder"),
+        ("/home/me/repo/.alas/secret.txt", "outside_artifacts_folder"),
+        ("/home/me/repo/.alas/artifacts", "outside_artifacts_folder"),
+        ("/.alas-remote/other/home/me/repo/.alas/artifacts/status.html", "outside_artifacts_folder"),
+        (".hidden.html", "not_found"),
+        (".cache/a.html", "not_found"),
+        ("", "not_found"),
+        ("  ", "not_found"),
+    ])
+    func refusesBeforeAnythingRunsOnTheMachine(path: String, code: String) {
+        let result = RemoteArtifactPathPolicy.resolve(path, folder: Self.folder)
+        guard case .failure(let error) = result else {
+            Issue.record("expected \(code), got \(result)")
+            return
+        }
+        #expect(error.code == code)
+    }
+
+    @Test func anOutsidePathNamesTheFolderOnTheMachine() {
+        let result = RemoteArtifactPathPolicy.resolve("../x", folder: Self.folder)
+        #expect(result == .failure(.outsideArtifactsFolder("/home/me/repo/.alas/artifacts")))
+    }
+
+    @Test(arguments: [
+        (RemotePathContainment.ContainedReadOutcome.outsideWorktree, "outside_artifacts_folder"),
+        (.symlink, "symlink"),
+        (.directory, "unreadable"),
+        (.missing, "not_found"),
+        (.unreadable, "unreadable"),
+        (.ok(byteSize: 2 * 1024 * 1024, prefix: Data(count: 8)), "too_large"),
+    ])
+    func readOutcomesMapToErrorCodes(outcome: RemotePathContainment.ContainedReadOutcome, code: String) throws {
+        let resolved = try RemoteArtifactPathPolicy.resolve("a.html", folder: Self.folder).get()
+        let result = RemoteArtifactPathPolicy.bytes(
+            of: outcome, resolved: resolved, folder: Self.folder, host: "mini", maxBytes: 1024)
+        guard case .failure(let error) = result else {
+            Issue.record("expected \(code), got \(result)")
+            return
+        }
+        #expect(error.code == code)
+    }
+
+    @Test func aFileWithinTheLimitIsItsBytes() throws {
+        let resolved = try RemoteArtifactPathPolicy.resolve("a.html", folder: Self.folder).get()
+        let result = RemoteArtifactPathPolicy.bytes(
+            of: .ok(byteSize: 3, prefix: Data("abc".utf8)), resolved: resolved, folder: Self.folder, host: "mini",
+            maxBytes: 3)
+        #expect(result == .success(Data("abc".utf8)))
+    }
+
+    @Test func anUnreachableMachineIsUnreadable() async throws {
+        let resolved = try RemoteArtifactPathPolicy.resolve("a.html", folder: Self.folder).get()
+        await #expect(throws: ArtifactPublishError.unreadable("cannot reach mini: Connection refused")) {
+            try await RemoteArtifactPathPolicy.read(resolved, folder: Self.folder, host: "mini", maxBytes: 1024) { _, _, _, _ in
+                throw RemoteFileAccessError.connectionFailed("Connection refused\n")
+            }
+        }
+    }
+
+    @Test func storedBytesStillRespectTheStoreLimit() async throws {
+        let fixture = try ArtifactStoreFixture(limits: ArtifactLimits(maxVersionBytes: 2))
+        defer { fixture.remove() }
+        await #expect(throws: ArtifactPublishError.tooLarge(limit: 2, actual: 3)) {
+            try await fixture.store.publish(
+                relativePath: "a.md", bytes: Data("abc".utf8), title: nil, note: nil, sessionId: nil, at: Date())
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
+    }
+}
+
+/// `RemotePathContainment.containedRead` with a local shell in place of ssh:
+/// the same lexical check, the same script with the host's virtual prefix
+/// stripped as the SSH boundary strips it, and the same parse. Records how
+/// many bytes each read sent back.
+private actor LocalShellMachine {
+    private(set) var transfers: [Int] = []
+
+    private func record(_ count: Int) {
+        transfers.append(count)
+    }
+
+    nonisolated var read: RemoteArtifactRead {
+        { host, path, folder, maxBytes in
+            let target = try RemotePathContainment.lexicallyResolveInsideWorktree(path: path, worktreeRoot: folder)
+            let script = RemotePath.stripping(
+                host: host,
+                in: RemotePathContainment.containedReadScript(path: target, worktreeRoot: folder, maxBytes: maxBytes))
+            let result = try await Process.runData("/bin/sh", args: ["-c", script])
+            await self.record(result.stdout.count)
+            return RemotePathContainment.parseContainedReadResult(
+                exitCode: result.exitCode, stdout: result.stdout, maxBytes: maxBytes)
+        }
+    }
+}
+
+@MainActor
+private final class MachineOwnerEnvironment: AlasHostEnvironment {
+    var owners: [String: SessionOwnerID] = [:]
+    var checkouts: [UUID: WorkspaceCheckout] = [:]
+
+    func terminalSessionOwner(_ sessionID: String) -> SessionOwnerID? { owners[sessionID] }
+    func workspaceCheckout(id: UUID) -> WorkspaceCheckout? { checkouts[id] }
+}
+
+/// A host core with Machine `mini`, whose files are an `ArtifactFolderFixture`
+/// read through `LocalShellMachine`. Session `machine-1` belongs to a worktree
+/// of Machine Project `m`, `checkout-1` to a checkout on the Machine.
+@MainActor
+private struct MachineArtifactsFixture {
+    static let workspaceID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000003")!
+
+    let files: ArtifactFolderFixture
+    let stores: ArtifactScratchFolder
+    let shell = LocalShellMachine()
+    let core: AlasCoreContext
+    let worktree: Worktree
+    let checkout: WorkspaceCheckout
+    var api: ArtifactsAPI { AlasHost(core: core).artifacts }
+
+    init() throws {
+        files = try ArtifactFolderFixture()
+        stores = try ArtifactScratchFolder()
+        var project = ProjectConfig(
+            id: "m", name: "m", path: RemotePath.virtual(host: "mini", realPath: "/srv/repo"), color: "blue",
+            addedAt: .distantPast)
+        project.host = "mini"
+        let environment = MachineOwnerEnvironment()
+        core = AlasCoreContext(
+            projects: ProjectsManager(persistedProjects: [project]), runHistoryStore: nil, attentionStore: .scratch(),
+            environment: environment)
+        core.artifactsRoot = stores.url
+        core.artifactRemoteRead = shell.read
+        let path = URL(fileURLWithPath: RemotePath.virtual(host: "mini", realPath: files.root.path))
+        worktree = Worktree(
+            id: Worktree.makeId(path: path), projectId: "m", name: "feature", branch: "feature", path: path,
+            status: .clean, lastActivity: .distantPast)
+        core.projects.insertOptimisticWorktree(worktree)
+        checkout = WorkspaceCheckout(
+            id: UUID(), workspaceID: Self.workspaceID, fallbackWorkspaceName: "w", executionLocation: .ssh("mini"),
+            branch: "b", rootPath: files.root.path, members: [])
+        environment.owners = [
+            "machine-1": .worktree(worktree.id),
+            "checkout-1": .workspaceCheckout(checkout.id, .ssh("mini")),
+        ]
+        environment.checkouts = [checkout.id: checkout]
+    }
+
+    var checkoutOwner: SessionOwnerID { .workspaceCheckout(checkout.id, .ssh("mini")) }
+
+    func publish(_ path: String, session: String = "machine-1") async throws -> ArtifactPublication {
+        try await api.publish(
+            path: files.spell(path), title: nil, note: nil, toolCallId: nil, sessionID: session,
+            caller: .localUser(uid: 501))
+    }
+
+    func remove() {
+        files.remove()
+        stores.remove()
+    }
+}
+
+@MainActor
+@Suite struct ArtifactsAPIMachineTests {
+    @Test func aMachineWorktreePublishesWhatTheMachineHas() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+
+        let status = try await fixture.publish("status.html")
+        let report = try await fixture.publish("$ROOT/.alas/artifacts/reports/q3.md")
+
+        #expect(status.artifact.path == "status.html")
+        #expect(status.version.number == 1)
+        #expect(status.artifact.kind == .html)
+        #expect(report.artifact.path == "reports/q3.md")
+        let library = fixture.api.library(forOwnerKey: fixture.worktree.id)
+        #expect(try await library.data(path: "status.html", version: 1) == Data("<title>Status</title>".utf8))
+        #expect(try await library.data(path: "reports/q3.md", version: 1) == Data("# Q3".utf8))
+        #expect(await fixture.shell.transfers.count == 2)
+    }
+
+    @Test func aCheckoutOnAMachinePublishesWhatTheMachineHas() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+
+        let publication = try await fixture.publish("status.html", session: "checkout-1")
+
+        #expect(publication.artifact.path == "status.html")
+        let library = fixture.api.library(forOwnerKey: fixture.checkoutOwner.storageKey)
+        #expect(try await library.data(path: "status.html", version: 1) == Data("<title>Status</title>".utf8))
+    }
+
+    /// A path the spelling already refuses never reaches the Machine; the rest
+    /// are refused there by the read itself, before any bytes come back.
+    @Test(arguments: [
+        ("../secret.txt", "outside_artifacts_folder", false),
+        ("$ROOT/.alas/secret.txt", "outside_artifacts_folder", false),
+        (".hidden.html", "not_found", false),
+        ("keys/id", "outside_artifacts_folder", true),
+        ("link.html", "symlink", true),
+        ("missing.html", "not_found", true),
+        ("reports", "unreadable", true),
+    ])
+    func refusesWhatIsNotAPlainVisibleFileInTheFolder(path: String, code: String, reachesTheMachine: Bool) async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+
+        let error = await #expect(throws: ArtifactPublishError.self) {
+            try await fixture.publish(path)
+        }
+        #expect(error?.code == code)
+
+        #expect(await fixture.shell.transfers == (reachesTheMachine ? [0] : []))
+        #expect(fixture.api.library(forOwnerKey: fixture.worktree.id).artifacts.isEmpty)
+    }
+
+    @Test func aLargeFileIsTooLargeWithoutCrossingTheLimit() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+        let size = 2 * 1024 * 1024
+        try Data(repeating: 0x61, count: size).write(to: fixture.files.folder.appendingPathComponent("big.html"))
+        let limit = RemoteWorktreeFileAccess.maxFileBytes
+
+        await #expect(throws: ArtifactPublishError.tooLarge(limit: limit, actual: size)) {
+            try await fixture.publish("big.html")
+        }
+
+        let header = "\(size)\n".utf8.count
+        #expect(await fixture.shell.transfers == [header + limit + 1])
+    }
+
+    @Test func machineOwnersHaveAScopeAndKeepWhatWasKept() async throws {
+        let fixture = try MachineArtifactsFixture()
+        defer { fixture.remove() }
+        let checkoutScope = ArtifactScope.workspace(MachineArtifactsFixture.workspaceID)
+        #expect(fixture.api.scope(of: .worktree(fixture.worktree.id)) == .project("m"))
+        #expect(fixture.api.scope(of: fixture.checkoutOwner) == checkoutScope)
+        _ = try await fixture.publish("status.html")
+        _ = try await fixture.publish("status.html", session: "checkout-1")
+        try await fixture.api.setKept(ownerKey: fixture.worktree.id, path: "status.html", kept: true)
+        try await fixture.api.setKept(ownerKey: fixture.checkoutOwner.storageKey, path: "status.html", kept: true)
+
+        let live = await fixture.api.keptArtifacts(in: .project("m"), excludingOwnerKey: nil)
+        #expect(live.map(\.source) == [.owner(key: fixture.worktree.id, displayName: "feature")])
+
+        await fixture.api.removeOwner(of: fixture.worktree)
+        await fixture.api.removeOwner(fixture.checkoutOwner, scope: checkoutScope, displayName: "b")
+
+        let keptByWorktree = await fixture.api.keptArtifacts(in: .project("m"), excludingOwnerKey: nil)
+        let keptByCheckout = await fixture.api.keptArtifacts(in: checkoutScope, excludingOwnerKey: nil)
+        #expect(keptByWorktree.map(\.ownerKey) == [fixture.worktree.id])
+        #expect(keptByCheckout.map(\.ownerKey) == [fixture.checkoutOwner.storageKey])
+        #expect(keptByWorktree.allSatisfy { if case .removed = $0.source { true } else { false } })
+        #expect(keptByCheckout.allSatisfy { if case .removed = $0.source { true } else { false } })
+    }
+}

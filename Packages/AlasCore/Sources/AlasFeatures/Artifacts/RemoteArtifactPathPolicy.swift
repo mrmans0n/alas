@@ -1,0 +1,86 @@
+import Foundation
+import AlasFoundation
+import AlasModel
+import AlasPlatform
+
+/// Reads `path` inside `folder` on Machine `host` with at most `maxBytes + 1`
+/// bytes transferred: `RemotePathContainment.containedRead` over SSH, or the
+/// same script in a local shell for tests. Paths are Alas's virtual spelling.
+public typealias RemoteArtifactRead = @Sendable (_ host: String, _ path: String, _ folder: String, _ maxBytes: Int)
+    async throws -> RemotePathContainment.ContainedReadOutcome
+
+/// `ArtifactPathPolicy` for an Artifacts Folder on a Machine. The host checks
+/// the spelling; the Machine checks containment, symlinks and the file type
+/// physically in the same script that reads the bytes.
+public enum RemoteArtifactPathPolicy {
+    /// The Artifacts Folder of a Machine owner whose root is a virtual `RemotePath`.
+    public static func folder(ownerRoot: String) -> String {
+        ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: ownerRoot)).standardizedFileURL.path
+    }
+
+    public struct Resolved: Equatable, Sendable {
+        /// Relative to the Artifacts Folder, as the caller spelled it.
+        public let relativePath: String
+        /// Virtual, like the folder.
+        public let path: String
+
+        public init(relativePath: String, path: String) {
+            self.relativePath = relativePath
+            self.path = path
+        }
+    }
+
+    /// `path` is absolute on the Machine, or relative to `folder`, which is
+    /// virtual. Surrounding whitespace is trimmed. Refuses, before anything
+    /// runs on the Machine, a path outside the folder and a name starting with `.`.
+    public static func resolve(_ path: String, folder: String) -> Result<Resolved, ArtifactPublishError> {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .failure(.notFound("path is empty")) }
+        let candidate = URL(fileURLWithPath: trimmed.hasPrefix("/")
+            ? RemotePath.virtualizing(trimmed, like: folder)
+            : folder + "/" + trimmed).standardizedFileURL.path
+        guard candidate.hasPrefix(folder + "/") else {
+            return .failure(.outsideArtifactsFolder(RemotePath.realPath(folder)))
+        }
+        let relative = String(candidate.dropFirst(folder.count + 1))
+        guard !relative.split(separator: "/").contains(where: { $0.hasPrefix(".") }) else {
+            return .failure(.notFound("\(relative): names starting with '.' are ignored"))
+        }
+        return .success(Resolved(relativePath: relative, path: candidate))
+    }
+
+    /// The file's bytes, read on `host` within `maxBytes`. Throws `ArtifactPublishError`.
+    public static func read(_ resolved: Resolved, folder: String, host: String, maxBytes: Int,
+                            using read: RemoteArtifactRead) async throws -> Data {
+        let outcome: RemotePathContainment.ContainedReadOutcome
+        do {
+            outcome = try await read(host, resolved.path, folder, maxBytes)
+        } catch RemotePathContainment.ContainmentError.outsideWorktree {
+            throw ArtifactPublishError.outsideArtifactsFolder(RemotePath.realPath(folder))
+        } catch RemoteFileAccessError.connectionFailed(let detail) {
+            let reason = detail.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw ArtifactPublishError.unreadable("cannot reach \(host)" + (reason.isEmpty ? "" : ": \(reason)"))
+        } catch {
+            throw ArtifactPublishError.unreadable(
+                "cannot read \(RemotePath.realPath(resolved.path)) on \(host): \(error.localizedDescription)")
+        }
+        return try bytes(of: outcome, resolved: resolved, folder: folder, host: host, maxBytes: maxBytes).get()
+    }
+
+    /// What a contained read's outcome means to `artifact_publish`.
+    public static func bytes(of outcome: RemotePathContainment.ContainedReadOutcome, resolved: Resolved,
+                             folder: String, host: String, maxBytes: Int) -> Result<Data, ArtifactPublishError> {
+        let path = RemotePath.realPath(resolved.path)
+        switch outcome {
+        case .ok(let byteSize, let prefix):
+            guard byteSize <= maxBytes else { return .failure(.tooLarge(limit: maxBytes, actual: byteSize)) }
+            return .success(prefix)
+        case .outsideWorktree: return .failure(.outsideArtifactsFolder(RemotePath.realPath(folder)))
+        case .symlink: return .failure(.symlink(path))
+        case .directory: return .failure(.unreadable("\(path) is not a regular file"))
+        case .missing: return .failure(.notFound(path))
+        case .unreadable:
+            return .failure(.unreadable("cannot read \(path) on \(host); it must be a regular file in an existing folder"))
+        }
+    }
+}

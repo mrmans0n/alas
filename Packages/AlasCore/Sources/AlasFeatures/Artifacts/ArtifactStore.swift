@@ -99,10 +99,19 @@ public actor ArtifactStore {
     /// Throws `ArtifactPublishError`.
     public func publish(relativePath: String, file: URL, title: String?, note: String?,
                         sessionId: String?, at date: Date) throws -> ArtifactPublication {
+        // Read and size the source before locking: a refused file never
+        // creates the store, and the lock is held only for the index.
+        let bytes = try readBounded(file)
+        return try publish(relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: date)
+    }
+
+    /// `bytes` already read, as from a Machine. Throws `ArtifactPublishError`.
+    public func publish(relativePath: String, bytes: Data, title: String?, note: String?,
+                        sessionId: String?, at date: Date) throws -> ArtifactPublication {
+        guard bytes.count <= limits.maxVersionBytes else {
+            throw ArtifactPublishError.tooLarge(limit: limits.maxVersionBytes, actual: bytes.count)
+        }
         do {
-            // Read and size the source before locking: a refused file never
-            // creates the store, and the lock is held only for the index.
-            let bytes = try readBounded(file)
             return try files.withLock {
                 try publishUnwrapped(
                     relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: date)

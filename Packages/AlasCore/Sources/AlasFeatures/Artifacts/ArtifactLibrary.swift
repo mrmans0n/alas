@@ -156,6 +156,15 @@ public final class ArtifactLibrary {
         return publication
     }
 
+    /// `bytes` already read, as from a Machine.
+    public func publish(relativePath: String, bytes: Data, title: String?, note: String?,
+                        sessionId: String?) async throws -> ArtifactPublication {
+        let publication = try await store.publish(
+            relativePath: relativePath, bytes: bytes, title: title, note: note, sessionId: sessionId, at: Date())
+        await reload()
+        return publication
+    }
+
     /// Throws `ArtifactPublishError.notFound` for an unknown path.
     public func setKept(path: String, kept: Bool) async throws {
         try await store.setKept(path: path, kept: kept)
