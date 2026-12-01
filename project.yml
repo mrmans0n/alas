@@ -92,6 +92,9 @@ targets:
       - path: Alas/Resources/WhatsNew
         buildPhase: resources
         type: folder
+      - path: Alas/Resources/VMProvision
+        buildPhase: resources
+        type: folder
       # Next to the embedded Alas VM Guest.app, which it installs inside a VM.
       - path: "Alas/Resources/VMGuest/Install Alas VM Guest.command"
         buildPhase:

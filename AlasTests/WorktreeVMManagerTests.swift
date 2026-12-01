@@ -978,12 +978,12 @@ final class WorktreeVMManagerTests {
         let manager = makeManager()
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
-        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS, setupScriptHash: "abc")
+        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS, playbookFingerprint: "abc")
 
         let clean = cleanDirectory(bundle)
         #expect(try contents(clean.appendingPathComponent("disk.img")) == "disk")
         #expect(try contents(clean.appendingPathComponent("state.vzvmsave")) == "state")
-        #expect(manager.cleanPoint(recordID: "/repo/a")?.setupScriptHash == "abc")
+        #expect(manager.cleanPoint(recordID: "/repo/a")?.playbookFingerprint == "abc")
         #expect(!FileManager.default.fileExists(atPath: bundle.appendingPathComponent("clean.partial").path))
         // The live VM resumed from the pause's own state, which the start consumed.
         #expect(hypervisor.restoredFrom == [nil, stateFile(bundle)])
@@ -1077,6 +1077,20 @@ final class WorktreeVMManagerTests {
         #expect(!isPaused(bundle))
         #expect(try FileManager.default.contentsOfDirectory(atPath: clean.path).sorted() == cleanFiles)
         #expect(try contents(clean.appendingPathComponent("disk.img")) == "disk")
+    }
+
+    /// The clean point is taken before anyone signs in, so a reset VM asks again.
+    @Test func resettingToTheCleanPointForgetsSignInConfirmations() async throws {
+        _ = try addRecord("/repo/a")
+        let manager = makeManager()
+        _ = try await manager.startVM(worktreeID: "/repo/a")
+        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS)
+        try manager.confirmSignIn(recordID: "/repo/a", stepID: "xcode")
+        #expect(manager.signInConfirmations(recordID: "/repo/a") == ["xcode"])
+
+        try await manager.resetToClean(worktreeID: "/repo/a", guest: .macOS)
+
+        #expect(manager.signInConfirmations(recordID: "/repo/a").isEmpty)
     }
 
     /// A reset whose restart fails leaves the VM stopped, which ends a take over like any stop.
@@ -1174,7 +1188,7 @@ final class WorktreeVMManagerTests {
         let golden = try sharedImage(guest)
         try seedProjectBase(from: golden, guest: guest)
         try FileManager.default.removeItem(at: golden.url)
-        manager.projectVMOwner = { _ in ("p1", nil) }
+        manager.projectVMOwner = { _ in "p1" }
         let worktree = "/repo/project-base"
         let id = VMIdentity.recordID(worktree: worktree, guest: guest)
         #expect(try manager.createFromProjectBaseIfPresent(worktreeID: worktree, guests: [guest]) == guest)
@@ -1225,7 +1239,7 @@ final class WorktreeVMManagerTests {
         try manager.createVM(worktreeID: id)
         let old = try record(id)
         try seedProjectBase(from: try #require(manager.availableGolden()))
-        manager.projectVMOwner = { _ in ("p1", nil) }
+        manager.projectVMOwner = { _ in "p1" }
         let saved = try #require(ProjectVMBaseStore(root: root).list().first?.baseURL)
         try FileManager.default.removeItem(at: VMBundle(url: saved).hardwareModel)
         await #expect(throws: (any Error).self) { try await manager.resetFromScratch(worktreeID: id) }
@@ -1238,7 +1252,7 @@ final class WorktreeVMManagerTests {
         let manager = makeManager()
         let id = "/repo/project-base"
         try seedProjectBase(from: try #require(manager.availableGolden()))
-        manager.projectVMOwner = { _ in ("p1", nil) }
+        manager.projectVMOwner = { _ in "p1" }
         try manager.createVM(worktreeID: id)
         let old = try record(id)
         let disk = VMBundle(url: URL(fileURLWithPath: old.bundlePath)).diskImage
@@ -1261,7 +1275,7 @@ final class WorktreeVMManagerTests {
     @Test func projectDraftWaitsForTheSharedImageToBeUsableEvenWhenSealed() async throws {
         let manager = makeManager()
         let installer = GoldenImageInstaller(root: root)
-        guard case .needsSharedBase = try await manager.prepareProjectDraft(projectID: "p1", script: nil) else {
+        guard case .needsSharedBase = try await manager.prepareProjectDraft(projectID: "p1", playbook: nil) else {
             Issue.record("Prepared a draft before the shared image existed")
             return
         }
@@ -1346,39 +1360,41 @@ final class WorktreeVMManagerTests {
         #expect(selection.draft?.id == draft.id)
     }
 
-    @Test func failedDraftOnlyRetriesItsCapturedScript() async throws {
+    @Test func failedDraftOnlyRetriesItsCapturedPlaybook() async throws {
         try makeSealedGoldens()
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         runs.exitCode = 17
         manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: runs) }
-        let draft = try await prepareDraft(manager, script: "old script")
+        let old = try playbookSnapshot("old")
+        let draft = try await prepareDraft(manager, playbook: old)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17))
+        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil, timedOut: false))
         #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
 
         let reopened = makeManager()
         runs.exitCode = 0
         reopened.makeDraftSetup = { self.makeFirstBootSetup($0, runs: runs) }
-        #expect(try await prepareDraft(reopened, script: "new script").id == draft.id)
+        #expect(try await prepareDraft(reopened, playbook: playbookSnapshot("new")).id == draft.id)
         _ = try await reopened.startProjectDraft(projectID: "p1", draftID: draft.id)
         #expect(!reopened.isProjectDraftSettingUp(draft.id))
         try await reopened.retryProjectDraftSetup(projectID: "p1", draftID: draft.id)
-        #expect(runs.runs.map { $0.0 } == ["old script", "old script"])
+        #expect(runs.runs.map(\.playbook) == [old.playbook, old.playbook])
         #expect(try reopened.projectBaseStatus(projectID: "p1").draft?.setup == .ready)
     }
 
-    @Test func retryingFailedDraftRunsItsScriptAfterTakingASlot() async throws {
+    @Test func retryingFailedDraftRunsItsPlaybookAfterTakingASlot() async throws {
         try makeSealedGoldens()
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         runs.exitCode = 17
         manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: runs) }
-        let draft = try await prepareDraft(manager, script: "captured script")
+        let captured = try playbookSnapshot("captured")
+        let draft = try await prepareDraft(manager, playbook: captured)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17))
+        #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .failed(exitCode: 17, summary: nil, timedOut: false))
         #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
 
         try await fillBothSlots(manager)
@@ -1389,11 +1405,11 @@ final class WorktreeVMManagerTests {
             Issue.record("Expected to choose a VM slot before retrying")
             return
         }
-        #expect(runs.runs.map { $0.0 } == ["captured script"])
+        #expect(runs.runs.map(\.playbook) == [captured.playbook])
         let candidate = try #require(candidates.first)
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id, retrySetup: true, pausing: candidate)
         await eventually { !manager.isProjectDraftSettingUp(draft.id) }
-        #expect(runs.runs.map { $0.0 } == ["captured script", "captured script"])
+        #expect(runs.runs.map(\.playbook) == [captured.playbook, captured.playbook])
         #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .ready)
     }
 
@@ -1402,7 +1418,7 @@ final class WorktreeVMManagerTests {
         let manager = makeManager()
         let store = ProjectVMBaseStore(root: root)
         _ = try await prepareDraft(manager)
-        guard case .draft = try await manager.prepareProjectDraft(projectID: "still-selected", script: nil) else {
+        guard case .draft = try await manager.prepareProjectDraft(projectID: "still-selected", playbook: nil) else {
             Issue.record("Expected to prepare the selected draft")
             return
         }
@@ -1482,13 +1498,24 @@ final class WorktreeVMManagerTests {
     }
 
     private func prepareDraft(
-        _ manager: WorktreeVMManager, guest: VMGuestOS = .macOS, script: String? = nil
+        _ manager: WorktreeVMManager, guest: VMGuestOS = .macOS, playbook: VMPlaybookSnapshot? = nil
     ) async throws -> ProjectVMBaseStore.Draft {
-        let preparation = try await manager.prepareProjectDraft(projectID: "p1", guest: guest, script: script)
+        let preparation = try await manager.prepareProjectDraft(projectID: "p1", guest: guest, playbook: playbook)
         return try #require({
             if case .draft(let draft) = preparation { return draft }
             return nil
         }() as ProjectVMBaseStore.Draft?)
+    }
+
+    /// A one-file playbook, its body naming `label`, written into a source directory of its own
+    /// and resolved there, for a draft to copy.
+    private func playbookSnapshot(_ label: String) throws -> VMPlaybookSnapshot {
+        let source = root.appendingPathComponent("playbook-\(label)", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        try Data("- hosts: localhost  # \(label)\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
+        let resolved = VMPlaybookResolver.resolve(
+            directory: source, checkout: nil, guest: .macOS, runnerTag: VMPlaybookPins.runnerTag)
+        return VMPlaybookSnapshot(source: source, playbook: try #require(resolved.playbook))
     }
 
     /// The sealed shared image new VMs of `guest` clone.
@@ -1504,61 +1531,62 @@ final class WorktreeVMManagerTests {
         try store.withProject("p1") { transaction in
             let draft = try transaction.replaceDraft(
                 expected: nil,
-                source: .shared(bundle: golden, provenance: .init(sharedBuild: "25A1", sharedSealedAt: .now, scriptHash: nil), script: nil),
+                source: .shared(
+                    bundle: golden, provenance: .init(sharedBuild: "25A1", sharedSealedAt: .now, playbookFingerprint: nil),
+                    playbook: nil),
                 identity: .init(machineIdentifier: Data([1]), macAddress: "02:00:00:00:00:01"))
             try Data("project".utf8).write(to: transaction.selectedDraftBundle(id: draft.id).diskImage)
             _ = try transaction.publish(expectedDraft: draft.id, savedAt: .now)
         }
     }
 
-    /// The setup steps over a manager, whose script run answers `exitCode`.
+    /// The setup steps over a manager, whose playbook run answers `exitCode`.
     @MainActor
-    private final class SetupScriptRuns {
+    private final class PlaybookRuns {
         var exitCode: Int32? = 0
-        /// The VM stops mid-script, which cuts the run short.
+        /// The VM stops mid-run, which cuts the run short.
         var stopsVM = false
-        var runs: [(script: String, timeout: Int, hadCleanPoint: Bool)] = []
+        var runs: [(playbook: VMPlaybook, hadCleanPoint: Bool)] = []
     }
 
-    private func makeFirstBootSetup(_ manager: WorktreeVMManager, runs: SetupScriptRuns) -> VMFirstBootSetup {
+    private func makeFirstBootSetup(_ manager: WorktreeVMManager, runs: PlaybookRuns) -> VMFirstBootSetup {
         VMFirstBootSetup(
             manager: manager,
             waitForHelper: { _ in true },
-            runScript: { recordID, script, timeout in
-                runs.runs.append((script, timeout, manager.cleanPoint(recordID: recordID) != nil))
+            runPlaybook: { recordID, playbook in
+                runs.runs.append((playbook, manager.cleanPoint(recordID: recordID) != nil))
                 if runs.stopsVM {
                     await manager.stopVM(worktreeID: recordID)
                     throw VMGuestClient.Failure.stopped
                 }
-                return VMGuestRunResult(
-                    exitCode: runs.exitCode, stdout: "", stderr: "", truncated: false, timedOut: runs.exitCode == nil)
+                return VMPlaybookResult(exitCode: runs.exitCode, timedOut: runs.exitCode == nil, summary: nil)
             }
         )
     }
 
-    /// A script that already succeeded, before a clean point that failed, isn't run again.
+    /// A playbook that already succeeded, before a clean point that failed, isn't run again.
     @Test(arguments: [false, true])
-    func firstBootRunsTheSetupScriptThenTakesTheCleanPoint(scriptSucceeded: Bool) async throws {
+    func firstBootRunsThePlaybookThenTakesTheCleanPoint(alreadySucceeded: Bool) async throws {
         let bundle = try addRecord("/repo/a")
         try Data().write(to: WorktreeVMManager.firstBootMarker(of: VMBundle(url: bundle)))
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
         let outcome = await makeFirstBootSetup(manager, runs: runs)
-            .run(recordID: "/repo/a", script: "brew install jq", scriptSucceeded: scriptSucceeded)
+            .run(recordID: "/repo/a", playbook: Self.playbook, alreadySucceeded: alreadySucceeded)
 
         #expect(outcome == .cleanPointTaken)
-        #expect(runs.runs.map(\.script) == (scriptSucceeded ? [] : ["brew install jq"]))
-        #expect(runs.runs.allSatisfy { $0.timeout == 600 && !$0.hadCleanPoint })
-        #expect(manager.cleanPoint(recordID: "/repo/a")?.setupScriptHash == VMCleanPoint.scriptHash("brew install jq"))
+        #expect(runs.runs.map(\.playbook) == (alreadySucceeded ? [] : [Self.playbook]))
+        #expect(runs.runs.allSatisfy { !$0.hadCleanPoint })
+        #expect(manager.cleanPoint(recordID: "/repo/a")?.playbookFingerprint == Self.playbook.fingerprint)
         #expect(!manager.isFirstBootPending(recordID: "/repo/a"))
         #expect(manager.running("/repo/a") != nil)
         // Without a project to own it, nothing is published.
         #expect(!FileManager.default.fileExists(atPath: WorktreeVMManager.templatesDirectory(root: root).path))
     }
 
-    private static let setupScript = "brew install jq"
+    private static let playbook = VMPlaybook(entry: "macos.yml", files: ["macos.yml"], fingerprint: "f1")
 
     private func templateSlot(_ projectID: String = "p1", _ guest: VMGuestOS = .macOS) -> URL {
         WorktreeVMManager.templateSlot(projectID: projectID, guest: guest, root: root)
@@ -1570,11 +1598,12 @@ final class WorktreeVMManagerTests {
     private func publishTemplate(
         _ manager: WorktreeVMManager, worktree: String = "/repo/a", guest: VMGuestOS = .macOS, project: String = "p1"
     ) async throws -> VMFirstBootSetup.Outcome {
-        manager.projectVMOwner = { _ in (project, VMCleanPoint.scriptHash(Self.setupScript)) }
+        manager.projectVMOwner = { _ in project }
+        manager.projectPlaybookFingerprint = { _, _ in Self.playbook.fingerprint }
         try manager.createVM(worktreeID: worktree, guest: guest)
         _ = try await manager.startVM(worktreeID: worktree, guest: guest)
-        return await makeFirstBootSetup(manager, runs: SetupScriptRuns())
-            .run(recordID: VMIdentity.recordID(worktree: worktree, guest: guest), script: Self.setupScript)
+        return await makeFirstBootSetup(manager, runs: PlaybookRuns())
+            .run(recordID: VMIdentity.recordID(worktree: worktree, guest: guest), playbook: Self.playbook)
     }
 
     /// The template is the clean point taken after a clean shutdown: a paused disk without its
@@ -1589,7 +1618,7 @@ final class WorktreeVMManagerTests {
         let slot = templateSlot("p1", guest)
         let template = try #require(WorktreeVMManager.readTemplate(at: slot))
         #expect(template.projectID == "p1")
-        #expect(template.setupScriptHash == VMCleanPoint.scriptHash(Self.setupScript))
+        #expect(template.playbookFingerprint == Self.playbook.fingerprint)
         let golden = guest == .macOS ? "25A1" : LinuxGoldenImage.serial
         #expect(template.goldenBuild == golden)
         let bundle = URL(fileURLWithPath: try record(VMIdentity.recordID(worktree: "/repo/a", guest: guest)).bundlePath)
@@ -1636,7 +1665,8 @@ final class WorktreeVMManagerTests {
     func noTemplateFromAVMOfAnOlderGolden(_ change: GoldenChange) async throws {
         try makeSealedGoldens()
         let manager = makeManager()
-        manager.projectVMOwner = { _ in ("p1", VMCleanPoint.scriptHash(Self.setupScript)) }
+        manager.projectVMOwner = { _ in "p1" }
+        manager.projectPlaybookFingerprint = { _, _ in Self.playbook.fingerprint }
         try manager.createVM(worktreeID: "/repo/a")
         let golden = root.appendingPathComponent("golden/25A1")
         switch change {
@@ -1648,24 +1678,24 @@ final class WorktreeVMManagerTests {
         }
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
-        let outcome = await makeFirstBootSetup(manager, runs: SetupScriptRuns())
-            .run(recordID: "/repo/a", script: Self.setupScript)
+        let outcome = await makeFirstBootSetup(manager, runs: PlaybookRuns())
+            .run(recordID: "/repo/a", playbook: Self.playbook)
 
         #expect(outcome == .cleanPointTaken)
         #expect(!FileManager.default.fileExists(atPath: templateSlot().path))
     }
 
-    /// "Run the new setup script" runs on a used disk: only a first boot publishes, and a rerun
+    /// "Run the new playbook" runs on a used disk: only a first boot publishes, and a rerun
     /// pauses for its clean point as before.
-    @Test func rerunningTheSetupScriptPublishesNothing() async throws {
+    @Test func rerunningThePlaybookPublishesNothing() async throws {
         try makeSealedGoldens()
         let manager = makeManager()
         try await publishTemplate(manager)
         try FileManager.default.removeItem(at: templateSlot())
-        manager.projectVMOwner = { _ in ("p1", VMCleanPoint.scriptHash("brew install fd")) }
+        manager.projectPlaybookFingerprint = { _, _ in "f2" }
 
-        let outcome = await makeFirstBootSetup(manager, runs: SetupScriptRuns())
-            .run(recordID: "/repo/a", script: "brew install fd")
+        let outcome = await makeFirstBootSetup(manager, runs: PlaybookRuns())
+            .run(recordID: "/repo/a", playbook: VMPlaybook(entry: "macos.yml", files: ["macos.yml"], fingerprint: "f2"))
 
         #expect(outcome == .cleanPointTaken)
         #expect(!FileManager.default.fileExists(atPath: templateSlot().path))
@@ -1685,7 +1715,7 @@ final class WorktreeVMManagerTests {
         let a = URL(fileURLWithPath: try record(VMIdentity.recordID(worktree: "/repo/a", guest: guest)).bundlePath)
         let b = URL(fileURLWithPath: try record(id).bundlePath)
         #expect(try contents(b.appendingPathComponent("disk.img")) == "setup")
-        #expect(manager.cleanPoint(recordID: id)?.setupScriptHash == VMCleanPoint.scriptHash(Self.setupScript))
+        #expect(manager.cleanPoint(recordID: id)?.playbookFingerprint == Self.playbook.fingerprint)
         #expect(!manager.isFirstBootPending(recordID: id))
         for file in ["machine-id.bin", "mac.txt"] {
             #expect(try Data(contentsOf: a.appendingPathComponent(file)) != Data(contentsOf: b.appendingPathComponent(file)))
@@ -1712,7 +1742,7 @@ final class WorktreeVMManagerTests {
         #expect(project.base != nil)
     }
 
-    enum StaleTemplate: CaseIterable { case scriptChanged, goldenResealed, otherProject, diskMissing }
+    enum StaleTemplate: CaseIterable { case playbookChanged, goldenResealed, otherProject, diskMissing }
 
     /// A template that no longer matches, or can't be cloned, leaves the VM to the golden and its
     /// first boot.
@@ -1724,14 +1754,14 @@ final class WorktreeVMManagerTests {
         let slot = templateSlot()
         try Data("setup".utf8).write(to: slot.appendingPathComponent("disk.img"))
         switch stale {
-        case .scriptChanged:
-            manager.projectVMOwner = { _ in ("p1", "other") }
+        case .playbookChanged:
+            manager.projectPlaybookFingerprint = { _, _ in "other" }
         case .goldenResealed:
             let marker = VMBundle(url: root.appendingPathComponent("golden/25A1")).sealedMarker
             try FileManager.default.setAttributes(
                 [.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: marker.path)
         case .otherProject:
-            manager.projectVMOwner = { _ in ("p2", VMCleanPoint.scriptHash(Self.setupScript)) }
+            manager.projectVMOwner = { _ in "p2" }
         case .diskMissing:
             try FileManager.default.removeItem(at: slot.appendingPathComponent("disk.img"))
         }
@@ -1746,41 +1776,85 @@ final class WorktreeVMManagerTests {
     @Test func aStopMidScriptIsNotAFailure() async throws {
         try addRecord("/repo/a")
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         runs.stopsVM = true
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
-        let outcome = await makeFirstBootSetup(manager, runs: runs).run(recordID: "/repo/a", script: "sleep 60")
+        let outcome = await makeFirstBootSetup(manager, runs: runs).run(recordID: "/repo/a", playbook: Self.playbook)
 
         #expect(outcome == .interrupted)
         #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
     }
 
+    /// A run the guest couldn't stop may still be changing the VM: never just interrupted, even
+    /// when its VM stopped since.
+    @Test func aRunTheGuestCouldNotStopIsAFailure() async throws {
+        try addRecord("/repo/a")
+        let manager = makeManager()
+        _ = try await manager.startVM(worktreeID: "/repo/a")
+        let setup = VMFirstBootSetup(
+            manager: manager, waitForHelper: { _ in true },
+            runPlaybook: { recordID, _ in
+                await manager.stopVM(worktreeID: recordID)
+                throw VMPlaybookRunner.StopFailed()
+            })
+
+        let outcome = await setup.run(recordID: "/repo/a", playbook: Self.playbook)
+
+        #expect(outcome == .playbookFailed(VMSetupFailure(
+            exitCode: nil, timedOut: false,
+            summary: "Alas couldn't stop the playbook in the VM, so it may still be running. Restart the VM before running it again.",
+            mayStillRun: true)))
+        #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
+    }
+
+    /// A draft whose run the guest couldn't stop can't retry until its VM stops, which ends it.
+    @Test func aDraftRunTheGuestCouldNotStopHoldsRetriesUntilTheDraftStops() async throws {
+        try makeSealedGoldens()
+        let manager = makeManager()
+        manager.makeDraftSetup = { manager in
+            VMFirstBootSetup(
+                manager: manager, waitForHelper: { _ in true },
+                runPlaybook: { _, _ in throw VMPlaybookRunner.StopFailed() })
+        }
+        let draft = try await prepareDraft(manager, playbook: playbookSnapshot("stuck"))
+        _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
+        await eventually { !manager.isProjectDraftSettingUp(draft.id) }
+        #expect(manager.projectDraftMayStillRun == [draft.id])
+        await #expect(throws: WorktreeVMManager.VMError.self) {
+            try await manager.retryProjectDraftSetup(projectID: "p1", draftID: draft.id)
+        }
+
+        #expect(hypervisor.sendShutdown(VMIdentity.projectDraftRecordID(draft.id), "guest shutdown"))
+        await eventually { manager.projectDraftMayStillRun.isEmpty }
+        #expect(manager.projectDraftMayStillRun.isEmpty)
+    }
+
     /// A run that lost the VM's setup to a later start, after waiting for the helper or during
-    /// its script, neither runs the script nor takes a clean point in the VM started after it.
+    /// its playbook, neither runs the playbook nor takes a clean point in the VM started after it.
     @Test(arguments: [false, true])
     func aSupersededRunLeavesTheVMAlone(duringScript: Bool) async throws {
         try addRecord("/repo/a")
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         _ = try await manager.startVM(worktreeID: "/repo/a")
         var current = true
         var setup = makeFirstBootSetup(manager, runs: runs)
         setup.isCurrent = { current }
         if !duringScript { current = false }
-        let script = setup.runScript
+        let runPlaybook = setup.runPlaybook
         if duringScript {
             setup = VMFirstBootSetup(
                 manager: manager, waitForHelper: setup.waitForHelper,
-                runScript: { recordID, text, timeout in
+                runPlaybook: { recordID, playbook in
                     defer { current = false }
-                    return try await script(recordID, text, timeout)
+                    return try await runPlaybook(recordID, playbook)
                 },
                 isCurrent: { current }
             )
         }
 
-        let outcome = await setup.run(recordID: "/repo/a", script: "brew install jq")
+        let outcome = await setup.run(recordID: "/repo/a", playbook: Self.playbook)
 
         #expect(outcome == .interrupted)
         #expect(runs.runs.count == (duringScript ? 1 : 0))
@@ -1811,16 +1885,16 @@ final class WorktreeVMManagerTests {
     }
 
     @Test(arguments: [Int32(3), nil])
-    func aFailingSetupScriptLeavesNoCleanPoint(exitCode: Int32?) async throws {
+    func aFailingPlaybookLeavesNoCleanPoint(exitCode: Int32?) async throws {
         let bundle = try addRecord("/repo/a")
         let manager = makeManager()
-        let runs = SetupScriptRuns()
+        let runs = PlaybookRuns()
         runs.exitCode = exitCode
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
-        let outcome = await makeFirstBootSetup(manager, runs: runs).run(recordID: "/repo/a", script: "exit 3")
+        let outcome = await makeFirstBootSetup(manager, runs: runs).run(recordID: "/repo/a", playbook: Self.playbook)
 
-        #expect(outcome == .scriptFailed(exitCode: exitCode))
+        #expect(outcome == .playbookFailed(VMSetupFailure(exitCode: exitCode, timedOut: exitCode == nil, summary: nil)))
         #expect(manager.cleanPoint(recordID: "/repo/a") == nil)
         #expect(!FileManager.default.fileExists(atPath: cleanDirectory(bundle).path))
         // Left running, untouched, for "Run again" or "Skip and save clean point".

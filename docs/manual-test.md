@@ -121,6 +121,42 @@ permission changes were made. This verified permission status, not actual
 screen capture or Accessibility-driven clicks. It does not establish carryover
 for other macOS versions, rebuilds, signing identities, or apps.
 
+## Worktree VM playbooks
+
+Use an Apple silicon Mac and a scratch local Git project with the README's two
+example playbooks in `.alas/vm/linux.yml` and `.alas/vm/macos.yml`, plus the
+`community.general` entry in `.alas/vm/requirements.yml`.
+
+1. Create a worktree, then open its macOS VM tab and create the VM. Do the same
+   with a Linux VM. Both reach their clean point, and `jq --version` works in
+   each guest.
+2. While a VM's playbook runs, the VM tab shows **Running the playbook** with
+   "Install jq" as the current task. **Show log** opens the run's log.
+3. Create another worktree and click **Stop** in the callout while the run is
+   still installing Python. The VM keeps running without a clean point. Stop and
+   start the VM: it provisions again.
+4. Change the Linux task's package to `jqq` and create a Linux VM in a new
+   worktree. The run fails, and the callout shows the fatal line.
+5. Restore `jq`. Create a Linux VM in another worktree after one has reached its
+   clean point: it clones the template without running the playbook.
+6. Edit `linux.yml` (add a task). The next new Linux VM runs the playbook again;
+   the next new macOS VM clones its template without running.
+7. Open **Edit Project → Automation → Worktree VMs → Customize Linux base…**.
+   The draft runs the playbook with no worktree share, and the window shows
+   the current task.
+8. Set `vmGuestSetupScript` on the project in the isolated profile's
+   `projects.json` and open the project settings. The **Alas no longer runs your
+   guest setup script** notice shows. **Copy script** copies it, and
+   **Dismiss** clears the notice and the stored script.
+9. Add the README's example `vmSignIn` to `.alas/config.json`. A new macOS VM
+   notifies after its clean point, and its VM tab lists both steps.
+10. Run `gh auth login` in the VM, then click **Check again**: the GitHub step
+    is gone.
+11. Click **Mark Apple Account in Xcode as done**: the callout goes away.
+12. `vm_status` shows `"sign_in":{"state":"ready"…}`.
+13. **Reset to clean** lists both steps again.
+14. The Linux VM of the same worktree is unaffected by the macOS confirmations.
+
 ## Terminal Tabs
 
 1. Select a worktree.

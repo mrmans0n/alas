@@ -181,6 +181,18 @@ public final class NotificationService {
         ))
     }
 
+    /// A worktree VM is waiting for the person to sign in. Clicking selects the worktree, as for
+    /// `notifyWorktreePull`.
+    public func notifyVMSignIn(title: String, body: String, projectId: String, worktreeId: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.userInfo = ["projectId": projectId, "worktreeId": worktreeId, "sessionId": worktreeId]
+        notificationAdder(UNNotificationRequest(
+            identifier: "vm-sign-in-\(worktreeId)-\(UUID().uuidString)", content: content, trigger: nil))
+    }
+
     public func notifyAlas(body: String, title: String?, agent: AgentKind,
                     projectId: String, worktreeId: String, sessionId: String,
                     owner: SessionOwnerID? = nil) {

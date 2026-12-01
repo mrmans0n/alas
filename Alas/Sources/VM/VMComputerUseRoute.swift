@@ -33,7 +33,7 @@ enum VMComputerUseRoute: Equatable {
         "computer_vm_stopped: This worktree's Linux VM isn't running. Start it from its Linux VM tab."
     static let vmStateUnreadableMessage = "computer_vm_stopped: Couldn't read this worktree's VM state. Try again."
     static let vmSetupRunningMessage =
-        "computer_vm_starting: This worktree's VM is still running its setup script. Try again in a moment."
+        "computer_vm_starting: This worktree's VM is still being provisioned. Try again in a moment."
 
     static let vmMissingMessage = "computer_vm_missing: This worktree has no VM. Create one from its VM tab."
     static let vmUnsupportedMessage = "computer_vm_unsupported: \(WorktreeVMManager.unsupportedMessage)."
@@ -150,13 +150,15 @@ enum VMComputerUseRoute: Equatable {
 
     /// The `vm_status` reply for this route. `helper`, the guest's hello or why it failed, is used
     /// only when the VM runs here; the transfer paths are given only when a VM is known to exist.
-    /// `"user_driving": true` is added while the user has taken the VM over.
+    /// `"user_driving": true` is added while the user has taken the VM over, and `sign_in` when
+    /// the project declares sign-in steps for the VM's guest.
     static func statusReply(
         route: VMComputerUseRoute, helper: Result<VMGuestHello, VMGuestClient.Failure>?, transferHostPath: String,
-        userDriving: Bool = false
+        userDriving: Bool = false, signIn: VMSignInState? = nil
     ) -> String {
         var object = statusObject(route: route, helper: helper, transferHostPath: transferHostPath)
         if userDriving { object["user_driving"] = true }
+        if let signIn { object["sign_in"] = signInObject(signIn) }
         return jsonLine(object)
     }
 
@@ -167,6 +169,7 @@ enum VMComputerUseRoute: Equatable {
             var object = statusObject(route: vm.route, helper: vm.helper, transferHostPath: vm.transferHostPath)
             object["vm"] = vm.guest.wireName
             if userDriving.contains(vm.guest) { object["user_driving"] = true }
+            if let signIn = vm.signIn { object["sign_in"] = signInObject(signIn) }
             return object
         }])
     }
@@ -174,8 +177,17 @@ enum VMComputerUseRoute: Equatable {
     /// One VM's part of a `vm_status` reply listing both.
     typealias VMStatusEntry = (
         guest: VMGuestOS, route: VMComputerUseRoute, helper: Result<VMGuestHello, VMGuestClient.Failure>?,
-        transferHostPath: String
+        transferHostPath: String, signIn: VMSignInState?
     )
+
+    private static func signInObject(_ state: VMSignInState) -> [String: Any] {
+        switch state {
+        case .ready: ["state": "ready", "pending": [] as [Any]]
+        case .checking: ["state": "checking", "pending": [] as [Any]]
+        case .waiting(let pending):
+            ["state": "waiting", "pending": pending.map { ["id": $0.step.id, "title": $0.step.title] }]
+        }
+    }
 
     private static func statusObject(
         route: VMComputerUseRoute, helper: Result<VMGuestHello, VMGuestClient.Failure>?, transferHostPath: String

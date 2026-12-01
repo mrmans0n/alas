@@ -9,7 +9,8 @@ struct ProjectVMBaseStore: Sendable {
     struct Provenance: Codable, Equatable, Sendable {
         let sharedBuild: String
         let sharedSealedAt: Date
-        let scriptHash: String?
+        /// Nil without a playbook, and for bases prepared before playbooks.
+        let playbookFingerprint: String?
     }
 
     struct Base: Codable, Equatable, Sendable {
@@ -20,16 +21,51 @@ struct ProjectVMBaseStore: Sendable {
 
     enum Setup: Codable, Equatable, Sendable {
         case pending
-        case failed(exitCode: Int32?)
+        /// `timedOut` is nil in drafts written before it was recorded.
+        case failed(exitCode: Int32?, summary: String?, timedOut: Bool?)
         case ready
+        /// Prepared with a guest setup script, which Alas no longer runs.
+        case obsolete
     }
 
     struct Draft: Codable, Equatable, Sendable {
         let id: UUID
         let createdAt: Date
         let provenance: Provenance
-        let script: String?
+        /// Its snapshot is in `draftPlaybookDirectory`. Nil without one.
+        let playbook: VMPlaybook?
         var setup: Setup
+
+        init(id: UUID, createdAt: Date, provenance: Provenance, playbook: VMPlaybook?, setup: Setup) {
+            self.id = id
+            self.createdAt = createdAt
+            self.provenance = provenance
+            self.playbook = playbook
+            self.setup = setup
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, createdAt, provenance, playbook, setup, script }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(UUID.self, forKey: .id)
+            createdAt = try c.decode(Date.self, forKey: .createdAt)
+            provenance = try c.decode(Provenance.self, forKey: .provenance)
+            playbook = try c.decodeIfPresent(VMPlaybook.self, forKey: .playbook)
+            let decoded = try c.decode(Setup.self, forKey: .setup)
+            // A script draft that hadn't finished setup can never finish it now.
+            let hadScript = (try? c.decodeIfPresent(String.self, forKey: .script)) != nil
+            setup = hadScript && decoded != .ready ? .obsolete : decoded
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(id, forKey: .id)
+            try c.encode(createdAt, forKey: .createdAt)
+            try c.encode(provenance, forKey: .provenance)
+            try c.encodeIfPresent(playbook, forKey: .playbook)
+            try c.encode(setup, forKey: .setup)
+        }
     }
 
     struct State: Codable, Equatable, Sendable {
@@ -46,18 +82,19 @@ struct ProjectVMBaseStore: Sendable {
 
     enum DraftSource {
         case saved
-        case shared(bundle: VMBundle, provenance: Provenance, script: String?)
+        case shared(bundle: VMBundle, provenance: Provenance, playbook: VMPlaybookSnapshot?)
     }
 
     enum Failure: LocalizedError, Equatable {
-        case changed, notReady, hasDraft, invalidSelection
+        case changed, notReady, hasDraft, invalidSelection, playbookChanged
 
         var errorDescription: String? {
             switch self {
             case .changed: "The project base or draft changed. Refresh and try again."
-            case .notReady: "The guest setup script must succeed before saving this draft."
+            case .notReady: "The playbook must succeed before saving this draft."
             case .hasDraft: "Save or discard the draft before removing the project base."
             case .invalidSelection: "The saved project VM state could not be read."
+            case .playbookChanged: "The playbook changed while Alas was copying it. Try again."
             }
         }
     }
@@ -134,6 +171,12 @@ struct ProjectVMBaseStore: Sendable {
     private func slot(_ projectID: String) -> URL {
         let name = SHA256.hash(data: Data(projectID.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appendingPathComponent(name, isDirectory: true)
+    }
+
+    /// Where draft `draftID` keeps its copy of the playbook it was prepared with. Inside the draft's
+    /// bundle, so discarding or retiring the draft removes it, and saving copies only the disk.
+    func draftPlaybookDirectory(projectID: String, draftID: UUID) -> URL {
+        Self.draftURL(in: slot(projectID), id: draftID).appendingPathComponent("alas-playbook", isDirectory: true)
     }
 
     private static func readState(in slot: URL) throws -> State? {
@@ -219,24 +262,43 @@ struct ProjectVMBaseStore: Sendable {
             guard state.draft?.id == expected else { throw Failure.changed }
             let bundle: VMBundle
             let provenance: Provenance
-            let script: String?
+            let snapshot: VMPlaybookSnapshot?
             switch source {
             case .saved:
                 guard let base = state.base else { throw Failure.changed }
                 bundle = try baseBundle(base)
                 provenance = base.provenance
-                script = nil
-            case .shared(let source, let origin, let selectedScript):
+                snapshot = nil
+            case .shared(let source, let origin, let selected):
                 guard source.isSealed else { throw Failure.changed }
                 bundle = source
                 provenance = origin
-                script = selectedScript
+                snapshot = selected
             }
-            let draft = Draft(id: UUID(), createdAt: .now, provenance: provenance, script: script, setup: script == nil ? .ready : .pending)
+            let draft = Draft(
+                id: UUID(), createdAt: .now, provenance: provenance, playbook: snapshot?.playbook,
+                setup: snapshot == nil ? .ready : .pending)
             let destination = ProjectVMBaseStore.draftURL(in: slot, id: draft.id)
             try prepareSlot()
             try ProjectVMBaseStore.stageClone(guest, from: bundle, to: destination, identity: identity)
             do {
+                if let snapshot {
+                    let copy = destination.appendingPathComponent("alas-playbook", isDirectory: true)
+                    for path in snapshot.playbook.files {
+                        let target = copy.appendingPathComponent(path)
+                        try FileManager.default.createDirectory(
+                            at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                        try FileManager.default.copyItem(
+                            at: snapshot.source.appendingPathComponent(path).resolvingSymlinksInPath(), to: target)
+                    }
+                    // The snapshot's fingerprint was taken from the checkout earlier: keep only
+                    // the bytes it names.
+                    let copied = VMPlaybookResolver.resolve(
+                        directory: copy, checkout: nil, guest: guest, runnerTag: VMPlaybookPins.runnerTag)
+                    guard copied.playbook?.fingerprint == snapshot.playbook.fingerprint else {
+                        throw Failure.playbookChanged
+                    }
+                }
                 var next = state
                 next.draft = draft
                 try commit(next)
@@ -302,4 +364,10 @@ struct ProjectVMBaseStore: Sendable {
             state = next
         }
     }
+}
+
+/// A playbook as resolved from a checkout, for a draft to copy.
+struct VMPlaybookSnapshot {
+    let source: URL
+    let playbook: VMPlaybook
 }

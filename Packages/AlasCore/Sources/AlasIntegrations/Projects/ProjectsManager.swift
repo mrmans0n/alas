@@ -393,22 +393,18 @@ public final class ProjectsManager {
         copySettings(toRecordsLinkedTo: primaryId)
     }
 
-    /// Sets the project's worktree VM settings. Off is stored as nil, and so is
-    /// a blank guest setup script. Callers persist via `AppState.saveProjects()`.
-    /// Stores only what differs from the repo's `.alas/` defaults, so a later
-    /// change to the repo still reaches a project the user never overrode. A
-    /// blank script inherits the repo's.
-    public func setVMSettings(
-        projectId: String,
-        forNewWorktrees: Bool,
-        guestSetupScript: String,
-        repoForNewWorktrees: Bool? = nil,
-        repoGuestSetupScript: String? = nil
-    ) {
+    /// Sets whether new worktrees get a macOS VM. Stores only what differs from the repo's
+    /// `.alas/config.json`, so a later change to the repo still reaches a project the user never
+    /// overrode. Callers persist via `AppState.saveProjects()`.
+    public func setVMSettings(projectId: String, forNewWorktrees: Bool, repoForNewWorktrees: Bool? = nil) {
         guard let idx = projects.firstIndex(where: { $0.id == projectId }) else { return }
         projects[idx].vmForNewWorktrees = forNewWorktrees == (repoForNewWorktrees ?? false) ? nil : forNewWorktrees
-        let blank = guestSetupScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        projects[idx].vmGuestSetupScript = blank || guestSetupScript == repoGuestSetupScript ? nil : guestSetupScript
+    }
+
+    /// Forgets the per-user guest setup script once the user has moved it to a playbook.
+    public func dismissLegacyVMGuestSetupScript(projectId: String) {
+        guard let idx = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        projects[idx].vmGuestSetupScript = nil
     }
 
     public func ggWorktreeMode(projectId: String, worktreeId: String) -> GGWorktreeMode {

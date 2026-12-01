@@ -12,7 +12,7 @@ import SwiftUI
 /// - vm-setup: no VM yet, a base image to set up, setup under way, setup failed.
 /// - vm-stopped: stopped with disk and clean point, paused, stopped while customizing, running elsewhere.
 /// - vm-running: running (an agent driving, you driving), stopping, starting, no slot free.
-/// - vm-attention: callouts: setup stopped, manual steps, clean point and setup script failures, agent cards.
+/// - vm-attention: callouts: setup stopped, manual steps, clean point and playbook failures, agent cards.
 @MainActor
 enum DesignCaptureVM {
     static let targets: Set<String> = ["vm-setup", "vm-stopped", "vm-running", "vm-attention"]
@@ -192,9 +192,11 @@ enum DesignCaptureVM {
                     }
                     display
                 },
-                Cell("running: setup script failed") {
+                Cell("running: playbook failed") {
                     VMStatusBar(tone: .running, title: "Running", details: ["14.2 GB"]) { moreMenu() }
-                    VMCallout(message: VMTabScreen.setupFailureMessage(exitCode: 1)) {
+                    VMCallout(message: VMTabScreen.setupFailureMessage(VMSetupFailure(
+                        exitCode: 2, timedOut: false,
+                        summary: "fatal: [localhost]: FAILED! => {\"msg\": \"No package matching 'jqq' is available\"}"))) {
                         EmptyView()
                     } actions: {
                         AlasButton(title: "Run again", compact: true) {}
