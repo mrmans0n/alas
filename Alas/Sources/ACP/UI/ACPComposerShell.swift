@@ -250,6 +250,8 @@ struct ACPComposer: View {
     let openSkill: ((ACPPromptSuggestion) -> Void)?
     /// After the user stops the turn, so the session's delegated children stop too.
     let onStop: () -> Void
+    /// Pin and hide for the model chip; nil on a peer's composer.
+    let modelCuration: ModelCurationControls?
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -291,6 +293,7 @@ struct ACPComposer: View {
         onStackHeightChange: @escaping (CGFloat) -> Void = { _ in },
         openSkill: ((ACPPromptSuggestion) -> Void)? = nil,
         onStop: @escaping () -> Void = {},
+        modelCuration: ModelCurationControls? = nil,
         onSubmit: @escaping ACPComposerSubmitHandler
     ) {
         self.tailSpacerHeight = tailSpacerHeight
@@ -325,6 +328,7 @@ struct ACPComposer: View {
         self.recapCoordinator = recapCoordinator
         self.openSkill = openSkill
         self.onStop = onStop
+        self.modelCuration = modelCuration
     }
 
     var body: some View {
@@ -896,7 +900,8 @@ struct ACPComposer: View {
         ACPComposerChips(theme: theme, scale: scale, chipState: session.chipState,
                          configOptions: session.availableConfigOptions,
                          onSelect: { apply(spec: $0, selectedId: $1) },
-                         onConfigValue: { apply(configOptionId: $0, value: $1) })
+                         onConfigValue: { apply(configOptionId: $0, value: $1) },
+                         modelCuration: modelCuration)
     }
 
     private var autoRunToggle: some View {

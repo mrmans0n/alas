@@ -1201,7 +1201,8 @@ private struct ProjectDialog: View {
                         ),
                         modelCatalog: state.acpModelCatalog,
                         picksReviewer: true,
-                        previewOptions: { await state.previewACPAgentOptions(agentID: $0) }
+                        previewOptions: { await state.previewACPAgentOptions(agentID: $0) },
+                        modelCuration: { state.modelCurationControls(agentID: $0) }
                     )
                 }
                 VStack(alignment: .leading, spacing: 8) {

@@ -674,13 +674,16 @@ public struct AppConfig: Codable, Equatable, Sendable {
         public var chatFontSize: Int
         /// Material behind agent chat. `.none` keeps the opaque theme gradient.
         public var chatBackgroundMaterial: SidebarMaterialChoice
+        /// Each agent's Model Curation, by agent id. An agent without an
+        /// entry lists its models as it sends them.
+        public var modelCuration: [String: AgentModelCuration] = [:]
 
         public enum CodingKeys: String, CodingKey, Sendable {
             case builtinState, custom, registry, worktreeAutoLaunch, defaultLauncherMode,
-                 chatFontFamily, chatFontSize, chatBackgroundMaterial
+                 chatFontFamily, chatFontSize, chatBackgroundMaterial, modelCuration
         }
 
-        public init(builtinState: [String: BuiltinAgentState], custom: [AgentDefinition], registry: [ACPRegistryInstalledAgent] = [], worktreeAutoLaunch: WorktreeAutoLaunch, defaultLauncherMode: LauncherMode, chatFontFamily: String, chatFontSize: Int, chatBackgroundMaterial: SidebarMaterialChoice = .none) {
+        public init(builtinState: [String: BuiltinAgentState], custom: [AgentDefinition], registry: [ACPRegistryInstalledAgent] = [], worktreeAutoLaunch: WorktreeAutoLaunch, defaultLauncherMode: LauncherMode, chatFontFamily: String, chatFontSize: Int, chatBackgroundMaterial: SidebarMaterialChoice = .none, modelCuration: [String: AgentModelCuration] = [:]) {
             self.builtinState = builtinState
             self.custom = custom
             self.registry = registry
@@ -689,6 +692,7 @@ public struct AppConfig: Codable, Equatable, Sendable {
             self.chatFontFamily = chatFontFamily
             self.chatFontSize = chatFontSize
             self.chatBackgroundMaterial = chatBackgroundMaterial
+            self.modelCuration = modelCuration
         }
     }
 
@@ -1200,6 +1204,9 @@ extension AppConfig {
             let chatBackgroundMaterial = SidebarMaterialChoice.centerPaneMaterial(try? agentsContainer.decode(
                 SidebarMaterialChoice.self, forKey: .chatBackgroundMaterial
             ))
+            let modelCuration = (try? agentsContainer.decode(
+                [String: AgentModelCuration].self, forKey: .modelCuration
+            )) ?? [:]
             agents = Agents(
                 builtinState: state,
                 custom: custom,
@@ -1208,7 +1215,8 @@ extension AppConfig {
                 defaultLauncherMode: defaultMode,
                 chatFontFamily: chatFontFamily,
                 chatFontSize: chatFontSize,
-                chatBackgroundMaterial: chatBackgroundMaterial
+                chatBackgroundMaterial: chatBackgroundMaterial,
+                modelCuration: modelCuration
             )
         } else {
             agents = Agents(
