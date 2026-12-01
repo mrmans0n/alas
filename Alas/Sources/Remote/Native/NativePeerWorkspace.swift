@@ -91,13 +91,23 @@ struct NativePeerWorkspace: Equatable {
             return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
         }
 
-        /// `tabs` after the host's stash list changed: a stash diff follows its
-        /// stash to a new ref, and closes once the stash is gone.
-        static func followingStashes(_ tabs: [Self], listed: [GitStash]) -> [Self] {
-            tabs.compactMap { tab in
-                guard case .stashDiff(let file, let shown) = tab else { return tab }
-                return listed.first { $0.sha == shown.sha }.map { .stashDiff(file: file, stash: HostStashRef($0)) }
+        /// `tabs` and the `shown` document after the host's stash list changed:
+        /// a stash diff follows its stash to a new ref, and closes once the
+        /// stash is gone. A closed one that was shown hands over as `closing`
+        /// does, to a neighbour already following its own stash; nil shows
+        /// nothing.
+        static func followingStashes(
+            _ tabs: [Self], showing shown: Self?, listed: [GitStash]
+        ) -> (tabs: [Self], shown: Self?) {
+            func follow(_ tab: Self) -> Self? {
+                guard case .stashDiff(let file, let stash) = tab else { return tab }
+                return listed.first { $0.sha == stash.sha }.map { .stashDiff(file: file, stash: HostStashRef($0)) }
             }
+            let followed = tabs.compactMap(follow)
+            guard let shown else { return (followed, nil) }
+            if let kept = follow(shown) { return (followed, kept) }
+            guard let index = tabs.firstIndex(of: shown) else { return (followed, nil) }
+            return (followed, tabs[..<index].compactMap(follow).last ?? followed.first)
         }
 
         var path: String {

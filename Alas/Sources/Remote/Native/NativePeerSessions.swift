@@ -663,36 +663,19 @@ final class NativePeerSessions {
         }
     }
 
-    /// Points the open document's tab at `document`, as a stash diff follows
-    /// its stash to a new ref.
-    func retargetOpenDocument(to document: NativePeerWorkspace.Document) {
-        if let selection = selectedWorktree, let shown = workspace.document,
-           let index = documentTabsByWorktree[selection]?.firstIndex(of: shown) {
-            documentTabsByWorktree[selection]?[index] = document
-        }
-        open(document)
-    }
-
     /// Follows the host's stash list into the selected worktree's stash diff
-    /// tabs: the open one first, so a dropped stash hands over to its
-    /// neighbour, then the rest.
+    /// tabs and the open document, all at once, so a dropped stash hands over
+    /// to a neighbour already on its new ref.
     func followStashes(_ listed: [GitStash]) {
-        if case .stashDiff(let file, let shown)? = workspace.document {
-            if let stash = listed.first(where: { $0.sha == shown.sha }) {
-                if stash.ref != shown.ref { retargetOpenDocument(to: .stashDiff(file: file, stash: HostStashRef(stash))) }
-            } else {
-                closeOpenDocument()
-            }
+        let tabs = documentTabs
+        let shown = workspace.document
+        let followed = NativePeerWorkspace.Document.followingStashes(tabs, showing: shown, listed: listed)
+        if let selection = selectedWorktree, followed.tabs != tabs {
+            documentTabsByWorktree[selection] = followed.tabs.isEmpty ? nil : followed.tabs
         }
-        guard let selection = selectedWorktree, let tabs = documentTabsByWorktree[selection] else { return }
-        let followed = NativePeerWorkspace.Document.followingStashes(tabs, listed: listed)
-        if followed != tabs { documentTabsByWorktree[selection] = followed.isEmpty ? nil : followed }
-    }
-
-    /// Closes the open document, and its tab when it has one.
-    func closeOpenDocument() {
-        if let document = workspace.document, documentTabs.contains(document) {
-            closeDocumentTab(document)
+        guard followed.shown != shown else { return }
+        if let next = followed.shown {
+            open(next)
         } else {
             closeDocument()
         }

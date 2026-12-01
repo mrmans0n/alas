@@ -56,7 +56,23 @@ struct NativePeerWorkspaceTests {
             GitStash(ref: "stash@{0}", subject: "new", relativeTime: "now", sha: "new"),
             GitStash(ref: "stash@{1}", subject: "kept", relativeTime: "now", sha: "kept"),
         ]
-        #expect(Document.followingStashes(tabs, listed: listed) == [stashTab("stash@{1}", "kept"), file])
+        let followed = Document.followingStashes(tabs, showing: stashTab("stash@{0}", "kept"), listed: listed)
+        #expect(followed.tabs == [stashTab("stash@{1}", "kept"), file])
+        #expect(followed.shown == stashTab("stash@{1}", "kept"))
+    }
+
+    @Test func aDroppedShownStashHandsOverToItsNeighbourOnItsNewRef() {
+        typealias Document = NativePeerWorkspace.Document
+        func stashTab(_ ref: String, _ sha: String) -> Document {
+            .stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
+                       stash: HostStashRef(ref: ref, sha: sha))
+        }
+        // Dropping the newest stash moves the older one up to stash@{0}.
+        let tabs = [stashTab("stash@{1}", "older"), stashTab("stash@{0}", "newest")]
+        let listed = [GitStash(ref: "stash@{0}", subject: "older", relativeTime: "now", sha: "older")]
+        let followed = Document.followingStashes(tabs, showing: tabs[1], listed: listed)
+        #expect(followed.tabs == [stashTab("stash@{0}", "older")])
+        #expect(followed.shown == stashTab("stash@{0}", "older"))
     }
 
     @Test func commitFilesLoadOnceAndRetryAfterDisconnect() {
