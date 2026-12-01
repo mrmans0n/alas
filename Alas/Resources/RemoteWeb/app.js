@@ -6833,7 +6833,10 @@ let adapterInstallRequested = null;   // "<sessionId>\n<issue message>" while th
 
 function offersAdapterInstall(issue) {
   const session = listedSessions.get(currentSession);
-  return issue.kind === "needsSetup" && ["claude", "codex", "pi"].includes(session && session.agentId)
+  // Not for a session a gateway relays (`serverId`): the host relays the request only to a
+  // peer that serves it, and hello doesn't say which peers do, so the click could be dropped.
+  return issue.kind === "needsSetup" && !!session && !session.serverId
+    && ["claude", "codex", "pi"].includes(session.agentId)
     && activeCapabilities().includes("peerAdapterInstall.v1");
 }
 
