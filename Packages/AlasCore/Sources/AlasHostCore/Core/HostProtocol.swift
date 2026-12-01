@@ -214,6 +214,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case listStashes(worktree: WorktreeRef)
     /// The files of `stash`, as listed (`host.worktrees.stash.v1`).
     case stashFiles(worktree: WorktreeRef, stash: HostStashRef)
+    /// The worktree's branch against its upstream, from the remote-tracking
+    /// ref as last fetched; never fetches (`host.worktrees.upstream.v1`).
+    case upstreamStatus(worktree: WorktreeRef)
     /// One file's diff in `stash`, as listed (`host.worktrees.stash.v1`).
     case stashDiff(worktree: WorktreeRef, stash: HostStashRef, path: String)
     /// A commit as its editor shows it, named by its SHA (`host.worktrees.commitEdit.v1`).
@@ -634,6 +637,20 @@ public struct HostProviderReview: Codable, Equatable, Sendable {
     }
 }
 
+/// How far a worktree's branch is from its upstream, as a sidebar row shows it.
+public struct HostUpstreamStatus: Codable, Hashable, Sendable {
+    /// The remote-tracking ref, such as `origin/main`.
+    public var ref: String
+    public var ahead: Int
+    public var behind: Int
+
+    public init(ref: String, ahead: Int, behind: Int) {
+        self.ref = ref
+        self.ahead = ahead
+        self.behind = behind
+    }
+}
+
 /// A stash as a Mac saw it listed: the host acts on it only while `ref`
 /// still names `sha`.
 public struct HostStashRef: Codable, Hashable, Sendable {
@@ -838,6 +855,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case stashes(stashes: [GitStash])
     /// The answer to `stashFiles`.
     case stashFiles(files: [GitStashFile])
+    /// The answer to `upstreamStatus`: nil for a branch without an upstream.
+    case upstreamStatus(status: HostUpstreamStatus?)
     /// The answer to `stashDiff`.
     case diff(diff: HostDiff)
     /// The answer to `commitDetails`, its files capped as a commit's files read is.

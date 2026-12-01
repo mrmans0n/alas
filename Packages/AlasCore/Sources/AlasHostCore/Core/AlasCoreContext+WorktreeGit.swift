@@ -313,6 +313,13 @@ extension AlasCoreContext {
         try await GitService().stashes(worktreePath: worktree.path)
     }
 
+    /// The worktree's branch against its upstream, read without fetching.
+    func upstreamStatus(in worktree: Worktree) async throws -> HostUpstreamStatus? {
+        try await GitService().upstreamDivergence(worktreePath: worktree.path).map {
+            HostUpstreamStatus(ref: $0.upstreamRef, ahead: $0.ahead, behind: $0.behind)
+        }
+    }
+
     func stashFiles(_ stash: HostStashRef, in worktree: Worktree) async throws -> [GitStashFile] {
         try await GitService().stashFiles(worktreePath: worktree.path, stash: Self.listedStash(stash, at: worktree.path))
     }

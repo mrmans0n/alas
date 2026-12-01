@@ -526,6 +526,10 @@ public final class HostProtocolConnection {
         case .listStashes(let ref):
             // Reads, outside the gate as `readWorktree` is.
             return .stashes(stashes: try await host.core.stashes(in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesStashV1)))
+        case .upstreamStatus(let ref):
+            return .upstreamStatus(status: try await host.core.upstreamStatus(
+                in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesUpstreamV1)
+            ))
         case .stashFiles(let ref, let stash):
             return .stashFiles(files: try await host.core.stashFiles(
                 stash, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesStashV1)

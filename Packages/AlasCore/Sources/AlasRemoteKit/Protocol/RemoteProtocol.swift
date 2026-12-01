@@ -2045,6 +2045,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `listStashes`, `stashFiles`, `stashDiff` and the
     /// stash changes of `mutateWorktree`: only a headless host.
     public static let worktreesStashV1 = "host.worktrees.stash.v1"
+    /// Hosts that serve `upstreamStatus`, which a peer's main worktree row
+    /// shows as its ahead and behind counts. Only a headless host.
+    public static let worktreesUpstreamV1 = "host.worktrees.upstream.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.
