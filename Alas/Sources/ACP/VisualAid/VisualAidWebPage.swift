@@ -268,8 +268,10 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
     /// A full document drawn over the theme background draws its unstyled text in black. Before any of its
     /// own scripts or styles, this puts the theme variables and the theme's text colour first in `<head>`, in
     /// zero-specificity rules inside the earliest cascade layer, as iOS and RemoteWeb do: any rule of the
-    /// document's own wins, layered or not, and the root's children stay as written. Later theme changes
-    /// arrive through `pushTheme`, whose inline variables on the root outrank these.
+    /// document's own wins, layered or not, and the root's children stay as written. A document that paints
+    /// its own background but sets no text colour gets one that reads on it instead
+    /// (`RemoteVisualAidWebPolicy.readableTextFunction`). Later theme changes arrive through `pushTheme`,
+    /// whose inline variables on the root outrank these.
     private static func documentDefaultsScript(_ variables: [String: String]) -> String {
         let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
         let css = "@layer alas-defaults { :where(:root) { \(declarations) } :where(html) { color: var(--alas-text); } }"
@@ -279,11 +281,14 @@ final class VisualAidWebPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKSc
         // it does, ahead of anything the document put there.
         return """
         (() => {
+          \(RemoteVisualAidWebPolicy.readableTextFunction)
+          \(RemoteVisualAidWebPolicy.installReadableTextFunction)
           const style = document.createElement('style');
           style.textContent = \(literal);
           const place = () => {
             if (!document.head) return false;
             document.head.prepend(style);
+            alasInstallReadableText(style);
             return true;
           };
           if (place() || !document.documentElement) return;

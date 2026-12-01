@@ -132,6 +132,60 @@ public enum RemoteVisualAidWebPolicy: Sendable {
     })();
     """
 
+    /// JavaScript defining `alasReadableText(backgrounds, text)`: for a full document that paints an opaque
+    /// background but lets its text inherit the theme's colour from the root, near-black or near-white,
+    /// whichever reads better on that background, or null when the inherited colour already contrasts
+    /// enough (3:1) or the background is not one opaque colour. `backgrounds` are computed colours from the
+    /// innermost element out (body, then root); the first that paints anything decides. `visual-aid.js`
+    /// `readableText` is the same function for the web client.
+    public static let readableTextFunction = #"""
+    function alasReadableText(backgrounds, text) {
+      const parse = (value) => {
+        const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)\s*(?:[,/]\s*([\d.]+)(%?))?\s*\)$/.exec(value || "");
+        if (!m) return null;
+        const alpha = m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1);
+        return { rgb: [Number(m[1]), Number(m[2]), Number(m[3])], alpha };
+      };
+      const luminance = ([r, g, b]) => {
+        const linear = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+      };
+      const contrast = (a, b) => (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      const painted = backgrounds.map(parse).find((color) => color && color.alpha > 0);
+      if (!painted || painted.alpha < 1) return null;
+      const background = luminance(painted.rgb);
+      const inherited = parse(text);
+      if (inherited && contrast(luminance(inherited.rgb), background) >= 3) return null;
+      return contrast(0, background) >= contrast(1, background) ? "#111111" : "#f5f5f5";
+    }
+    """#
+
+    /// JavaScript defining `alasInstallReadableText(defaults)`, run where `readableTextFunction` is defined,
+    /// with the document-defaults `<style>` once it is placed: a second style after it, in the same
+    /// zero-specificity layer, carries `alasReadableText`'s colour for the root, so any colour rule of the
+    /// document's own still wins. It checks once the document's styles apply and again whenever the root's
+    /// inline style or class changes, which is how a theme push arrives. `visual-aid.js`
+    /// `installReadableText` is the same for the web client.
+    public static let installReadableTextFunction = #"""
+    function alasInstallReadableText(defaults) {
+      const override = document.createElement("style");
+      defaults.after(override);
+      const check = () => {
+        override.textContent = "";
+        const root = document.documentElement;
+        const body = document.body;
+        const color = alasReadableText(
+          [body ? getComputedStyle(body).backgroundColor : "", getComputedStyle(root).backgroundColor],
+          getComputedStyle(body || root).color);
+        if (color) override.textContent = `@layer alas-defaults { :where(html) { color: ${color}; } }`;
+      };
+      document.addEventListener("DOMContentLoaded", check);
+      addEventListener("load", check);
+      new MutationObserver(check).observe(document.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+      if (document.readyState !== "loading") check();
+    }
+    """#
+
     /// The height a visual's surface takes for the content it reports: cards cap at `maxCardHeight` and
     /// scroll inside, embedded visuals grow with the transcript up to `maxEmbeddedHeight`.
     public static func contentHeight(forContentHeight height: Double, presentation: ACPVisualAid.Presentation) -> Double {
