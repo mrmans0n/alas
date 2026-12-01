@@ -10876,6 +10876,19 @@ extension ACPSessionManager {
         remoteHost ?? (usesRemoteHostRegistry ? RemoteHostRegistry.shared.host(forPath: worktreePath) : nil)
     }
 
+    /// Checks the agent's setup for a session no attach has started, as an
+    /// attach would, so a viewer that loads it without prompting still learns
+    /// that its adapter is missing. A session an attach has reached since is
+    /// left to it.
+    public func checkSetupBeforeAttach(sessionId: ACPSession.ID) async {
+        guard !isDisposed, let session = sessions[sessionId], session.agentState == .idle,
+              case .checking = session.setupState, let spec = ACPLaunchCatalog.spec(for: session.agentId) else { return }
+        let setup = await evaluateSetup(for: launchSpecTransformer(spec, !session.readOnlyRestricted))
+        guard !isDisposed, sessions[sessionId] === session, session.agentState == .idle,
+              case .checking = session.setupState, setup != .ready else { return }
+        session.setupState = setup.sessionSetupState
+    }
+
     private func evaluateSetup(for spec: ACPLaunchSpec) async -> ACPSetupResult {
         guard let host = effectiveRemoteHost() else {
             return await setupEvaluator(spec)

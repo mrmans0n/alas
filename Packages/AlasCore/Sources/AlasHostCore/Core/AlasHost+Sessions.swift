@@ -246,6 +246,9 @@ extension SessionsAPI {
         guard let session = manager.liveSession(for: sessionID), session.hydrationState == .ready else {
             throw SessionRefusal.notFound
         }
+        // Nothing attaches a session read back from its store until it is
+        // prompted, so a follower would not hear that its adapter is missing.
+        Task { await manager.checkSetupBeforeAttach(sessionId: sessionID) }
     }
 
     /// A tool call's full output, which a loaded transcript keeps only for

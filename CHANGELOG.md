@@ -12,11 +12,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Artifacts on iPhone, the web and paired Macs.** An artifact card in a session transcript now opens the artifact on iPhone, in the web client and in a paired Mac's transcript when the host supports it: HTML in the visual-aid sandbox, Markdown rendered, images as images, and anything else by title and size. Versions over 4 MiB ask you to open them on the Mac. A full HTML document without styles of its own now reads in the theme's text color everywhere.
 - **Artifacts on Machines.** Agents and terminals on a Machine or an SSH Workspace Checkout get `$ALAS_ARTIFACTS_DIR` and can publish artifacts like local ones, up to 512 KiB a version. The Artifacts rail lists a Machine's folder when it is shown and after each publish, with a Refresh button, and supports Keep and Delete there too.
 - **Project Linux VM bases.** Project Settings › Worktree VMs now has **Customize Linux base…**, which works like the macOS one. Set up an Ubuntu draft VM, save it, and new Linux worktree VMs and Reset from scratch clone it without running the guest setup script. Alas powers the draft off itself before saving, clearing its machine ID and SSH host keys so clones don't share them. An agent that asks for a Linux VM in a worktree without one gets a clone of the saved base.
+- **Update a host from the web.** A headless host installed with Homebrew or the Linux tarball can now be updated from the web client and Alas Lite: open the server's **⋯** menu in Settings and choose **Update host**. The menu also shows the host's alas-host version.
 
 ### 🐛 Fixes
 
 - **Former Workspaces keep their identity.** Deleting a Workspace now records it on the surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts instead of being split per checkout.
 - **Readable artifacts on their own background.** A full HTML document that paints its own background but sets no text color now gets dark or light text that reads on it, instead of the theme's, on the Mac, iPhone and the web.
+- **Linux hosts update without crashing.** A Linux alas-host no longer aborts while downloading its update. Every HTTP fetch it made opened and tore down its own connection pool, and Linux's networking crashed when the next fetch started during that teardown.
+- **A missing adapter is reported after a restart.** A session whose agent adapter isn't installed now says so as soon as the phone or web client opens it, after a host restart or reconnect too, instead of only once a prompt fails.
 - **Folder projects stay out of git.** Starting a session or terminal in a folder project no longer adds `.alas/artifacts/` to the `info/exclude` of a repository at its root.
 
 ## [0.24.13] - 2026-12-01

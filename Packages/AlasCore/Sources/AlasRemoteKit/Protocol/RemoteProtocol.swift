@@ -2089,8 +2089,8 @@ public enum HostProtocolCapability: Sendable {
     /// it serves them on that link, and then serves `v1`, `eventsV1` and
     /// `delegationV1` there too: it never sends that host a `hello` to say so.
     public static let delegationReverseV1 = "host.delegation.reverse.v1"
-    /// Advertised by a headless host that can upgrade itself through
-    /// Homebrew: it serves `updateHost`.
+    /// Advertised by a headless host that can upgrade itself, through
+    /// Homebrew or from the Linux tarball's latest release: it serves `updateHost`.
     public static let updateV1 = "host.update.v1"
     /// Hosts that serve `shepherdSession`.
     public static let shepherdsV1 = "host.shepherds.v1"

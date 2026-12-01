@@ -51,7 +51,8 @@ curl -fsSL https://github.com/mrmans0n/alas/releases/latest/download/install-ala
 It unpacks the latest release into `~/.local/opt/alas-host`, links
 `alas-host` into `~/.local/bin`, starts it as a systemd user service and
 enables lingering so it keeps serving while you are logged out. Rerun it to
-upgrade. `ALAS_HOST_VERSION=<version>` installs a given release and
+upgrade, or choose **Update host** in the **⋯** menu of the host in the web
+client's Settings or on a paired Mac. `ALAS_HOST_VERSION=<version>` installs a given release and
 `ALAS_HOST_TARBALL=<path>` a tarball you already have.
 
 To install by hand instead:
@@ -141,7 +142,9 @@ host (ending its running sessions), and **Host log**, which shows the end of its
 log.
 
 Any paired host that runs from the `alas-host` or `alas` cask as its launch
-agent also shows **Update host** while it is online, set up over SSH or not.
+agent, or from the Linux tarball as its systemd service, also shows **Update
+host** while it is online, set up over SSH or not. The web client offers it too,
+in the **⋯** menu of the server it is connected to.
 The host finishes `brew upgrade --cask` before stopping, so replacing its
 executable cannot interrupt installation. Standalone `alas-host` installs and
 updates over SSH or a peer verify and authorize the release as above. On macOS, an
