@@ -58,11 +58,12 @@ struct RemoteVisualMCPBridgeTests {
     }
 
     @Test(
-        "PR tools need both a helper that relays them and a session that can use them",
+        "a helper whose relay gives up early serves visual_show alone; artifacts join otherwise, and PR tools when the session can use them",
         arguments: [
             (true, true, BuiltInMCPToolScope.remote),
-            (true, false, .visualOnly),
+            (true, false, .visualAndArtifacts),
             (false, true, .visualOnly),
+            (false, false, .visualOnly),
         ]
     )
     func routeToolScope(helperRelaysPRTools: Bool, allowsPRTools: Bool, expected: BuiltInMCPToolScope) {

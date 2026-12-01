@@ -182,14 +182,18 @@ enum McpMode {
 /// `alas mcp` runs the stdio MCP server; `alas mcp --http [--port <n>]
 /// [--exit-with-parent]` runs the same server over localhost HTTP;
 /// `alas mcp --visual-only` runs the stdio server exposing only
-/// `visual_show`, and `alas mcp --remote` adds `pr_create`/`pr_status`; both
-/// back the SSH session relay. Anything else falls through to the normal
-/// parser, which rejects it with usage text.
+/// `visual_show`, `alas mcp --visual-artifacts` adds `artifact_publish`, and
+/// `alas mcp --remote` adds `pr_create`/`pr_status` too; all three back the
+/// SSH session relay. Anything else falls through to the normal parser,
+/// which rejects it with usage text.
 fn mcp_mode(args: &[String]) -> Option<McpMode> {
     match args {
         [only] if only == "mcp" => Some(McpMode::Stdio),
         [first, second] if first == "mcp" && second == "--visual-only" => {
             Some(McpMode::Relay(mcp::RelayScope::Visual))
+        }
+        [first, second] if first == "mcp" && second == "--visual-artifacts" => {
+            Some(McpMode::Relay(mcp::RelayScope::VisualArtifacts))
         }
         [first, second] if first == "mcp" && second == "--remote" => {
             Some(McpMode::Relay(mcp::RelayScope::Remote))
@@ -310,6 +314,10 @@ mod tests {
         assert_eq!(
             mcp_mode(&["mcp".into(), "--visual-only".into()]),
             Some(McpMode::Relay(mcp::RelayScope::Visual))
+        );
+        assert_eq!(
+            mcp_mode(&["mcp".into(), "--visual-artifacts".into()]),
+            Some(McpMode::Relay(mcp::RelayScope::VisualArtifacts))
         );
         assert_eq!(
             mcp_mode(&["mcp".into(), "--remote".into()]),

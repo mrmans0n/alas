@@ -311,14 +311,21 @@ public enum ACPMCPPromptPreamble: Sendable {
                 + "The user's answer arrives as their next prompt. No other Alas tools are "
                 + "available in this session.")
             lines.append(visualPolicy(tool: "visual_show"))
+        } else if builtInTools == .visualAndArtifacts {
+            lines.append("The MCP server \"\(builtInServerName)\" (built-in) provides visual_show (show an HTML visual, "
+                + "such as a diagram, comparison, or chart, in this session's transcript as part of your "
+                + "reply, optionally with a question, before your final reply; the user's answer arrives "
+                + "as their next prompt) and \(remoteArtifactPublishDescription). No other Alas tools are "
+                + "available in this session.")
+            lines.append(visualPolicy(tool: "visual_show"))
         } else if builtInTools == .remote {
             lines.append("The MCP server \"\(builtInServerName)\" (built-in) provides visual_show (show an HTML visual, "
                 + "such as a diagram, comparison, or chart, in this session's transcript as part of your "
                 + "reply, optionally with a question, before your final reply; the user's answer arrives "
-                + "as their next prompt) and pr_create/pr_status (open a PR/MR for this worktree's branch "
-                + "and have Alas watch it until it merges; offer pr_create when you've finished a change "
-                + "the user will want reviewed, and call it only after the user agrees or asks). No other "
-                + "Alas tools are available in this session.")
+                + "as their next prompt), \(remoteArtifactPublishDescription), and pr_create/pr_status "
+                + "(open a PR/MR for this worktree's branch and have Alas watch it until it merges; offer "
+                + "pr_create when you've finished a change the user will want reviewed, and call it only "
+                + "after the user agrees or asks). No other Alas tools are available in this session.")
             lines.append(visualPolicy(tool: "visual_show"))
         } else if builtInTools == .full {
             let sessionTools = isPeerChild
@@ -623,6 +630,12 @@ public enum ACPMCPPromptPreamble: Sendable {
         lines.append("</alas-workspace-context>")
         return lines.joined(separator: "\n")
     }
+
+    /// `artifact_publish` as a relayed built-in describes it.
+    private static let remoteArtifactPublishDescription =
+        "artifact_publish (publish a file from this session's artifacts folder, $ALAS_ARTIFACTS_DIR, "
+            + "as an artifact the user can reopen in Alas; publishing the same path with changed content "
+            + "adds a version)"
 
     /// When to reach for a visual. Mirrors the server instructions and tool
     /// description in AlasCLI/crates/alas/src/mcp.rs; keep them in sync.

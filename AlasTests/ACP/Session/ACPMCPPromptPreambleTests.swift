@@ -96,7 +96,8 @@ struct ACPMCPPromptPreambleTests {
         "a relayed built-in names its tools and offers no other Alas tool, CLI fallback, or delegation route",
         arguments: [
             (BuiltInMCPToolScope.visualOnly, ["visual_show"]),
-            (BuiltInMCPToolScope.remote, ["visual_show", "pr_create", "pr_status"]),
+            (BuiltInMCPToolScope.visualAndArtifacts, ["visual_show", "artifact_publish"]),
+            (BuiltInMCPToolScope.remote, ["visual_show", "artifact_publish", "pr_create", "pr_status"]),
         ]
     )
     func relayedBuiltIn(scope: BuiltInMCPToolScope, tools: [String]) throws {

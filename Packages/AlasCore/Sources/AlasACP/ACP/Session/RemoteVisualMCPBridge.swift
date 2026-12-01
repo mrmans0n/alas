@@ -80,11 +80,13 @@ public actor RemoteVisualMCPBridge {
         self.onRegistration = onRegistration
     }
 
-    /// The tools a route serves: the PR shepherd tools join `visual_show` only
-    /// when the helper's relay waits long enough for them and the session can
-    /// use them (Workspace Checkouts cannot).
+    /// The tools a route serves. A helper whose relay gives up early serves
+    /// `visual_show` alone; otherwise `artifact_publish` joins it, and the PR
+    /// shepherd tools too when the session can use them (Workspace Checkouts
+    /// cannot).
     public static func toolScope(helperRelaysPRTools: Bool, allowsPRTools: Bool) -> BuiltInMCPToolScope {
-        helperRelaysPRTools && allowsPRTools ? .remote : .visualOnly
+        guard helperRelaysPRTools else { return .visualOnly }
+        return allowsPRTools ? .remote : .visualAndArtifacts
     }
 
     /// Opens a fenced route on the helper and starts serving it, with a
