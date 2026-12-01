@@ -1,0 +1,12 @@
+{
+  "version": "0.24.13",
+  "headline": {
+    "title": "Alas Lite for Linux",
+    "body": "Install Alas Lite as an AppImage or .deb to open a headless Alas host in its own Linux desktop window."
+  },
+  "also": [
+    {
+      "title": "Publish, Browse, and Keep Artifacts"
+    }
+  ]
+}
