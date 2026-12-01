@@ -218,6 +218,15 @@ struct VMPlaybookRunnerTests {
     @Test func stopEndsTheRunAndEverythingItStarted() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let run = try stageLauncher(playbookBody: "echo started; sleep 300")
+        let pgidFile = run.appendingPathComponent("pgid")
+        // Whatever happens below, never leave the run's `sleep 300` behind.
+        defer {
+            if let text = try? String(contentsOf: pgidFile, encoding: .utf8),
+               let group = Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)),
+               group > 1, group != getpgrp() {
+                kill(-group, SIGKILL)
+            }
+        }
         _ = await helperRun("/bin/sh '\(run.path)/provision.sh' start")
         let log = run.appendingPathComponent("log")
         let deadline = Date().addingTimeInterval(20)
@@ -225,12 +234,10 @@ struct VMPlaybookRunnerTests {
             guard Date() < deadline else { Issue.record("The run never started"); return }
             await Task.yield()
         }
-        let pgid = try String(contentsOf: run.appendingPathComponent("pgid"), encoding: .utf8)
+        let pgid = try String(contentsOf: pgidFile, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let group = try #require(Int32(pgid))
         try #require(group > 1 && group != getpgrp())
-        // Whatever happens below, never leave the run's `sleep 300` behind.
-        defer { kill(-group, SIGKILL) }
 
         let stop = await helperRun("/bin/sh '\(run.path)/provision.sh' stop")
 
