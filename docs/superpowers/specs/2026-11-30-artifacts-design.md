@@ -96,7 +96,8 @@ For a git owner, Alas appends `.alas/artifacts/` to the worktree's
 `info/exclude` when a session or terminal starts, with
 `GitIgnoreService.appendIgnore` and the `git rev-parse --git-path
 info/exclude` resolution already used for `.pi/`. A failure is ignored, as it
-is there.
+is there. A folder project runs no git, so it never gets the entry, even when
+its folder is a repository's root.
 
 For a Workspace Checkout the folder sits at the checkout root, outside the
 member repositories, so nothing is excluded. Its
@@ -326,8 +327,12 @@ would draw black text over a dark theme. Wherever a client draws a full
 document over the theme background, it puts
 `@layer alas-defaults { :where(html) { color: var(--alas-text); } }` first
 in the document's head: the earliest layer and no specificity, so any rule
-of the document wins, layered or not. A document that sets a light
-background but no text color gets the theme's text color on it.
+of the document wins, layered or not. A document that paints its own opaque
+background but leaves its text to inherit gets, in the same layer, near-black
+or near-white text when the theme's text color reads below 3:1 on that
+background (`RemoteVisualAidWebPolicy.readableTextFunction`, and
+`readableText` in `visual-aid.js`). It checks once the document's styles
+apply and again after each theme push.
 
 ## Claude Code's Artifact tool
 

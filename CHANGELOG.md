@@ -15,6 +15,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 🐛 Fixes
 
 - **Former Workspaces keep their identity.** Deleting a Workspace now records it on the surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts instead of being split per checkout.
+- **Readable artifacts on their own background.** A full HTML document that paints its own background but sets no text color now gets dark or light text that reads on it, instead of the theme's, on the Mac, iPhone and the web.
+- **Folder projects stay out of git.** Starting a session or terminal in a folder project no longer adds `.alas/artifacts/` to the `info/exclude` of a repository at its root.
 
 ## [0.24.13] - 2026-12-01
 
