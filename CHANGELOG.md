@@ -6,16 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.13] - 2026-12-01
+
 ### ✨ Features
 
-- **Artifacts.** An agent can publish a file from its session's artifacts folder (`$ALAS_ARTIFACTS_DIR`, the `.alas/artifacts` folder of the worktree or Workspace Checkout) with `artifact_publish` or `alas artifact publish`. Publishing the same file again with changed content adds a version (unchanged content keeps the current one), shown as a transcript card that opens a tab with a version picker and a source view.
-- **Artifacts rail.** A new Artifacts tab in the right rail lists the published and unpublished files of a local worktree's or Workspace Checkout's artifacts folder as agents write them, marks published files edited on disk, and can publish, reveal or delete them (deleted files go to the Trash). The artifact tab can also show the file as it is on disk.
-- **Keep artifacts.** Keep an artifact from its rail row or its tab so it outlives its worktree or Workspace Checkout. Deleting a worktree or forgetting a checkout now deletes its other artifacts, and the rail's Kept section lists the kept artifacts of the whole Project or Workspace, including ones from worktrees that are gone. The artifact tab can save a copy of what it shows, open it in the browser (HTML) or its default app, or copy its source.
-- **Alas Lite for Linux desktops.** Releases now include Alas Lite, an AppImage and a `.deb` (x64 and arm64) that opens a headless host's web client in their own window, with native menus, a spelling-aware context menu, links in the default browser, a remembered window size, and notifications even from a plain-http LAN host.
+- **Artifacts.** Publish files from a session's artifacts folder as versioned transcript cards, browse published and working copies in the right rail, and keep or export artifacts beyond the lifetime of their worktree or Workspace Checkout ([#2847](https://github.com/mrmans0n/alas/pull/2847), [#2850](https://github.com/mrmans0n/alas/pull/2850), [#2856](https://github.com/mrmans0n/alas/pull/2856)).
+- **Alas Lite for Linux desktops.** Releases now include Alas Lite, an Electron AppImage and `.deb` that opens a headless host's web client in its own desktop window ([#2855](https://github.com/mrmans0n/alas/pull/2855)).
+- **Full worktree operations on the web.** Archive or delete a session's worktree, rename its branch, add or remove projects, control run scripts and their console, and merge or rebase with conflict resolution and continue, skip, or abort controls ([#2848](https://github.com/mrmans0n/alas/pull/2848), [#2852](https://github.com/mrmans0n/alas/pull/2852), [#2853](https://github.com/mrmans0n/alas/pull/2853)).
+- **Faster remote prompts.** Phone and web transcripts show sent prompts before the host echoes them, prompts sent to busy sessions appear pending in the queue, and iPhone lists offline Macs alongside their worktrees instead of in a floating banner ([#2840](https://github.com/mrmans0n/alas/pull/2840), [#2841](https://github.com/mrmans0n/alas/pull/2841), [#2843](https://github.com/mrmans0n/alas/pull/2843), [#2846](https://github.com/mrmans0n/alas/pull/2846)).
+- **Peer workspace parity.** Peer tabs, sidebar rows, Changes, project controls, collapsed rollups, and diff headers now more closely match local worktrees ([#2854](https://github.com/mrmans0n/alas/pull/2854), [#2857](https://github.com/mrmans0n/alas/pull/2857)).
+- **Smarter composer and workflow feedback.** Narrow the web `@` picker to files, symbols, or sessions; autocomplete pull request, merge request, and issue references; show workflow phases and agents under their tool call; and recognize speed configuration as fast mode ([#2833](https://github.com/mrmans0n/alas/pull/2833), [#2835](https://github.com/mrmans0n/alas/pull/2835), [#2845](https://github.com/mrmans0n/alas/pull/2845), [#2851](https://github.com/mrmans0n/alas/pull/2851)).
+- **Python environments.** Select a Python virtual environment per workspace for language-server features ([#2837](https://github.com/mrmans0n/alas/pull/2837)).
 
 ### 🐛 Fixes
 
-- **Agent adapters install with a distro's npm.** When npm can't write its global folder, as with Debian's or Ubuntu's Node.js, installing a Claude, Codex or Pi adapter now sets npm's prefix to `~/.local` and installs there, instead of failing with `EACCES`. Install errors no longer include npm's stack trace.
+- **Linux setup.** Alas Lite starts on stock Ubuntu and can relaunch for a LAN host, Linux guests no longer start a screen locker, and agent adapters fall back to `~/.local` when npm cannot write its global prefix ([#2858](https://github.com/mrmans0n/alas/pull/2858), [#2859](https://github.com/mrmans0n/alas/pull/2859), [#2866](https://github.com/mrmans0n/alas/pull/2866)).
+- **Remote side questions and forks.** Copy failures now explain why the conversation could not be copied, and phone views show only a side question's own answer ([#2834](https://github.com/mrmans0n/alas/pull/2834), [#2842](https://github.com/mrmans0n/alas/pull/2842)).
+- **Language-server roots.** LSP servers receive the project root as a workspace folder ([#2836](https://github.com/mrmans0n/alas/pull/2836)).
+- **Window and rail layout.** The green traffic-light control enters full screen, and rail stages remain tall enough for their button gutter ([#2844](https://github.com/mrmans0n/alas/pull/2844), [#2849](https://github.com/mrmans0n/alas/pull/2849)).
 
 ## [0.24.12] - 2026-11-30
 
