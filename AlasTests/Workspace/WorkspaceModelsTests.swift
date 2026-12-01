@@ -119,6 +119,8 @@ struct WorkspaceModelsTests {
 
         let checkout = try #require(JSONDecoder.workspace.decode(WorkspaceStateFile.self, from: data).checkouts.first)
 
+        #expect(checkout.workspaceID == nil)
+        #expect(checkout.formerWorkspaceID == nil)
         #expect(checkout.operation == .idle)
         #expect(checkout.diagnostics.isEmpty)
         #expect(checkout.workItems.isEmpty)
@@ -149,6 +151,7 @@ struct WorkspaceModelsTests {
         let state = WorkspaceStateFile(checkouts: [
             WorkspaceCheckout(
                 workspaceID: nil,
+                formerWorkspaceID: UUID(uuidString: "55555555-5555-5555-5555-555555555555")!,
                 fallbackWorkspaceName: "Release train",
                 executionLocation: .local,
                 branch: "release/1.0",

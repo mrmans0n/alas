@@ -167,9 +167,9 @@ ones to the kept area of their scope:
 
 - a worktree's scope is its Project, or the primary Project when the
   worktree's Project is a Linked Project;
-- a Workspace Checkout's scope is its Workspace. A checkout whose Workspace
-  was deleted no longer records the Workspace id, so its scope is the
-  checkout itself until a Former Workspace retains that id.
+- a Workspace Checkout's scope is its Workspace. A Former Workspace checkout
+  keeps its source Workspace's scope; only a checkout that became former
+  before Alas recorded that id falls back to the checkout itself.
 
 The kept area of a scope holds one ordinary store per gone owner, at
 `artifacts/kept/<scope>/<owner key>/`, with an `origin.json` naming the

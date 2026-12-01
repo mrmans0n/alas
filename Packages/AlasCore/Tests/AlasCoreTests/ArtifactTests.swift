@@ -1072,7 +1072,7 @@ private final class HashCounter: @unchecked Sendable {
 
 @Suite struct ArtifactScopeTests {
     enum Owner: CaseIterable {
-        case project, linkedProject, checkoutWithAWorkspace, checkoutWithoutOne
+        case project, linkedProject, checkoutWithAWorkspace, checkoutOfAFormerWorkspace, checkoutWithoutOne
     }
 
     static let workspaceID = UUID(uuidString: "AAAAAAAA-0000-0000-0000-000000000001")!
@@ -1080,9 +1080,10 @@ private final class HashCounter: @unchecked Sendable {
 
     @Test(arguments: Owner.allCases)
     func scopes(_ owner: Owner) {
-        func checkout(workspaceID: UUID?) -> WorkspaceCheckout {
+        func checkout(workspaceID: UUID?, formerWorkspaceID: UUID? = nil) -> WorkspaceCheckout {
             WorkspaceCheckout(
-                id: Self.checkoutID, workspaceID: workspaceID, fallbackWorkspaceName: "w", executionLocation: .local,
+                id: Self.checkoutID, workspaceID: workspaceID, formerWorkspaceID: formerWorkspaceID,
+                fallbackWorkspaceName: "w", executionLocation: .local,
                 branch: "b", rootPath: "/srv/w", members: [])
         }
         var project = ProjectConfig(id: "p2", name: "p2", path: "/srv/p2", color: "blue", addedAt: .distantPast)
@@ -1096,6 +1097,9 @@ private final class HashCounter: @unchecked Sendable {
             }()
         case .checkoutWithAWorkspace:
             (.of(checkout: checkout(workspaceID: Self.workspaceID)), .workspace(Self.workspaceID),
+             "workspace-aaaaaaaa-0000-0000-0000-000000000001")
+        case .checkoutOfAFormerWorkspace:
+            (.of(checkout: checkout(workspaceID: nil, formerWorkspaceID: Self.workspaceID)), .workspace(Self.workspaceID),
              "workspace-aaaaaaaa-0000-0000-0000-000000000001")
         case .checkoutWithoutOne:
             (.of(checkout: checkout(workspaceID: nil)), .checkout(Self.checkoutID),
