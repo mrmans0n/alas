@@ -576,6 +576,10 @@ public struct WorkspaceCheckoutConfigurationSnapshot: Codable, Equatable, Sendab
 public struct WorkspaceCheckout: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var workspaceID: UUID?
+    /// The Workspace this checkout belonged to once that Workspace was deleted;
+    /// `workspaceID` is then nil. Nil for checkouts that became former before
+    /// this was recorded.
+    public var formerWorkspaceID: UUID?
     public var fallbackWorkspaceName: String
     public var executionLocation: ExecutionLocation
     public var branch: String
@@ -594,6 +598,7 @@ public struct WorkspaceCheckout: Codable, Equatable, Identifiable, Sendable {
     public init(
         id: UUID = UUID(),
         workspaceID: UUID?,
+        formerWorkspaceID: UUID? = nil,
         fallbackWorkspaceName: String,
         executionLocation: ExecutionLocation,
         branch: String,
@@ -609,6 +614,7 @@ public struct WorkspaceCheckout: Codable, Equatable, Identifiable, Sendable {
     ) {
         self.id = id
         self.workspaceID = workspaceID
+        self.formerWorkspaceID = formerWorkspaceID
         self.fallbackWorkspaceName = fallbackWorkspaceName
         self.executionLocation = executionLocation.normalized
         self.branch = branch
@@ -624,7 +630,7 @@ public struct WorkspaceCheckout: Codable, Equatable, Identifiable, Sendable {
     }
 
     public enum CodingKeys: String, CodingKey, Sendable {
-        case id, workspaceID, fallbackWorkspaceName, executionLocation, branch, rootPath
+        case id, workspaceID, formerWorkspaceID, fallbackWorkspaceName, executionLocation, branch, rootPath
         case createdAt, archivedAt, operation, members, diagnostics, workItems, configurationSnapshot, stopAfterCurrentOperations
     }
 
@@ -632,6 +638,7 @@ public struct WorkspaceCheckout: Codable, Equatable, Identifiable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(UUID.self, forKey: .id)
         workspaceID = try container.decodeIfPresent(UUID.self, forKey: .workspaceID)
+        formerWorkspaceID = try container.decodeIfPresent(UUID.self, forKey: .formerWorkspaceID)
         fallbackWorkspaceName = try container.decode(String.self, forKey: .fallbackWorkspaceName)
         executionLocation = try container.decode(ExecutionLocation.self, forKey: .executionLocation).normalized
         branch = try container.decode(String.self, forKey: .branch)

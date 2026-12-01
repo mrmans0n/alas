@@ -7,7 +7,7 @@ public enum ArtifactScope: Hashable, Sendable {
     /// A primary Project id.
     case project(String)
     case workspace(UUID)
-    /// A checkout with no Workspace.
+    /// A checkout with no Workspace, current or former.
     case checkout(UUID)
 
     /// The scope's directory under `artifacts/kept/`.
@@ -24,9 +24,10 @@ public enum ArtifactScope: Hashable, Sendable {
         .project(project.linkedProjectId ?? project.id)
     }
 
-    /// A checkout of a deleted Workspace no longer names it, so it is its own scope.
+    /// A checkout of a deleted Workspace keeps that Workspace's scope; one that
+    /// became former before the id was recorded is its own scope.
     public static func of(checkout: WorkspaceCheckout) -> ArtifactScope {
-        checkout.workspaceID.map(ArtifactScope.workspace) ?? .checkout(checkout.id)
+        (checkout.workspaceID ?? checkout.formerWorkspaceID).map(ArtifactScope.workspace) ?? .checkout(checkout.id)
     }
 }
 
