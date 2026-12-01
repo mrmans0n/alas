@@ -75,4 +75,17 @@ struct RemoteTerminalScriptTests {
         #expect(!direct.contains("ALAS_HOOK_EVENT_FILE"))
         #expect(RemoteTerminalScript.hookMailboxPath(sessionID: "../unsafe") == nil)
     }
+
+    @Test func attachScriptExportsTheArtifactsFolderAndNoOtherAlasKey() {
+        let script = RemoteTerminalScript.attachScript(
+            worktreePath: "/srv/repo", sessionName: "alas-demo",
+            useZmx: true, startupSuffix: nil,
+            environment: [
+                "ALAS_ARTIFACTS_DIR": "/srv/repo/.alas/artifacts",
+                "ALAS_SOCKET_PATH": "/tmp/alas.sock",
+            ]
+        )
+        #expect(script.hasPrefix("export ALAS_ARTIFACTS_DIR='/srv/repo/.alas/artifacts'; cd '/srv/repo' || exit; "))
+        #expect(!script.contains("ALAS_SOCKET_PATH"))
+    }
 }

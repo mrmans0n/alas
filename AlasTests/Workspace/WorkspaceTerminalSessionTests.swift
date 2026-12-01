@@ -49,7 +49,7 @@ struct WorkspaceTerminalSessionTests {
         #expect(launch.environment["ALAS_WORKTREE"] == nil)
     }
 
-    @Test func sshCheckoutLaunchHasNoArtifactsFolder() {
+    @Test func sshCheckoutLaunchHasItsArtifactsFolderOnTheMachine() {
         let context = WorkspaceTerminalContext(
             checkoutID: checkoutID,
             executionLocation: .ssh("build-host"),
@@ -59,7 +59,7 @@ struct WorkspaceTerminalSessionTests {
         )
         let launch = TerminalService.checkoutLaunchContext(context: context, leafID: "leaf")
 
-        #expect(launch.environment["ALAS_ARTIFACTS_DIR"] == nil)
+        #expect(launch.environment["ALAS_ARTIFACTS_DIR"] == "/work/checkout/.alas/artifacts")
     }
 
     @Test func localCheckoutTerminalInjectsCliSocketAndSessionEnvironment() throws {

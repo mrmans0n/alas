@@ -78,16 +78,21 @@ final class TerminalService {
             "ALAS_WORKSPACE_BRANCH": context.branch,
             "ALAS_WORKSPACE_MANIFEST": context.manifestPath,
         ]
-        // Artifacts are stored and served locally only; remote checkouts have no folder.
-        if context.executionLocation == .local {
-            environment["ALAS_ARTIFACTS_DIR"] = ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: context.rootPath)).path
-        }
+        // On a Machine the root is already the path there.
+        environment["ALAS_ARTIFACTS_DIR"] = ArtifactPathPolicy.folder(ownerRoot: URL(fileURLWithPath: context.rootPath)).path
         return CheckoutLaunchContext(
             owner: context.owner,
             cwd: URL(fileURLWithPath: context.rootPath),
             environment: environment,
             startupScript: context.startupScript
         )
+    }
+
+    /// What a Machine worktree's terminal exports on the Machine: its
+    /// artifacts folder, at the real path there.
+    nonisolated static func remoteWorktreeEnvironment(worktreePath: String) -> [String: String] {
+        let root = URL(fileURLWithPath: RemotePath.realPath(worktreePath))
+        return ["ALAS_ARTIFACTS_DIR": ArtifactPathPolicy.folder(ownerRoot: root).path]
     }
 
     nonisolated static func checkoutLocalEnvironment(
@@ -270,7 +275,12 @@ final class TerminalService {
         // Alas restarts, so zmx-persisted shells keep delivering hooks
         // to the live socket on the next launch.
         let perSessionSocket = remoteHost == nil ? socketPathProvider?(sessionId) : nil
-        if remoteHost == nil {
+        if let remoteHost {
+            if !project.isFolder {
+                let worktreePath = worktree.path.path
+                Task { await ArtifactFolderGitExclusion.shared.ensure(host: remoteHost, worktreePath: worktreePath) }
+            }
+        } else {
             let worktreeURL = worktree.path
             Task { await ArtifactFolderGitExclusion.shared.ensure(worktreeURL: worktreeURL) }
         }
@@ -320,6 +330,7 @@ final class TerminalService {
                 zmxSessionName: zmxSessionName,
                 keepAlive: cfg.keepSessionsAlive,
                 startupSuffix: effectiveScript.isEmpty ? nil : effectiveScript,
+                environment: Self.remoteWorktreeEnvironment(worktreePath: worktree.path.path),
                 hookSessionID: sessionId
             )
             executable = launch.executable

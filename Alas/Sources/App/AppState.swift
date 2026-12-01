@@ -13674,6 +13674,9 @@ final class AppState {
                 basePATH: ACPProcessEnvironment.augmented()["PATH"]
             )
         }
+        mgr.remoteArtifactsExclusion = { host, worktreePath in
+            await ArtifactFolderGitExclusion.shared.ensure(host: host, worktreePath: worktreePath)
+        }
         mgr.nativeSubagentsPreferenceProvider = { [weak self] agentId in
             self?.config.agents.nativeSubagentsDisabled(for: agentId) ?? false
         }

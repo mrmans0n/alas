@@ -2461,6 +2461,79 @@ struct ACPSessionManagerAttachRestoreTests {
         #expect(spec.extraEnv["PATH"] != "/managed/bin:/usr/bin")
     }
 
+    @Test("remote worktree attach gives the agent its artifacts folder at the real path")
+    func remoteWorktreeAttachSetsArtifactsDir() async throws {
+        let realRoot = "/srv/artifacts-env-\(UUID().uuidString)"
+        let root = RemotePath.virtual(host: "devbox", realPath: realRoot)
+        let store = try ACPSessionStore(path: tmpStorePath())
+        let client = ACPMockClient()
+        scriptInitialize(client)
+        scriptSessionResult(client, method: "session/new", sessionId: "remote-new")
+        var capturedSpec: ACPLaunchSpec?
+        let instanceId = UUID().uuidString
+        let manager = ACPSessionManager(
+            worktreeId: "wt",
+            worktreePath: root,
+            store: store,
+            instanceId: instanceId,
+            remoteSessionCoordinator: remoteCoordinator(instanceId: instanceId),
+            remoteAdapterResolver: { _, _, _ in
+                .ready(.init(adapterPath: "/home/dev/.alas/acp/codex/bin/codex-acp", nodeBinDirectory: ""))
+            },
+            connectionFactory: { spec, _, _ in
+                capturedSpec = spec
+                return ACPConnection(client: client)
+            }
+        )
+        let exclusions = ExclusionRecorder()
+        manager.remoteArtifactsExclusion = { await exclusions.record($0, $1) }
+        let session = manager.createSession(agentId: "codex")
+
+        await manager.attach(to: session.id, freshlyCreated: true)
+
+        let spec = try #require(capturedSpec)
+        #expect(spec.extraEnv["ALAS_ARTIFACTS_DIR"] == "\(realRoot)/.alas/artifacts")
+        try await waitUntilAsync { await !exclusions.calls.isEmpty }
+        #expect(await exclusions.calls == ["devbox \(root)"])
+    }
+
+    @Test("ssh checkout attach sets the artifacts folder and leaves git alone")
+    func sshCheckoutAttachSetsArtifactsDirWithoutExclusion() async throws {
+        let store = try ACPSessionStore(path: tmpStorePath())
+        let client = ACPMockClient()
+        scriptInitialize(client)
+        scriptSessionResult(client, method: "session/new", sessionId: "remote-new")
+        var capturedSpec: ACPLaunchSpec?
+        let instanceId = UUID().uuidString
+        let manager = ACPSessionManager(
+            worktreeId: "checkout",
+            worktreePath: "/srv/checkout",
+            owner: .workspaceCheckout(UUID(), .ssh("devbox")),
+            store: store,
+            instanceId: instanceId,
+            remoteHost: "devbox",
+            remoteSessionCoordinator: remoteCoordinator(instanceId: instanceId),
+            usesRemoteHostRegistry: false,
+            remoteAdapterResolver: { _, _, _ in
+                .ready(.init(adapterPath: "/home/dev/.alas/acp/codex/bin/codex-acp", nodeBinDirectory: ""))
+            },
+            connectionFactory: { spec, _, _ in
+                capturedSpec = spec
+                return ACPConnection(client: client)
+            }
+        )
+        let exclusions = ExclusionRecorder()
+        manager.remoteArtifactsExclusion = { await exclusions.record($0, $1) }
+        let session = manager.createSession(agentId: "codex")
+
+        await manager.attach(to: session.id, freshlyCreated: true)
+
+        let spec = try #require(capturedSpec)
+        #expect(spec.extraEnv["ALAS_ARTIFACTS_DIR"] == "/srv/checkout/.alas/artifacts")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await exclusions.calls.isEmpty)
+    }
+
     @Test("fresh pi attach with CLI env active produces a CLI-mode preamble")
     func freshPiAttachProducesCLIModePreamble() async throws {
         let store = try ACPSessionStore(path: tmpStorePath())
@@ -7236,6 +7309,15 @@ struct ACPSessionManagerAttachRestoreTests {
 @MainActor
 private final class MainActorFlag {
     var isSet = false
+}
+
+/// Records `remoteArtifactsExclusion` calls as `"<host> <worktreePath>"`.
+private actor ExclusionRecorder {
+    private(set) var calls: [String] = []
+
+    func record(_ host: String, _ worktreePath: String) {
+        calls.append("\(host) \(worktreePath)")
+    }
 }
 
 private actor AttachPhaseGate {

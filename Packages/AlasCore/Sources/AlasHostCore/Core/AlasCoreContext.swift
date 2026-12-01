@@ -621,6 +621,9 @@ public final class AlasCoreContext {
             if let delegationPeerNames { manager.delegationPeerNamesProvider = delegationPeerNames }
             if let alasTools {
                 manager.alasCLIEnvProvider = { await alasTools.environment(worktreePath: $0, sessionId: $1) }
+                manager.remoteArtifactsExclusion = {
+                    await ArtifactFolderGitExclusion.shared.ensure(host: $0, worktreePath: $1)
+                }
             }
             return manager
         }

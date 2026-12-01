@@ -99,6 +99,7 @@ struct RemoteTerminalLaunchTests {
                 "ALAS_WORKSPACE_CHECKOUT_ROOT": "/srv/checkout",
                 "ALAS_WORKSPACE_BRANCH": "feature/shared",
                 "ALAS_WORKSPACE_MANIFEST": "/srv/checkout/.alas-workspace-checkout.json",
+                "ALAS_ARTIFACTS_DIR": "/srv/checkout/.alas/artifacts",
                 "ALAS_REPO": "must-not-cross-the-boundary",
             ]
         )
@@ -108,6 +109,25 @@ struct RemoteTerminalLaunchTests {
         #expect(script.contains("export ALAS_WORKSPACE_CHECKOUT_ROOT='\\''/srv/checkout'\\''"))
         #expect(script.contains("export ALAS_WORKSPACE_BRANCH='\\''feature/shared'\\''"))
         #expect(script.contains("export ALAS_WORKSPACE_MANIFEST='\\''/srv/checkout/.alas-workspace-checkout.json'\\''"))
+        #expect(script.contains("export ALAS_ARTIFACTS_DIR='\\''/srv/checkout/.alas/artifacts'\\''"))
         #expect(!script.contains("ALAS_REPO"))
+    }
+
+    @Test func machineWorktreeExportsItsArtifactsFolderAtTheRealPath() {
+        let worktreePath = RemotePath.virtual(host: "devbox", realPath: "/srv/repo")
+        let environment = TerminalService.remoteWorktreeEnvironment(worktreePath: worktreePath)
+        #expect(environment == ["ALAS_ARTIFACTS_DIR": "/srv/repo/.alas/artifacts"])
+
+        let launch = TerminalService.remoteLaunch(
+            host: "devbox",
+            worktreePath: "/srv/repo/subdir",
+            zmxSessionName: "alas-aaaa-bbbb",
+            keepAlive: true,
+            startupSuffix: nil,
+            environment: environment
+        )
+        let script = launch.args.last ?? ""
+        #expect(script.contains("export ALAS_ARTIFACTS_DIR='\\''/srv/repo/.alas/artifacts'\\''"))
+        #expect(!script.contains(RemotePath.root))
     }
 }

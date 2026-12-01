@@ -57,7 +57,7 @@ public enum RemoteTerminalScript: Sendable {
             body = "exec \(shell)"
         }
         let exports = environment
-            .filter { $0.key.hasPrefix("ALAS_WORKSPACE_") }
+            .filter { $0.key.hasPrefix("ALAS_WORKSPACE_") || $0.key == "ALAS_ARTIFACTS_DIR" }
             .sorted { $0.key < $1.key }
             .map { "export \($0.key)=\(SSHCommand.shellQuote($0.value))" }
             .joined(separator: "; ")
