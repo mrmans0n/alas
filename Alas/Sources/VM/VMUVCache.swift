@@ -27,12 +27,12 @@ struct VMUVCache: Sendable {
         let fm = FileManager.default
         // One directory per pinned archive, published whole: `uv` plus `uv.sha256`, the SHA-256
         // of the binary extracted from the verified archive. Files inside it are never changed.
-        let home = directory.appendingPathComponent(
-            "uv-\(version)/\(target)-\(sha256.prefix(16))", isDirectory: true)
-        if fm.fileExists(atPath: home.path) {
-            if Self.isIntact(home) { return home.appendingPathComponent("uv") }
-            try fm.removeItem(at: home)
-        }
+        let home = directory.appendingPathComponent("uv-\(version)/\(target)-\(sha256)", isDirectory: true)
+        let binary = home.appendingPathComponent("uv")
+        try fm.createDirectory(at: home.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if try Self.withLock(on: home, { Self.isIntact(home) }) { return binary }
+
+        // The download and extraction happen outside the lock; only decisions about `home` need it.
         let url = URL(string: "https://github.com/astral-sh/uv/releases/download/\(version)/uv-\(target).tar.gz")!
         let data = try await fetch(url)
         guard Self.hex(SHA256.hash(data: data)) == sha256 else { throw Mismatch() }
@@ -44,20 +44,32 @@ struct VMUVCache: Sendable {
         try Self.untar(tarball, into: scratch)
         let extracted = scratch.appendingPathComponent("uv-\(target)/uv")
         guard fm.isExecutableFile(atPath: extracted.path) else { throw CocoaError(.fileReadCorruptFile) }
-        let staging = home.deletingLastPathComponent()
-            .appendingPathComponent("\(home.lastPathComponent).partial-\(UUID().uuidString)", isDirectory: true)
+        let staging = scratch.appendingPathComponent("home", isDirectory: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: staging) }
         try Data(Self.sha256(of: extracted).utf8).write(to: staging.appendingPathComponent("uv.sha256"))
         try fm.moveItem(at: extracted, to: staging.appendingPathComponent("uv"))
-        if rename(staging.path, home.path) != 0 {
-            let error = errno
-            // Two VMs may download at once; use the other's directory only if it is intact.
-            guard error == EEXIST || error == ENOTEMPTY, Self.isIntact(home) else {
-                throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+
+        try Self.withLock(on: home) {
+            // Another call or app may have published or broken `home` since the first check.
+            if Self.isIntact(home) { return }
+            if fm.fileExists(atPath: home.path) { try fm.removeItem(at: home) }
+            guard rename(staging.path, home.path) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
         }
-        return home.appendingPathComponent("uv")
+        return binary
+    }
+
+    /// Runs `body` holding an exclusive `flock` on `<home>.lock`, which serializes every call,
+    /// in this process or another Alas app sharing the cache, that inspects or replaces `home`.
+    private static func withLock<T>(on home: URL, _ body: () throws -> T) throws -> T {
+        let fd = open(home.path + ".lock", O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            guard errno == EINTR else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        return try body()
     }
 
     /// Whether `home` holds an executable `uv` whose SHA-256 is the one recorded next to it.
