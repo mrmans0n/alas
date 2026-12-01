@@ -28,8 +28,8 @@ public struct PiACPInstaller: ACPAdapterInstaller {
     }
 
     public func install() async throws {
-        let (status, stderr) = try await runner(
-            "npm", ["install", "-g", ACPManagedAdapterDescriptor.pi.packageName])
+        let (status, stderr) = try await NpmGlobalInstall.run(
+            ["install", "-g", ACPManagedAdapterDescriptor.pi.packageName], runner: runner)
         if status != 0 { throw ACPInstallError.nonZeroExit(status, stderr: stderr) }
         let state = if let verify { await verify() } else { await installState() }
         try ACPInstallError.requireReady(state)
