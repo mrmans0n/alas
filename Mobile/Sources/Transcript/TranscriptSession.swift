@@ -899,6 +899,9 @@ final class TranscriptSession {
         for path in Set(requestedImages.filter { images[$0] == nil }).union(displayPaths) {
             hub.send(.readTranscriptImage(sessionId: sessionId, path: path), to: hostID)
         }
+        for (key, load) in artifacts {
+            if case .loading = load { sendArtifactRead(key) }
+        }
         refreshCanLoadOlder()
     }
 
@@ -933,6 +936,20 @@ final class TranscriptSession {
                     self?.landDisplay(key, image)
                 }
             }
+            return
+        case .artifactContents(let id, let path, let version, let kind, let data) where id == sessionId:
+            let key = ArtifactVersion(path: path, version: version)
+            // Every follower of the session gets every reply; only an open viewer's read lands.
+            guard case .loading = artifacts[key] else { return }
+            Task { [weak self] in
+                let content = await Self.artifactContent(kind, data)
+                guard let self, case .loading = artifacts[key] else { return }
+                artifacts[key] = .loaded(content)
+            }
+            return
+        case .artifactUnavailable(let id, let path, let version, let reason, let byteSize) where id == sessionId:
+            let key = ArtifactVersion(path: path, version: version)
+            if case .loading = artifacts[key] { artifacts[key] = .unavailable(reason, byteSize: byteSize) }
             return
         case .toolTerminal(let id, let terminalId, let text, _, let exitCode, let signal, let retained) where id == sessionId:
             // Every follower of the session gets every reply, asked for or not.
@@ -1182,6 +1199,78 @@ final class TranscriptSession {
     func readSubagent(_ subagentId: String) {
         guard isOpen, hub.state(of: hostID) == .online, supportsSubagents else { return }
         hub.send(.readSubagent(sessionId: sessionId, subagentId: subagentId), to: hostID)
+    }
+
+    /// One artifact Version as the host answered `readArtifact`, held while its viewer is open.
+    enum ArtifactLoad {
+        case loading
+        case loaded(ArtifactContent)
+        case unavailable(RemoteArtifactUnavailableReason, byteSize: Int?)
+    }
+
+    /// An artifact Version's bytes as the viewer draws them.
+    enum ArtifactContent {
+        case html(String)
+        case markdown(String)
+        case image(UIImage)
+        /// A kind the phone does not draw, or an image it could not decode: the viewer shows title and size.
+        case file
+    }
+
+    struct ArtifactVersion: Hashable {
+        let path: String
+        let version: Int
+
+        init(_ reference: ACPArtifactReference) {
+            path = reference.path
+            version = reference.version
+        }
+
+        init(path: String, version: Int) {
+            self.path = path
+            self.version = version
+        }
+    }
+
+    /// Open viewers' artifact Versions; a closed viewer's entry is dropped with its bytes.
+    private(set) var artifacts: [ArtifactVersion: ArtifactLoad] = [:]
+
+    /// Whether the host serves `readArtifact`; an older one fails to decode it.
+    var supportsArtifacts: Bool {
+        hub.supports(HostProtocolCapability.artifacts, on: hostID)
+    }
+
+    /// Asks for an artifact Version's bytes for its viewer. Asked offline, it goes out when the host is back.
+    func openArtifact(_ reference: ACPArtifactReference) {
+        let key = ArtifactVersion(reference)
+        guard supportsArtifacts, artifacts[key] == nil else { return }
+        artifacts[key] = .loading
+        if hub.state(of: hostID) == .online { sendArtifactRead(key) }
+    }
+
+    /// Drops a closed viewer's bytes; a late answer for them is ignored.
+    func closeArtifact(_ reference: ACPArtifactReference) {
+        artifacts[ArtifactVersion(reference)] = nil
+    }
+
+    private func sendArtifactRead(_ key: ArtifactVersion) {
+        hub.send(.readArtifact(sessionId: sessionId, path: key.path, version: key.version), to: hostID)
+    }
+
+    /// Decodes an artifact's text, or its image ready to draw, off the main actor: a Version can be 4 MiB.
+    @concurrent
+    private nonisolated static func artifactContent(_ kind: ArtifactKind, _ data: Data) async -> ArtifactContent {
+        switch kind {
+        case .html:
+            return .html(String(decoding: data, as: UTF8.self))
+        case .markdown:
+            return .markdown(String(decoding: data, as: UTF8.self))
+        case .image:
+            guard let image = UIImage(data: data) else { return .file }
+            return .image(await image.byPreparingForDisplay() ?? image)
+        case .other:
+            return .file
+        }
     }
 
     /// The terminal ids of the expanded tool-call rows, split by whether they still run: their call

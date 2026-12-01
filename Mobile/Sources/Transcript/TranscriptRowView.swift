@@ -136,7 +136,8 @@ struct TranscriptRowView: View {
         case .failureIncident(let incident):
             FailureIncidentCard(incident: incident)
         case .artifact(let reference):
-            notice(reference.fallbackText)
+            // Keyed by Version, so a reused cell never keeps another card's open viewer.
+            ArtifactCard(reference: reference, session: session).id(reference.id)
         case .systemNotice(let text):
             notice(text)
         }

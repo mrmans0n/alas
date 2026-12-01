@@ -140,7 +140,8 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         presentation = visual.presentation
         locksNetworkAfterLoad = visual.question != nil
         self.themeVariables = themeVariables
-        documentThemeVariables = RemoteVisualAidWebPolicy.isFullDocument(visual.html) ? nil : themeVariables
+        let fullDocument = RemoteVisualAidWebPolicy.isFullDocument(visual.html)
+        documentThemeVariables = fullDocument ? nil : themeVariables
         schemeHandler = SchemeHandler(
             visualID: visual.id,
             document: RemoteVisualAidWebPolicy.document(
@@ -164,6 +165,11 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         controller.addUserScript(WKUserScript(
             source: RemoteVisualAidWebPolicy.bridgeScript,
             injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Self.bridgeWorld))
+        if fullDocument {
+            controller.addUserScript(WKUserScript(
+                source: Self.documentDefaultsScript(themeVariables),
+                injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Self.bridgeWorld))
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         #if DEBUG
         webView.isInspectable = true
@@ -197,6 +203,24 @@ final class VisualAidPage: NSObject, WKNavigationDelegate, WKUIDelegate, WKScrip
         guard preferences.responds(to: NSSelectorFromString("_setPeerConnectionEnabled:")) else { return false }
         preferences.setValue(false, forKey: "peerConnectionEnabled")
         return preferences.value(forKey: "peerConnectionEnabled") as? Bool == false
+    }
+
+    /// A full document is served as written over the transcript's own background, so one that sets no colors
+    /// would draw black text on a dark one. Before anything it writes, this adds the theme variables and the
+    /// theme's text color in zero-specificity rules (`visual-aid.js` DOCUMENT_DEFAULTS_CSS): any rule of the
+    /// document's own wins, and only an unstyled one changes. Later theme changes arrive through `pushTheme`.
+    private static func documentDefaultsScript(_ variables: [String: String]) -> String {
+        let declarations = variables.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value);" }.joined(separator: " ")
+        let css = ":where(:root) { \(declarations) }\n:where(html) { color: var(--alas-text); }"
+        // A JSON string is a JS string literal, so the CSS reaches the page as data, never as script.
+        let literal = (try? JSONEncoder().encode(css)).flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        return """
+        (() => {
+          const style = document.createElement('style');
+          style.textContent = \(literal);
+          document.documentElement?.prepend(style);
+        })();
+        """
     }
 
     func start() {
