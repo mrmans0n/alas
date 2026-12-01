@@ -27,10 +27,18 @@ struct VMUVCache: Sendable {
         let fm = FileManager.default
         let home = directory.appendingPathComponent("uv-\(version)/\(target)", isDirectory: true)
         let binary = home.appendingPathComponent("uv")
-        if fm.isExecutableFile(atPath: binary.path) { return binary }
+        // The sidecar holds the SHA-256 of the binary extracted from the verified archive.
+        let sidecar = home.appendingPathComponent("uv.sha256")
+        if fm.isExecutableFile(atPath: binary.path),
+           let recorded = try? String(contentsOf: sidecar, encoding: .utf8),
+           (try? Self.sha256(of: binary)) == recorded {
+            return binary
+        }
+        try? fm.removeItem(at: binary)
+        try? fm.removeItem(at: sidecar)
         let url = URL(string: "https://github.com/astral-sh/uv/releases/download/\(version)/uv-\(target).tar.gz")!
         let data = try await fetch(url)
-        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else { throw Mismatch() }
+        guard Self.hex(SHA256.hash(data: data)) == sha256 else { throw Mismatch() }
         let scratch = directory.appendingPathComponent(".partial-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: scratch) }
@@ -39,12 +47,22 @@ struct VMUVCache: Sendable {
         try Self.untar(tarball, into: scratch)
         let extracted = scratch.appendingPathComponent("uv-\(target)/uv")
         guard fm.isExecutableFile(atPath: extracted.path) else { throw CocoaError(.fileReadCorruptFile) }
+        let digest = try Self.sha256(of: extracted)
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
-        // Two VMs may download at once; both binaries are the same pinned one.
+        // Two VMs may download at once; keep the other's binary only if it is the same verified one.
         do {
             try fm.moveItem(at: extracted, to: binary)
-        } catch where fm.isExecutableFile(atPath: binary.path) {}
+        } catch where (try? Self.sha256(of: binary)) == digest {}
+        try Data(digest.utf8).write(to: sidecar, options: .atomic)
         return binary
+    }
+
+    private static func sha256(of file: URL) throws -> String {
+        hex(SHA256.hash(data: try Data(contentsOf: file)))
+    }
+
+    private static func hex(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func untar(_ archive: URL, into directory: URL) throws {

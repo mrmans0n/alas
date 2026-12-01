@@ -23,12 +23,13 @@ struct VMUVCacheTests {
         #expect(!FileManager.default.fileExists(atPath: binary.path))
     }
 
-    @Test func aMatchingArchiveIsExtractedOnceAndReused() async throws {
-        defer { try? FileManager.default.removeItem(at: directory) }
+    /// A tarball shaped like a uv release asset for `test-target`, and its SHA-256.
+    private func makeArchive() throws -> (data: Data, sha256: String, uv: Data) {
         let source = directory.appendingPathComponent("src/uv-test-target", isDirectory: true)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         let uv = source.appendingPathComponent("uv")
-        try Data("#!/bin/sh\n".utf8).write(to: uv)
+        let contents = Data("#!/bin/sh\n".utf8)
+        try contents.write(to: uv)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: uv.path)
         let archive = directory.appendingPathComponent("uv.tar.gz")
         let tar = Process()
@@ -38,10 +39,16 @@ struct VMUVCacheTests {
         tar.waitUntilExit()
         let data = try Data(contentsOf: archive)
         let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return (data, sha, contents)
+    }
+
+    @Test func aMatchingArchiveIsExtractedOnceAndReused() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = try makeArchive()
         let fetches = Fetches()
         let cache = VMUVCache(
-            directory: directory.appendingPathComponent("cache"), archive: { _ in ("test-target", sha) },
-            fetch: { _ in await fetches.record(); return data })
+            directory: directory.appendingPathComponent("cache"), archive: { _ in ("test-target", archive.sha256) },
+            fetch: { _ in await fetches.record(); return archive.data })
 
         let first = try await cache.binary(for: .macOS)
         let second = try await cache.binary(for: .macOS)
@@ -49,5 +56,22 @@ struct VMUVCacheTests {
         #expect(first == second)
         #expect(FileManager.default.isExecutableFile(atPath: first.path))
         #expect(await fetches.count == 1)
+    }
+
+    @Test func aCachedBinaryThatNoLongerMatchesIsDownloadedAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let archive = try makeArchive()
+        let fetches = Fetches()
+        let cache = VMUVCache(
+            directory: directory.appendingPathComponent("cache"), archive: { _ in ("test-target", archive.sha256) },
+            fetch: { _ in await fetches.record(); return archive.data })
+        let cached = try await cache.binary(for: .macOS)
+        try Data("#!/bin/sh\necho tampered\n".utf8).write(to: cached)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: cached.path)
+
+        let binary = try await cache.binary(for: .macOS)
+
+        #expect(await fetches.count == 2)
+        #expect(try Data(contentsOf: binary) == archive.uv)
     }
 }

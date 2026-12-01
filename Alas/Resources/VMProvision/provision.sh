@@ -71,6 +71,7 @@ run() {
     LC_ALL=$LANG
     export PATH LANG LC_ALL
     export ANSIBLE_NOCOLOR=1 ANSIBLE_FORCE_COLOR=0 ANSIBLE_RETRY_FILES_ENABLED=0 PYTHONUNBUFFERED=1
+    unset ANSIBLE_CONFIG
     # Ansible ignores an ansible.cfg in a world-writable cwd, which the share may look like.
     [ -f "$dir/vm/ansible.cfg" ] && export ANSIBLE_CONFIG="$dir/vm/ansible.cfg"
     root="${ALAS_STATE_DIR:-$HOME/.local/share/alas-provision}/$ALAS_RUNNER_ID"
