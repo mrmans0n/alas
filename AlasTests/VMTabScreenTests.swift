@@ -139,6 +139,29 @@ struct VMTabScreenTests {
         #expect(VMTabScreen.pausedAge(savedAt: Self.savedAt, now: Self.savedAt + elapsed) == expected)
     }
 
+    /// "Run the new playbook" shows once the project's playbook differs from the clean point's.
+    @Test(arguments: [
+        (nil, "f1", false),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), "f1", false),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), "f2", true),
+        (VMCleanPoint(createdAt: savedAt), "f1", true),
+        (VMCleanPoint(createdAt: savedAt, playbookFingerprint: "f1"), nil, false),
+    ] as [(VMCleanPoint?, String?, Bool)])
+    func aChangedPlaybookIsOffered(_ cleanPoint: VMCleanPoint?, _ fingerprint: String?, _ offered: Bool) {
+        #expect(VMTabScreen.offersNewPlaybook(cleanPoint: cleanPoint, projectFingerprint: fingerprint) == offered)
+    }
+
+    @Test(arguments: [
+        (VMSetupFailure(exitCode: 2, timedOut: false, summary: "fatal: [localhost]: FAILED! => {}"),
+         "The playbook failed (exit 2): fatal: [localhost]: FAILED! => {}"),
+        (VMSetupFailure(exitCode: nil, timedOut: true, summary: nil), "The playbook didn't finish within 2 hours."),
+        (VMSetupFailure(exitCode: nil, timedOut: false, summary: ".alas/vm/ has more than 2000 files."),
+         "The playbook couldn't run: .alas/vm/ has more than 2000 files."),
+    ])
+    func aSetupFailureSaysWhatWentWrong(_ failure: VMSetupFailure, _ expected: String) {
+        #expect(VMTabScreen.setupFailureMessage(failure) == expected)
+    }
+
     @Test(arguments: [
         (VMDriver.idle, VMDriverStatus(tone: .running, title: "Running", details: [], action: .takeOver)),
         (.agent(sessionID: "s1", tool: "computer_click", at: Date(timeIntervalSince1970: 100)),

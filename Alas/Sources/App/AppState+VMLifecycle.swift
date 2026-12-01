@@ -70,23 +70,19 @@ extension AppState {
         return vmPlaybookSource(for: project, guest: vm.guest)
     }
 
-    /// The repo's `.alas/` VM defaults, read from the primary checkout: the
-    /// setup script runs once per project, so it must not vary by worktree.
-    /// Remote projects have no worktree VMs and read nothing.
-    func repoVMDefaults(for project: ProjectConfig) -> (forNewWorktrees: Bool?, guestSetupScript: String?) {
-        guard project.host == nil else { return (nil, nil) }
+    /// The repo's `.alas/` VM defaults, read from the primary checkout. `hasLegacyScript` is
+    /// whether it still has a `.alas/vm-setup.sh`, which Alas no longer runs. Remote projects
+    /// have no worktree VMs and read nothing.
+    func repoVMDefaults(for project: ProjectConfig) -> (forNewWorktrees: Bool?, hasLegacyScript: Bool) {
+        guard project.host == nil else { return (nil, false) }
         let checkout = URL(fileURLWithPath: project.path, isDirectory: true)
-        return (repoConfig(worktreeRoot: checkout)?.vmForNewWorktrees, RepoConfigStore.vmSetupScript(checkout: checkout))
+        let legacy = checkout.appendingPathComponent(".alas/vm-setup.sh").path
+        return (repoConfig(worktreeRoot: checkout)?.vmForNewWorktrees, FileManager.default.fileExists(atPath: legacy))
     }
 
     /// The project's own setting, else the repo's, else off.
     func effectiveVMForNewWorktrees(for project: ProjectConfig) -> Bool {
         project.vmForNewWorktrees ?? repoVMDefaults(for: project).forNewWorktrees ?? false
-    }
-
-    /// The project's own script, else the repo's `.alas/vm-setup.sh`.
-    func effectiveVMGuestSetupScript(for project: ProjectConfig) -> String? {
-        project.vmGuestSetupScript ?? repoVMDefaults(for: project).guestSetupScript
     }
 
     /// Runs the project's playbook in VM `recordID` and takes its clean point on success: on its
@@ -218,7 +214,7 @@ extension AppState {
     // MARK: - New worktrees
 
     /// Creates the macOS VM of a worktree just created in a project that gives its new worktrees
-    /// one, without booting it; its first boot runs the setup script and takes the clean point.
+    /// one, without booting it; its first boot runs the playbook and takes the clean point.
     /// Never fails the worktree: without a clone source the VM waits for the VM tab or an agent.
     func createVMForNewWorktree(_ worktree: Worktree, projectId: String) {
         guard let project = projects.first(where: { $0.id == projectId }) else { return }

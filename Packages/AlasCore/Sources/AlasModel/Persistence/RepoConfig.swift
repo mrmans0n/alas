@@ -28,8 +28,6 @@ public struct RepoConfig: Equatable, Sendable {
     public var vmSignIn = VMSignInSteps()
 
     public static let repoServerIDPrefix = "repo:"
-    /// The worktree VM guest setup script, read from the primary checkout.
-    public static let vmSetupScriptPath = ".alas/vm-setup.sh"
 
     public var isEmpty: Bool {
         icon == nil && defaultAgent == nil && mcpServers.isEmpty && vmForNewWorktrees == nil && vmSignIn.isEmpty

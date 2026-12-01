@@ -225,19 +225,54 @@ without the hook; a session-open action can also be cancelled.
 
 - **`"vmForNewWorktrees": true`** in `.alas/config.json` gives every new
   worktree a macOS VM.
-- **`.alas/vm-setup.sh`** is the guest setup script. Without a saved project
-  base, Alas can reuse the result of a successful setup for later VMs.
+- **`.alas/vm/macos.yml`** and **`.alas/vm/linux.yml`** are Ansible playbooks Alas
+  runs inside a new VM of that guest before taking its clean point. Either may be
+  missing. Shared roles and files can live next to them. `macos.local.yml` and
+  `linux.local.yml` replace the committed playbook for you alone; add them to
+  `.gitignore`. A `requirements.yml` installs Ansible Galaxy collections first.
 
-Both are read from the project's main checkout. The project settings dialog
-starts from them; anything you change there applies only to you, and clearing
-the script falls back to the repo's again.
+Alas reads them from the project's main checkout, copies them into the VM, and runs
+`ansible-playbook` there against `localhost` with a pinned Python and ansible-core,
+so the host needs neither. The VM tab shows the current task and the log. A
+changed playbook gets its own template and marks saved bases as out of date;
+editing `linux.yml` leaves macOS VMs alone.
+
+```yaml
+# .alas/vm/linux.yml
+- hosts: localhost
+  tasks:
+    - name: Install jq
+      become: true
+      ansible.builtin.apt: { name: jq, update_cache: true }
+```
+
+```yaml
+# .alas/vm/macos.yml (Homebrew installs as the alas user; its installer asks sudo for the password)
+- hosts: localhost
+  tasks:
+    - name: Install Homebrew
+      ansible.builtin.shell: |
+        echo "{{ ansible_become_password }}" | sudo -S -v
+        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      args: { creates: /opt/homebrew/bin/brew }
+    - name: Install jq
+      community.general.homebrew: { name: jq }
+```
+
+The macOS example needs `community.general`: list it in `.alas/vm/requirements.yml`
+(`collections: [{ name: community.general }]`).
+
+Playbooks see `alas_guest_os` (`macos` or `linux`), `alas_context` (`worktree` or
+`project_base`), `alas_transfer_dir`, `alas_project_name`, and, in worktree VMs,
+`alas_worktree_dir`. Alas no longer runs `.alas/vm-setup.sh` or a guest setup
+script from project settings.
 
 On an Apple silicon Mac, open **Edit Project → Automation → Worktree VMs →
 Customize macOS base…** or **Customize Linux base…** for a local Git project.
 Install software or change settings in the setup VM, then click **Save as
 Project Base**. Alas shuts down the guest before saving. New VMs of that guest
-and **Reset from scratch** use the saved base without rerunning the guest setup
-script. Existing VMs are unchanged. Don't put credentials on the setup disk;
+and **Reset from scratch** use the saved base without rerunning the playbook.
+Existing VMs are unchanged. Don't put credentials on the setup disk;
 new VMs inherit its files.
 
 A Linux base is saved only after Alas itself powers Ubuntu off. On the way down

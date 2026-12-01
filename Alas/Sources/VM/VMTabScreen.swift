@@ -129,11 +129,20 @@ extension VMTabScreen {
 }
 
 extension VMTabScreen {
-    /// The setup-failure callout's message; `exitCode` is nil when the script timed out or its
-    /// run failed.
-    static func setupFailureMessage(exitCode: Int32?) -> String {
-        let how = exitCode.map { "exit \($0)" } ?? "it didn't finish"
-        return "The project's setup script failed (\(how)). Its clean point is taken once it succeeds."
+    /// Whether to offer "Run the new playbook": the project has one for this guest, and it isn't
+    /// the one the clean point was taken after.
+    static func offersNewPlaybook(cleanPoint: VMCleanPoint?, projectFingerprint: String?) -> Bool {
+        guard let cleanPoint, let projectFingerprint else { return false }
+        return cleanPoint.playbookFingerprint != projectFingerprint
+    }
+
+    /// The setup-failure callout's message: what went wrong, with the log's fatal lines.
+    static func setupFailureMessage(_ failure: VMSetupFailure) -> String {
+        if failure.timedOut { return "The playbook didn't finish within 2 hours." }
+        guard let code = failure.exitCode else {
+            return "The playbook couldn't run: \(failure.summary ?? "it didn't start.")"
+        }
+        return "The playbook failed (exit \(code))" + (failure.summary.map { ": \($0)" } ?? ".")
     }
 }
 
