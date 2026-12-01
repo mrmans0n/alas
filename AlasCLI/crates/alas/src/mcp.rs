@@ -106,7 +106,10 @@ impl ToolScope {
             ToolScope::All => true,
             ToolScope::Workspace => is_workspace_tool(name),
             ToolScope::Visual => name == "visual_show",
-            ToolScope::Remote => matches!(name, "visual_show" | "pr_create" | "pr_status"),
+            ToolScope::Remote => matches!(
+                name,
+                "visual_show" | "pr_create" | "pr_status" | "artifact_publish"
+            ),
             ToolScope::Headless => !is_headless_hidden(name),
             ToolScope::NoDevices => !name.starts_with("device_"),
         }
@@ -358,7 +361,7 @@ fn discover_result(parent_session_id: Option<&str>, scope: ToolScope) -> Value {
 fn server_instructions(parent_session_id: Option<&str>, scope: ToolScope) -> &'static str {
     match parent_session_id {
         _ if scope == ToolScope::Remote => {
-            "Shows visuals to the user in Alas with visual_show, and opens pull requests with pr_create/pr_status. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it. pr_create pushes this worktree's branch, opens its PR/MR, and has Alas watch it until it merges; offer it when you've finished a change the user will want reviewed, and call it only after the user agrees or asks. pr_status reports that PR/MR."
+            "Shows visuals to the user in Alas with visual_show, and opens pull requests with pr_create/pr_status. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it. artifact_publish saves an HTML file from this checkout to the user's Artifacts library in Alas. pr_create pushes this worktree's branch, opens its PR/MR, and has Alas watch it until it merges; offer it when you've finished a change the user will want reviewed, and call it only after the user agrees or asks. pr_status reports that PR/MR."
         }
         _ if scope == ToolScope::Visual => {
             "Shows visuals to the user in Alas with visual_show. When an explanation has shape (how parts connect: architecture, data or control flow, state machines, sequences; options compared on several dimensions; before/after layouts or UI sketches; numbers that read better as a chart), draw it: put a ```visual fenced block of HTML in your reply, with an optional title after the tag, and Alas renders it inline in the user's theme; style it with the --alas-* CSS variables listed in visual_show's description. A chart on its own can be a ```chart fenced block of JSON data ({\"labels\":[...],\"series\":[{\"name\":\"...\",\"values\":[...]}]}) with its type and options after the tag (```chart line unit=ms label=\"Build time\"). Use visual_show instead to ask the user a question about a visual or to show a mockup in a titled card. Skip visuals for short answers, single facts, code edits, and status updates. Put long logs, full command output and side explanations in a <details> section with a <summary> line, which Alas shows collapsed. A visual_show visual may ask one optional question; the user's answer arrives as their next prompt, so end your turn after showing it."
@@ -5355,7 +5358,10 @@ mod tests {
     fn relay_modes_list_and_accept_only_their_tools() {
         for (relay, allowed) in [
             (RelayScope::Visual, &["visual_show"][..]),
-            (RelayScope::Remote, &["pr_create", "pr_status", "visual_show"][..]),
+            (
+                RelayScope::Remote,
+                &["artifact_publish", "pr_create", "pr_status", "visual_show"][..],
+            ),
         ] {
             // Workspace and delegated restrictions must not widen a relay mode.
             let env = McpEnv {
@@ -5393,7 +5399,9 @@ mod tests {
                 .filter(|tool| allowed.contains(&tool["name"].as_str().unwrap()))
                 .collect();
             assert_eq!(list["result"]["tools"], json!(expected), "{relay:?}");
-            assert!(!list["result"]["tools"].to_string().contains("artifact_publish"), "{relay:?}");
+            if relay == RelayScope::Visual {
+                assert!(!list["result"]["tools"].to_string().contains("artifact_publish"));
+            }
 
             // Every other name, listed or hidden, is refused before dispatch on
             // both the shared path and the stdio/HTTP pre-parse path.

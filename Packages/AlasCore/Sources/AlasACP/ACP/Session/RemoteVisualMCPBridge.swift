@@ -342,7 +342,7 @@ public actor RemoteVisualMCPBridge {
 
     /// Every tool any relay backend serves; the backend itself refuses the
     /// ones outside its scope.
-    static let relayedToolNames: Set<String> = ["visual_show", "pr_create", "pr_status"]
+    static let relayedToolNames: Set<String> = ["visual_show", "pr_create", "pr_status", "artifact_publish"]
 
     private static func provesRegistration(method: String, message: [String: Any]) -> Bool {
         switch method {

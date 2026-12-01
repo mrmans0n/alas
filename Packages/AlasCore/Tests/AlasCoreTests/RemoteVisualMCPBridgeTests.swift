@@ -75,6 +75,7 @@ struct RemoteVisualMCPBridgeTests {
         arguments: [
             #"{"jsonrpc":"2.0","id":3,"method":"initialize","params":{}}"#,
             #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"pr_create","arguments":{}}}"#,
+            #"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"artifact_publish","arguments":{}}}"#,
         ]
     )
     func registrationNeedsGenuineAgentTraffic(proof: String) async throws {
