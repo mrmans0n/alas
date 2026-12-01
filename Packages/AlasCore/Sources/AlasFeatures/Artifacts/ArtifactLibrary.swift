@@ -268,10 +268,7 @@ public final class ArtifactLibrary {
     /// the bounded contained read.
     private nonisolated static func workingCopyData(path: String, remote: RemoteArtifactFolder,
                                                     limit: Int) async throws -> Data {
-        let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: remote.folder).get()
-        guard resolved.relativePath == path else {
-            throw ArtifactPublishError.notFound("\(path) is no longer in the folder under that name")
-        }
+        let resolved = try RemoteArtifactPathPolicy.resolveExact(path, folder: remote.folder).get()
         return try await RemoteArtifactPathPolicy.read(
             resolved, folder: remote.folder, host: remote.host, maxBytes: limit
         ) { _, path, _, maxBytes in

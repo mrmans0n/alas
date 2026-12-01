@@ -66,10 +66,9 @@ public struct ArtifactsAPI {
                 relativePath: resolved.relativePath, file: resolved.file, title: title, note: note, sessionId: sessionID)
         case .machine(let host, let root):
             let folder = RemoteArtifactPathPolicy.folder(ownerRoot: root)
-            let resolved = try RemoteArtifactPathPolicy.resolve(path, folder: folder).get()
-            if exact, resolved.relativePath != path {
-                throw ArtifactPublishError.notFound("\(path) is no longer in the folder under that name")
-            }
+            let resolved = try (exact
+                ? RemoteArtifactPathPolicy.resolveExact(path, folder: folder)
+                : RemoteArtifactPathPolicy.resolve(path, folder: folder)).get()
             let bytes = try await RemoteArtifactPathPolicy.read(
                 resolved, folder: folder, host: host, maxBytes: RemoteWorktreeFileAccess.maxFileBytes,
                 using: core.artifactRemoteRead)

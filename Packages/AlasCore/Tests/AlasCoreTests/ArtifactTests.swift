@@ -1546,6 +1546,19 @@ private struct ArtifactsAPIFixture {
     }
 
     @Test(arguments: [
+        (" report.md", " report.md"),
+        ("reports/q3.md ", "reports/q3.md "),
+        ("reports/../q3.md", "error not_found"),
+        ("/home/me/repo/.alas/artifacts/q3.md", "error not_found"),
+    ])
+    func aListedPathResolvesOnlyUnderItsOwnSpelling(path: String, outcome: String) {
+        switch RemoteArtifactPathPolicy.resolveExact(path, folder: Self.folder) {
+        case .success(let resolved): #expect(resolved.relativePath == outcome)
+        case .failure(let error): #expect("error \(error.code)" == outcome)
+        }
+    }
+
+    @Test(arguments: [
         (RemotePathContainment.ContainedReadOutcome.outsideWorktree, "outside_artifacts_folder"),
         (.symlink, "symlink"),
         (.directory, "unreadable"),
@@ -1810,7 +1823,7 @@ private struct MachineArtifactsFixture {
         #expect(publication.version.sessionId == nil)
         let library = fixture.api.library(forOwnerKey: fixture.checkoutOwner.storageKey)
         #expect(try await library.data(path: "reports/q3.md", version: 1) == Data("# Q3".utf8))
-        for path in [" status.html", "./status.html", "link.html"] {
+        for path in ["./status.html", "link.html"] {
             await #expect(throws: ArtifactPublishError.self) {
                 try await fixture.api.publishListed(path: path, owner: .worktree(fixture.worktree.id))
             }

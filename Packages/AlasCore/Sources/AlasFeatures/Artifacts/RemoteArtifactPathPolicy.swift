@@ -46,11 +46,24 @@ public enum RemoteArtifactPathPolicy {
     /// virtual. Surrounding whitespace is trimmed. Refuses, before anything
     /// runs on the Machine, a path outside the folder and a name starting with `.`.
     public static func resolve(_ path: String, folder: String) -> Result<Resolved, ArtifactPublishError> {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .failure(.notFound("path is empty")) }
-        let candidate = URL(fileURLWithPath: trimmed.hasPrefix("/")
-            ? RemotePath.virtualizing(trimmed, like: folder)
-            : folder + "/" + trimmed).standardizedFileURL.path
+        resolveSpelling(path.trimmingCharacters(in: .whitespacesAndNewlines), folder: folder)
+    }
+
+    /// As `resolve`, for a path the folder listing showed: untrimmed, relative
+    /// to `folder`, and only under that spelling.
+    public static func resolveExact(_ path: String, folder: String) -> Result<Resolved, ArtifactPublishError> {
+        let result = resolveSpelling(path, folder: folder)
+        if case .success(let resolved) = result, resolved.relativePath != path {
+            return .failure(.notFound("\(path) is no longer in the folder under that name"))
+        }
+        return result
+    }
+
+    private static func resolveSpelling(_ path: String, folder: String) -> Result<Resolved, ArtifactPublishError> {
+        guard !path.isEmpty else { return .failure(.notFound("path is empty")) }
+        let candidate = URL(fileURLWithPath: path.hasPrefix("/")
+            ? RemotePath.virtualizing(path, like: folder)
+            : folder + "/" + path).standardizedFileURL.path
         guard candidate.hasPrefix(folder + "/") else {
             return .failure(.outsideArtifactsFolder(RemotePath.realPath(folder)))
         }
