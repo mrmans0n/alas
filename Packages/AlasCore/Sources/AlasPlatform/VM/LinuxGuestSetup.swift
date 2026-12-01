@@ -19,8 +19,9 @@ public enum LinuxGuestSetup {
     static let xfconfDirectory = "/etc/xdg/xfce4/xfconf/xfce-perchannel-xml"
 
     /// System-wide Xfce defaults that keep the desktop usable by an agent. The
-    /// lock screen swallows foreground (XTest) input, so the screensaver, its
-    /// locker, blanking and DPMS stay off. Xfce's power manager also takes the
+    /// lock screen swallows foreground (XTest) input, so `commands(user:)`
+    /// removes the screensaver and its locker, and the power manager never
+    /// locks on suspend. Xfce's power manager also takes the
     /// power key from logind and by default does nothing, so the host's Stop
     /// (an ACPI power button press) would end in a forced power-off; 4 is
     /// XFPM_DO_SHUTDOWN, which powers off through logind.
@@ -32,23 +33,7 @@ public enum LinuxGuestSetup {
             <channel name="xfce4-power-manager" version="1.0">
               <property name="xfce4-power-manager" type="empty">
                 <property name="power-button-action" type="uint" value="4"/>
-                <property name="dpms-enabled" type="bool" value="false"/>
-                <property name="blank-on-ac" type="int" value="0"/>
-              </property>
-            </channel>
-
-            """
-        ),
-        (
-            "\(xfconfDirectory)/xfce4-screensaver.xml",
-            """
-            <?xml version="1.0" encoding="UTF-8"?>
-            <channel name="xfce4-screensaver" version="1.0">
-              <property name="lock" type="empty">
-                <property name="enabled" type="bool" value="false"/>
-              </property>
-              <property name="saver" type="empty">
-                <property name="enabled" type="bool" value="false"/>
+                <property name="lock-screen-suspend-hibernate" type="bool" value="false"/>
               </property>
             </channel>
 
@@ -78,6 +63,8 @@ public enum LinuxGuestSetup {
                 "install -m 0755 \(cuaDriverSource) \(cuaDriverPath)",
                 // apt-daily or unattended-upgrades often hold the dpkg lock on first boot.
                 "dpkg -s mousepad >/dev/null 2>&1 || { apt-get -o DPkg::Lock::Timeout=300 update && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y mousepad; }",
+                // Xubuntu only recommends it, so removing it leaves the desktop installed.
+                "! dpkg -s xfce4-screensaver >/dev/null 2>&1 || DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 purge -y xfce4-screensaver",
                 // A restart stops the helper alone: the apps agents opened through it stay open.
                 "install -d -m 0755 \(helperDropInDirectory)",
                 #"printf '[Service]\nKillMode=process\n' > \#(helperDropInDirectory)/keep-apps.conf"#,
@@ -88,23 +75,14 @@ public enum LinuxGuestSetup {
 
     /// `commands(user:)` for a guest that has been running. It first stops
     /// with exit status 3 when the share has no Cua Driver. Before the
-    /// restart it removes `user`'s own screensaver channel (older guests
-    /// wrote one, and it overrides the `/etc/xdg` defaults), turns the locker
-    /// and saver off in a running xfconfd too, which could otherwise write
-    /// the old values back, and ends a running locker. The locker's name is
-    /// longer than the 15 characters `pkill -x` sees, so it matches the
-    /// command line, anchored so it can't match this script's. The restart is
-    /// only queued: the script runs inside the helper's service, whose stop
-    /// would otherwise wait for it.
+    /// restart it ends a locker still running from before its package was
+    /// removed. The locker's name is longer than the 15 characters `pkill -x`
+    /// sees, so it matches the command line, anchored so it can't match this
+    /// script's. The restart is only queued: the script runs inside the
+    /// helper's service, whose stop would otherwise wait for it.
     public static func updateCommands(user: String) -> [String] {
-        let xfconfOff = ["/lock/enabled", "/saver/enabled"].map { property in
-            "runuser -u \(user) -- env DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u \(user))/bus "
-                + "xfconf-query -c xfce4-screensaver -p \(property) -n -t bool -s false || true"
-        }
-        return [#"test -x \#(cuaDriverSource) || { echo "no Cua Driver in the helper share" >&2; exit 3; }"#]
+        [#"test -x \#(cuaDriverSource) || { echo "no Cua Driver in the helper share" >&2; exit 3; }"#]
             + commands(user: user).dropLast()
-            + [#"rm -f "$(getent passwd \#(user) | cut -d: -f6)/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-screensaver.xml""#]
-            + xfconfOff
             + [
                 "pkill -f '^(/usr/bin/)?xfce4-screensaver' || true",
                 restartCommand(user: user, noBlock: true),
