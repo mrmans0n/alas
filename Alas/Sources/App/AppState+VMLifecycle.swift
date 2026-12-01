@@ -49,9 +49,10 @@ extension AppState {
             recordID: recordID, firstBootPending: firstBootPending,
             setupRunning: vmSetupsRunning.contains(recordID), setupFailed: vmSetupFailures[recordID] != nil
         ) else {
-            // Past its first boot, including the restart after its clean point. A VM still
-            // without one (its playbook failed) has nothing to sign in to yet.
-            if !firstBootPending, !recordID.hasPrefix(WorktreeVMManager.goldenIDPrefix) {
+            // Past its first boot, including the restart after its clean point. A VM without
+            // one (its playbook failed, or it predates first-boot setup) has nothing to sign in to.
+            if !firstBootPending, !recordID.hasPrefix(WorktreeVMManager.goldenIDPrefix),
+               vmManager.cleanPoint(recordID: recordID) != nil {
                 startVMSignInRefresh(recordID: recordID)
             }
             return
