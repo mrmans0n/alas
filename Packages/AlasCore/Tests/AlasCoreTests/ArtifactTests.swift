@@ -374,6 +374,34 @@ private struct ArtifactScratchFolder {
         }
     }
 
+    /// A deleted folder took the file with it, so a published row can still lose its Versions.
+    @Test func aFolderThatIsGoneHasNoFile() async throws {
+        let fixture = try ArtifactFolderFixture()
+        defer { fixture.remove() }
+        try FileManager.default.removeItem(at: fixture.folder)
+        await #expect(throws: RemoteArtifactFolder.RemovalError.missing("status.html")) {
+            try await machineFolder(fixture.folder).remove("status.html")
+        }
+    }
+
+    /// A folder that is there but cannot be entered is a failure, not a missing file.
+    @Test func aFolderThatCannotBeEnteredFails() async throws {
+        let fixture = try ArtifactFolderFixture()
+        let fileManager = FileManager.default
+        try fileManager.setAttributes([.posixPermissions: 0], ofItemAtPath: fixture.folder.path)
+        defer {
+            try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fixture.folder.path)
+            fixture.remove()
+        }
+        let error = await #expect(throws: RemoteArtifactFolder.RemovalError.self) {
+            try await machineFolder(fixture.folder).remove("status.html")
+        }
+        guard case .failed("status.html", _) = error else {
+            Issue.record("expected a failure, got \(String(describing: error))")
+            return
+        }
+    }
+
     @Test func anUnreachableMachineFails() async {
         let folder = RemoteArtifactFolder(host: machineHost, folder: "/.alas-remote/\(machineHost)/w/.alas/artifacts") { _, _ in
             ProcessResultData(exitCode: 255, stdout: Data(), stderr: "Connection refused")

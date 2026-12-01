@@ -65,6 +65,13 @@ struct ArtifactFolderOwner: Equatable {
         if library.folderURL == folder {
             // Attached before: catch up on what changed while nothing watched.
             Task { [library] in await library.refreshFolder() }
+        } else if watcher == nil, !library.isLoaded {
+            // Each Machine listing is an SSH command. Attached before the index loads,
+            // the load would list the folder a second time; after it, the attach lists once.
+            Task { [library, folder] in
+                await library.load()
+                library.attachFolder(folder)
+            }
         } else {
             // A first attach refreshes by itself.
             library.attachFolder(folder)

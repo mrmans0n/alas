@@ -137,12 +137,13 @@ public struct RemoteArtifactFolder: Sendable {
     /// symlink there is refused whatever it points at. Then `rm` acts on that
     /// same path: a directory or anything else that is not a regular file
     /// inside `folder` is refused. Exit codes as `containedReadScript`'s, and
-    /// 13 when `rm` fails.
+    /// 13 when `rm` fails. A folder that is gone takes its files with it: 10,
+    /// before the probe's `cd` into it would fail.
     public static func removeScript(path: String, folder: String) -> String {
         let probe = RemotePathContainment.containmentExcludingGitProbeCommand(
             path: (path as NSString).deletingLastPathComponent, worktreeRoot: folder)
         let name = SSHCommand.shellQuote((path as NSString).lastPathComponent)
-        return String(probe.dropLast("exit 0".count)) + """
+        return "[ -d \(SSHCommand.shellQuote(folder)) ] || exit 10; " + String(probe.dropLast("exit 0".count)) + """
         case \(name) in .[Gg][Ii][Tt]) exit 7 ;; esac; \
         full_phys="$full_phys"/\(name); \
         [ -L "$full_phys" ] && exit 8; \
