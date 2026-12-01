@@ -85,7 +85,7 @@ extension RightPaneState {
     /// Update the base branch, record it in the recent list, and refresh.
     func selectBaseBranch(_ branch: String) {
         baseBranch = branch
-        reviewLoop.updateBaseBranch(branch)
+        reviewLoop.updateBaseBranch(branch, userChoice: true)
         userOverrodeBaseBranch = true
         behindBase = nil
         recentBaseBranches.removeAll { $0 == branch }
@@ -649,7 +649,7 @@ extension RightPaneState {
         let needsPush = (try? await needsPushProbe) ?? true
         let upstreamAheadCommitCount = (try? await upstreamAheadProbe) ?? 0
         self.commitsNeedPush = needsPush
-        let local = ReviewLoopLocalState(
+        var local = ReviewLoopLocalState(
             branchName: currentBranch,
             headSHA: headSHA,
             baseBranch: reviewLoop.currentBaseBranch,
@@ -665,6 +665,9 @@ extension RightPaneState {
             upstreamAheadCommitCount: upstreamAheadCommitCount,
             needsPush: needsPush
         )
+        // The loop is shared with the host's status for paired Macs; without
+        // this, each refresh here would clear their behind-base chip.
+        local.behindBase = behindBase.map { ReviewLoopBehindBase(ref: $0.ref, count: $0.count) }
 
         guard let attempt = reviewLoop.beginLocalRefresh(from: inspection, local: local) else {
             return

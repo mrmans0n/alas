@@ -58,8 +58,12 @@ public final class ReviewLoopState {
 
     /// The base branch currently used for review lookup/creation.
     public var currentBaseBranch: String { baseBranch }
+    /// Whether the base is one the user picked, which resolves to its local
+    /// branch before a remote-tracking one, as the pane's own probe does.
+    public private(set) var baseBranchIsUserChoice = false
 
-    public func updateBaseBranch(_ branch: String) {
+    public func updateBaseBranch(_ branch: String, userChoice: Bool = false) {
+        baseBranchIsUserChoice = userChoice
         guard branch != baseBranch else { return }
         baseBranch = branch
         forget()
@@ -174,21 +178,7 @@ public final class ReviewLoopState {
             return local
         }
 
-        return ReviewLoopLocalState(
-            branchName: local.branchName,
-            headSHA: local.headSHA,
-            baseBranch: local.baseBranch,
-            hasWorkingTreeChanges: local.hasWorkingTreeChanges,
-            hasStagedChanges: local.hasStagedChanges,
-            aheadCommitCount: local.aheadCommitCount,
-            hasUpstream: local.hasUpstream,
-            upstreamRemoteName: local.upstreamRemoteName,
-            upstreamBranchName: local.upstreamBranchName,
-            headRemoteName: current.headRemoteName,
-            headRemoteOwner: current.headRemoteOwner,
-            upstreamAheadCommitCount: local.upstreamAheadCommitCount,
-            needsPush: local.needsPush
-        )
+        return local.withHeadRemote(name: current.headRemoteName, owner: current.headRemoteOwner)
     }
 
     public func refresh(local: ReviewLoopLocalState, remotes: [GitRemote]) async {
@@ -592,21 +582,7 @@ public final class ReviewLoopState {
               headRemote.host == baseRemote.host
         else { return local }
 
-        return ReviewLoopLocalState(
-            branchName: local.branchName,
-            headSHA: local.headSHA,
-            baseBranch: local.baseBranch,
-            hasWorkingTreeChanges: local.hasWorkingTreeChanges,
-            hasStagedChanges: local.hasStagedChanges,
-            aheadCommitCount: local.aheadCommitCount,
-            hasUpstream: local.hasUpstream,
-            upstreamRemoteName: local.upstreamRemoteName,
-            upstreamBranchName: local.upstreamBranchName,
-            headRemoteName: candidate.name,
-            headRemoteOwner: headRemote.owner,
-            upstreamAheadCommitCount: local.upstreamAheadCommitCount,
-            needsPush: local.needsPush
-        )
+        return local.withHeadRemote(name: candidate.name, owner: headRemote.owner)
     }
 
     private static func headRemoteCandidate(for local: ReviewLoopLocalState, remotes: [GitRemote]) -> GitRemote? {

@@ -63,11 +63,14 @@ extension AlasCoreContext {
         let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
         // Read once: a base changed while the probes run is the next refresh's.
         let baseBranch = loop.currentBaseBranch
+        let preferLocalBase = loop.baseBranchIsUserChoice
         // Begun before the probes, so a base change or a forget while they
         // run discards what they read.
         let inspection = loop.beginLocalInspection()
         do {
-            let (local, remotes) = try await Self.localReviewState(at: worktree.path, baseBranch: baseBranch)
+            let (local, remotes) = try await Self.localReviewState(
+                at: worktree.path, baseBranch: baseBranch, preferLocalBase: preferLocalBase
+            )
             guard let attempt = loop.beginLocalRefresh(from: inspection, local: local) else { return }
             await loop.refresh(attempt, remotes: remotes)
         } catch {
@@ -77,7 +80,10 @@ extension AlasCoreContext {
     }
 
     /// Worktree `path`'s branch, changes and remotes, read from git alone.
-    static func localReviewState(at path: URL, baseBranch: String) async throws -> (ReviewLoopLocalState, [GitRemote]) {
+    /// `preferLocalBase` resolves the base as a picked one, local branch first.
+    static func localReviewState(
+        at path: URL, baseBranch: String, preferLocalBase: Bool = false
+    ) async throws -> (ReviewLoopLocalState, [GitRemote]) {
         let git = GitService()
         async let branch = git.currentBranch(worktreePath: path)
         async let head = git.revParseHEAD(worktreePath: path)
@@ -87,9 +93,10 @@ extension AlasCoreContext {
         async let upstreamAhead = (try? git.upstreamAheadCommitCount(worktreePath: path)) ?? 0
         async let ahead = try? git.branchCommitCount(worktreePath: path, baseBranch: baseBranch)
         async let remotes = git.remotes(worktreePath: path)
+        async let behindBase = Self.behindBase(at: path, baseBranch: baseBranch, preferLocal: preferLocalBase, git: git)
         let resolvedUpstream = await upstream
         let files = try await changes
-        let local = ReviewLoopLocalState(
+        var local = ReviewLoopLocalState(
             branchName: try await branch,
             headSHA: try await head,
             baseBranch: baseBranch,
@@ -102,6 +109,20 @@ extension AlasCoreContext {
             upstreamAheadCommitCount: await upstreamAhead,
             needsPush: await needsPush
         )
+        local.behindBase = await behindBase
         return (local, try await remotes)
+    }
+
+    /// How far `path` is behind its base ref, as the local Commits header's
+    /// chip reads it, against the same ref. Nothing is fetched.
+    static func behindBase(
+        at path: URL, baseBranch: String, preferLocal: Bool, git: GitService
+    ) async -> ReviewLoopBehindBase? {
+        guard let resolved = try? await git.resolveBaseRef(
+            worktreePath: path, baseBranch: baseBranch, preferLocal: preferLocal
+        ),
+              let status = try? await git.behindStatus(worktreePath: path, ref: resolved.baseRef)
+        else { return nil }
+        return ReviewLoopBehindBase(ref: resolved.baseRef, count: status.count)
     }
 }

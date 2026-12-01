@@ -670,6 +670,17 @@ public struct ReviewRequest: Identifiable, Equatable, Sendable {
     }
 }
 
+/// How many commits the base ref has that the branch lacks.
+public struct ReviewLoopBehindBase: Codable, Equatable, Sendable {
+    public let ref: String
+    public let count: Int
+
+    public init(ref: String, count: Int) {
+        self.ref = ref
+        self.count = count
+    }
+}
+
 public struct ReviewLoopLocalState: Equatable, Sendable {
     public let branchName: String
     public let headSHA: String
@@ -680,10 +691,13 @@ public struct ReviewLoopLocalState: Equatable, Sendable {
     public let hasUpstream: Bool
     public let upstreamRemoteName: String?
     public let upstreamBranchName: String?
-    public let headRemoteName: String?
-    public let headRemoteOwner: String?
+    public private(set) var headRemoteName: String?
+    public private(set) var headRemoteOwner: String?
     public let upstreamAheadCommitCount: Int
     public let needsPush: Bool
+    /// Read by a host for its paired Macs' behind-base chip; nil where
+    /// nothing read it, and from an older host.
+    public var behindBase: ReviewLoopBehindBase? = nil
 
     public init(
         branchName: String,
@@ -714,6 +728,14 @@ public struct ReviewLoopLocalState: Equatable, Sendable {
             upstreamAheadCommitCount: 0,
             needsPush: needsPush
         )
+    }
+
+    /// This state with its head remote set, every other field kept.
+    public func withHeadRemote(name: String?, owner: String?) -> Self {
+        var copy = self
+        copy.headRemoteName = name
+        copy.headRemoteOwner = owner
+        return copy
     }
 
     public init(
