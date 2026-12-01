@@ -19,7 +19,8 @@ struct VMUVCacheTests {
             directory: directory, archive: { _ in ("test-target", String(repeating: "0", count: 64)) },
             fetch: { _ in Data("not an archive".utf8) })
         await #expect(throws: VMUVCache.Mismatch.self) { try await cache.binary(for: .linux) }
-        let binary = directory.appendingPathComponent("uv-\(VMPlaybookPins.uvVersion)/test-target/uv")
+        let binary = directory.appendingPathComponent(
+            "uv-\(VMPlaybookPins.uvVersion)/test-target-\(String(repeating: "0", count: 16))/uv")
         #expect(!FileManager.default.fileExists(atPath: binary.path))
     }
 

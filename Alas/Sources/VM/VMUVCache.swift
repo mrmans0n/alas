@@ -25,17 +25,14 @@ struct VMUVCache: Sendable {
     func binary(for guest: VMGuestOS) async throws -> URL {
         let (target, sha256) = archive(guest)
         let fm = FileManager.default
-        let home = directory.appendingPathComponent("uv-\(version)/\(target)", isDirectory: true)
-        let binary = home.appendingPathComponent("uv")
-        // The sidecar holds the SHA-256 of the binary extracted from the verified archive.
-        let sidecar = home.appendingPathComponent("uv.sha256")
-        if fm.isExecutableFile(atPath: binary.path),
-           let recorded = try? String(contentsOf: sidecar, encoding: .utf8),
-           (try? Self.sha256(of: binary)) == recorded {
-            return binary
+        // One directory per pinned archive, published whole: `uv` plus `uv.sha256`, the SHA-256
+        // of the binary extracted from the verified archive. Files inside it are never changed.
+        let home = directory.appendingPathComponent(
+            "uv-\(version)/\(target)-\(sha256.prefix(16))", isDirectory: true)
+        if fm.fileExists(atPath: home.path) {
+            if Self.isIntact(home) { return home.appendingPathComponent("uv") }
+            try fm.removeItem(at: home)
         }
-        try? fm.removeItem(at: binary)
-        try? fm.removeItem(at: sidecar)
         let url = URL(string: "https://github.com/astral-sh/uv/releases/download/\(version)/uv-\(target).tar.gz")!
         let data = try await fetch(url)
         guard Self.hex(SHA256.hash(data: data)) == sha256 else { throw Mismatch() }
@@ -47,14 +44,29 @@ struct VMUVCache: Sendable {
         try Self.untar(tarball, into: scratch)
         let extracted = scratch.appendingPathComponent("uv-\(target)/uv")
         guard fm.isExecutableFile(atPath: extracted.path) else { throw CocoaError(.fileReadCorruptFile) }
-        let digest = try Self.sha256(of: extracted)
-        try fm.createDirectory(at: home, withIntermediateDirectories: true)
-        // Two VMs may download at once; keep the other's binary only if it is the same verified one.
-        do {
-            try fm.moveItem(at: extracted, to: binary)
-        } catch where (try? Self.sha256(of: binary)) == digest {}
-        try Data(digest.utf8).write(to: sidecar, options: .atomic)
-        return binary
+        let staging = home.deletingLastPathComponent()
+            .appendingPathComponent("\(home.lastPathComponent).partial-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: staging) }
+        try Data(Self.sha256(of: extracted).utf8).write(to: staging.appendingPathComponent("uv.sha256"))
+        try fm.moveItem(at: extracted, to: staging.appendingPathComponent("uv"))
+        if rename(staging.path, home.path) != 0 {
+            let error = errno
+            // Two VMs may download at once; use the other's directory only if it is intact.
+            guard error == EEXIST || error == ENOTEMPTY, Self.isIntact(home) else {
+                throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+            }
+        }
+        return home.appendingPathComponent("uv")
+    }
+
+    /// Whether `home` holds an executable `uv` whose SHA-256 is the one recorded next to it.
+    private static func isIntact(_ home: URL) -> Bool {
+        let binary = home.appendingPathComponent("uv")
+        guard FileManager.default.isExecutableFile(atPath: binary.path),
+              let recorded = try? String(contentsOf: home.appendingPathComponent("uv.sha256"), encoding: .utf8)
+        else { return false }
+        return (try? sha256(of: binary)) == recorded
     }
 
     private static func sha256(of file: URL) throws -> String {
