@@ -22,9 +22,19 @@ struct NativePeerTabBar: View {
     /// Brings the peer's Run tab forward, as the activity pill's run list does locally.
     let onShowRuns: () -> Void
     @Environment(\.designScale) private var scale
-    /// The host's run scripts for the selected worktree, read when it is
-    /// selected and as its runs change; the ▶ menu lists them.
-    @State private var runScripts: [HostRunScript]?
+    /// The host's run scripts, read when a worktree is selected and as its
+    /// runs change, with the selection that asked: the ▶ menu lists them only
+    /// for that selection, so it never offers one worktree's scripts on another.
+    @State private var scriptListing: ScriptListing?
+
+    private struct ScriptListing {
+        let selection: NativePeerWorktreeSelection
+        let scripts: [HostRunScript]?
+    }
+
+    /// The listing for the shown selection; nil while it is being read.
+    private var listing: ScriptListing? { scriptListing?.selection == selection ? scriptListing : nil }
+    private var runScripts: [HostRunScript]? { listing?.scripts }
 
     private var peer: NativePeerGroup? {
         client.snapshot.groups.first { $0.serverId == selection.serverId }
@@ -148,17 +158,25 @@ struct NativePeerTabBar: View {
             if let run = runTarget {
                 HStack(spacing: scale.space[1]) {
                     runScriptMenu(run)
-                    RunActivityPill(input: RunActivityInput(records: runRecords(run)), actions: runActivityActions(run))
+                    RunActivityPill(
+                        input: RunActivityInput(records: runRecords(run), failures: runFailures(run)),
+                        actions: runActivityActions(run)
+                    )
                 }
                 .padding(.trailing, scale.space[2])
             }
         }
         .task(id: RunScriptsKey(selection: selection, served: runTarget != nil, runs: runTarget.map(runRecords) ?? [])) {
             guard let run = runTarget else {
-                runScripts = nil
+                scriptListing = nil
                 return
             }
-            runScripts = await run.hosts.runScripts(in: run.worktree, serverId: selection.serverId)
+            let asked = selection
+            let scripts = await run.hosts.runScripts(in: run.worktree, serverId: asked.serverId)
+            // The channel answers even after the task is cancelled, as a new
+            // selection does: that late answer is dropped.
+            guard !Task.isCancelled else { return }
+            scriptListing = ScriptListing(selection: asked, scripts: scripts)
         }
     }
 
@@ -206,6 +224,11 @@ struct NativePeerTabBar: View {
         (run.hosts.runs[selection.serverId] ?? []).filter { $0.worktreeID == run.worktree.snapshot.worktree.id }
     }
 
+    private func runFailures(_ run: RunTarget) -> [RunScriptFailure] {
+        PeerRuns.failures(runs: run.hosts.runs[selection.serverId] ?? [],
+                          worktreeID: run.worktree.snapshot.worktree.id, dismissed: client.dismissedRunFailureIDs)
+    }
+
     private func runRows(_ run: RunTarget) -> [PeerRuns.Row] {
         PeerRuns.rows(scripts: runScripts, runs: run.hosts.runs[selection.serverId] ?? [],
                       worktreeID: run.worktree.snapshot.worktree.id)
@@ -239,7 +262,8 @@ struct NativePeerTabBar: View {
                 }
             }
             if rows.isEmpty {
-                Text(runScripts == nil ? "Couldn't read scripts from the host" : "No run scripts")
+                Text(listing == nil ? "Reading scripts…"
+                    : runScripts == nil ? "Couldn't read scripts from the host" : "No run scripts")
             }
             Divider()
             Button("Show Runs") { onShowRuns() }
@@ -252,7 +276,8 @@ struct NativePeerTabBar: View {
             stop: { key in if let row = row(key) { perform(.stop, on: row, run) } },
             restart: { key in if let row = row(key) { perform(.restart, on: row, run) } },
             showOutput: { _ in onShowRuns() },
-            showReport: { _ in onShowRuns() }
+            showReport: { _ in onShowRuns() },
+            dismissFailure: { id in client.dismissedRunFailureIDs.insert(id) }
         )
     }
 
