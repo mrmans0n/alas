@@ -1,4 +1,4 @@
-const CACHE_NAME = "alas-remote-shell-v162";
+const CACHE_NAME = "alas-remote-shell-v163";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -25,10 +25,11 @@ const SHELL_ASSETS = [
   "/marked.min.js?v=28",
   "/purify.min.js?v=28",
   "/manifest.webmanifest",
-  "/icon.svg",
+  "/icon-32.png",
   "/icon-180.png",
   "/icon-192.png",
   "/icon-512.png",
+  "/icon-maskable-512.png",
   "/agent-icons/agent-claude.png",
   "/agent-icons/agent-codex.svg",
   "/agent-icons/agent-cursor.png",
