@@ -986,3 +986,9 @@ a.pr-card-title:hover { color: var(--accent-hover); }
 .file-edit-bar { display: flex; gap: 6px; padding: 8px 12px; }
 .file-editor { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; margin: 0; padding: 10px 12px; border: none; border-top: 0.5px solid var(--line); background: var(--bg); color: inherit; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; tab-size: 4; resize: vertical; white-space: pre; overflow: auto; }
 .file-editor:focus { outline: none; }
+
+/* Editing a commit's message */
+.commit-message-form { flex-wrap: wrap; }
+.commit-message-form input { flex-basis: 100%; }
+.commit-message-form textarea { flex-basis: 100%; box-sizing: border-box; min-height: 72px; padding: 5px 8px; border: none; border-radius: 6px; background: var(--bg); box-shadow: inset 0 0 0 0.5px var(--ring); color: var(--fg); font-family: var(--font-mono); font-size: 12px; resize: vertical; }
+.commit-message-form .perm-meta { flex-basis: 100%; margin: 0; }

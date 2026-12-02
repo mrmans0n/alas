@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Edit a commit message on the web.** In Remote Web and Alas Lite, an expanded branch commit under Changes has Edit message: the host rewrites it and replays the commits above it, as the Mac's commit editor does.
 - **Edit files on the web.** In Remote Web and Alas Lite, a file of the session's worktree has Edit: save writes it only if nothing else changed it since it was opened, and keeps your text when something did. The Files list adds New file and New folder.
 - **gg mode on the web.** Settings › Projects in Remote Web and Alas Lite sets each project's gg stacks to Auto, On or Off, so a Linux host's worktrees can show their stacks under Changes.
 - **gg stacks on the web.** Remote Web and Alas Lite show a session worktree's gg stack under Changes, with each entry's pull request, CI and approval, and run Sync, Rebase, Continue and Abort, land the stack up to a ready entry, and reorder it.
