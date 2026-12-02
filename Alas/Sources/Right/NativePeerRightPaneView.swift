@@ -89,7 +89,7 @@ struct NativePeerRightPaneView: View {
             HStack(spacing: 0) {
                 if !collapsed {
                     VStack(spacing: 0) {
-                        toolbar
+                        toolbar(shownTab(in: tabs))
                         tabContent(shownTab(in: tabs))
                             .scrollIndicators(.hidden)
                     }
@@ -303,11 +303,23 @@ struct NativePeerRightPaneView: View {
         }
     }
 
-    private var toolbar: some View {
-        HStack(spacing: 6) {
-            Icon(name: "branch", size: 10, color: theme.color("fg-muted"))
-            // The peer's name already shows in the center pane's tab bar.
-            Text(client.selectedWorktreeGroup?.worktree?.branch ?? "")
+    /// The local toolbar's leading text for `tab`: the branch on Changes,
+    /// a summary elsewhere. The peer's name already shows in the tab bar.
+    private func toolbar(_ tab: RightPaneTab) -> some View {
+        let group = client.selectedWorktreeGroup
+        let waiting = peerAgentRollup.active.count { $0.state == .awaitingInput || $0.state == .permissionRequest }
+        return HStack(spacing: 6) {
+            // Only Changes names a branch, so only it gets the branch icon.
+            if tab == .changes {
+                Icon(name: "branch", size: 10, color: theme.color("fg-muted"))
+            }
+            Text(RightPaneToolbarModel.leading(
+                for: tab,
+                branch: group?.isDetached == true ? "" : group?.worktree?.branch ?? "",
+                activeAgentCount: peerAgentRollup.active.count,
+                waitingAgentCount: waiting,
+                runningScriptNames: runningScriptNames
+            ))
                 .font(scale.caption.font(weight: .regular))
                 .foregroundColor(theme.color("fg-muted"))
                 .lineLimit(1)
@@ -427,6 +439,7 @@ struct NativePeerRightPaneView: View {
                     onOpen: { client.openDocumentTab($0) },
                     // A rename's history follows its old path, as locally.
                     onFileHistory: fileHistoryAction.map { history in { history($0.renameFrom ?? $0.path) } },
+                    onCopyDiff: client.hostDiffTarget.map { target in { copyDiff($0, on: target) } },
                     git: gitActions,
                     preparation: preparationCard,
                     checkpoints: gitTarget.flatMap { target in
@@ -1417,6 +1430,28 @@ struct NativePeerRightPaneView: View {
     /// The selected worktree on a host that serves its git actions.
     private var gitTarget: (serverId: String, worktree: PeerHostWorktree)? { client.hostGitTarget }
 
+    /// Copy Diff: reads `file`'s diff from the host and copies it as a patch,
+    /// as a local row copies `git diff`. A diff the host cut off is not copied.
+    private func copyDiff(_ file: ChangedFile, on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let hosts = client.hosts else { return }
+        Task { @MainActor in
+            let read = HostWorktreeRead.fileDiff(path: file.path, stage: file.stage.rawValue, comparisonMode: nil)
+            switch await hosts.read(read, in: target.worktree, serverId: target.serverId) {
+            case .fileDiffResult(_, _, _, let hunks, let truncated, _)?:
+                if truncated {
+                    gitError = "The host cut off \(file.path)'s diff, so it wasn't copied."
+                } else {
+                    gitError = nil
+                    Clipboard.copy(NativePeerWorkspace.patchText(for: file, hunks: hunks))
+                }
+            case .fileDiffFailed(_, _, _, let reason, let message)?:
+                gitError = NativePeerWorkspace.describe(reason, message: message)
+            default:
+                gitError = NativePeerWorkspace.offlineMessage
+            }
+        }
+    }
+
     /// Opens a path's history; nil, disabling File History, on a host that doesn't serve it.
     private var fileHistoryAction: ((String) -> Void)? {
         client.hostHistoryTarget == nil ? nil : { client.openFileHistoryTab(path: $0) }
@@ -1467,6 +1502,14 @@ struct NativePeerRightPaneView: View {
     /// the host no longer serves.
     private func shownTab(in tabs: [RightPaneTab]) -> RightPaneTab {
         tabs.contains(activeTab) ? activeTab : tabs[0]
+    }
+
+    private var runningScriptNames: [String] {
+        guard let runTarget else { return [] }
+        let worktreeID = runTarget.worktree.snapshot.worktree.id
+        return (client.hosts?.runs[runTarget.serverId] ?? [])
+            .filter { $0.worktreeID == worktreeID && $0.status.isActive }
+            .map(\.scriptName)
     }
 
     private var activeRunCount: Int {

@@ -111,6 +111,11 @@ struct ChangedRow: View {
                         Button("View Unstaged Changes") { onViewUnstagedChanges() }
                     }
                 }
+                // Copying a patch changes nothing, so a read-only row offers it too.
+                if let onCopyDiff {
+                    Divider()
+                    Button("Copy Diff") { onCopyDiff() }
+                }
             } else {
                 FileContextMenuActions(
                     configuration: workingTreeMenu,

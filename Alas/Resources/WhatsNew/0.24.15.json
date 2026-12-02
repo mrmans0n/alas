@@ -1,0 +1,16 @@
+{
+  "version": "0.24.15",
+  "headline": {
+    "title": "No Project by Default",
+    "body": "The No project entry at the top of the sidebar is now on by default, so terminals and agent sessions can start in your home folder without picking a project. Hide it in Settings → General → Sidebar.",
+    "media": "media/0.24.15-no-project.png"
+  },
+  "also": [
+    {
+      "title": "Repository Checklist for Workspaces"
+    },
+    {
+      "title": "VM Permissions and Leftover VM Cleanup"
+    }
+  ]
+}

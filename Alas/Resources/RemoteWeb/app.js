@@ -502,6 +502,9 @@ function handle(msg) {
     case "worktreeSessionCreated":
       if (worktreeCreation.receive(msg)) applyCreatedSession(msg.session);
       break;
+    case "worktreeSessionNeedsRepoHookApproval":
+      worktreeCreation.receive(msg);   // its subscription redraws the sheet
+      break;
     case "worktreeSessionCreationFailed":
       if (worktreeCreation.receive(msg)) {
         const state = worktreeCreation.snapshot();
@@ -4935,6 +4938,7 @@ function renderCreateSheet() {
     ? (inWorktreeStep ? worktreeCreation.canAdvance() : worktreeCreation.canSubmit())
     : (inWorktreeStep ? !!createState.selectedWorktreeId : !!createState.selectedWorktreeId && !!createState.selectedAgentId);
   next.disabled = busy || !canProceed;
+  next.classList.toggle("hidden", isNewWorktree && !!creationState.repoHook);   // the hook's own buttons answer
   next.textContent = inWorktreeStep
     ? "Next"
     : (busy ? "Creating..." : (isNewWorktree ? "Create worktree and session" : "Create"));
@@ -4998,6 +5002,23 @@ function renderNewWorktreeReview(state, visible) {
   review.append(el("div", "", project ? project.name || project.id : "Repository not selected"));
   review.append(el("div", "", state.base || "Base branch not selected"));
   review.append(el("div", "", state.branch || "New branch not entered"));
+  const hook = state.repoHook;
+  if (!hook) return;
+  // The repository runs this when it creates a worktree: approving runs this text, and only it.
+  const card = el("div", "repo-hook-card");
+  card.append(el("strong", "", "This repository runs a script when it creates a worktree"),
+    el("div", "perm-meta", "From .alas/hooks/" + (hook.event || "worktree-create") + ".sh. Read it before you run it on the host."));
+  const script = el("pre", "repo-hook-script", hook.text);
+  const buttons = el("div", "git-operation-actions");
+  const run = el("button", "review-btn is-primary", "Run it and create");
+  run.type = "button";
+  run.onclick = () => worktreeCreation.answerRepoHook(true);
+  const skip = el("button", "review-btn", "Create without it");
+  skip.type = "button";
+  skip.onclick = () => worktreeCreation.answerRepoHook(false);
+  buttons.append(run, skip);
+  card.append(script, buttons);
+  review.append(card);
 }
 
 function renderCreateWorktrees(busy) {
@@ -5105,7 +5126,8 @@ function advanceCreateSheet() {
   if (createState.busy || creationState.submitting) return;
   if (creationState.mode === "new") {
     if (creationState.step === "worktree") worktreeCreation.next();
-    else worktreeCreation.submit();
+    // A host that asks sends the repository's worktree-create hook back to approve; others skip it unasked.
+    else worktreeCreation.submit(activeCapabilities().includes("host.repoHooks.approval.v1") ? { ask: {} } : undefined);
     return;
   }
   createState.error = "";

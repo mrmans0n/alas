@@ -47,6 +47,8 @@ struct NativePeerChangesView: View {
     let onOpen: (NativePeerWorkspace.Document) -> Void
     /// Nil leaves File History out of, or disabled in, a file row's menu.
     var onFileHistory: ((ChangedFile) -> Void)? = nil
+    /// Copies a working-tree file's diff from the host; nil hides Copy Diff.
+    var onCopyDiff: ((ChangedFile) -> Void)? = nil
     var git: Git? = nil
     /// The Prepare card; while there is one it offers the commit.
     var preparation: AnyView? = nil
@@ -117,6 +119,7 @@ struct NativePeerChangesView: View {
                             onOpen(.diff(path: file.path, stage: stage))
                         },
                         git: git,
+                        copyDiff: onCopyDiff,
                         truncated: changes.truncated
                     )
                     checkpoints
@@ -144,6 +147,7 @@ struct NativePeerChangesView: View {
         showsStageState: Bool = true,
         showsHeader: Bool = true,
         git: Git? = nil,
+        copyDiff: ((ChangedFile) -> Void)? = nil,
         truncated: Bool = false
     ) -> some View {
         if !files.isEmpty {
@@ -235,6 +239,7 @@ struct NativePeerChangesView: View {
                                 Clipboard.copyPath(worktreePath.appendingPathComponent($0.path).path)
                             },
                             onSelectStage: onSelectStage,
+                            onCopyDiff: copyDiff,
                             onFileHistory: onFileHistory,
                             onDiscardFile: git.map { git in { (file: ChangedFile) in
                                 git.onDiscard(PendingDiscard(target: .file(path: file.path), paths: [file.path]))
