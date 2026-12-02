@@ -638,11 +638,17 @@ function handle(msg) {
       break;
     case "fileContents":
       if (msg.sessionId !== currentSession) break;
-      renderFileContents(msg.path, msg.text || "", !!msg.truncated);
+      renderFileContents(msg.path, msg.text || "", !!msg.truncated, msg.version || null);
       break;
     case "fileUnavailable":
       if (msg.sessionId !== currentSession) break;
       if ($("file-view-path").textContent === msg.path) {
+        // A replayed read failing keeps an open editor, so its text can still be copied.
+        if (fileEdit.path === msg.path && fileEdit.draft !== null) {
+          fileEdit.error = fileAccessMessage(msg.reason, msg.byteSize);
+          renderFileEditor();
+          break;
+        }
         $("file-view-body").innerHTML = "";
         $("file-view-body").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, msg.byteSize)));
       }
@@ -992,6 +998,7 @@ function resetChangesAndFilesDOM() {
 }
 
 function openSession(id) {
+  if (id !== currentSession && !leaveFileEdit()) return;   // another session's files replace the editor
   // Leaving closes its side question; reopening re-follows it for its requests.
   if (sideQuestion && sideQuestion.parent !== id) closeSideQuestion();
   else if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
@@ -1071,6 +1078,7 @@ function showTabListLevel() {
 }
 
 function showTab(name, keepDocument = false) {
+  if (!wideLayout.matches && !keepDocument && !leaveFileEdit()) return;   // narrow: the editor would close
   activeTab = name;
   if (!wideLayout.matches && !keepDocument) {   // wide: a document keeps its tab in the middle
     closeDocument();
@@ -2253,6 +2261,7 @@ function setDetailPath(id, path) {
 }
 
 function openDiff(path, stage = null) {
+  if (!leaveFileEdit()) return;
   if (wideLayout.matches) closeDocument();   // one document tab: this diff replaces what it showed
   detailStack.push({ tab: "changes", path, stage });
   $("changes-list").classList.add("hidden");
@@ -2269,6 +2278,7 @@ function openDiff(path, stage = null) {
 }
 
 function closeDetailLevel() {
+  if (!leaveFileEdit()) return;
   detailStack.pop();
   clearDiff();
   $("diff-view").classList.add("hidden");
@@ -3411,6 +3421,16 @@ async function sendReviewTo(agent) {
 function renderFileTree() {
   const list = $("file-list");
   list.innerHTML = "";
+  if (fileEditTarget()) {
+    const bar = el("div", "file-edit-bar file-create-bar");
+    for (const [label, kind] of [["New file…", "file"], ["New folder…", "folder"]]) {
+      const button = el("button", "change-action", label);
+      button.type = "button";
+      button.onclick = () => createInWorktree(kind);
+      bar.append(button);
+    }
+    list.append(bar);
+  }
   for (const row of changesTree.visibleRows()) {
     const button = document.createElement("button");
     button.type = "button";
@@ -3448,6 +3468,7 @@ function renderFileTree() {
 }
 
 function openFileView(path) {
+  if (!leaveFileEdit()) return;
   if (wideLayout.matches) closeDocument();   // one document tab: this file replaces what it showed
   detailStack.push({ tab: "files", path });
   $("file-list").classList.add("hidden");
@@ -3458,12 +3479,16 @@ function openFileView(path) {
   setCenter("document");
 }
 
-function renderFileContents(path, text, truncated) {
+function renderFileContents(path, text, truncated, version) {
   if ($("file-view-path").textContent !== path) return;
+  // A re-read (a reconnect replays it) never takes the text being edited.
+  if (fileEdit.path === path && fileEdit.draft !== null) return;
   const body = $("file-view-body");
   body.innerHTML = "";
   const lines = text.split("\n");
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
+  fileEdit = { path, text, version, draft: null, saving: false, error: "" };
+  if (version && !truncated && !linesTruncated && fileEditTarget()) body.append(fileEditBar());
   const shown = linesTruncated ? lines.slice(0, MAX_RENDERED_FILE_LINES) : lines;
   shown.forEach((line, index) => {
     const row = el("div", "diff-line");
@@ -3476,6 +3501,108 @@ function renderFileContents(path, text, truncated) {
   // lines than we're willing to render as individual DOM rows.
   const notice = RemoteChangesView.truncationNotice(linesTruncated, "lines");
   if (notice) body.append(el("p", "placeholder-card", notice));
+}
+
+// ---- Editing a file of the session's worktree: the host writes it only if it is still at the version
+// read, so an edit made elsewhere in the meantime is never overwritten.
+let fileEdit = { path: null, text: "", version: null, draft: null, saving: false, error: "" };
+
+// Whether the open file's editor may close: nothing unsaved, or its user lets it go.
+function leaveFileEdit() {
+  if (fileEdit.draft === null) return true;
+  // Not while saving: a refused save shows in the editor, with its text.
+  if (fileEdit.saving || (fileEdit.draft !== fileEdit.text && !confirm("Discard your changes to " + fileEdit.path + "?"))) return false;
+  fileEdit.draft = null;
+  return true;
+}
+
+function fileEditTarget() {
+  return activeCapabilities().includes("host.worktrees.files.v1") ? sessionWorktree() : null;
+}
+
+function fileEditBar() {
+  const bar = el("div", "file-edit-bar");
+  const edit = el("button", "review-btn", "Edit");
+  edit.type = "button";
+  edit.onclick = () => { fileEdit.draft = fileEdit.text; renderFileEditor(); };
+  bar.append(edit);
+  return bar;
+}
+
+function renderFileEditor() {
+  const body = $("file-view-body");
+  body.innerHTML = "";
+  const bar = el("div", "file-edit-bar");
+  const save = el("button", "review-btn is-primary", fileEdit.saving ? "Saving…" : "Save");
+  save.type = "button";
+  save.disabled = fileEdit.saving;
+  save.onclick = saveFileEdit;
+  const cancel = el("button", "review-btn", "Cancel");
+  cancel.type = "button";
+  cancel.disabled = fileEdit.saving;
+  cancel.onclick = () => {
+    const path = fileEdit.path;
+    if (!leaveFileEdit()) return;
+    $("file-view-body").textContent = "Loading…";
+    send({ type: "readFile", sessionId: currentSession, path });
+  };
+  bar.append(save, cancel);
+  body.append(bar);
+  if (fileEdit.error) body.append(el("p", "sheet-error", fileEdit.error));
+  const area = document.createElement("textarea");
+  area.className = "file-editor";
+  area.spellcheck = false;
+  area.setAttribute("aria-label", "Contents of " + fileEdit.path);
+  area.value = fileEdit.draft;
+  area.readOnly = fileEdit.saving;
+  area.oninput = () => { fileEdit.draft = area.value; };
+  area.onkeydown = (event) => { if ((event.metaKey || event.ctrlKey) && event.key === "s") { event.preventDefault(); saveFileEdit(); } };
+  body.append(area);
+  if (!fileEdit.saving) area.focus();
+}
+
+async function saveFileEdit() {
+  const target = fileEditTarget(), edit = fileEdit;
+  if (!target || edit.saving || edit.draft === null) return;
+  Object.assign(edit, { saving: true, error: "" });
+  renderFileEditor();
+  const text = edit.draft;
+  const result = await hostRequest({ writeFile: { worktree: target.worktree, path: edit.path, text, expected: edit.version } }, 60000);
+  if (fileEdit !== edit) return;
+  edit.saving = false;
+  const written = result && result.fileWritten;
+  if (written) {
+    Object.assign(edit, { text, version: written.version, draft: null });
+    renderFileContents(edit.path, text, false, written.version);
+    requestChanges();
+    return;
+  }
+  const error = result && result.failure && result.failure.error;
+  edit.error = error && error.fileChanged
+    ? "The file changed on the host since you opened it, so it wasn't saved. Copy your changes, then Cancel to see its current text."
+    : hostFailure(result) || "The host's answer couldn't be read, so this may not have been saved.";
+  renderFileEditor();
+}
+
+// New file or folder at a path in the worktree, from the Files list.
+async function createInWorktree(kind) {
+  const target = fileEditTarget(), sessionId = currentSession, server = hub.activeId;
+  if (!target) return;
+  const input = prompt(kind === "file" ? "New file path, from the worktree's root:" : "New folder path, from the worktree's root:");
+  const path = (input || "").trim().replace(/^\/+|\/+$/g, "");
+  if (!path) return;
+  const request = kind === "file"
+    ? { writeFile: { worktree: target.worktree, path, text: "", expected: null } }
+    : { createFolder: { worktree: target.worktree, path } };
+  const result = await hostRequest(request, 60000);
+  if (currentSession !== sessionId || hub.activeId !== server) return;   // its Files list is gone
+  const error = result && result.failure && result.failure.error;
+  const failure = error && error.fileChanged ? "Something is already at " + path + "."
+    : hostFailure(result) || (result && (result.fileWritten || result.done) ? null : "The host's answer couldn't be read.");
+  if (failure) return showFileError(failure);
+  $("file-error").classList.add("hidden");
+  refreshFileTree();
+  if (kind === "file") openFileView(path);
 }
 
 function fileAccessMessage(reason, byteSize) {
