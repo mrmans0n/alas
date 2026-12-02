@@ -996,8 +996,7 @@ struct RemoteWebAssetTests {
         #expect(js.contains("function refreshFileTree()"))
         // `showTab`'s files branch must unconditionally refresh on every
         // reopen, not just the first time (`needsChildren(null)`).
-        let showTabBody = try #require(
-            js.range(of: "function showTab(name, keepDocument = false) {").map { js[$0.lowerBound...].prefix(1200) })
+        let showTabBody = try javascriptSource("showTab")
         #expect(showTabBody.contains(#"if (name === "files") refreshFileTree();"#))
         // The old gate (only fetch the FIRST time this tab is opened) must
         // be gone from the live condition — a bare `needsChildren` check
@@ -1305,6 +1304,16 @@ struct RemoteWebAssetTests {
         let body = try #require(
             js.range(of: "function openSession(id) {").map { js[$0.lowerBound...].prefix(4000) })
         #expect(body.contains("if (summary && summary.worktree) requestChanges();"))
+    }
+
+    // Regression: opening the session already open (its row again, or the
+    // command palette) redraws its Files and dropped an unsaved file edit
+    // without asking, because only a switch to another session asked.
+    @Test func openingAnySessionAsksBeforeDroppingAFileEdit() throws {
+        let js = try asset("app.js")
+        let body = try #require(
+            js.range(of: "function openSession(id) {").map { js[$0.upperBound...].prefix(200) })
+        #expect(body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("if (!leaveFileEdit()) return;"))
     }
 
     // Regression (PR #1285 review): a failed listChanges request set

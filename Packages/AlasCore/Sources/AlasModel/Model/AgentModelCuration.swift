@@ -1,7 +1,8 @@
 import Foundation
 
 /// One agent's Model Curation: the models pickers list first, in the user's
-/// order, and the ones they leave out. Keys are Model Keys (see
+/// order, the ones they leave out, and the one new sessions start on. Keys
+/// are Model Keys (see
 /// `ModelCuration.key`). A key is never both pinned and hidden. The key
 /// lists are arrays used as sets, so `app.json` keeps a stable order.
 public struct AgentModelCuration: Codable, Equatable, Sendable {
@@ -20,10 +21,28 @@ public struct AgentModelCuration: Codable, Equatable, Sendable {
     /// Model Keys in the user's order.
     public private(set) var pinned: [String]
     public private(set) var visibility: Visibility
+    /// The model new sessions start on, ahead of the pins. Nil leaves it to
+    /// the first pin.
+    public private(set) var defaultModel: String?
 
-    public init(pinned: [String] = [], visibility: Visibility = .allExcept(hidden: [])) {
+    public init(pinned: [String] = [], visibility: Visibility = .allExcept(hidden: []), defaultModel: String? = nil) {
         self.pinned = pinned
         self.visibility = visibility
+        self.defaultModel = defaultModel
+    }
+
+    /// The Model Keys a new session tries, best first: the default, then the
+    /// pins in order.
+    public var preferredKeys: [String] {
+        guard let defaultModel else { return pinned }
+        return [defaultModel] + pinned.filter { $0 != defaultModel }
+    }
+
+    /// Sets the model new sessions start on; nil falls back to the first pin.
+    /// A hidden model is shown again.
+    public mutating func setDefault(_ key: String?, knownKeys: [String]) {
+        defaultModel = key
+        if let key, isHidden(key) { setHidden(key, false, knownKeys: knownKeys) }
     }
 
     public var newModels: NewModels {
@@ -76,13 +95,15 @@ public struct AgentModelCuration: Codable, Equatable, Sendable {
         pinned.insert(key, at: to)
     }
 
-    /// Hides or shows `key`. Hiding unpins it, and is refused, returning
-    /// false, when no other of `knownKeys` would stay visible.
+    /// Hides or shows `key`. Hiding unpins it and clears it as the default,
+    /// and is refused, returning false, when no other of `knownKeys` would
+    /// stay visible.
     @discardableResult
     public mutating func setHidden(_ key: String, _ hidden: Bool, knownKeys: [String]) -> Bool {
         if hidden {
             guard canHide(key, knownKeys: knownKeys) else { return false }
             pinned.removeAll { $0 == key }
+            if defaultModel == key { defaultModel = nil }
             switch visibility {
             case .allExcept(let keys): visibility = .allExcept(hidden: keys.contains(key) ? keys : keys + [key])
             case .only(let keys): visibility = .only(shown: keys.filter { $0 != key })
@@ -115,17 +136,17 @@ public struct AgentModelCuration: Codable, Equatable, Sendable {
         }
     }
 
-    /// Hides every listed model that isn't pinned. Refused, returning false,
-    /// when none of `knownKeys` is pinned.
+    /// Hides every listed model that isn't pinned, the default excepted.
+    /// Refused, returning false, when none of `knownKeys` is pinned.
     @discardableResult
     public mutating func hideAllExceptPinned(knownKeys: [String]) -> Bool {
         guard knownKeys.contains(where: isPinned) else { return false }
         switch visibility {
         case .allExcept(let hidden):
-            let added = knownKeys.filter { !isPinned($0) && !hidden.contains($0) }
+            let added = knownKeys.filter { !isPinned($0) && !hidden.contains($0) && $0 != defaultModel }
             visibility = .allExcept(hidden: hidden + added)
         case .only:
-            visibility = .only(shown: [])
+            visibility = .only(shown: defaultModel.map { isPinned($0) ? [] : [$0] } ?? [])
         }
         return true
     }

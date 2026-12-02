@@ -82,6 +82,28 @@ struct AgentModelsSection: View {
             let pinned = curation.pinned.map { Row(key: $0, name: names[$0] ?? $0, isListed: names[$0] != nil) }
             let others = keys.filter { !curation.isPinned($0) }.map { Row(key: $0, name: names[$0] ?? $0, isListed: true) }
 
+            SettingsRow(
+                name: "New sessions start on",
+                desc: "Unless a session asks for a model. A model \(agent.displayName) no longer lists is skipped for the next pin, then for its own default."
+            ) {
+                Picker("", selection: Binding(
+                    get: { curation.defaultModel },
+                    set: { key in update(agent.id) { $0.setDefault(key, knownKeys: keys) } }
+                )) {
+                    Text(curation.pinned.isEmpty ? "\(agent.displayName)'s default" : "First pinned model")
+                        .tag(String?.none)
+                    if let stale = curation.defaultModel, names[stale] == nil {
+                        Text("\(stale) · not listed").tag(String?.some(stale))
+                    }
+                    ForEach(keys, id: \.self) { key in
+                        Text(names[key] ?? key).tag(String?.some(key))
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .settingsDropdownFrame()
+            }
+
             SettingsRow(name: "New models", desc: "What happens to models \(agent.displayName) starts listing later.") {
                 Picker("", selection: Binding(
                     get: { curation.newModels },

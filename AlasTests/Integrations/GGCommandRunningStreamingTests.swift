@@ -207,12 +207,12 @@ struct GGCommandRunningStreamingTests {
         )
         #expect(serviceSource.contains("set -m;"))
         #expect(serviceSource.contains("child=$!; set +m"))
-        #expect(serviceSource.contains(#"IFS= read -r _ || exit; exec "$@""#))
+        #expect(serviceSource.contains(#"IFS= read -r _ <&4 || exit; exec "$@" 4<&-"#))
         #expect(serviceSource.contains("private static let launchPIDTimeoutMilliseconds: Int32 = 1_000"))
         #expect(serviceSource.contains("poll(&descriptor"))
         #expect(!serviceSource.contains("guard now < deadline else { return nil }"))
         #expect(serviceSource.contains("let remaining = now < deadline"))
-        let run = try #require(serviceSource.range(of: "try process.run()"))
+        let run = try #require(serviceSource.range(of: "try Self.runWithDefaultSignalMask(process)"))
         let closeWriter = try #require(serviceSource.range(
             of: "outPipe.fileHandleForWriting.close()",
             range: run.upperBound ..< serviceSource.endIndex

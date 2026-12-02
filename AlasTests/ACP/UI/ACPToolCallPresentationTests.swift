@@ -281,6 +281,37 @@ struct ACPToolCallPresentationTests {
         #expect(ACPToolCallPresentation.delegatedChildSessionId(call) == child)
     }
 
+    /// Codex names an MCP call's server and tool in `rawInput` and reports its
+    /// result only in `rawOutput`. codex-acp 2.13 changed the title from
+    /// `mcp.<server>.<tool>` to `<server>: <tool>`. The calls go through
+    /// `ACPSession`'s ingest, which is main-actor isolated.
+    @Test("a Codex MCP call is named by its raw input, whatever its title", arguments: ["mcp.alas.", "alas: "])
+    @MainActor
+    func codexMCPToolCalls(titlePrefix: String) throws {
+        func call(_ tool: String, arguments: String, result: String) throws -> ACPMessage.ToolCall {
+            let start = #"""
+            {"toolCallId":"t","title":"\#(titlePrefix)\#(tool)","kind":"execute","status":"in_progress",
+             "rawInput":{"arguments":\#(arguments),"server":"alas","tool":"\#(tool)"},"_meta":{"is_mcp_tool_call":true}}
+            """#
+            let end = #"""
+            {"toolCallId":"t","status":"completed",
+             "rawOutput":{"error":null,"result":{"content":[{"type":"text","text":\#(result)}],"isError":false}}}
+            """#
+            let decoder = JSONDecoder()
+            var toolCall = ACPSession.makeToolCall(
+                from: try decoder.decode(ACPToolCallPayload.self, from: Data(start.utf8)), at: Date())
+            ACPSession.applyToolCallUpdate(
+                try decoder.decode(ACPToolCallUpdate.self, from: Data(end.utf8)), to: &toolCall, at: Date())
+            return toolCall
+        }
+        // A visual's HTML usually outgrows the stored raw input's preview.
+        let html = String(repeating: "<p>Step</p>", count: 500)
+        let visual = try call("visual_show", arguments: #"{"html":"\#(html)","title":"T"}"#, result: #""Visual shown.""#)
+        #expect(ACPToolCallPresentation.resolve(visual).label == "Visual aid")
+        let child = try call("session_new", arguments: #"{"prompt":"hi"}"#, result: #""{\"sessionId\":\"c1\"}""#)
+        #expect(ACPToolCallPresentation.delegatedChildSessionId(child) == "c1")
+    }
+
     @Test("guardian review title maps to review presentation")
     func guardianReviewPresentation() {
         let presentation = ACPToolCallPresentation.resolve(toolCall(

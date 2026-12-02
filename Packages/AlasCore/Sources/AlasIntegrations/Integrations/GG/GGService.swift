@@ -169,9 +169,12 @@ public struct ProcessGGCommandRunner: GGCommandRunning, Sendable {
             // exec; the outer shell only reports its PID and waits for it.
             // Keep the child's stderr, but suppress the outer shell's harmless
             // setpgid race warning so it cannot become part of a command error.
+            // The gate is read from fd 4: where `set -m` can't enable job control
+            // (dash without a terminal, as on a Linux host), a background job's
+            // stdin is /dev/null, and the gate would read EOF and never open.
             process.arguments = [
                 "-c",
-                #"exec 3>&2 2>/dev/null; set -m; /bin/sh -c 'IFS= read -r _ || exit; exec "$@"' alas-launch-gate "$@" 2>&3 3>&- & child=$!; set +m; exec 3>&-; printf '%s\n' "$child"; wait "$child"; exit $?"#,
+                #"exec 3>&2 2>/dev/null 4<&0; set -m; /bin/sh -c 'IFS= read -r _ <&4 || exit; exec "$@" 4<&-' alas-launch-gate "$@" 2>&3 3>&- & child=$!; set +m; exec 3>&- 4<&-; printf '%s\n' "$child"; wait "$child"; exit $?"#,
                 "alas-launch-wrapper-\(processTreeID)",
                 executable,
             ] + args
@@ -253,7 +256,7 @@ public struct ProcessGGCommandRunner: GGCommandRunning, Sendable {
                 }
             }
             do {
-                try process.run()
+                try Self.runWithDefaultSignalMask(process)
                 // An early wrapper exit must make the synchronous PID read see EOF.
                 try? outPipe.fileHandleForWriting.close()
                 try? errPipe.fileHandleForWriting.close()
@@ -314,6 +317,19 @@ public struct ProcessGGCommandRunner: GGCommandRunning, Sendable {
                 return
             }
         }
+    }
+
+    /// On Linux, Foundation starts a process with the calling thread's signal mask, and Swift concurrency's
+    /// threads block nearly every signal: the wrapper shell would never see SIGCHLD, so its `wait` never
+    /// returns, nor SIGTERM, so it can't be stopped. Start it with nothing blocked, as macOS does.
+    static func runWithDefaultSignalMask(_ process: Process) throws {
+        #if os(Linux)
+        var none = sigset_t(), saved = sigset_t()
+        sigemptyset(&none)
+        pthread_sigmask(SIG_SETMASK, &none, &saved)
+        defer { pthread_sigmask(SIG_SETMASK, &saved, nil) }
+        #endif
+        try process.run()
     }
 
     private static func readLaunchPID(from handle: FileHandle) -> pid_t? {

@@ -899,6 +899,7 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
 #projects-section { margin-top: 18px; }
 .project-row { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin: 6px 0; border-radius: 12px; background: var(--bg-2); box-shadow: inset 0 0 0 0.5px var(--ring); font-size: 15px; }
 .project-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-gg-mode { padding: 3px 6px; border-radius: 8px; border: 0.5px solid var(--ring); background: var(--bg-3); color: inherit; font: inherit; font-size: 13px; }
 #project-add-row { margin-top: 10px; }
 #project-add-row .sheet-input { margin: 0; }
 .notify-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--bg-2); box-shadow: inset 0 0 0 0.5px var(--ring); font-size: 15px; cursor: pointer; }
@@ -980,3 +981,8 @@ a.pr-card-title:hover { color: var(--accent-hover); }
 .pr-diff-thread.is-closed { opacity: .7; }
 .pr-submit { display: flex; flex-direction: column; gap: 6px; }
 .pr-submit-decisions { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* Editing a worktree file */
+.file-edit-bar { display: flex; gap: 6px; padding: 8px 12px; }
+.file-editor { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; margin: 0; padding: 10px 12px; border: none; border-top: 0.5px solid var(--line); background: var(--bg); color: inherit; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; tab-size: 4; resize: vertical; white-space: pre; overflow: auto; }
+.file-editor:focus { outline: none; }
