@@ -13830,6 +13830,9 @@ final class AppState {
         mgr.sessionHooksProvider = { [weak self] agentId in
             self?.config.agents.sessionHooks(for: agentId)
         }
+        mgr.modelCurationProvider = { [weak self] agentId in
+            self?.config.agents.modelCuration[agentId]
+        }
         mgr.builtInMCPPolicyProbe = { launchSpec, server, cwd in
             await CodexMCPRequirementsProbe.blockSource(launchSpec: launchSpec, server: server, cwd: cwd)
         }
@@ -14219,6 +14222,9 @@ final class AppState {
         }
         manager.sessionHooksProvider = { [weak self] agentId in
             self?.config.agents.sessionHooks(for: agentId)
+        }
+        manager.modelCurationProvider = { [weak self] agentId in
+            self?.config.agents.modelCuration[agentId]
         }
         manager.builtInMCPPolicyProbe = { launchSpec, server, cwd in
             await CodexMCPRequirementsProbe.blockSource(launchSpec: launchSpec, server: server, cwd: cwd)
