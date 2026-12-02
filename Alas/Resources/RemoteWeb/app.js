@@ -529,6 +529,7 @@ function handle(msg) {
       renderChanges();
       refreshReview();
       refreshPullRequest();
+      loadCheckpoints();   // a prompt saves one, and a change can make one unavailable
       break;
     case "changeListFailed":
       if (msg.sessionId !== currentSession) break;
@@ -1154,6 +1155,7 @@ function renderChanges() {
   renderReviewBar();
   renderGitBar();
   const list = $("changes-list");
+  checkpointFormFocused = !!checkpointFormNode && checkpointFormNode.contains(document.activeElement);
   list.innerHTML = "";
   $("changes-summary").textContent = changesState.loaded
     ? RemoteChangesView.formatSummary(changesState)
@@ -1161,13 +1163,13 @@ function renderChanges() {
 
   if (changesState.loaded && !changesState.metricsAvailable) {
     list.append(el("p", "placeholder-card", "Change metrics are unavailable for this worktree."));
-    return;
+    return appendCheckpoints(list);
   }
 
   const sections = RemoteChangesView.changeSections(changesState);
   if (changesState.loaded && sections.length === 0) {
     list.append(el("p", "placeholder-card", "No changes yet."));
-    return;
+    return appendCheckpoints(list);
   }
 
   const git = !!gitTarget();
@@ -1220,6 +1222,7 @@ function renderChanges() {
   const notice = RemoteChangesView.truncationNotice(changesState.truncated, "files");
   if (notice) list.append(el("p", "placeholder-card", notice));
   if (changesState.commitsTruncated) list.append(el("p", "placeholder-card", "Commit list truncated — showing the first 100 commits."));
+  appendCheckpoints(list);
 }
 
 // ---- Git actions on the session's worktree, as the phone offers them: no amend, no force push.
@@ -1475,6 +1478,235 @@ function conflictActions(file) {
   }
   if (file.conflict !== "bothDeleted") add("Mark resolved", { markResolved: { path } });
   return box;
+}
+
+// ---- Checkpoints of the session's worktree, as the Mac's Checkpoints list offers them: save one,
+// restore one after previewing what it changes, delete one, recover an interrupted restore.
+
+// key: the session and worktree the list belongs to. draft: the label being typed, or null.
+// preview: the host's restore preview, with `selected` group ids, shown under its checkpoint.
+let checkpointState = { key: null, catalog: null, interrupted: false, loading: false, running: null, draft: null, preview: null, selected: null, error: "", note: "" };
+
+function checkpointKey() {
+  const target = gitTarget();
+  return target && activeCapabilities().includes("host.worktrees.checkpoints.v1") ? currentSession + "|" + target.worktree.path : null;
+}
+
+async function loadCheckpoints() {
+  const key = checkpointKey();
+  if (!key) return;
+  // Another worktree's requests still in flight land nowhere: they check the key.
+  if (checkpointState.key !== key) checkpointState = { key, catalog: null, interrupted: false, loading: false, running: null, draft: null, preview: null, selected: null, error: "", note: "" };
+  // One read at a time; one asked for meanwhile runs after it, so a change it missed still lands.
+  if (checkpointState.loading) { checkpointState.reload = true; return; }
+  checkpointState.loading = true;
+  checkpointState.reload = false;
+  const result = await hostRequest({ listCheckpoints: { worktree: gitTarget().worktree } });
+  if (checkpointState.key !== key) return;
+  checkpointState.loading = false;
+  if (checkpointState.reload) return loadCheckpoints();
+  const listed = result && result.checkpoints;
+  if (listed) {
+    checkpointState.catalog = listed.catalog;
+    checkpointState.interrupted = !!listed.interruptedRestore;
+  } else checkpointState.error = hostFailure(result) || "Could not list checkpoints.";
+  renderChanges();
+}
+
+// Runs one checkpoint change; true once the host did it. A restore can take a while on a big worktree.
+async function runCheckpointChange(change, note) {
+  const key = checkpointState.key;
+  const target = gitTarget();
+  if (!target || checkpointState.running || checkpointKey() !== key) return false;
+  checkpointState = { ...checkpointState, running: Object.keys(change)[0], error: "", note: "" };
+  renderChanges();
+  const result = await hostRequest({ mutateWorktree: { ...target, change } }, 300000);
+  if (checkpointState.key !== key) return false;
+  const failure = hostFailure(result);
+  checkpointState = { ...checkpointState, running: null, error: failure || "", note: failure ? "" : note };
+  if (!failure) { checkpointState.draft = null; checkpointState.preview = null; }
+  renderChanges();
+  requestChanges();   // its answer lists the checkpoints again
+  return !failure;
+}
+
+async function previewCheckpointRestore(id) {
+  const key = checkpointState.key;
+  checkpointState = { ...checkpointState, running: "preview", preview: null, error: "", note: "" };
+  renderChanges();
+  const result = await hostRequest({ checkpointRestorePreview: { worktree: gitTarget().worktree, id } }, 120000);
+  if (checkpointState.key !== key) return;
+  const preview = result && result.checkpointRestorePreview && result.checkpointRestorePreview.preview;
+  checkpointState.running = null;
+  if (preview) {
+    checkpointState.preview = preview;
+    checkpointState.selected = new Set(preview.selectedGroupIDs || []);
+  } else checkpointState.error = hostFailure(result) || "Could not preview the restore.";
+  renderChanges();
+}
+
+// Worded as CheckpointRestoreBlocker's description.
+const checkpointBlockers = {
+  interruptedRestore: "An interrupted checkpoint restore needs recovery.",
+  lineageMismatch: "The worktree identity no longer matches this checkpoint.",
+  changedHEAD: "HEAD has changed since this checkpoint was captured.",
+  gitOperation: "Finish the current Git operation before restoring.",
+  indexLock: "The Git index is locked.",
+  otherGitMutation: "Another Git mutation is active.",
+  activeSession: "Stop active terminal and agent sessions before restoring.",
+};
+
+// What restoring a group does to its working-tree files, in a word each.
+function checkpointGroupEffect(group) {
+  const words = (group.effects || []).filter(effect => effect.layer && "worktree" in effect.layer).map(effect => {
+    if (effect.removesUntrackedFile) return "removed";
+    const before = effect.before && effect.before.kind, after = effect.after && effect.after.kind;
+    if (before === after && JSON.stringify(effect.before) === JSON.stringify(effect.after)) return null;
+    return after === "absent" ? "deleted" : before === "absent" ? "brought back" : "changed";
+  }).filter(Boolean);
+  return [...new Set(words)].join(", ") || "staging only";
+}
+
+function checkpointRow(summary) {
+  const state = checkpointState;
+  const busy = !!state.running || state.interrupted;
+  const item = el("div", "checkpoint-item");
+  const row = el("div", "checkpoint-row");
+  // Seconds since 2001, as Foundation encodes a Date.
+  const when = RemoteRepoFilter.relativeTimeShort((summary.createdAt + 978307200) * 1000, Date.now());
+  const files = (summary.stagedFileCount || 0) + (summary.unstagedFileCount || 0) + (summary.untrackedFileCount || 0);
+  const meta = [summary.kind === "automatic" ? "auto" : summary.kind === "recovery" ? "before a restore" : null, when,
+    `${files} file${files === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+  const text = el("span", "checkpoint-text");
+  text.append(el("span", "checkpoint-label", summary.label), el("span", "checkpoint-meta", summary.unavailableReason || meta));
+  text.title = summary.label;
+  const actions = el("span", "change-actions");
+  const add = (label, run, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label);
+    button.type = "button";
+    button.disabled = busy;
+    button.onclick = run;
+    actions.append(button);
+  };
+  if (!summary.unavailableReason) add(state.running === "preview" && state.previewing === summary.id ? "Checking…" : "Restore…", () => {
+    checkpointState.previewing = summary.id;
+    previewCheckpointRestore(summary.id);
+  });
+  add("Delete", () => {
+    if (confirm(`Delete the checkpoint “${summary.label}”?`)) runCheckpointChange({ deleteCheckpoint: { id: summary.id } }, "");
+  }, true);
+  row.append(text, actions);
+  item.append(row);
+  if (state.preview && state.preview.checkpointID === summary.id) item.append(checkpointRestoreCard(state.preview));
+  return item;
+}
+
+function checkpointRestoreCard(preview) {
+  const state = checkpointState;
+  const card = el("div", "checkpoint-restore");
+  const groups = preview.groups || [];
+  if (!groups.length) card.append(el("span", "perm-meta", "The worktree already matches this checkpoint."));
+  for (const group of groups) {
+    const label = el("label", "checkpoint-group");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = state.selected.has(group.id);
+    box.disabled = !!state.running;
+    box.onchange = () => { box.checked ? state.selected.add(group.id) : state.selected.delete(group.id); renderChanges(); };
+    const path = group.renameSource ? `${group.renameSource} → ${group.primaryPath}` : group.primaryPath;
+    label.append(box, el("span", "checkpoint-group-path", path), el("span", "checkpoint-meta", checkpointGroupEffect(group)));
+    card.append(label);
+  }
+  const blocker = preview.blocker && (checkpointBlockers[preview.blocker] || "The checkpoint is unavailable or has missing or corrupt data.");
+  card.append(el("span", "perm-meta", blocker || "Alas saves a checkpoint of the worktree first, so the restore can be undone."));
+  const buttons = el("div", "git-operation-actions");
+  const restore = el("button", "review-btn is-primary", state.running === "restoreCheckpoint" ? "Restoring…" : "Restore");
+  restore.type = "button";
+  restore.disabled = !!state.running || !!blocker || !state.selected.size;
+  restore.onclick = () => runCheckpointChange(
+    { restoreCheckpoint: { id: preview.checkpointID, groupIDs: [...state.selected], fingerprint: preview.currentFingerprint } },
+    `Restored “${preview.checkpointLabel}”.`);
+  const cancel = el("button", "review-btn", "Cancel");
+  cancel.type = "button";
+  cancel.disabled = !!state.running;
+  cancel.onclick = () => { checkpointState.preview = null; renderChanges(); };
+  buttons.append(restore, cancel);
+  card.append(buttons);
+  return card;
+}
+
+let checkpointFormNode = null;   // kept across the list's redraws
+let checkpointFormFocused = false;   // whether its field had focus when the list was cleared
+
+// Built once when it opens, so the list's redraws never take the label being typed.
+function checkpointForm() {
+  const state = checkpointState;
+  const form = el("div", "git-integrate checkpoint-form");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.maxLength = 120;
+  input.placeholder = "Checkpoint name";
+  input.setAttribute("aria-label", "Checkpoint name");
+  input.value = state.draft;
+  input.oninput = () => { state.draft = input.value; save.disabled = !!state.running || !input.value.trim(); };
+  const save = el("button", "review-btn is-primary", state.running === "createCheckpoint" ? "Saving…" : "Save");
+  save.type = "button";
+  save.disabled = !!state.running || !state.draft.trim();
+  save.onclick = () => runCheckpointChange({ createCheckpoint: { label: state.draft.trim() } }, "");
+  input.onkeydown = (event) => { if (event.key === "Enter" && !save.disabled) save.onclick(); };
+  const cancel = el("button", "review-btn", "Cancel");
+  cancel.type = "button";
+  cancel.onclick = () => { state.draft = null; renderChanges(); };
+  form.append(input, save, cancel);
+  return form;
+}
+
+function appendCheckpoints(list) {
+  const key = checkpointKey();
+  if (!key) return;
+  if (checkpointState.key !== key) { loadCheckpoints(); return; }
+  const state = checkpointState;
+  const title = el("h2", "changes-section-title", "Checkpoints");
+  if (state.draft === null) {
+    const save = el("span", "change-actions is-section");
+    const button = el("button", "change-action", "Save checkpoint");
+    button.type = "button";
+    button.disabled = !!state.running || state.interrupted;
+    button.onclick = () => { checkpointState.draft = ""; renderChanges(); checkpointFormNode?.querySelector("input").focus(); };
+    save.append(button);
+    title.append(save);
+  }
+  list.append(title);
+  if (state.draft === null) checkpointFormNode = null;
+  else {
+    checkpointFormNode = checkpointFormNode || checkpointForm();
+    const save = checkpointFormNode.querySelector(".is-primary");
+    save.textContent = state.running === "createCheckpoint" ? "Saving…" : "Save";
+    save.disabled = !!state.running || !state.draft.trim();
+    list.append(checkpointFormNode);
+    if (checkpointFormFocused) checkpointFormNode.querySelector("input").focus();
+  }
+  if (state.interrupted) {
+    const card = el("div", "git-operation");
+    card.append(el("span", "git-operation-title", "A checkpoint restore was interrupted"),
+      el("span", "perm-meta", "Recover returns the worktree to how it was before that restore. Checkpoints can't be saved or restored until then."));
+    if (activeCapabilities().includes("host.worktrees.checkpointRecovery.v1")) {
+      const buttons = el("div", "git-operation-actions");
+      const recover = el("button", "review-btn is-primary", state.running === "recoverCheckpointRestore" ? "Recovering…" : "Recover");
+      recover.type = "button";
+      recover.disabled = !!state.running;
+      recover.onclick = () => runCheckpointChange({ recoverCheckpointRestore: {} }, "Recovered the interrupted restore.");
+      buttons.append(recover);
+      card.append(buttons);
+    }
+    list.append(card);
+  }
+  if (state.error) list.append(el("p", "sheet-error", state.error));
+  if (state.note) list.append(el("p", "perm-meta checkpoint-note", state.note));
+  const summaries = (state.catalog && state.catalog.summaries) || [];
+  if (!state.catalog) list.append(el("p", "perm-meta checkpoint-note", "Loading checkpoints…"));
+  else if (!summaries.length) list.append(el("p", "perm-meta checkpoint-note", "No checkpoints yet."));
+  for (const summary of summaries) list.append(checkpointRow(summary));
 }
 
 // Built once when it opens, so the list's redraws never take what's being typed.
@@ -3883,7 +4115,7 @@ function worktreeRemovalFailure(result) {
     unsavedEdits: "An editor on the machine has unsaved changes in this worktree.",
     remoteUnsupported: "Worktrees of remote projects can only be archived or deleted on the Mac.",
     operationInProgress: "Wait for the current worktree operation to finish.",
-    checkpointRecoveryPending: "Recover the interrupted checkpoint restore on the Mac first.",
+    checkpointRecoveryPending: "Recover the interrupted checkpoint restore in Changes first.",
   };
   return {
     message: worded || fixed[Object.keys(refusal)[0]] || "The host refused it.",
