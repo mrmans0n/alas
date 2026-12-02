@@ -135,7 +135,8 @@ struct NativePeerSidebarView: View {
                     selectedTab: isSelected ? client.selectedTab : nil,
                     onSelect: { client.selectWorktree(selection) },
                     onSelectTab: { client.selectTab($0, in: selection) },
-                    upstream: upstreamActions(worktree, serverId: peer.serverId)
+                    upstream: upstreamActions(worktree, serverId: peer.serverId),
+                    shepherd: client.shepherdNote(for: worktree, serverId: peer.serverId)
                 )
                 .equatable()
                 .contextMenu { worktreeMenu(worktree, peer: peer) }
@@ -256,6 +257,9 @@ struct NativePeerSidebarView: View {
                 if case .disabled(let reason) = controls {
                     Text(reason)
                 }
+            } else if let name = host.workspaceCheckoutName {
+                Divider()
+                Text("Managed by Workspace checkout \(name)")
             }
         }
     }
@@ -462,7 +466,7 @@ private struct NativePeerWorktreeRow: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.worktree == rhs.worktree && lhs.peerName == rhs.peerName && lhs.isSelected == rhs.isSelected
             && lhs.isHighlighted == rhs.isHighlighted && lhs.selectedTab == rhs.selectedTab
-            && (lhs.upstream == nil) == (rhs.upstream == nil)
+            && (lhs.upstream == nil) == (rhs.upstream == nil) && lhs.shepherd == rhs.shepherd
     }
 
     /// The host re-reads its remote-tracking ref, never fetching, so this is cheap.
@@ -479,6 +483,8 @@ private struct NativePeerWorktreeRow: View, Equatable {
     let onSelectTab: (NativePeerTab) -> Void
     /// Nil but for a main worktree on a host that serves its upstream.
     var upstream: NativePeerUpstreamActions? = nil
+    /// The host's shepherd for this worktree's request or stack, as a local row's note.
+    var shepherd: WorktreeRowPresentation.ShepherdNote? = nil
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
     @State private var hovering = false
@@ -509,6 +515,9 @@ private struct NativePeerWorktreeRow: View, Equatable {
                     // The full name, for when part of it is cut.
                     .help(worktree.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                if worktree.isDetached {
+                    DetachedTag()
+                }
                 // A pull action is waiting, so this stays through every state.
                 ForEach(WorktreeRowPresentation.upstreamItemsAtRest(upstreamItems), id: \.text) { upstreamView($0) }
                 // A pull stopped on a conflict leaves the checkout mid-rebase,
@@ -629,16 +638,28 @@ private struct NativePeerWorktreeRow: View, Equatable {
         HStack(spacing: scale.space[2]) {
             if let status, leads {
                 statusNote(status, leads: true)
-            } else if worktree.sessions.count == 1, let session = worktree.sessions.first {
-                // Nothing urgent to report, so the chat's own title fills the
-                // slot a leading status would take.
-                Text(session.title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            } else if worktree.sessions.isEmpty, worktree.consoles.count == 1 {
-                Text(worktree.consoles[0].title)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            }
+            if let shepherd, shepherd.isLoud {
+                shepherdNoteView(shepherd)
+            }
+            if let name = worktree.host?.workspaceCheckoutName {
+                workspaceCheckoutChip(name)
+            }
+            if let shepherd, !shepherd.isLoud {
+                shepherdNoteView(shepherd)
+            }
+            // Nothing else to report, so the chat's or console's own title
+            // fills the slot a leading status, shepherd or checkout would take.
+            if !(leads && status != nil), shepherd == nil, worktree.host?.workspaceCheckoutName == nil {
+                if worktree.sessions.count == 1, let session = worktree.sessions.first {
+                    Text(session.title)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                } else if worktree.sessions.isEmpty, worktree.consoles.count == 1 {
+                    Text(worktree.consoles[0].title)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
             }
             if let status {
                 if !leads { statusNote(status, leads: false) }
@@ -696,6 +717,48 @@ private struct NativePeerWorktreeRow: View, Equatable {
             .fixedSize()
             .help("Pull failed: \(error)")
             .accessibilityLabel("Pull failed: \(error)")
+    }
+
+    /// `WorktreeRowView.shepherdNoteView`: opens the session shepherding the request.
+    private func shepherdNoteView(_ note: WorktreeRowPresentation.ShepherdNote) -> some View {
+        let lead = theme.color(note.isLoud ? "caution" : "accent")
+        return Button { onSelectTab(.session(note.sessionID)) } label: {
+            HStack(spacing: 3) {
+                Icon(name: "arrow.triangle.pull", size: 9, color: lead)
+                    .accessibilityHidden(true)
+                Text(note.number)
+                    .monospacedDigit()
+                    .foregroundColor(lead)
+                if let text = note.note {
+                    Text(text)
+                        .foregroundColor(note.isLoud ? lead : theme.color("fg-faint"))
+                }
+            }
+            .fontWeight(note.isLoud ? .semibold : nil)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointingHandCursor()
+        .fixedSize()
+        .help(note.tooltip)
+        .accessibilityLabel(WorktreeRowView.shepherdAccessibilityText(note))
+        .accessibilityHint("Opens the shepherd's session")
+    }
+
+    /// `WorktreeRowView.workspaceCheckoutButton`, as a label: the Workspace
+    /// lives on the host, which this Mac can't open.
+    private func workspaceCheckoutChip(_ name: String) -> some View {
+        HStack(spacing: 4) {
+            Icon(name: "square.grid.2x2", size: 9, color: theme.color("accent"))
+                .accessibilityHidden(true)
+            Text(name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .foregroundColor(theme.color("accent"))
+        .help("Managed by Workspace checkout \(name) on \(peerName)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Workspace checkout \(name)")
     }
 
     /// `WorktreeRowView.upstreamView`: behind is a pull button, ahead a label.
@@ -834,6 +897,9 @@ private struct NativePeerWorktreeRow: View, Equatable {
         if !worktree.consoles.isEmpty {
             parts.append(worktree.consoles.count == 1 ? "1 console" : "\(worktree.consoles.count) consoles")
         }
+        if worktree.isDetached { parts.append("detached HEAD") }
+        if let shepherd { parts.append(WorktreeRowView.shepherdAccessibilityText(shepherd)) }
+        if let name = worktree.host?.workspaceCheckoutName { parts.append("Workspace checkout \(name)") }
         parts += upstreamItems.map(\.accessibilityLabel)
         if upstreamStatus == nil, let pullError { parts.append("Pull failed: \(pullError)") }
         parts.append("\(peerName) peer worktree")
