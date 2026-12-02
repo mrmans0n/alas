@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 🐛 Fixes
 
 - Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications.
+- **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar.
 
 ## [0.24.14] - 2026-12-02
 

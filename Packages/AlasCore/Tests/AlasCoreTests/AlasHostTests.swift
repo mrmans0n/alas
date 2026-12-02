@@ -586,21 +586,9 @@ struct AlasHostTests {
     @Test func archivingRefusesACheckoutChangedWhileItStops() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("alas-archive-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
-        let repo = root.appendingPathComponent("repo")
-        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
-        for args in [["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["commit", "-q", "--allow-empty", "-m", "init"]] {
-            let result = try await Process.git(args, cwd: repo)
-            guard result.exitCode == 0 else { throw ProcessError.nonZeroExit(result.exitCode, result.stderr) }
-        }
+        let repo = try await Self.makeRepository(in: root)
         let environment = SwitchingEnvironment()
-        let core = AlasCoreContext(
-            projects: ProjectsManager(persistedProjects: []),
-            projectsFile: root.appendingPathComponent("projects.json"),
-            runHistoryStore: nil,
-            workspaceStore: WorkspaceStore(url: root.appendingPathComponent("workspaces.json")),
-            attentionStore: .scratch(),
-            environment: environment
-        )
+        let core = Self.core(in: root, environment: environment)
         let project = try await core.addProject(path: repo, displayName: "repo", icon: .default())
         let worktree = try await core.createWorktree(
             projectID: project.id, branch: "feature", base: "main", destination: root.appendingPathComponent("feature")
@@ -613,6 +601,50 @@ struct AlasHostTests {
             try await core.archiveWorktree(worktree, verifiesCheckout: true)
         }
         #expect(!core.projects.isWorktreeHidden(projectId: project.id, path: worktree.path))
+    }
+
+    /// Git records a worktree at its real path. A destination reached
+    /// through a symlink, under folders the creation makes, must get that
+    /// path too, or the optimistic row and git's row list it twice.
+    @Test func worktreeCreatedThroughASymlinkIsListedOnce() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("alas-symlink-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let repo = try await Self.makeRepository(in: root)
+        let physical = root.appendingPathComponent("physical")
+        try fm.createDirectory(at: physical, withIntermediateDirectories: true)
+        let alias = root.appendingPathComponent("alias")
+        try fm.createSymbolicLink(at: alias, withDestinationURL: physical)
+        let core = Self.core(in: root, environment: SwitchingEnvironment())
+        let project = try await core.addProject(path: repo, displayName: "repo", icon: .default())
+
+        let worktree = try await core.createWorktree(
+            projectID: project.id, branch: "feature", base: "main",
+            destination: alias.appendingPathComponent("repo/feature")
+        )
+
+        #expect(core.projects.worktrees(projectId: project.id).filter { $0.branch == "feature" }.map(\.id) == [worktree.id])
+    }
+
+    private static func makeRepository(in root: URL) async throws -> URL {
+        let repo = root.appendingPathComponent("repo")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        for args in [["init", "-q", "-b", "main"], ["config", "maintenance.auto", "false"], ["commit", "-q", "--allow-empty", "-m", "init"]] {
+            let result = try await Process.git(args, cwd: repo)
+            guard result.exitCode == 0 else { throw ProcessError.nonZeroExit(result.exitCode, result.stderr) }
+        }
+        return repo
+    }
+
+    private static func core(in root: URL, environment: some AlasHostEnvironment) -> AlasCoreContext {
+        AlasCoreContext(
+            projects: ProjectsManager(persistedProjects: []),
+            projectsFile: root.appendingPathComponent("projects.json"),
+            runHistoryStore: nil,
+            workspaceStore: WorkspaceStore(url: root.appendingPathComponent("workspaces.json")),
+            attentionStore: .scratch(),
+            environment: environment
+        )
     }
 
     private static func worktree(_ name: String) -> Worktree {
