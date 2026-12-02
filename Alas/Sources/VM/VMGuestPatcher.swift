@@ -89,13 +89,13 @@ enum VMGuestPatcher {
         try enableSSH(volume: volume)
     }
 
-    /// Accessibility and Screen Recording for a project's own apps (`.alas/vm/macos.grants`), in
-    /// a guest that is shut down.
-    static func grantApps(dataVolume: URL, bundleIDs: [String]) throws {
+    /// The permissions of a project's own apps (`.alas/vm/macos.grants`), in a guest that is
+    /// shut down.
+    static func grantApps(dataVolume: URL, grants: [VMAppGrant]) throws {
         let volume = Volume(root: dataVolume)
         let tccDatabase = volume.url(tccDatabasePath)
         guard volume.exists(tccDatabase) else { throw PatchError.missingTCCDatabase(tccDatabase.path) }
-        try grant(VMGuestProvisioning.TCCGrant.apps(bundleIDs: bundleIDs), in: tccDatabase)
+        try grant(VMGuestProvisioning.TCCGrant.apps(grants), in: tccDatabase)
     }
 
     /// Turns sshd off again in the guest's launchd overrides, edited in

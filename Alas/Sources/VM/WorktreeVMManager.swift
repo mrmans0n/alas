@@ -162,9 +162,8 @@ final class WorktreeVMManager {
     /// Turns sshd off on a stopped VM's disk, attached on the host. Called
     /// under a disk claim by `turnOffLeftoverSSH`.
     @ObservationIgnored var disableSSHOffline: @MainActor (VMBundle) async throws -> Void
-    /// Grants the apps with these bundle ids Accessibility and Screen Recording on a shut down
-    /// macOS VM's disk.
-    @ObservationIgnored var grantAppsOffline: @MainActor (VMBundle, [String]) async throws -> Void
+    /// Writes these apps' privacy permissions to a shut down macOS VM's disk.
+    @ObservationIgnored var grantAppsOffline: @MainActor (VMBundle, [VMAppGrant]) async throws -> Void
     /// Sends VM `id`'s guest helper a command that takes the guest down; whether it was sent.
     @ObservationIgnored var sendGuestShutdown: @MainActor (_ id: String, _ command: String) async -> Bool = { _, _ in false }
 
@@ -277,9 +276,9 @@ final class WorktreeVMManager {
         disableSSHOffline = { bundle in
             try await Self.patchDisk(bundle, root: root) { try VMGuestPatcher.disableSSH(dataVolume: $0) }
         }
-        grantAppsOffline = { bundle, bundleIDs in
+        grantAppsOffline = { bundle, grants in
             try await Self.patchDisk(bundle, root: root) {
-                try VMGuestPatcher.grantApps(dataVolume: $0, bundleIDs: bundleIDs)
+                try VMGuestPatcher.grantApps(dataVolume: $0, grants: grants)
             }
         }
         sendGuestShutdown = { [weak self] id, command in
@@ -1219,11 +1218,11 @@ final class WorktreeVMManager {
     /// `playbookFingerprint` is the project's playbook the point was taken after.
     /// With `publishTemplate`, a first boot's point also becomes its project's template for that
     /// playbook (see `templateToPublish`): the guest then shuts down instead of pausing.
-    /// `grants` are the playbook's `macos.grants` bundle ids. They are written to the disk before
+    /// `grants` are the playbook's `macos.grants` apps. They are written to the disk before
     /// it is copied, which also needs the guest shut down, and so a VM running here.
     func takeCleanPoint(
         worktreeID: String, guest: VMGuestOS = .macOS, playbookFingerprint: String? = nil, publishTemplate: Bool = false,
-        grants: [String] = []
+        grants: [VMAppGrant] = []
     ) async throws {
         let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
         try await withDiskOperation(id) {

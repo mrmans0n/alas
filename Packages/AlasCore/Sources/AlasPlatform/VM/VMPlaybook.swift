@@ -2,6 +2,39 @@ import AlasModel
 import Crypto
 import Foundation
 
+/// A privacy permission `macos.grants` can give an app: the ones the guest keeps in its system
+/// TCC database, which Alas edits while the guest is shut down. The raw value is the name the
+/// file uses.
+public enum VMAppPermission: String, Codable, CaseIterable, Sendable {
+    case accessibility
+    case screenRecording = "screen-recording"
+    case fullDiskAccess = "full-disk-access"
+    case inputMonitoring = "input-monitoring"
+
+    /// What a line with only a bundle id grants: enough for computer use.
+    public static let standard: [VMAppPermission] = [.accessibility, .screenRecording]
+
+    var tccService: String {
+        switch self {
+        case .accessibility: "kTCCServiceAccessibility"
+        case .screenRecording: "kTCCServiceScreenCapture"
+        case .fullDiskAccess: "kTCCServiceSystemPolicyAllFiles"
+        case .inputMonitoring: "kTCCServiceListenEvent"
+        }
+    }
+}
+
+/// One app's line in `macos.grants`.
+public struct VMAppGrant: Codable, Equatable, Sendable {
+    public var bundleID: String
+    public var permissions: [VMAppPermission]
+
+    public init(bundleID: String, permissions: [VMAppPermission] = VMAppPermission.standard) {
+        self.bundleID = bundleID
+        self.permissions = permissions
+    }
+}
+
 /// One guest's provisioning playbook as a run needs it: its entry file and every file it may
 /// include, as paths relative to the playbook directory in UTF-8 byte order, and the
 /// fingerprint clean points, templates and project bases record. See
@@ -11,11 +44,11 @@ public struct VMPlaybook: Codable, Equatable, Sendable {
     /// Every file a run stages, `entry` included.
     public var files: [String]
     public var fingerprint: String
-    /// macOS only: bundle ids from `macos.grants` that get Accessibility and Screen Recording
-    /// when the VM's clean point is taken. Nil in records written before grants existed.
-    public var grants: [String]?
+    /// macOS only: the apps `macos.grants` gives privacy permissions when the VM's clean point
+    /// is taken. Nil in records written before grants existed.
+    public var grants: [VMAppGrant]?
 
-    public init(entry: String, files: [String], fingerprint: String, grants: [String]? = nil) {
+    public init(entry: String, files: [String], fingerprint: String, grants: [VMAppGrant]? = nil) {
         self.entry = entry
         self.files = files
         self.fingerprint = fingerprint
@@ -57,22 +90,34 @@ public enum VMPlaybookResolver {
         ("\(guest.wireName).local.yml", "\(guest.wireName).yml")
     }
 
-    /// Bundle ids of apps that get Accessibility and Screen Recording in a macOS guest, one per
-    /// line; `#` starts a comment. A file like any other in the directory, so it is part of
-    /// both guests' fingerprints.
+    /// Apps that get privacy permissions in a macOS guest, one per line: a bundle id, then
+    /// optionally the permissions (`VMAppPermission`) in place of the standard two. `#` starts
+    /// a comment. A file like any other in the directory, so it is part of both guests'
+    /// fingerprints.
     public static let grantsFileName = "macos.grants"
 
-    /// The bundle ids `macos.grants` lists, or nil when a line isn't one: a typo must block
-    /// provisioning rather than publish a base without the grant.
-    static func parseGrants(_ data: Data) -> [String]? {
-        var ids: [String] = []
+    /// The apps `macos.grants` lists, or nil when a line names no bundle id or an unknown
+    /// permission: a typo must block provisioning rather than publish a base without the grant.
+    /// Lines for the same app add up.
+    static func parseGrants(_ data: Data) -> [VMAppGrant]? {
+        var grants: [VMAppGrant] = []
         for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
-            let id = line.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
-            if id.isEmpty || ids.contains(id) { continue }
+            let words = line.prefix { $0 != "#" }.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard let id = words.first else { continue }
             guard id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.-]*/) != nil else { return nil }
-            ids.append(id)
+            var permissions: [VMAppPermission] = []
+            for word in words.dropFirst() {
+                guard let permission = VMAppPermission(rawValue: word) else { return nil }
+                permissions.append(permission)
+            }
+            if permissions.isEmpty { permissions = VMAppPermission.standard }
+            let index = grants.firstIndex { $0.bundleID == id } ?? grants.endIndex
+            if index == grants.endIndex { grants.append(VMAppGrant(bundleID: id, permissions: [])) }
+            for permission in permissions where !grants[index].permissions.contains(permission) {
+                grants[index].permissions.append(permission)
+            }
         }
-        return ids
+        return grants
     }
 
     /// Resolves `<checkout>/.alas/vm/` for `guest`. `runnerTag` names the runner pins, which
@@ -159,12 +204,14 @@ public enum VMPlaybookResolver {
             }
             files.append((path, data))
         }
-        var grants: [String]?
+        var grants: [VMAppGrant]?
         if guest == .macOS, let file = files.first(where: { $0.path == grantsFileName }) {
-            guard let ids = parseGrants(file.data) else {
-                return .invalid("\(relativeDirectory)/\(grantsFileName) must list one bundle id per line.")
+            guard let parsed = parseGrants(file.data) else {
+                let names = VMAppPermission.allCases.map(\.rawValue).joined(separator: ", ")
+                return .invalid(
+                    "\(relativeDirectory)/\(grantsFileName) must list one bundle id per line, optionally followed by permissions (\(names)).")
             }
-            grants = ids
+            grants = parsed
         }
         return .playbook(VMPlaybook(
             entry: entry, files: files.map(\.path),

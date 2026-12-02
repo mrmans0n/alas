@@ -264,12 +264,20 @@ The macOS example needs `community.general`: list it in `.alas/vm/requirements.y
 (`collections: [{ name: community.general }]`).
 
 A playbook can't grant macOS privacy permissions: System Integrity Protection keeps
-even root out of the guest's permission database. List bundle ids in
-**`.alas/vm/macos.grants`** instead, one per line (`#` starts a comment), and Alas
-grants those apps Accessibility and Screen Recording on the VM's disk when it takes
-the clean point after the playbook. The grant matches the bundle id alone, so it
-also holds for ad-hoc signed builds. It needs a `macos.yml`, and counts as part of
-the playbook: changing it gets a new template.
+even root out of the guest's permission database. List apps in
+**`.alas/vm/macos.grants`** instead, and Alas writes their grants to the VM's disk
+when it takes the clean point after the playbook, or saves a project base:
+
+```text
+# A bundle id alone gets Accessibility and Screen Recording.
+com.example.app
+# Or name the permissions: accessibility, screen-recording, full-disk-access, input-monitoring.
+com.example.helper  full-disk-access input-monitoring
+```
+
+A grant matches the bundle id alone, so it also holds for ad-hoc signed builds.
+The file needs a `macos.yml`, and counts as part of the playbook: changing it gets
+a new template. Camera, microphone and Automation aren't covered.
 
 Playbooks see `alas_guest_os` (`macos` or `linux`), `alas_context` (`worktree` or
 `project_base`), `alas_transfer_dir`, `alas_project_name`, and, in worktree VMs,

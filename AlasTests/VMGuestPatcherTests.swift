@@ -125,7 +125,7 @@ struct VMGuestPatcherTests {
         let volume = try Self.makeDataVolume()
         defer { Self.remove(volume) }
 
-        try VMGuestPatcher.grantApps(dataVolume: volume, bundleIDs: ["com.example.app"])
+        try VMGuestPatcher.grantApps(dataVolume: volume, grants: [VMAppGrant(bundleID: "com.example.app")])
 
         let rows = try Self.tccRows(volume)
         #expect(rows.map(\.service) == ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"])

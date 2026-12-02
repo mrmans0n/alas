@@ -98,12 +98,13 @@ struct VMGuestProvisioningTests {
             #expect(row["auth_reason"] as? Int64 == 4)
             #expect(row["csreq"] as? Data == csreq)
         }
-        // A project's app is granted by bundle id alone, next to the helper's rows.
-        for row in VMGuestProvisioning.tccUpsertSQL(VMGuestProvisioning.TCCGrant.apps(bundleIDs: ["com.example.app"])) {
+        // A project's app gets the permissions its line names, by bundle id alone, next to the helper's rows.
+        let grant = VMAppGrant(bundleID: "com.example.app", permissions: [.fullDiskAccess, .inputMonitoring])
+        for row in VMGuestProvisioning.tccUpsertSQL(VMGuestProvisioning.TCCGrant.apps([grant])) {
             try db.exec(row.sql, bindings: [row.csreq])
         }
         let app = try db.query("SELECT service, auth_value, csreq FROM access WHERE client = 'com.example.app' ORDER BY service")
-        #expect(app.compactMap { $0["service"] as? String } == ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"])
+        #expect(app.compactMap { $0["service"] as? String } == ["kTCCServiceListenEvent", "kTCCServiceSystemPolicyAllFiles"])
         #expect(app.allSatisfy { $0["auth_value"] as? Int64 == 2 && $0["csreq"] as? Data == nil })
     }
 

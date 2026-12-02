@@ -290,18 +290,15 @@ public enum VMGuestProvisioning {
 
         /// Accessibility and Screen Recording for the guest helper.
         public static func helper(csreq: Data) -> [TCCGrant] {
-            computerUse(client: VMGuestProvisioning.helperBundleID, csreq: csreq)
+            VMAppPermission.standard.map {
+                TCCGrant(service: $0.tccService, client: VMGuestProvisioning.helperBundleID, csreq: csreq)
+            }
         }
 
-        /// Accessibility and Screen Recording for the apps a project's `.alas/vm/macos.grants`
-        /// names, by bundle id alone.
-        public static func apps(bundleIDs: [String]) -> [TCCGrant] {
-            bundleIDs.flatMap { computerUse(client: $0, csreq: nil) }
-        }
-
-        private static func computerUse(client: String, csreq: Data?) -> [TCCGrant] {
-            ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map {
-                TCCGrant(service: $0, client: client, csreq: csreq)
+        /// The permissions a project's `.alas/vm/macos.grants` gives its apps, by bundle id alone.
+        public static func apps(_ grants: [VMAppGrant]) -> [TCCGrant] {
+            grants.flatMap { grant in
+                grant.permissions.map { TCCGrant(service: $0.tccService, client: grant.bundleID, csreq: nil) }
             }
         }
     }

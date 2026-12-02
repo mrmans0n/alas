@@ -1059,12 +1059,12 @@ final class WorktreeVMManagerTests {
     @Test func aCleanPointWithGrantsShutsDownAndPatchesTheDiskItCopies() async throws {
         let bundle = try addRecord("/repo/a")
         let manager = makeManager()
-        manager.grantAppsOffline = { bundle, ids in
-            try Data("disk+\(ids.joined(separator: ","))".utf8).write(to: bundle.diskImage)
+        manager.grantAppsOffline = { bundle, grants in
+            try Data("disk+\(grants.map(\.bundleID).joined(separator: ","))".utf8).write(to: bundle.diskImage)
         }
         _ = try await manager.startVM(worktreeID: "/repo/a")
 
-        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS, grants: ["com.example.app"])
+        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS, grants: [VMAppGrant(bundleID: "com.example.app")])
 
         let clean = cleanDirectory(bundle)
         #expect(try contents(clean.appendingPathComponent("disk.img")) == "disk+com.example.app")
@@ -1437,8 +1437,8 @@ final class WorktreeVMManagerTests {
         try makeSealedGoldens()
         let manager = makeManager()
         manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: PlaybookRuns()) }
-        manager.grantAppsOffline = { bundle, ids in
-            try Data("granted \(ids.joined(separator: ","))".utf8).write(to: bundle.diskImage)
+        manager.grantAppsOffline = { bundle, grants in
+            try Data("granted \(grants.map(\.bundleID).joined(separator: ","))".utf8).write(to: bundle.diskImage)
         }
         let draft = try await prepareDraft(manager, playbook: playbookSnapshot("grants", grants: "com.example.app\n"))
         _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
