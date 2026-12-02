@@ -283,3 +283,15 @@ public struct ShepherdRecord: Codable, Equatable, Sendable {
 public enum ShepherdSessionState: Equatable, Sendable {
     case idle, busy, archived, missing
 }
+
+/// One line of a record's recent activity.
+public struct ShepherdActivityEntry: Equatable, Sendable {
+    public static let limit = 20
+    public let at: Date
+    public let text: String
+
+    public init(at: Date, text: String) {
+        self.at = at
+        self.text = text
+    }
+}

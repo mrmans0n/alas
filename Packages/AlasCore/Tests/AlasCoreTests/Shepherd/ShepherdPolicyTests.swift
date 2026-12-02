@@ -652,7 +652,17 @@ private let policyCases: [ShepherdPolicyCase] = [
             F.snapshot(F.request(checks: [F.failing])),
             reviewGate: ShepherdReviewGate(passedSHAs: [], reviewing: true)))
         #expect(decision.action == .wait)
+        #expect(decision.hold == .reviewBeforePush)
         #expect(decision.record.phase == phase)
         #expect(decision.record.fixAttempts == 1)
+    }
+
+    @Test("a busy owner holds feedback but not a clean request", arguments: [
+        ([F.failing], ShepherdHold.ownerBusy), ([], nil),
+    ] as [([ReviewCheck], ShepherdHold?)])
+    func busyOwnerHoldsFeedback(checks: [ReviewCheck], hold: ShepherdHold?) {
+        let decision = ShepherdPolicy.decide(F.record(), F.observation(F.snapshot(F.request(checks: checks)), session: .busy))
+        #expect(decision.action == .wait)
+        #expect(decision.hold == hold)
     }
 }
