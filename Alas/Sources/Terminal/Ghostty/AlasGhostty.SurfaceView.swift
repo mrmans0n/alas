@@ -142,8 +142,7 @@ extension AlasGhostty {
             uuid: UUID = UUID()
         ) {
             self.app = app
-            // Use a sensible initial frame; Ghostty will size itself properly once
-            // the view is in a window and we send the first set_size call.
+            // Use a logical frame even for consoles that never enter a window.
             super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
 
             // Enable layer-backed rendering. We'll configure the layer in makeBackingLayer().
@@ -156,8 +155,8 @@ extension AlasGhostty {
             // The surface config passes `self` as userdata so C callbacks can recover us.
             let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
-            let surface = configuration.withCValue(nsView: self, userdata: selfPtr) { cfg in
-                ghostty_surface_new(app.cValue, &cfg)
+            let (surface, backingScale) = configuration.withCValue(nsView: self, userdata: selfPtr) { cfg in
+                (ghostty_surface_new(app.cValue, &cfg), CGFloat(cfg.scale_factor))
             }
 
             guard let surface else {
@@ -166,6 +165,10 @@ extension AlasGhostty {
             }
             self.cSurface = surface
             self.surfaceIO = LiveGhosttySurfaceIO(surface)
+
+            // Ghostty starts at 800×600 pixels with scaled font cells. A hidden
+            // peer console stays at that smaller grid unless we size it here.
+            sendSizeInBackingPixels(CGSize(width: bounds.width * backingScale, height: bounds.height * backingScale))
 
             // Set up mouse tracking so we receive mouseMoved events.
             updateTrackingAreas()
@@ -320,14 +323,16 @@ extension AlasGhostty {
         // MARK: - Size helpers
 
         private func sendCurrentSize() {
-            guard let surface = cSurface, let window else { return }
-            let backing = convertToBacking(bounds)
-            let scale = window.backingScaleFactor
-            _ = scale // scale already baked into backing size via convertToBacking
+            guard window != nil else { return }
+            sendSizeInBackingPixels(convertToBacking(bounds).size)
+        }
+
+        private func sendSizeInBackingPixels(_ size: CGSize) {
+            guard let surface = cSurface else { return }
             ghostty_surface_set_size(
                 surface,
-                UInt32(max(1, backing.width)),
-                UInt32(max(1, backing.height))
+                UInt32(max(1, size.width)),
+                UInt32(max(1, size.height))
             )
             reportGridSizeIfChanged()
         }
