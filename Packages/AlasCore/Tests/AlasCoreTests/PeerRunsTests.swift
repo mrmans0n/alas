@@ -33,6 +33,22 @@ struct PeerRunsTests {
         #expect(PeerRuns.rows(scripts: nil, runs: runs, worktreeID: "w").map(\.script.key) == ["repo:deploy.sh"])
     }
 
+    @Test func failedRunsBecomeThePillsFailuresUntilDismissed() {
+        var older = record("repo:test.sh", status: .finished(.failed(exitCode: 2)), id: "r1")
+        older.finishedAt = Date(timeIntervalSince1970: 10)
+        var newer = record("repo:lint.sh", status: .finished(.failed(exitCode: 1)), id: "r2")
+        newer.finishedAt = Date(timeIntervalSince1970: 20)
+        newer.failureID = "f2"
+        let runs = [older, newer, record("repo:build.sh", status: .finished(.succeeded)),
+                    record("repo:dev.sh", status: .running),
+                    record("repo:test.sh", worktreeID: "other", status: .finished(.failed(exitCode: 3)))]
+        let failures = PeerRuns.failures(runs: runs, worktreeID: "w", dismissed: [])
+        #expect(failures.map(\.id) == ["f2", "r1"])
+        #expect(failures.map(\.runID) == ["r2", "r1"])
+        #expect(failures.map(\.exitCode) == [1, 2])
+        #expect(PeerRuns.failures(runs: runs, worktreeID: "w", dismissed: ["f2"]).map(\.id) == ["r1"])
+    }
+
     @Test(arguments: [
         (PeerRuns.Command.start, RunStatus?.none, "start"),
         (.start, .finished(.failed(exitCode: 1)), "restart"),

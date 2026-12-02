@@ -410,6 +410,9 @@ final class NativePeerSessions {
     /// Bumped each time a review is opened or its tab selected, so a review
     /// kept mounted behind other tabs reads the host again when it returns.
     private(set) var reviewOpenings = 0
+    /// Host run failures dismissed from the tab bar's activity pill; the host
+    /// keeps its failed records, so the peer remembers what it put away.
+    var dismissedRunFailureIDs: Set<String> = []
     /// A host commit opened in the commit editor over the center pane.
     private(set) var openedCommitEditor: NativePeerCommitEditorSelection?
     /// A host file's history opened over the center pane, its selected row's diff the open document.

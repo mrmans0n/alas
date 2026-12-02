@@ -274,6 +274,22 @@ enum NativePeerCenterTab: Hashable {
         return (remaining, index > 0 ? remaining[index - 1] : remaining.first)
     }
 
+    /// A tab context menu's batch close, as on a local tab.
+    enum BatchClose: CaseIterable {
+        case others, all, left, right
+    }
+
+    /// The tabs of `strip` a batch close around `tab` takes, in strip order.
+    static func closing(_ batch: BatchClose, around tab: Self, in strip: [Self]) -> [Self] {
+        guard let index = strip.firstIndex(of: tab) else { return batch == .all ? strip : [] }
+        switch batch {
+        case .all: return strip
+        case .others: return strip.filter { $0 != tab }
+        case .left: return Array(strip[..<index])
+        case .right: return Array(strip[(index + 1)...])
+        }
+    }
+
     /// `tabs` and the `shown` tab after the host's stash list changed: a
     /// stash diff follows its stash to a new ref, and closes once the stash
     /// is gone.

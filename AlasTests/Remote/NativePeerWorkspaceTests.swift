@@ -44,6 +44,21 @@ struct NativePeerWorkspaceTests {
         #expect(result.next == next.map(tab))
     }
 
+    @Test(arguments: [
+        (NativePeerCenterTab.BatchClose.others, "b", ["a", "c"]),
+        (.all, "b", ["a", "b", "c"]),
+        (.left, "b", ["a"]),
+        (.right, "b", ["c"]),
+        (.left, "a", []),
+        (.right, "c", []),
+        (.others, "x", []), // not a tab: only All still closes everything
+        (.all, "x", ["a", "b", "c"]),
+    ] as [(NativePeerCenterTab.BatchClose, String, [String])])
+    func aBatchCloseTakesTheTabsAroundTheClickedOne(batch: NativePeerCenterTab.BatchClose, clicked: String, closed: [String]) {
+        let tab = { NativePeerCenterTab.fileHistory(path: $0) }
+        #expect(NativePeerCenterTab.closing(batch, around: tab(clicked), in: ["a", "b", "c"].map(tab)) == closed.map(tab))
+    }
+
     private func stashTab(_ ref: String, _ sha: String) -> NativePeerCenterTab {
         .document(.stashDiff(file: GitStashFile(path: "a", status: "M", add: 1, del: 0),
                              stash: HostStashRef(ref: ref, sha: sha)))

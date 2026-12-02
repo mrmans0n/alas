@@ -1302,9 +1302,9 @@ struct RemoteWebAssetTests {
     // some other trigger — a turn, a reconnect, a tab switch — refreshed it.
     @Test func openingASessionRequestsChangesForTheBadgesScope() throws {
         let js = try asset("app.js")
-        let start = try #require(js.range(of: "function openSession(id) {"))
-        let end = try #require(js.range(of: "\n}\n", range: start.upperBound..<js.endIndex))
-        #expect(js[start.lowerBound..<end.upperBound].contains("if (summary && summary.worktree) requestChanges();"))
+        let body = try #require(
+            js.range(of: "function openSession(id) {").map { js[$0.lowerBound...].prefix(4000) })
+        #expect(body.contains("if (summary && summary.worktree) requestChanges();"))
     }
 
     // Regression (PR #1285 review): a failed listChanges request set
