@@ -197,9 +197,19 @@ extension AlasCoreContext {
         .trimmingCharacters(in: .whitespacesAndNewlines)
         guard includeUserStartupScript, !script.isEmpty else { return }
         if let host = project.host ?? RemoteHostRegistry.shared.host(forPath: worktree.path.path) {
-            _ = try? await RemoteExec.run(host: host, cwd: worktree.path.path, command: script)
+            _ = try? await RemoteExec.run(
+                host: host,
+                cwd: worktree.path.path,
+                command: script,
+                timeout: StartupScriptResolver.worktreeCreateTimeout
+            )
         } else {
-            _ = try? await Process.run("/bin/zsh", args: ["-c", script], cwd: worktree.path)
+            _ = try? await Process.run(
+                "/bin/zsh",
+                args: ["-c", script],
+                cwd: worktree.path,
+                timeout: StartupScriptResolver.worktreeCreateTimeout
+            )
         }
     }
 
