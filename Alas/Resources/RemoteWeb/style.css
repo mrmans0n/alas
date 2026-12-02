@@ -981,3 +981,8 @@ a.pr-card-title:hover { color: var(--accent-hover); }
 .pr-diff-thread.is-closed { opacity: .7; }
 .pr-submit { display: flex; flex-direction: column; gap: 6px; }
 .pr-submit-decisions { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* Editing a worktree file */
+.file-edit-bar { display: flex; gap: 6px; padding: 8px 12px; }
+.file-editor { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; margin: 0; padding: 10px 12px; border: none; border-top: 0.5px solid var(--line); background: var(--bg); color: inherit; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; tab-size: 4; resize: vertical; white-space: pre; overflow: auto; }
+.file-editor:focus { outline: none; }
