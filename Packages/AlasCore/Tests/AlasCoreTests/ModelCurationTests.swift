@@ -103,6 +103,37 @@ struct ModelCurationTests {
         #expect(arrangement == .init(pinned: pinned, rest: rest, hidden: hidden, hiddenCurrentID: hiddenCurrent))
     }
 
+    @Test(arguments: [
+        // The default leads the pins.
+        (["a", "b", "c"], AgentModelCuration(pinned: ["b"], defaultModel: "c"), "c"),
+        // Without a default, the first pin.
+        (["a", "b", "c"], AgentModelCuration(pinned: ["c", "b"]), "c"),
+        // A default the agent no longer lists falls to the first listed pin.
+        (["a", "b", "c"], AgentModelCuration(pinned: ["gone", "b"], defaultModel: "old"), "b"),
+        // Nothing listed is curated: the agent keeps its own.
+        (["a", "b"], AgentModelCuration(pinned: ["gone"], defaultModel: "old"), nil),
+        (["a", "b"], nil, nil),
+    ] as [([String], AgentModelCuration?, String?)])
+    func newSessionsStartOnTheDefaultElseTheFirstListedPin(
+        ids: [String], curation: AgentModelCuration?, expected: String?
+    ) {
+        #expect(ModelCuration.preferredModelID(ids: ids, agentID: "claude", curation: curation) == expected)
+    }
+
+    @Test(arguments: [AgentModelCuration.NewModels.show, .hide])
+    func theDefaultStaysVisibleUntilHiddenWhichClearsIt(policy: AgentModelCuration.NewModels) {
+        var curation = AgentModelCuration()
+        curation.setNewModels(policy, knownKeys: Self.known)
+        curation.setHidden("c", true, knownKeys: Self.known)
+        curation.setDefault("c", knownKeys: Self.known)
+        #expect(!curation.isHidden("c"))
+        curation.pin("a")
+        _ = curation.hideAllExceptPinned(knownKeys: Self.known)
+        #expect(Self.visible(curation, Self.known) == ["a", "c"])
+        curation.setHidden("c", true, knownKeys: Self.known)
+        #expect(curation.defaultModel == nil)
+    }
+
     @Test func cursorVariantsShareOneKeyAcrossThinkingLevels() {
         let high = "claude-opus-4-6[thinking=true,effort=high]"
         let off = "claude-opus-4-6[thinking=false]"
@@ -115,5 +146,8 @@ struct ModelCurationTests {
             curation: AgentModelCuration(pinned: ["claude-opus-4-6"]), currentID: off)
         #expect(arrangement.pinned == [off])
         #expect(arrangement.rest == ["gpt-5[thinking=false]"])
+        #expect(ModelCuration.preferredModelID(
+            ids: ["gpt-5[thinking=false]", off], agentID: "cursor-agent",
+            curation: AgentModelCuration(defaultModel: "claude-opus-4-6")) == off)
     }
 }

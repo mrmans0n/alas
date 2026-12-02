@@ -625,6 +625,7 @@ public final class AlasCoreContext {
                 onChipsObserved: onChipsObserved
             )
             manager.sessionHooksProvider = { config().agents.sessionHooks(for: $0) }
+            manager.modelCurationProvider = { config().agents.modelCuration[$0] }
             manager.remoteServerIdProvider = { config().remote.serverId }
             if let delegationPeerNames { manager.delegationPeerNamesProvider = delegationPeerNames }
             // A folder project runs no git, even when its folder is a repository's root.

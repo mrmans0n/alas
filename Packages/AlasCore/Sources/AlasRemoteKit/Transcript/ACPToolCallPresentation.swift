@@ -16,7 +16,7 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     /// A `visual_show` call: the rule `resolve` labels "Visual aid". The call's
     /// content and raw input carry the visual's HTML.
     public static func isVisualShow(_ toolCall: ACPToolCall) -> Bool {
-        isVisualShow(name: toolCall.nonEmptyName, title: toolCall.title)
+        namesAlasTool("visual_show", toolCall)
     }
 
     /// The same match for fields that arrive outside a `ToolCall`, such as a
@@ -34,16 +34,26 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     /// replied with. Nil for any other call, or one that did not start a child.
     public static func delegatedChildSessionId(_ toolCall: ACPToolCall) -> String? {
         guard toolCall.status == "completed",
-              namesAlasTool("session_new", name: toolCall.nonEmptyName, title: toolCall.title)
-              || toolCall.title.contains("alas session new")
+              namesAlasTool("session_new", toolCall) || toolCall.title.contains("alas session new")
         else { return nil }
-        for line in toolCall.content.split(whereSeparator: \.isNewline) where line.hasPrefix("{") {
+        return sessionId(in: toolCall.content) ?? toolCall.mcpResultText.flatMap(sessionId(in:))
+    }
+
+    private static func sessionId(in text: String) -> String? {
+        for line in text.split(whereSeparator: \.isNewline) where line.hasPrefix("{") {
             if let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                let id = object["sessionId"] as? String, !id.isEmpty {
                 return id
             }
         }
         return nil
+    }
+
+    /// An MCP call whose tool the adapter named in its raw input is decided by
+    /// that name alone; any other call by its name or title.
+    private static func namesAlasTool(_ tool: String, _ toolCall: ACPToolCall) -> Bool {
+        if let mcpTool = toolCall.mcpTool { return mcpTool == tool }
+        return namesAlasTool(tool, name: toolCall.nonEmptyName, title: toolCall.title)
     }
 
     private static func namesAlasTool(_ tool: String, name: String?, title: String?) -> Bool {
@@ -214,6 +224,43 @@ private extension ACPToolCall {
     var isMCPToolCall: Bool {
         guard let root = metadataObject(metadata) else { return false }
         return boolValue(root["is_mcp_tool_call"]) == true
+    }
+
+    /// The tool `recordMCPTool(rawInput:)` kept for this call.
+    var mcpTool: String? {
+        metadataObject(metadataObject(metadata)?[mcpToolMetadataKey])?["tool"]?.value as? String
+    }
+
+    /// The text of the MCP result in `rawOutput`, `{result: {content: […]}, error}`.
+    /// Codex reports an MCP call's result only there, with no `content`.
+    var mcpResultText: String? {
+        guard mcpTool != nil, let rawOutput,
+              let object = try? JSONSerialization.jsonObject(with: Data(rawOutput.utf8)) as? [String: Any],
+              let blocks = (object["result"] as? [String: Any])?["content"] as? [[String: Any]]
+        else { return nil }
+        return blocks.compactMap { $0["text"] as? String }.joined(separator: "\n")
+    }
+}
+
+private let mcpToolMetadataKey = "mcpTool"
+
+extension ACPToolCall {
+    /// Keeps the server and tool of an MCP call from its raw input, which is
+    /// where Codex names them: `{server, tool, arguments}`, with
+    /// `_meta.is_mcp_tool_call`. Its title is display text whose form changed
+    /// in codex-acp 2.13, from `mcp.<server>.<tool>` to `<server>: <tool>`.
+    /// The stored `rawInput` is a bounded preview whose sorted keys put the
+    /// server and tool after the arguments, so a large call, such as a visual
+    /// with its HTML, would lose them. Call it after merging the update's
+    /// metadata, which carries the MCP marker.
+    public mutating func recordMCPTool(rawInput: AnyCodable?) {
+        guard let input = metadataObject(rawInput), mcpTool == nil, isMCPToolCall,
+              let server = input["server"]?.value as? String,
+              let tool = input["tool"]?.value as? String
+        else { return }
+        var root = metadataObject(metadata) ?? [:]
+        root[mcpToolMetadataKey] = AnyCodable(["server": AnyCodable(server), "tool": AnyCodable(tool)])
+        metadata = AnyCodable(root)
     }
 }
 

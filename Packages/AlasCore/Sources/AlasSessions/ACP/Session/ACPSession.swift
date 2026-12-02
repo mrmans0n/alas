@@ -2244,6 +2244,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
                 tc.terminalIds,
                 Self.extractMetadataTerminalIds(metadata, includeExit: payload.content == nil))
         }
+        tc.recordMCPTool(rawInput: payload.rawInput)
 
         guard let items = payload.content else { return }
         tc.childSessionIds = Self.mergeChildSessionIds(tc.childSessionIds, items)
@@ -2731,7 +2732,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
             extractTerminalIds(items),
             extractMetadataTerminalIds(payload.metadata, includeExit: payload.content == nil))
         let rawOutputAssets = extractRawOutputAssets(payload.rawOutput)
-        return .init(
+        var toolCall = ACPMessage.ToolCall(
             toolCallId: payload.toolCallId,
             title: payload.title,
             kind: payload.kind,
@@ -2749,6 +2750,8 @@ public final class ACPSession: ChangeTracking, Identifiable {
             executionStartedAt: payload.status == "in_progress" ? timestamp : nil,
             name: payload.name,
             diffs: ACPToolCallDiff.diffs(in: items, source: .toolCall))
+        toolCall.recordMCPTool(rawInput: payload.rawInput)
+        return toolCall
     }
 
     /// Applies a `tool_call_update` to an existing row, including the
@@ -2793,6 +2796,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
                 tc.terminalIds,
                 Self.extractMetadataTerminalIds(metadata, includeExit: update.content == nil))
         }
+        tc.recordMCPTool(rawInput: update.rawInput)
         if let content = update.content {
             tc.childSessionIds = Self.mergeChildSessionIds(tc.childSessionIds, content)
             if !canReplaceSnapshot {

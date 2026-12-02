@@ -1307,6 +1307,16 @@ struct RemoteWebAssetTests {
         #expect(body.contains("if (summary && summary.worktree) requestChanges();"))
     }
 
+    // Regression: opening the session already open (its row again, or the
+    // command palette) redraws its Files and dropped an unsaved file edit
+    // without asking, because only a switch to another session asked.
+    @Test func openingAnySessionAsksBeforeDroppingAFileEdit() throws {
+        let js = try asset("app.js")
+        let body = try #require(
+            js.range(of: "function openSession(id) {").map { js[$0.upperBound...].prefix(200) })
+        #expect(body.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("if (!leaveFileEdit()) return;"))
+    }
+
     // Regression (PR #1285 review): a failed listChanges request set
     // changesState.loaded = true (correctly, to stop showing "Loading
     // changes…") while leaving files/staged/unstaged at their initialized
