@@ -246,6 +246,9 @@ extension SessionsAPI {
         guard let session = manager.liveSession(for: sessionID), session.hydrationState == .ready else {
             throw SessionRefusal.notFound
         }
+        // Nothing attaches a session read back from its store until it is
+        // prompted, so a follower would not hear that its adapter is missing.
+        Task { await manager.checkSetupBeforeAttach(sessionId: sessionID) }
     }
 
     /// A tool call's full output, which a loaded transcript keeps only for
@@ -372,7 +375,10 @@ extension SessionsAPI {
         // installs, and the detach must not evict a session no view holds.
         manager.retainSession(id: sessionID)
         defer { manager.releaseSession(id: sessionID) }
-        // Clears the issue while it installs: a second request is refused.
+        // Clears the issue while it installs: a second request is refused,
+        // and a viewer loading the session meanwhile does not probe it again.
+        manager.beginAdapterInstall(sessionId: sessionID)
+        defer { manager.endAdapterInstall(sessionId: sessionID) }
         session.setupState = .checking
         do {
             // Where the agent runs: an SSH worktree's agent runs on its host.

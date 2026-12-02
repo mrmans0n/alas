@@ -14,11 +14,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Project Linux VM bases.** Project Settings › Worktree VMs now has **Customize Linux base…**, which works like the macOS one. Set up an Ubuntu draft VM, save it, and new Linux worktree VMs and Reset from scratch clone it without running the playbook. Alas powers the draft off itself before saving, clearing its machine ID and SSH host keys so clones don't share them. An agent that asks for a Linux VM in a worktree without one gets a clone of the saved base.
 - **Playbooks for worktree VMs.** New macOS and Linux worktree VMs and project bases are provisioned with `.alas/vm/macos.yml` and `.alas/vm/linux.yml`, Ansible playbooks Alas runs inside the VM with a pinned Python and ansible-core. The VM tab shows the current task and log, and runs can last up to two hours. `.alas/vm-setup.sh` and the guest setup script in project settings are no longer run; project settings shows your old script so you can move it.
 - **Sign-in steps for worktree VMs.** `vmSignIn` in `.alas/config.json` lists what a person has to do in each new VM, such as `gh auth login`. Alas checks each step after the clean point and on every start, notifies you, and lists what's left in the VM tab. Agents see it in `vm_status`.
+- **Update a host from the web.** A headless host installed with Homebrew or the Linux tarball can now be updated from the web client and Alas Lite: open the server's **⋯** menu in Settings and choose **Update host**. The menu also shows the host's alas-host version.
 
 ### 🐛 Fixes
 
 - **Former Workspaces keep their identity.** Deleting a Workspace now records it on the surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts instead of being split per checkout.
 - **Readable artifacts on their own background.** A full HTML document that paints its own background but sets no text color now gets dark or light text that reads on it, instead of the theme's, on the Mac, iPhone and the web.
+- **Linux hosts update without crashing.** A Linux alas-host no longer aborts while downloading its update. Every HTTP fetch it made opened and tore down its own connection pool, and Linux's networking crashed when the next fetch started during that teardown.
+- **A missing adapter is reported after a restart.** A session whose agent adapter isn't installed now says so as soon as the phone or web client opens it, after a host restart or reconnect too, instead of only once a prompt fails.
 - **Folder projects stay out of git.** Starting a session or terminal in a folder project no longer adds `.alas/artifacts/` to the `info/exclude` of a repository at its root.
 
 ## [0.24.13] - 2026-12-01

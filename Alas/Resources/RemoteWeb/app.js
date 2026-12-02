@@ -268,6 +268,7 @@ function onActiveClose() {
   // and disable it until then.
   adapterInstallRequested = null;
   renderConfigAffordances();
+  if (hostUpdate && hostUpdate.busy && hostUpdate.id === hub.activeId) hostUpdate.dropped = true;
   sideQuestionDisconnected();
   staleSends();
   terminals.disconnected();
@@ -305,7 +306,14 @@ function showPairGate() {
 function handleLinkHello(link, hello) {
   // Kept on the link: an idle host says hello before it becomes the active one.
   link.capabilities = Array.isArray(hello.capabilities) ? hello.capabilities : [];
+  link.hostVersion = hello.hostVersion || null;
   if (link.role === "active") applyActiveCapabilities();
+  // A host that dropped the socket while updating has restarted: its update never answers.
+  if (hostUpdate && hostUpdate.busy && hostUpdate.dropped && hostUpdate.id === link.id) {
+    const version = link.hostVersion;
+    finishHostUpdate(version && version !== hostUpdate.from ? `Updated to alas-host ${version}.`
+      : `The connection dropped during the update; this is still alas-host ${version || "of unknown version"}.`);
+  }
   const result = RemoteHubRegistry.applyHello(hub, link.id, hello);
   if (!result) return;
   RemoteHubRegistry.save(localStorage, hub);
@@ -3444,7 +3452,46 @@ function showServerActions(id) {
   if (!server) return;
   serverActionsTarget = id;
   $("server-actions-title").replaceChildren(peerIcon(server.icon), server.name || server.lastOrigin);
+  renderServerUpdate();
   $("server-actions-sheet").classList.remove("hidden");
+}
+
+// A host advertising host.update.v1 installs the latest release when its own browser asks; requests
+// ride the active server's socket, so only that one is offered it.
+let hostUpdate = null;   // { id, from, busy, dropped, note } for the one update this browser asked for
+
+function renderServerUpdate() {
+  const id = serverActionsTarget;
+  const link = id && links.get(id);
+  const mine = hostUpdate && hostUpdate.id === id ? hostUpdate : null;
+  const offered = !!link && id === hub.activeId && link.state === "online"
+    && (link.capabilities || []).includes("host.update.v1");
+  const button = $("server-update");
+  button.hidden = !offered && !(mine && mine.busy);
+  button.disabled = !offered || !!(mine && mine.busy);
+  button.textContent = mine && mine.busy ? "Updating…" : "Update host";
+  const note = mine ? mine.note : (link && link.hostVersion ? `alas-host ${link.hostVersion}` : "");
+  $("server-update-note").textContent = note;
+  $("server-update-note").hidden = !note;
+}
+
+function finishHostUpdate(note) {
+  hostUpdate = { id: hostUpdate.id, busy: false, note };
+  if (!$("server-actions-sheet").classList.contains("hidden")) renderServerUpdate();
+}
+
+async function updateHost() {
+  const id = serverActionsTarget;
+  const link = id && links.get(id);
+  if (!link || id !== hub.activeId || (hostUpdate && hostUpdate.busy)) return;
+  const update = { id, from: link.hostVersion, busy: true, dropped: false,
+    note: "Installing the latest release. The host restarts if there is one, which can take a few minutes." };
+  hostUpdate = update;
+  renderServerUpdate();
+  // Homebrew may download a whole release.
+  const result = await hostRequest({ updateHost: {} }, 900000);
+  if (hostUpdate !== update || !update.busy) return;   // restarted, or replaced, meanwhile
+  finishHostUpdate(hostFailure(result) || "This host is up to date.");
 }
 
 function hideServerActions() {
@@ -3475,6 +3522,7 @@ $("add-server-cancel").onclick = hideAddServerSheet;
 $("add-server-sheet").onclick = (e) => { if (e.target.id === "add-server-sheet") hideAddServerSheet(); };
 listen("add-server-link", "keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitAddServer(); } });
 listen("add-server-code", "keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); submitAddServer(); } });
+$("server-update").onclick = updateHost;
 $("server-repair").onclick = () => { const id = serverActionsTarget; hideServerActions(); showAddServerSheet(id); };
 $("server-forget").onclick = () => {
   const id = serverActionsTarget;

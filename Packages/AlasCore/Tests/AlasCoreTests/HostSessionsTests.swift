@@ -418,6 +418,53 @@ struct HostSessionsTests {
         try await eventually { await received.states(of: id).last?.config.agentIssue == nil }
     }
 
+    /// A session read back from its store, which nothing has attached, still
+    /// tells a follower its adapter is missing.
+    @Test func aSessionReadBackSaysWhyItsAgentCannotRun() async throws {
+        let fixture = try Fixture(setupEvaluator: { _ in .missing(reason: "the adapter is not installed") })
+        defer { fixture.tearDown() }
+        let sessions = fixture.host.sessions
+        let id = try await sessions.create(.worktree(fixture.ref), agentID: "codex", caller: .app).id
+        try await eventually { await MainActor.run { sessions.agentIssue(id) != nil } }
+        await fixture.core.disposeSessionManager(owner: .worktree(fixture.worktree.id))
+        let manager = try fixture.core.sessionManager(for: fixture.worktree)
+        await manager.refreshRecentNow()
+
+        try await sessions.load(id)
+
+        try await eventually { await MainActor.run { sessions.agentIssue(id)?.kind == "needsSetup" } }
+        #expect(manager.liveSession(for: id)?.agentState == .idle)
+    }
+
+    /// A viewer loading a restored session while its adapter installs does not
+    /// report the adapter missing again, which would offer a second install.
+    @Test(.timeLimit(.minutes(5))) func aSessionInstallingItsAdapterIsNotProbedAgain() async throws {
+        let fixture = try Fixture(setupEvaluator: { _ in .missing(reason: "the adapter is not installed") })
+        defer { fixture.tearDown() }
+        let sessions = fixture.host.sessions
+        let id = try await sessions.create(.worktree(fixture.ref), agentID: "codex", caller: .app).id
+        try await eventually { await MainActor.run { sessions.agentIssue(id) != nil } }
+        await fixture.core.disposeSessionManager(owner: .worktree(fixture.worktree.id))
+        let manager = try fixture.core.sessionManager(for: fixture.worktree)
+        await manager.refreshRecentNow()
+        try await sessions.load(id)
+        try await eventually { await MainActor.run { sessions.agentIssue(id)?.kind == "needsSetup" } }
+        let started = Mutex(false)
+        let release = AsyncStream<Void>.makeStream()
+        fixture.core.adapterInstalls = ACPAdapterInstallCoordinator(localInstall: { _, _ in
+            started.withLock { $0 = true }
+            for await _ in release.stream { break }
+        })
+        let install = Task { try? await sessions.installAdapter(id, caller: .app) }
+        try await eventually { started.withLock { $0 } }
+
+        await manager.checkSetupBeforeAttach(sessionId: id)
+
+        #expect(sessions.agentIssue(id) == nil)
+        release.continuation.yield()
+        await install.value
+    }
+
     /// A paired Mac's Install installs the missing adapter on the host and
     /// connects the session; an agent with no managed adapter, or one that
     /// is not missing it, is refused.

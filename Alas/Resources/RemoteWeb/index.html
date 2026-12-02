@@ -372,6 +372,8 @@
   <div id="server-actions-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="server-actions-title">
     <div class="sheet-card">
       <p id="server-actions-title" class="sheet-title">Server</p>
+      <p id="server-update-note" class="perm-meta" hidden></p>
+      <button id="server-update" class="option-btn" type="button" hidden>Update host</button>
       <button id="server-repair" class="option-btn" type="button">Re-pair…</button>
       <button id="server-forget" class="option-btn is-destructive" type="button">Forget this server</button>
       <button id="server-actions-close" class="sheet-close" type="button">Close</button>
@@ -402,7 +404,7 @@
   <script src="/artifacts.js?v=1"></script>
   <script src="/peer-console.js?v=1"></script>
   <script src="/terminals.js?v=10"></script>
-  <script src="/app.js?v=166"></script>
+  <script src="/app.js?v=167"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

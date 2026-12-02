@@ -114,6 +114,10 @@ public final class ACPSessionManager: ChangeTracking {
     private let mcpProjectContextProvider: MCPProjectContextProvider?
     private let frozenMCPAttachmentProvider: FrozenMCPAttachmentProvider?
     private let launchSpecTransformer: ACPLaunchSpecTransformer
+    /// Sessions whose missing adapter is being installed, from the install's
+    /// start until it attaches them again. Each also reads `.checking`.
+    private var adapterInstallsInProgress: Set<ACPSession.ID> = []
+
     /// Builds the app-provided "alas" MCP server entry for an attach: the
     /// full local server, the visual-only relay for an SSH session, or why
     /// there is none. Fetched per attach so the settings toggle applies to
@@ -10874,6 +10878,33 @@ extension ACPSessionManager {
 
     private func effectiveRemoteHost() -> String? {
         remoteHost ?? (usesRemoteHostRegistry ? RemoteHostRegistry.shared.host(forPath: worktreePath) : nil)
+    }
+
+    /// Marks `sessionId`'s adapter install running until `end` is called.
+    public func beginAdapterInstall(sessionId: ACPSession.ID) {
+        adapterInstallsInProgress.insert(sessionId)
+    }
+
+    public func endAdapterInstall(sessionId: ACPSession.ID) {
+        adapterInstallsInProgress.remove(sessionId)
+    }
+
+    /// Checks the agent's setup for a session no attach has started, as an
+    /// attach would, so a viewer that loads it without prompting still learns
+    /// that its adapter is missing. A session an attach or an adapter install
+    /// has reached since is left to it.
+    public func checkSetupBeforeAttach(sessionId: ACPSession.ID) async {
+        guard let session = sessionAwaitingSetupCheck(sessionId),
+              let spec = ACPLaunchCatalog.spec(for: session.agentId) else { return }
+        let setup = await evaluateSetup(for: launchSpecTransformer(spec, !session.readOnlyRestricted))
+        guard sessionAwaitingSetupCheck(sessionId) === session, setup != .ready else { return }
+        session.setupState = setup.sessionSetupState
+    }
+
+    private func sessionAwaitingSetupCheck(_ sessionId: ACPSession.ID) -> ACPSession? {
+        guard !isDisposed, !adapterInstallsInProgress.contains(sessionId), let session = sessions[sessionId],
+              session.agentState == .idle, case .checking = session.setupState else { return nil }
+        return session
     }
 
     private func evaluateSetup(for spec: ACPLaunchSpec) async -> ACPSetupResult {

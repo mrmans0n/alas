@@ -423,13 +423,13 @@ public final class HostProtocolConnection {
             }
             return .done
         case .updateHost:
-            // A person's request: a paired Mac or the local user, not an agent.
+            // A person's request: a paired device or the local user, not an agent.
             switch caller {
             case .remotePeer, .localUser: break
-            default: throw HostError.failed(message: "Only a paired Mac updates this host.")
+            default: throw HostError.failed(message: "Only a paired device updates this host.")
             }
             guard let update = host.selfUpdate else {
-                throw HostError.failed(message: "This host can't update itself; it wasn't installed with Homebrew.")
+                throw HostError.failed(message: "This host can't update itself; it wasn't installed with Homebrew or the Linux tarball.")
             }
             try await update()
             return .done
