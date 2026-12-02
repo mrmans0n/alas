@@ -998,7 +998,7 @@ function resetChangesAndFilesDOM() {
 }
 
 function openSession(id) {
-  if (id !== currentSession && !leaveFileEdit()) return;   // another session's files replace the editor
+  if (!leaveFileEdit()) return;   // opening a session, even this one again, redraws its files
   // Leaving closes its side question; reopening re-follows it for its requests.
   if (sideQuestion && sideQuestion.parent !== id) closeSideQuestion();
   else if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
