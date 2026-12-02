@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Checkpoints on the web.** Remote Web and Alas Lite list a session's worktree checkpoints under Changes, save one, preview and restore one file by file, delete one, and recover an interrupted restore.
+
 ## [0.24.14] - 2026-12-02
 
 ### ✨ Features
