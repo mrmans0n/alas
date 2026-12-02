@@ -1560,7 +1560,7 @@ function conflictActions(file) {
 
 // read: the host's HostGGStackRead. running: "sync", "rebase", … , "land:<id>" or "reorder". order: the
 // entries bottom first while a reorder is being arranged.
-let ggState = { key: null, read: null, loading: false, reload: false, refreshing: false, running: null, error: "", order: null };
+let ggState = { key: null, read: null, readError: "", loading: false, reload: false, refreshing: false, running: null, error: "", order: null };
 
 function ggKey() {
   const target = gitTarget();
@@ -1570,17 +1570,19 @@ function ggKey() {
 async function loadGGStack(refresh) {
   const key = ggKey();
   if (!key) return;
-  if (ggState.key !== key) Object.assign(ggState, { key, read: null, loading: false, reload: false, refreshing: false, running: null, error: "", order: null });
+  if (ggState.key !== key) Object.assign(ggState, { key, read: null, readError: "", loading: false, reload: false, refreshing: false, running: null, error: "", order: null });
   refresh = refresh || !ggState.read;   // the first read shows the pull requests too
   if (ggState.loading) { ggState.reload = refresh || ggState.reload || "local"; return; }
   ggState.loading = true;
   ggState.reload = false;
   ggState.refreshing = refresh;
-  if (refresh && ggState.read) renderChanges();   // the first read draws nothing until it lands
+  if (refresh && (ggState.read || ggState.readError)) renderChanges();   // the first read draws nothing until it lands
   const result = await hostRequest({ ggStack: { worktree: gitTarget().worktree, refresh } }, refresh ? 120000 : 30000);
   if (ggState.key !== key) return;
   Object.assign(ggState, { loading: false, refreshing: false });
   const read = result && result.ggStack && result.ggStack.read;
+  // A failed read keeps the section, with what it last showed, so Refresh can try again.
+  ggState.readError = read ? "" : hostFailure(result) || "Could not read the gg stack.";
   if (read) {
     if (!refresh && read.stack) read.stack = RemoteChangesView.ggWithRemoteMetadata(read.stack, ggState.read && ggState.read.stack);
     ggState.read = read;
@@ -1645,8 +1647,8 @@ function appendGGStack(list) {
   if (!key) return;
   if (ggState.key !== key) { loadGGStack(false); return; }
   const read = ggState.read;
-  if (!read || !(read.stack || read.problem || read.isPaused)) return;
-  const stack = read.stack, paused = read.isPaused === true, running = ggState.running;
+  if (!ggState.readError && !(read && (read.stack || read.problem || read.isPaused))) return;
+  const stack = read && read.stack, paused = !!read && read.isPaused === true, running = ggState.running;
   const caps = activeCapabilities();
   const title = el("h2", "changes-section-title", stack ? "Stack " + stack.name : "gg stack");
   const summary = paused ? "paused" : stack ? `${stack.entries.filter(entry => entry.prState === "merged").length}/${stack.totalCommits} merged` : "unavailable";
@@ -1661,9 +1663,10 @@ function appendGGStack(list) {
   title.append(box);
   list.append(title);
   if (paused) list.append(el("p", "perm-meta checkpoint-note", "A gg operation is paused on conflicts. Resolve them in the changes list, then Continue, or Abort to roll back."));
-  if (read.problem) list.append(el("p", "sheet-error checkpoint-note", read.problem));
+  if (ggState.readError) list.append(el("p", "sheet-error checkpoint-note", ggState.readError));
+  if (read && read.problem) list.append(el("p", "sheet-error checkpoint-note", read.problem));
   if (ggState.error) list.append(el("p", "sheet-error checkpoint-note", ggState.error));
-  if (!stack) return appendGGActions(list, read);
+  if (!stack) return read && appendGGActions(list, read);
   if (stack.behindBase > 0) list.append(el("p", "perm-meta checkpoint-note", `${stack.behindBase} behind ${stack.base}`));
   const lands = caps.includes("host.worktrees.ggStackLand.v1") && !paused;
   const order = ggState.order;
