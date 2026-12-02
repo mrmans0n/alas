@@ -92,6 +92,29 @@ struct AgentEditView: View {
                 .font(SettingsPaneStyle.titleFont)
                 .padding(.bottom, scale.space[3])
 
+            ScrollView {
+                settingsRows
+            }
+
+            footer
+                .padding(.top, scale.space[4])
+        }
+        .padding(scale.space[5])
+        .frame(width: 560)
+        .frame(maxHeight: 500)
+        .background(theme.color("bg-1"))
+        .confirmationDialog(
+            "Delete this custom agent?",
+            isPresented: $deleteConfirmShown,
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive, action: delete)
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var settingsRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
             SettingsRow(name: "Name") {
                 AlasField(text: $draft.displayName, monospaced: false)
                     .disabled(draft.isBuiltin)
@@ -255,36 +278,26 @@ struct AgentEditView: View {
                     .settingsDropdownFrame()
                 }
             }
-
-            HStack(spacing: 8) {
-                if !draft.isBuiltin && !isNew {
-                    AlasButton(title: "Delete", style: .subtle) {
-                        deleteConfirmShown = true
-                    }
-                } else if draft.isBuiltin {
-                    AlasButton(title: "Reset overrides", style: .subtle, action: resetOverrides)
-                }
-                Spacer()
-                AlasButton(title: "Cancel", style: .subtle, action: onDismiss)
-                AlasButton(
-                    title: isNew ? "Add" : "Done",
-                    style: .primary,
-                    action: save
-                )
-                .disabled(!canSave)
-            }
-            .padding(.top, scale.space[4])
         }
-        .padding(scale.space[5])
-        .frame(width: 560)
-        .background(theme.color("bg-1"))
-        .confirmationDialog(
-            "Delete this custom agent?",
-            isPresented: $deleteConfirmShown,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive, action: delete)
-            Button("Cancel", role: .cancel) {}
+    }
+
+    private var footer: some View {
+        HStack(spacing: 8) {
+            if !draft.isBuiltin && !isNew {
+                AlasButton(title: "Delete", style: .subtle) {
+                    deleteConfirmShown = true
+                }
+            } else if draft.isBuiltin {
+                AlasButton(title: "Reset overrides", style: .subtle, action: resetOverrides)
+            }
+            Spacer()
+            AlasButton(title: "Cancel", style: .subtle, action: onDismiss)
+            AlasButton(
+                title: isNew ? "Add" : "Done",
+                style: .primary,
+                action: save
+            )
+            .disabled(!canSave)
         }
     }
 
