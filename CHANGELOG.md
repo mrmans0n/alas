@@ -9,6 +9,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### ✨ Features
 
 - **No project by default.** Start terminals and agent sessions in your home folder from the Mac sidebar. To hide the entry, turn off **Show “No project”** in **Settings → General → Sidebar**.
+- **gg mode on the web.** Settings › Projects in Remote Web and Alas Lite sets each project's gg stacks to Auto, On or Off, so a Linux host's worktrees can show their stacks under Changes.
 - **gg stacks on the web.** Remote Web and Alas Lite show a session worktree's gg stack under Changes, with each entry's pull request, CI and approval, and run Sync, Rebase, Continue and Abort, land the stack up to a ready entry, and reorder it.
 - **Commit files on the web.** In Remote Web and Alas Lite, tapping a commit under Changes lists its files, and each file opens the diff the commit made to it.
 - **Stashes on the web.** Remote Web and Alas Lite list the repository's stashes under Changes, stash the working tree with a message and untracked files, show a stash's files and diffs, and apply, pop or drop one.
@@ -17,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 🐛 Fixes
 
 - Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications.
+- **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar.
 
 ## [0.24.14] - 2026-12-02
 

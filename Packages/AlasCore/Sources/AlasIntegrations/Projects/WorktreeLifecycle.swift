@@ -105,10 +105,7 @@ public enum WorktreeLifecycle {
         if isRemote {
             return preparedDestination
         }
-        return preparedDestination
-            .deletingLastPathComponent()
-            .resolvingSymlinksInPath()
-            .appendingPathComponent(preparedDestination.lastPathComponent)
+        return resolvingSymlinksInExistingParent(preparedDestination)
     }
 
     /// The destination persisted for a `.new` delegation, in the form the
@@ -119,10 +116,22 @@ public enum WorktreeLifecycle {
         guard !URL(fileURLWithPath: projectPath).isRemoteAlasPath else {
             return URL(fileURLWithPath: RemotePath.virtualizing(rendered.path, like: projectPath))
         }
-        return rendered
-            .deletingLastPathComponent()
-            .resolvingSymlinksInPath()
-            .appendingPathComponent(rendered.lastPathComponent)
+        return resolvingSymlinksInExistingParent(rendered)
+    }
+
+    /// `destination` with symlinks resolved in the parent folders that exist,
+    /// as git records a new worktree at its real path. Foundation resolves
+    /// nothing in a path that does not exist yet, and the folders a path
+    /// template names are made only by the creation.
+    private static func resolvingSymlinksInExistingParent(_ destination: URL) -> URL {
+        let standardized = destination.standardizedFileURL
+        var existing = standardized.deletingLastPathComponent()
+        var missing = [standardized.lastPathComponent]
+        while existing.path != "/", !FileManager.default.fileExists(atPath: existing.path) {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        return missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
     }
 
     public static func destinationPathReplacingLocalHome(

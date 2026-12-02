@@ -3686,12 +3686,26 @@ function showSettings() {
   hostProjects = null; projectsState = { busy: false, error: "" };
   renderProjects();
   if (activeCapabilities().includes("host.v1")) send({ type: "listProjects" });
+  projectGGModes = {};
+  loadProjectGGModes();
 }
 
 // ---- Projects on the active server: add one by its path there, or forget one. A Linux host
 // has no app to do it in, only its CLI.
 let hostProjects = null;   // the server's projects, once listed
 let projectsState = { busy: false, error: "" };
+let projectGGModes = {};   // project id → "auto", "on" or "off", from the host's snapshot
+
+// Each project's gg mode is in the host's snapshot, not the project list.
+async function loadProjectGGModes() {
+  if (!activeCapabilities().includes("host.projects.ggMode.v1")) return;
+  const server = hub.activeId;
+  const result = await hostRequest({ snapshot: {} });
+  const projects = result && result.snapshot && result.snapshot.snapshot && result.snapshot.snapshot.projects;
+  if (server !== hub.activeId || !projects) return;
+  projectGGModes = Object.fromEntries(projects.map(project => [project.id, project.ggMode || "auto"]));
+  renderProjects();
+}
 
 function renderProjects() {
   const section = $("projects-section");
@@ -3702,6 +3716,24 @@ function renderProjects() {
   for (const project of hostProjects) {
     const row = el("div", "project-row");
     row.append(el("span", "project-row-name", project.name));
+    if (projectGGModes[project.id]) {
+      const mode = document.createElement("select");
+      mode.className = "project-gg-mode";
+      mode.setAttribute("aria-label", `gg stacks for ${project.name}`);
+      mode.title = "gg stacks: Auto turns them on when the repository has a gg config";
+      for (const [value, label] of [["auto", "gg: Auto"], ["on", "gg: On"], ["off", "gg: Off"]]) mode.append(new Option(label, value));
+      mode.value = projectGGModes[project.id];
+      mode.disabled = projectsState.busy;
+      mode.onchange = async () => {
+        const previous = projectGGModes[project.id];
+        projectGGModes[project.id] = mode.value;
+        if (!await projectRequest({ setProjectGGMode: { projectID: project.id, mode: mode.value } })) {
+          projectGGModes[project.id] = previous;
+          renderProjects();
+        }
+      };
+      row.append(mode);
+    }
     const remove = el("button", "change-action is-danger", "Remove");
     remove.type = "button";
     remove.disabled = projectsState.busy;
@@ -3731,6 +3763,7 @@ async function projectRequest(request) {
   projectsState = { busy: false, error: failure || "" };
   renderProjects();
   send({ type: "listProjects" });
+  loadProjectGGModes();   // an added project lists its mode too
   return !failure;
 }
 
