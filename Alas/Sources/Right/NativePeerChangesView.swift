@@ -34,6 +34,9 @@ struct NativePeerChangesView: View {
         let onCherryPick: ((RemoteCommit) -> Void)?
         let onRevert: ((RemoteCommit) -> Void)?
         let onEditCommit: ((RemoteCommit) -> Void)?
+        /// Copies the commit's full message, read from the host; nil leaves
+        /// Copy Commit Message out of the menu.
+        var onCopyMessage: ((RemoteCommit) -> Void)? = nil
     }
 
     let changes: NativePeerWorkspace.Load<NativePeerWorkspace.Changes>
@@ -305,17 +308,26 @@ struct NativePeerChangesView: View {
     /// As `CommitRow`'s menu; empty, so no menu shows, without a full SHA.
     @ViewBuilder
     private func commitMenu(_ commit: RemoteCommit) -> some View {
-        if commit.sha != nil, let git {
-            if let onEditCommit = git.onEditCommit {
-                Button("Edit Commit…") { onEditCommit(commit) }
-            }
-            if let onCherryPick = git.onCherryPick {
+        if let sha = commit.sha {
+            if let git {
+                if let onEditCommit = git.onEditCommit {
+                    Button("Edit Commit…") { onEditCommit(commit) }
+                }
                 if git.onEditCommit != nil { Divider() }
-                Button("Cherry-pick…") { onCherryPick(commit) }
             }
-            if let onRevert = git.onRevert {
-                Divider()
-                Button("Revert Commit…", role: .destructive) { onRevert(commit) }
+            Button("Copy Commit SHA") { Clipboard.copy(sha) }
+            if let onCopyMessage = git?.onCopyMessage {
+                Button("Copy Commit Message") { onCopyMessage(commit) }
+            }
+            if let git {
+                if let onCherryPick = git.onCherryPick {
+                    Divider()
+                    Button("Cherry-pick…") { onCherryPick(commit) }
+                }
+                if let onRevert = git.onRevert {
+                    Divider()
+                    Button("Revert Commit…", role: .destructive) { onRevert(commit) }
+                }
             }
         }
     }

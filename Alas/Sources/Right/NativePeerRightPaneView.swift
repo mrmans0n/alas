@@ -328,6 +328,16 @@ struct NativePeerRightPaneView: View {
     private var commitsAccessory: AnyView? {
         guard gitTarget != nil else { return nil }
         return AnyView(HStack(spacing: 6) {
+            // The branch's pull or merge request, as the local header leads
+            // with it; a stack shows its own requests instead.
+            if let request = CommitsSectionView.headerReviewRequest(
+                reviewLoop.snapshot?.reviewRequest, ggStack: ggStack?.stack
+            ) {
+                if let status = GGCIStatus.rollup(of: request) {
+                    GGCIDot(status: status)
+                }
+                GGStackChip(model: .model(for: request), onTap: { handleReviewAction(.openReviewRequest) }, compact: true)
+            }
             if let behind = behindBase {
                 BehindChip(count: behind.count, role: .base, ref: behind.ref)
                     .help("\(behind.count) behind \(behind.ref)")
@@ -569,8 +579,23 @@ struct NativePeerRightPaneView: View {
                         comparisonMode: state.config.changes.comparisonMode
                     ))
                 }
+                : nil,
+            onCopyMessage: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
+                ? { copyCommitMessage($0, on: gitTarget) }
                 : nil
         )
+    }
+
+    /// Copies `commit`'s full message, which only the host's commit details
+    /// carry; a failed read shows where the other git errors do.
+    private func copyCommitMessage(_ commit: RemoteCommit, on gitTarget: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let sha = commit.sha, let hosts = client.hosts else { return }
+        Task { @MainActor in
+            switch await hosts.commitDetails(sha, in: gitTarget.worktree, serverId: gitTarget.serverId) {
+            case .success(let details): Clipboard.copy(details.info.fullMessage)
+            case .failure(let error): gitError = error.message
+            }
+        }
     }
 
     /// The local `BranchOpsMenu` picker, over the host project's branches less the worktree's own.
