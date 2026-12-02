@@ -1284,11 +1284,11 @@ function commitEditable() {
 async function openCommitMessage(sha) {
   const target = gitTarget();
   if (!target) return;
-  commitMessage = { sha, subject: "", body: "", loading: true, error: "" };
+  const draft = commitMessage = { sha, subject: "", body: "", loading: true, error: "" };
   commitMessageForm = null;
   renderChanges();
   const result = await hostRequest({ commitDetails: { worktree: target.worktree, sha } });
-  if (!commitMessage || commitMessage.sha !== sha) return;
+  if (commitMessage !== draft) return;   // closed or reopened since: a later read owns the form
   const details = result && result.commitDetails && result.commitDetails.details;
   const info = details && details.info;
   if (!info) Object.assign(commitMessage, { loading: false, error: hostFailure(result) || "Could not read this commit." });
