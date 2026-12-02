@@ -108,6 +108,30 @@ import Testing
         }
     }
 
+    /// nil `expected`: the file blocks provisioning.
+    @Test(arguments: [
+        (
+            "# Alas\nio.nlopez.alas\n\n io.nlopez.alas.dev  full-disk-access # debug builds\nio.nlopez.alas input-monitoring accessibility\n",
+            [
+                VMAppGrant(bundleID: "io.nlopez.alas", permissions: [.accessibility, .screenRecording, .inputMonitoring]),
+                VMAppGrant(bundleID: "io.nlopez.alas.dev", permissions: [.fullDiskAccess]),
+            ]
+        ),
+        ("", []),
+        ("io.nlopez.alas camera\n", nil),
+        ("io.nlopez.alas';DROP\n", nil),
+    ] as [(String, [VMAppGrant]?)])
+    func macosGrantsListsTheAppsAMacOSGuestGrants(_ text: String, _ expected: [VMAppGrant]?) throws {
+        defer { try? FileManager.default.removeItem(at: checkout) }
+        try write("macos.grants", text)
+        if let expected {
+            #expect(resolve(.macOS).playbook?.grants == expected)
+        } else if case .invalid = resolve(.macOS) {} else {
+            Issue.record("Expected an invalid source")
+        }
+        #expect(resolve(.linux).playbook?.grants == .some(nil))
+    }
+
     @Test(arguments: [true, false])
     func withoutAnEntryForTheGuestThereIsNoPlaybook(directoryExists: Bool) throws {
         defer { try? FileManager.default.removeItem(at: checkout) }

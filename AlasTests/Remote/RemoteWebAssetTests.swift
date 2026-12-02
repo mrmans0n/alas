@@ -1302,10 +1302,8 @@ struct RemoteWebAssetTests {
     // some other trigger — a turn, a reconnect, a tab switch — refreshed it.
     @Test func openingASessionRequestsChangesForTheBadgesScope() throws {
         let js = try asset("app.js")
-        // Up to the next top-level function, so the body can grow.
-        let start = try #require(js.range(of: "function openSession(id) {"))
-        let end = js.range(of: "\nfunction ", range: start.upperBound..<js.endIndex)?.lowerBound ?? js.endIndex
-        let body = js[start.lowerBound..<end]
+        let body = try #require(
+            js.range(of: "function openSession(id) {").map { js[$0.lowerBound...].prefix(4000) })
         #expect(body.contains("if (summary && summary.worktree) requestChanges();"))
     }
 

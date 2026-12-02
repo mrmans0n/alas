@@ -44,12 +44,17 @@ struct WorkspaceDefinitionDialogModel: Equatable {
         return true
     }
 
-    mutating func removeMember(id: UUID) { members.removeAll { $0.id == id } }
+    mutating func removeMember(projectID: String) { members.removeAll { $0.projectID == projectID } }
 
-    mutating func moveMember(from source: Int, to destination: Int) {
-        guard members.indices.contains(source), (0...members.count).contains(destination) else { return }
-        let member = members.remove(at: source)
-        members.insert(member, at: min(destination, members.count))
+    /// Moves the member for `projectID` to the place of the member for
+    /// `targetProjectID`. Returns false when either is not a member.
+    @discardableResult
+    mutating func moveMember(projectID: String, to targetProjectID: String) -> Bool {
+        guard projectID != targetProjectID,
+              let source = members.firstIndex(where: { $0.projectID == projectID }),
+              let destination = members.firstIndex(where: { $0.projectID == targetProjectID }) else { return false }
+        members.insert(members.remove(at: source), at: destination)
+        return true
     }
 
     func definition(now: Date = .now) -> Workspace {

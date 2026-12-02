@@ -400,7 +400,12 @@ struct RootView: View {
                         onRenameSession: { state.renamePeerSessionTab($0) },
                         onCopySessionMarkdown: { state.copyPeerSessionMarkdown($0) },
                         onSaveSessionMarkdown: { state.exportPeerSessionMarkdown($0) },
-                        onArchiveSession: { state.archivePeerSession($0) }
+                        onArchiveSession: { state.archivePeerSession($0) },
+                        onCloseTabs: { tabs in
+                            let peerName = client.snapshot.groups.first { $0.serverId == selection.serverId }?.name ?? ""
+                            state.requestClosePeerTabs(tabs, serverId: selection.serverId, peerName: peerName)
+                        },
+                        onShowRuns: { state.showPeerRightPaneTab(.run) }
                     )
                 }
                 ZStack {

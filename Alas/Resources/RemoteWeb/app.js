@@ -531,12 +531,34 @@ function handle(msg) {
       refreshPullRequest();
       loadCheckpoints();   // a prompt saves one, and a change can make one unavailable
       loadStashes();
+      loadGGStack(false);
+      // A rewritten history drops the open commit; a reconnect drops its files read.
+      if (commitView.sha && !changesState.commits.some(commit => commit.sha === commitView.sha)) commitView = { sha: null, files: null };
+      else if (commitView.sha && !commitView.files) send({ type: "listCommitFiles", sessionId: currentSession, sha: commitView.sha });
       break;
     case "changeListFailed":
       if (msg.sessionId !== currentSession) break;
       changesState.loaded = true;
       changesState.failed = true;
       showChangesError(fileAccessMessage(msg.reason, null));
+      break;
+    case "commitFiles":
+    case "commitFilesFailed":
+      if (msg.sessionId !== currentSession || msg.sha !== commitView.sha) break;
+      commitView.files = msg.type === "commitFiles" ? msg.files || [] : { error: fileAccessMessage(msg.reason, null) };
+      commitView.truncated = !!msg.truncated;
+      renderChanges();
+      break;
+    case "commitDiffResult":
+      if (msg.sessionId === currentSession && isActiveDiff(msg.path, "commit:" + msg.sha)) {
+        renderDiff(msg.path, "commit:" + msg.sha, msg.hunks || [], !!msg.truncated, msg.metadataNote || null);
+      }
+      break;
+    case "commitDiffFailed":
+      if (msg.sessionId === currentSession && isActiveDiff(msg.path, "commit:" + msg.sha)) {
+        clearDiff();
+        $("diff-rows").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, null)));
+      }
       break;
     case "fileDiffResult":
       if (msg.sessionId !== currentSession) break;
@@ -1005,6 +1027,7 @@ function openSession(id) {
   prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "", checksOpen: false };
   prReview = emptyPullRequestReview();
   gitState = { running: null, error: "" };
+  commitView = { sha: null, files: null };
   closeCommitForm();
   renderPullRequestCard();
   renderPullRequestReview();
@@ -1211,13 +1234,20 @@ function renderChanges() {
       }
     }
     for (const commit of section.commits || []) {
-      const row = document.createElement("div");
+      // Older peers list commits without their full SHA, which reading a commit's files needs.
+      const row = document.createElement(commit.sha ? "button" : "div");
       row.className = "commit-row";
+      if (commit.sha) {
+        row.type = "button";
+        row.setAttribute("aria-expanded", String(commitView.sha === commit.sha));
+        row.onclick = () => toggleCommit(commit.sha);
+      }
       row.append(el("code", "commit-sha", commit.shortSha), el("span", "commit-subject", commit.subject), el("span", "commit-author", commit.author));
       const counts = el("span", "change-counts");
       counts.append(el("span", "count-add", "+" + (commit.add || 0)), el("span", "count-del", "−" + (commit.del || 0)));
       row.append(counts);
       list.appendChild(row);
+      if (commit.sha && commitView.sha === commit.sha) appendCommitFiles(list, commit.sha);
     }
   }
 
@@ -1229,7 +1259,41 @@ function renderChanges() {
 
 let keptFocus = null;
 
+// The commit whose files show under its row, and those files once read: an array, or { error }.
+let commitView = { sha: null, files: null };
+function isCommitStage(stage) { return typeof stage === "string" && stage.startsWith("commit:"); }
+
+function toggleCommit(sha) {
+  const open = commitView.sha !== sha;
+  commitView = { sha: open ? sha : null, files: null };
+  if (open) send({ type: "listCommitFiles", sessionId: currentSession, sha });
+  renderChanges();
+}
+
+function appendCommitFiles(list, sha) {
+  const files = commitView.files;
+  if (!files) list.append(el("p", "perm-meta checkpoint-note", "Loading files…"));
+  else if (files.error) list.append(el("p", "sheet-error checkpoint-note", files.error));
+  for (const file of Array.isArray(files) ? files : []) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "change-row change-row-nested";
+    row.onclick = () => openDiff(file.path, "commit:" + sha);
+    row.append(el("span", "change-name", file.renameFrom ? `${file.renameFrom} → ${file.path}` : file.path));
+    row.append(el("span", "change-status status-" + file.status, file.status));
+    if (file.add || file.del) {
+      const counts = el("span", "change-counts");
+      if (file.add) counts.append(el("span", "count-add", "+" + file.add));
+      if (file.del) counts.append(el("span", "count-del", "−" + file.del));
+      row.append(counts);
+    }
+    list.append(row);
+  }
+  if (commitView.truncated) list.append(el("p", "perm-meta checkpoint-note", "Showing the first files only."));
+}
+
 function appendWorktreeExtras(list) {
+  appendGGStack(list);
   appendStashes(list);
   appendCheckpoints(list);
   if (keptFocus && keptFocus.isConnected) keptFocus.focus();
@@ -1489,6 +1553,178 @@ function conflictActions(file) {
   }
   if (file.conflict !== "bothDeleted") add("Mark resolved", { markResolved: { path } });
   return box;
+}
+
+// ---- The session worktree's gg stack, as the Mac's stack drawer shows a host's: its entries and their
+// pull requests, Sync and Rebase (Continue and Abort while paused), Land up to an entry, and Reorder.
+
+// read: the host's HostGGStackRead. running: "sync", "rebase", … , "land:<id>" or "reorder". order: the
+// entries bottom first while a reorder is being arranged.
+let ggState = { key: null, read: null, readError: "", loading: false, reload: false, refreshing: false, running: null, error: "", order: null };
+
+function ggKey() {
+  const target = gitTarget();
+  return target && activeCapabilities().includes("host.worktrees.ggStack.v1") ? currentSession + "|" + target.worktree.path : null;
+}
+
+async function loadGGStack(refresh) {
+  const key = ggKey();
+  if (!key) return;
+  if (ggState.key !== key) Object.assign(ggState, { key, read: null, readError: "", loading: false, reload: false, refreshing: false, running: null, error: "", order: null });
+  refresh = refresh || !ggState.read;   // the first read shows the pull requests too
+  if (ggState.loading) { ggState.reload = refresh || ggState.reload || "local"; return; }
+  ggState.loading = true;
+  ggState.reload = false;
+  ggState.refreshing = refresh;
+  if (refresh && (ggState.read || ggState.readError)) renderChanges();   // the first read draws nothing until it lands
+  const result = await hostRequest({ ggStack: { worktree: gitTarget().worktree, refresh } }, refresh ? 120000 : 30000);
+  if (ggState.key !== key) return;
+  Object.assign(ggState, { loading: false, refreshing: false });
+  const read = result && result.ggStack && result.ggStack.read;
+  // A failed read keeps the section, with what it last showed, so Refresh can try again.
+  ggState.readError = read ? "" : hostFailure(result) || "Could not read the gg stack.";
+  if (read) {
+    if (!refresh && read.stack) read.stack = RemoteChangesView.ggWithRemoteMetadata(read.stack, ggState.read && ggState.read.stack);
+    ggState.read = read;
+    // A draft order is of the stack it was made from: a pause, a missing stack or other entries end it.
+    if (ggState.order && !RemoteChangesView.ggOrderStillFits(ggState.order, read)) ggState.order = null;
+  }
+  if (ggState.reload) return loadGGStack(ggState.reload === true);
+  renderChanges();
+}
+
+async function runGGStackRequest(running, request) {
+  const key = ggState.key;
+  Object.assign(ggState, { running, error: "" });
+  renderChanges();
+  // gg pushes, merges and talks to the code host: far longer than a read.
+  const result = await hostRequest(request, 600000);
+  if (ggState.key !== key) return;
+  Object.assign(ggState, { running: null, error: result && result.done ? "" : hostFailure(result) || "The host's answer couldn't be read." });
+  if (!ggState.error) ggState.order = null;
+  requestChanges();   // a pause, a pushed stack or a rebase show in both
+  loadGGStack(true);
+}
+
+function ggStackRequest(verb, fields) {
+  return { [verb]: { worktree: gitTarget().worktree, stackName: ggState.read.stack ? ggState.read.stack.name : "", ...fields } };
+}
+
+function ggEntryStatus(entry) {
+  if (entry.prNumber == null) return null;
+  const parts = ["#" + entry.prNumber + (entry.prState ? " " + entry.prState : "")];
+  if (entry.ciStatus && entry.ciStatus !== "unknown") parts.push("CI " + entry.ciStatus);
+  if (entry.approved) parts.push("approved");
+  return parts.join(" · ");
+}
+
+function ggLand(stack, entry) {
+  const scope = RemoteChangesView.ggLandScope(stack, entry);
+  const merges = `${scope.length} pull request${scope.length === 1 ? "" : "s"}`;
+  if (!confirm(`Land the stack up to and including “${entry.title}”? The host merges ${merges} from the bottom of the stack.`)) return;
+  runGGStackRequest("land:" + RemoteChangesView.ggEntryID(entry), ggStackRequest("ggStackLand", { through: RemoteChangesView.ggEntryID(entry), scope }));
+}
+
+function ggStartReorder(stack) {
+  if (!stack.entries.every(entry => entry.ggId)) {
+    ggState.error = "Every stack commit needs a GG ID before it can be reordered.";
+    return renderChanges();
+  }
+  ggState.order = [...stack.entries].sort((a, b) => a.position - b.position);
+  renderChanges();
+}
+
+// Moves an entry one place, never past a merged one: those stay where they are.
+function ggMove(index, by) {
+  const order = ggState.order, other = index + by;
+  if (!order[other] || order[index].prState === "merged" || order[other].prState === "merged") return;
+  [order[index], order[other]] = [order[other], order[index]];
+  renderChanges();
+}
+
+function appendGGStack(list) {
+  const key = ggKey();
+  if (!key) return;
+  if (ggState.key !== key) { loadGGStack(false); return; }
+  const read = ggState.read;
+  if (!ggState.readError && !(read && (read.stack || read.problem || read.isPaused))) return;
+  const stack = read && read.stack, paused = !!read && read.isPaused === true, running = ggState.running;
+  const caps = activeCapabilities();
+  const title = el("h2", "changes-section-title", stack ? "Stack " + stack.name : "gg stack");
+  const summary = paused ? "paused" : stack ? `${stack.entries.filter(entry => entry.prState === "merged").length}/${stack.totalCommits} merged` : "unavailable";
+  title.append(el("span", "checkpoint-meta gg-summary", summary));
+  const box = el("span", "change-actions is-section");
+  const refresh = el("button", "change-action", ggState.refreshing ? "Refreshing…" : "Refresh");
+  refresh.type = "button";
+  refresh.title = "Refresh stack and PR status";
+  refresh.disabled = ggState.refreshing;
+  refresh.onclick = () => loadGGStack(true);
+  box.append(refresh);
+  title.append(box);
+  list.append(title);
+  if (paused) list.append(el("p", "perm-meta checkpoint-note", "A gg operation is paused on conflicts. Resolve them in the changes list, then Continue, or Abort to roll back."));
+  if (ggState.readError) list.append(el("p", "sheet-error checkpoint-note", ggState.readError));
+  if (read && read.problem) list.append(el("p", "sheet-error checkpoint-note", read.problem));
+  if (ggState.error) list.append(el("p", "sheet-error checkpoint-note", ggState.error));
+  if (!stack) return read && appendGGActions(list, read);
+  if (stack.behindBase > 0) list.append(el("p", "perm-meta checkpoint-note", `${stack.behindBase} behind ${stack.base}`));
+  const lands = caps.includes("host.worktrees.ggStackLand.v1") && !paused;
+  const order = ggState.order;
+  (order || stack.entries).forEach((entry, index) => {
+    const row = el("div", "checkpoint-row gg-entry" + (entry.isCurrent ? " is-current" : ""));
+    const text = el("span", "checkpoint-text");
+    text.append(el("span", "checkpoint-label", entry.title), el("span", "checkpoint-meta", [String(entry.position), ggEntryStatus(entry)].filter(Boolean).join(" · ")));
+    text.title = entry.title;
+    const actions = el("span", "change-actions");
+    const add = (label, run, disabled) => {
+      const button = el("button", "change-action", label);
+      button.type = "button";
+      button.disabled = !!running || disabled;
+      button.onclick = run;
+      actions.append(button);
+    };
+    if (order) {
+      add("↑", () => ggMove(index, -1), index === 0 || entry.prState === "merged" || order[index - 1].prState === "merged");
+      add("↓", () => ggMove(index, 1), index === order.length - 1 || entry.prState === "merged" || order[index + 1].prState === "merged");
+    } else if (lands && RemoteChangesView.ggLandable(stack, entry)) {
+      add(running === "land:" + RemoteChangesView.ggEntryID(entry) ? "Landing…" : "Land", () => ggLand(stack, entry));
+      actions.lastChild.title = "Merge this pull request and every one below it";
+    }
+    row.append(text, actions);
+    list.append(row);
+  });
+  appendGGActions(list, read);
+}
+
+function appendGGActions(list, read) {
+  const caps = activeCapabilities(), stack = read.stack, running = ggState.running;
+  const buttons = el("div", "git-operation-actions gg-actions");
+  const add = (label, busyLabel, run, primary) => {
+    const button = el("button", "review-btn" + (primary ? " is-primary" : ""), running === busyLabel[0] ? busyLabel[1] : label);
+    button.type = "button";
+    button.disabled = !!running;
+    button.onclick = run;
+    buttons.append(button);
+  };
+  if (ggState.order) {
+    const ids = ggState.order.map(RemoteChangesView.ggEntryID);
+    const changed = ids.join() !== [...stack.entries].sort((a, b) => a.position - b.position).map(RemoteChangesView.ggEntryID).join();
+    add("Apply order", ["reorder", "Reordering…"], () => runGGStackRequest("reorder", ggStackRequest("ggStackReorder", { order: ids })), true);
+    buttons.lastChild.disabled = !!running || !changed;
+    add("Cancel", [], () => { ggState.order = null; renderChanges(); });
+  } else {
+    if (caps.includes("host.worktrees.ggStackActions.v1")) {
+      const offered = read.isPaused === true ? ["continueOperation", "abortOperation"] : !stack ? [] : stack.behindBase > 0 ? ["sync", "rebase"] : ["sync"];
+      const names = { sync: ["Sync", "Syncing…"], rebase: ["Rebase", "Rebasing…"], continueOperation: ["Continue", "Continuing…"], abortOperation: ["Abort", "Aborting…"] };
+      for (const action of offered) {
+        add(names[action][0], [action, names[action][1]], () => runGGStackRequest(action, ggStackRequest("ggStackAction", { action })));
+      }
+    }
+    if (caps.includes("host.worktrees.ggStackLand.v1") && read.isPaused !== true && stack && stack.entries.length > 1) {
+      add("Reorder…", [], () => ggStartReorder(stack));
+    }
+  }
+  if (buttons.childElementCount) list.append(buttons);
 }
 
 // ---- Stashes of the session's repository, as the Mac's Stashes list offers them: stash the changes,
@@ -2027,6 +2263,7 @@ function openDiff(path, stage = null) {
   // A pull request's files come with its review, already read.
   if (isPullRequestStage(stage)) redrawPullRequestDiff();
   else if (isStashStage(stage)) loadStashDiff(path, stage);
+  else if (isCommitStage(stage)) send({ type: "commitFileDiff", sessionId: currentSession, sha: stage.slice(7), path });
   else send({ type: "fileDiff", sessionId: currentSession, path, stage });
   setCenter("document");
 }
@@ -2063,6 +2300,8 @@ function replayActiveDetailRequest() {
     redrawPullRequestDiff();
   } else if (top.tab === "changes" && isStashStage(top.stage)) {
     loadStashDiff(top.path, top.stage);
+  } else if (top.tab === "changes" && isCommitStage(top.stage)) {
+    send({ type: "commitFileDiff", sessionId: currentSession, sha: top.stage.slice(7), path: top.path });
   } else if (top.tab === "changes") {
     send({ type: "fileDiff", sessionId: currentSession, path: top.path, stage: top.stage || null });
   }
@@ -2162,7 +2401,7 @@ async function renderDiff(path, stage, hunks, truncated, metadataNote) {
     const fileDiff = getSingularPatch(RemoteChangesView.unifiedPatch(path, hunks));
     diffContext = { path, stage, hunks };
     // Working-tree and pull request diffs: the local-changes review takes no branch changes.
-    const commentable = !!stage && !isStashStage(stage) && !!diffReview(stage).target;
+    const commentable = !!stage && !isStashStage(stage) && !isCommitStage(stage) && !!diffReview(stage).target;
     if (commentable) reviewDraft = replacedDraft(keptDraft);
     diffView = new FileDiff({
       theme: "pierre-dark", themeType: "dark", disableFileHeader: true, overflow: "scroll", hunkSeparators: "line-info-basic",

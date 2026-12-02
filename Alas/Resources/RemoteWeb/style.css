@@ -552,6 +552,12 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 .change-conflict { color: var(--del); }
 .change-status { color: var(--fg-faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .commit-row { display: flex; align-items: baseline; gap: 8px; padding: 10px 6px; border-bottom: 0.5px solid var(--line); }
+.gg-summary { margin-left: 8px; font-weight: 400; }
+.gg-entry { padding: 8px 6px; border-bottom: 0.5px solid var(--line); }
+.gg-entry.is-current .checkpoint-label { color: var(--accent); }
+.gg-actions { padding: 8px 6px; }
+.checkpoint-row.gg-entry .change-actions { visibility: visible; }   /* Land and the reorder arrows stay in sight */
+button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--line); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .commit-sha { color: var(--accent); font-family: var(--font-mono); font-size: 11px; }
 .commit-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; }
 .commit-author { color: var(--fg-faint); font-size: 11px; white-space: nowrap; }

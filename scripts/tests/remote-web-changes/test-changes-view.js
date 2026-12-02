@@ -432,3 +432,33 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
     { side: "deletions", lineNumber: 10, metadata: { hunk: 1 } }
   ]);
 }
+
+// gg stacks: land readiness and scope, cached pull request state, and reorder drafts.
+{
+  const entry = (position, extra) => ({ position, sha: "s" + position, ggId: "c-" + position, title: "t", approved: true, ciStatus: "success", prState: "open", ...extra });
+  const stack = { name: "web", entries: [
+    entry(1, { prState: "merged" }),
+    entry(2),
+    entry(3, { approved: false }),
+    entry(4)
+  ] };
+  const landable = stack.entries.filter(e => view.ggLandable(stack, e)).map(e => e.position);
+  // Merged can't land; 3 isn't approved, and blocks 4 above it.
+  assert.deepEqual(landable, [2]);
+  assert.equal(view.ggLandable({ name: "web", entries: [entry(1, { ciStatus: "failed" }), entry(2)] }, entry(2)), false);
+  // Bottom first, merged ones left out, whatever order the stack lists them in.
+  assert.deepEqual(view.ggLandScope({ name: "web", entries: [...stack.entries].reverse() }, stack.entries[3]), ["c-2", "c-3", "c-4"]);
+
+  const previous = { name: "web", entries: [entry(2, { prNumber: 7, prState: "merged" })] };
+  const local = (prNumber) => ({ name: "web", entries: [entry(2, { prNumber, prState: undefined, approved: false, ciStatus: undefined })] });
+  assert.equal(view.ggWithRemoteMetadata(local(7), previous).entries[0].prState, "merged");
+  assert.equal(view.ggWithRemoteMetadata(local(undefined), previous).entries[0].prNumber, 7);
+  // A replacement pull request doesn't inherit the old one's state.
+  assert.equal(view.ggWithRemoteMetadata(local(8), previous).entries[0].prState, undefined);
+
+  const order = [stack.entries[0], stack.entries[2], stack.entries[1], stack.entries[3]];
+  assert.equal(view.ggOrderStillFits(order, { stack }), true);
+  assert.equal(view.ggOrderStillFits(order, { stack, isPaused: true }), false);
+  assert.equal(view.ggOrderStillFits(order, { stack: null, problem: "gg is not installed." }), false);
+  assert.equal(view.ggOrderStillFits(order, { stack: { name: "web", entries: stack.entries.slice(1) } }), false);
+}
