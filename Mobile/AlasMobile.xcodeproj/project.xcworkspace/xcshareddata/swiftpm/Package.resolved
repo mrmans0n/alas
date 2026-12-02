@@ -1,5 +1,5 @@
 {
-  "originHash" : "d8b77018143e2db04e3c30229211cfa1e41ca8ac6fc1e7bd597981720df45142",
+  "originHash" : "d81b4afba830d7e2f0e2b1f60b32756901bf902a45aa7f4aa95569e0a8d1da7a",
   "pins" : [
     {
       "identity" : "beautiful-mermaid-swift",
@@ -96,8 +96,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/migueldeicaza/SwiftTerm",
       "state" : {
-        "revision" : "282c3c3a932b55c129628876b70f37d993af1615",
-        "version" : "1.99.3"
+        "revision" : "ec2cb009ad72ff56ef7046c5977278ea674f4f85",
+        "version" : "1.99.5"
       }
     },
     {
