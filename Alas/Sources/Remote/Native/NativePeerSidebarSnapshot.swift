@@ -523,7 +523,16 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
     var updatedAt: Int64 { sessions.map(\.updatedAt).max() ?? 0 }
     var attentionCount: Int { sessions.count { Self.waitingStatuses.contains($0.status) } }
 
+    /// A detached HEAD, which the host records as the literal branch "(detached)".
+    var isDetached: Bool { (host?.snapshot.worktree.branch ?? worktree?.branch) == "(detached)" }
+
+    /// As `Worktree.title`: the branch, or the checkout's folder name when
+    /// HEAD is detached, since every detached worktree shares that branch value.
     var title: String {
+        if isDetached {
+            if let host { return host.snapshot.worktree.title }
+            if let path = worktree?.path, !path.isEmpty { return URL(fileURLWithPath: path).lastPathComponent }
+        }
         if let branch = worktree?.branch, !branch.isEmpty { return branch }
         if let name = worktree?.worktreeName, !name.isEmpty { return name }
         if let session = sessions.first { return session.title }

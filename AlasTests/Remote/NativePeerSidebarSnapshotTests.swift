@@ -319,6 +319,21 @@ struct NativePeerSidebarSnapshotTests {
         )
     }
 
+    /// Every detached checkout shares the branch value "(detached)", so the
+    /// row names its folder, as a local row does.
+    @Test func aDetachedHostWorktreeIsTitledByItsFolder() {
+        var detached = hostWorktree("spike")
+        detached.snapshot.worktree.branch = "(detached)"
+        let snapshot = NativePeerSidebarSnapshot.build(
+            peers: [RemoteHelloPeer(serverId: "b", name: "Mac B", state: "online")],
+            rows: [], hostWorktrees: ["b": [hostWorktree("main", isMain: true), detached]]
+        )
+
+        let worktrees = snapshot.groups[0].repos(ordering: .manual)[0].worktrees
+        #expect(worktrees.map(\.title) == ["main", "spike"])
+        #expect(worktrees.map(\.isDetached) == [false, true])
+    }
+
     @Test func hostWorktreesListIdleOnesAndJoinSessionRowsByWorktreeId() {
         let (main, feature, idle) = (hostWorktree("main", isMain: true), hostWorktree("feature"), hostWorktree("idle"))
         let snapshot = NativePeerSidebarSnapshot.build(
