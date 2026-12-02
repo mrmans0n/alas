@@ -260,12 +260,21 @@ final class NativePeerSessions {
             item.text == text && item.imageCount == attachments.count && item.resourceCount == mentions.count
         }
 
-        /// The host lists images, then mentions, under the user's text.
+        /// The host lists images, then mentions, under the user's text. It
+        /// labels each image with the file it stored it as, not the name sent,
+        /// so an image label matches whatever name follows it.
         func matches(_ row: RemoteWireMessage) -> Bool {
-            row.kind == "user" && row.text == RemoteSessionGateway.userRowText(
+            guard row.kind == "user" else { return false }
+            let imageLabel = "🖼 "
+            let expected = RemoteSessionGateway.userRowText(
                 text: text,
-                attachmentNames: attachments.map(\.name),
+                attachmentNames: attachments.map { _ in "" },
                 resourceNames: mentions.map { String($0.name.prefix(RemoteMentions.maxNameLength)) })
+                .components(separatedBy: "\n\n")
+            let actual = row.text.components(separatedBy: "\n\n")
+            return expected.count == actual.count && zip(expected, actual).allSatisfy { expected, actual in
+                expected == imageLabel ? actual.hasPrefix(imageLabel) : expected == actual
+            }
         }
     }
 
