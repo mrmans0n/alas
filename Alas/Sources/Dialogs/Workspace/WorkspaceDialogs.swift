@@ -146,82 +146,89 @@ private struct WorkspaceDefinitionEditor: View {
         .buttonStyle(.plain)
     }
 
+    private struct RepositoryChoice: Identifiable {
+        /// The project id.
+        let id: String
+        let name: String
+        let path: String
+        let project: ProjectConfig?
+    }
+
     private var repositories: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Repositories")
-                    .font(scale.meta.font(weight: .medium))
-                    .foregroundColor(theme.color("fg-muted"))
-                Text("\(model.members.count)")
-                    .font(scale.meta.font(design: .monospaced))
-                    .foregroundColor(theme.color("fg-faint"))
-                Spacer()
-                Menu {
-                    ForEach(model.eligibleProjects) { project in
-                        Button(project.name) { _ = model.add(project: project) }
-                    }
-                } label: {
-                    Icon(name: "plus", size: 12)
-                        .frame(width: 24, height: 22)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .disabled(model.eligibleProjects.isEmpty)
-                .help("Add repository")
-                .accessibilityLabel("Add repository")
-            }
-            if model.members.isEmpty {
-                Text(model.eligibleProjects.isEmpty ? "No repositories at this location." : "No repositories selected.")
+        let chosen = model.members.map { member in
+            RepositoryChoice(
+                id: member.projectID, name: member.fallbackProjectName, path: member.fallbackRepositoryRoot,
+                project: state.projects.first { $0.id == member.projectID })
+        }
+        let available = model.eligibleProjects.map {
+            RepositoryChoice(id: $0.id, name: $0.name, path: $0.path, project: $0)
+        }
+        return DialogField(label: "Repositories") {
+            if chosen.isEmpty && available.isEmpty {
+                Text("No repositories at this location.")
                     .font(scale.metaFont)
                     .foregroundColor(theme.color("fg-dim"))
                     .frame(maxWidth: .infinity, minHeight: 72)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.members.enumerated()), id: \.element.id) { index, member in
-                            repositoryRow(member, index: index)
-                            if index < model.members.count - 1 { Divider() }
-                        }
-                    }
+                OrderedChoiceList(
+                    summary: "\(chosen.count) of \(chosen.count + available.count) selected",
+                    chosenTitle: "Selected",
+                    chosen: chosen,
+                    othersTitle: "Available",
+                    others: available,
+                    filterPlaceholder: "Filter repositories",
+                    searchTerms: { [$0.name, $0.path] },
+                    move: { model.moveMember(projectID: $0, to: $1) }
+                ) { choice in
+                    repositoryRow(choice)
                 }
-                .frame(height: CGFloat(min(model.members.count, 5)) * 53)
             }
         }
         .disabled(isSaving)
     }
 
-    private func repositoryRow(_ member: WorkspaceMember, index: Int) -> some View {
-        HStack(spacing: 10) {
-            if let project = state.projects.first(where: { $0.id == member.projectID }) {
+    private func repositoryRow(_ choice: RepositoryChoice) -> some View {
+        let isMember = model.members.contains { $0.projectID == choice.id }
+        let included = Binding(
+            get: { isMember },
+            set: { include in
+                if include, let project = choice.project {
+                    model.add(project: project)
+                } else if !include {
+                    model.removeMember(projectID: choice.id)
+                }
+            }
+        )
+        // A labelled checkbox aligns its box with the label's first line, not
+        // the two-line row, so the box is drawn alone and the row takes the click.
+        return HStack(spacing: 10) {
+            Toggle("", isOn: included)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .allowsHitTesting(false)
+            if let project = choice.project {
                 ProjectIconView(icon: state.effectiveIcon(for: project), fallbackName: project.name, size: .sidebar)
             } else {
                 Icon(name: "folder", size: 14)
             }
             VStack(alignment: .leading, spacing: 3) {
-                Text(member.fallbackProjectName)
+                Text(choice.name)
                     .font(scale.meta.font(weight: .medium))
                     .foregroundColor(theme.color("fg"))
-                Text(member.fallbackRepositoryRoot)
+                Text(RemotePath.display(choice.path))
                     .font(scale.caption.font(weight: .regular, design: .monospaced))
                     .foregroundColor(theme.color("fg-dim"))
                     .truncationMode(.middle)
             }
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            ToolbarBtn(icon: "arrow.up", tooltip: "Move \(member.fallbackProjectName) up") {
-                model.moveMember(from: index, to: index - 1)
-            }.disabled(index == 0)
-            ToolbarBtn(icon: "arrow.down", tooltip: "Move \(member.fallbackProjectName) down") {
-                model.moveMember(from: index, to: index + 1)
-            }.disabled(index == model.members.count - 1)
-            ToolbarBtn(icon: "x", tooltip: "Remove \(member.fallbackProjectName)") {
-                model.removeMember(id: member.id)
-            }
         }
-        .frame(height: 52)
-        .help(member.fallbackRepositoryRoot)
+        .contentShape(Rectangle())
+        .onTapGesture { included.wrappedValue.toggle() }
+        .help(choice.path)
+        .accessibilityRepresentation {
+            Toggle("Include \(choice.name)", isOn: included)
+        }
     }
 
     private func save() {
