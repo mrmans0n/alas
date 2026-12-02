@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### 🐛 Fixes
 
+- **gg Sync and Land on a Linux host.** They never ran and never finished: the host now starts gg's streamed commands so a Linux shell opens their launch gate, and with signals unblocked, so the wrapper sees its child exit and can be stopped.
 - Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications.
 - **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar.
 
