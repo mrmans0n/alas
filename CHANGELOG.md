@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Commit files on the web.** In Remote Web and Alas Lite, tapping a commit under Changes lists its files, and each file opens the diff the commit made to it.
 - **Stashes on the web.** Remote Web and Alas Lite list the repository's stashes under Changes, stash the working tree with a message and untracked files, show a stash's files and diffs, and apply, pop or drop one.
 - **Checkpoints on the web.** Remote Web and Alas Lite list a session's worktree checkpoints under Changes, save one, preview and restore one file by file, delete one, and recover an interrupted restore.
+- **No project by default.** Start terminals and agent sessions in your home folder from the Mac sidebar. To hide the entry, turn off **Show “No project”** in **Settings → General → Sidebar**.
 
 ### 🐛 Fixes
 
