@@ -189,7 +189,7 @@ private struct WorkspaceDefinitionEditor: View {
 
     private func repositoryRow(_ choice: RepositoryChoice) -> some View {
         let isMember = model.members.contains { $0.projectID == choice.id }
-        return Toggle(isOn: Binding(
+        let included = Binding(
             get: { isMember },
             set: { include in
                 if include, let project = choice.project {
@@ -198,29 +198,37 @@ private struct WorkspaceDefinitionEditor: View {
                     model.removeMember(projectID: choice.id)
                 }
             }
-        )) {
-            HStack(spacing: 10) {
-                if let project = choice.project {
-                    ProjectIconView(icon: state.effectiveIcon(for: project), fallbackName: project.name, size: .sidebar)
-                } else {
-                    Icon(name: "folder", size: 14)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(choice.name)
-                        .font(scale.meta.font(weight: .medium))
-                        .foregroundColor(theme.color("fg"))
-                    Text(RemotePath.display(choice.path))
-                        .font(scale.caption.font(weight: .regular, design: .monospaced))
-                        .foregroundColor(theme.color("fg-dim"))
-                        .truncationMode(.middle)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        )
+        // A labelled checkbox aligns its box with the label's first line, not
+        // the two-line row, so the box is drawn alone and the row takes the click.
+        return HStack(spacing: 10) {
+            Toggle("", isOn: included)
+                .toggleStyle(.checkbox)
+                .labelsHidden()
+                .allowsHitTesting(false)
+            if let project = choice.project {
+                ProjectIconView(icon: state.effectiveIcon(for: project), fallbackName: project.name, size: .sidebar)
+            } else {
+                Icon(name: "folder", size: 14)
             }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(choice.name)
+                    .font(scale.meta.font(weight: .medium))
+                    .foregroundColor(theme.color("fg"))
+                Text(RemotePath.display(choice.path))
+                    .font(scale.caption.font(weight: .regular, design: .monospaced))
+                    .foregroundColor(theme.color("fg-dim"))
+                    .truncationMode(.middle)
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.checkbox)
+        .contentShape(Rectangle())
+        .onTapGesture { included.wrappedValue.toggle() }
         .help(choice.path)
-        .accessibilityLabel("Include \(choice.name)")
+        .accessibilityRepresentation {
+            Toggle("Include \(choice.name)", isOn: included)
+        }
     }
 
     private func save() {
