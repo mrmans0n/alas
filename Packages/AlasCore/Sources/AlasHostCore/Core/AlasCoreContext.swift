@@ -102,10 +102,10 @@ public final class AlasCoreContext {
     /// closes its shells there, throwing to refuse the delete when it can't;
     /// the app's own quiesce already closes its terminals, so it leaves this nil.
     @ObservationIgnored @_spi(AppHost) public var willRemoveWorktree: (@MainActor (_ worktreeID: String) async throws -> Void)?
-    /// Called once a deleted worktree's checkout is gone, unless the deletion
-    /// asked to keep its VMs. The app deletes the worktree's VMs there, so
-    /// every caller (the app, the CLI, remote clients) removes them alike.
-    @ObservationIgnored @_spi(AppHost) public var didRemoveWorktree: (@MainActor (_ worktree: Worktree) -> Void)?
+    /// Called once a deleted worktree's checkout is gone. The app deletes the
+    /// worktree's VMs there, or with `keepsVMs` only stops them, keeping their
+    /// disks, so every caller (the app, the CLI, remote clients) settles them alike.
+    @ObservationIgnored @_spi(AppHost) public var didRemoveWorktree: (@MainActor (_ worktree: Worktree, _ keepsVMs: Bool) -> Void)?
     /// Whether `alas-host` has a shell open in any of these worktrees, which
     /// keeps their project from being removed. The app's terminals don't
     /// block removal, so it leaves this nil.

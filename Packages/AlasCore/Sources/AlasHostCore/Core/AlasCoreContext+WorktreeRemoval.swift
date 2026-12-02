@@ -91,8 +91,8 @@ public struct WorktreeDeleteOptions: Sendable {
     /// the deletion runs refuses it as the editors close, rather than being
     /// discarded with them.
     public var refusesUnsavedEdits = false
-    /// Leave the worktree's VMs in place. They then belong to no worktree,
-    /// and Settings lists them among the VMs of deleted worktrees.
+    /// Leave the worktree's VMs in place, stopped. They then belong to no
+    /// worktree, and Settings lists them among the VMs of deleted worktrees.
     public var keepsVMs = false
 
     public init() {}
@@ -177,7 +177,7 @@ extension AlasCoreContext {
             return .failed("\(error)")
         }
 
-        if !request.keepsVMs { didRemoveWorktree?(worktree) }
+        didRemoveWorktree?(worktree, request.keepsVMs)
         await discardRuns(worktreeID: worktree.id, deletingHistory: true)?.value
         // Its artifacts go too, except the Kept ones, which move to its scope's kept area.
         await ArtifactsAPI(core: self).removeOwner(of: worktree)

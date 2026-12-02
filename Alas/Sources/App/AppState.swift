@@ -2300,8 +2300,11 @@ final class AppState {
         vmManager.worktreePath = { [weak self] worktreeID in
             self?.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.path
         }
-        core.didRemoveWorktree = { [vmManager] worktree in
+        core.didRemoveWorktree = { [vmManager] worktree, keepsVMs in
             Task {
+                // A kept VM is stopped all the same: its worktree's tab, the only
+                // place to control it, is gone.
+                guard !keepsVMs else { return await vmManager.stopVMs(forWorktree: worktree.id) }
                 if let reason = await vmManager.deleteVMs(forWorktree: worktree.id) {
                     Self.logger.error("Kept the VMs of deleted worktree \(worktree.id, privacy: .public): \(reason, privacy: .public)")
                 }
@@ -4858,7 +4861,7 @@ final class AppState {
         cleanupWorktreeState(worktreeId: worktree.id)
         // Removed by the Workspace coordinator, not the core's removal, which
         // would have deleted its VMs through `didRemoveWorktree`.
-        core.didRemoveWorktree?(worktree)
+        core.didRemoveWorktree?(worktree, false)
         removePersistedGGWorktreeMode(projectId: worktree.projectId, worktreeId: worktree.id)
         // A session may have run in the member directly and published there.
         await host.artifacts.removeOwner(of: worktree)
@@ -12469,7 +12472,7 @@ final class AppState {
     ) async -> WorktreeBatchOutcome {
         var options = WorktreeDeleteOptions()
         options.force = force
-        // Otherwise the core's `didRemoveWorktree` deletes them.
+        // The core's `didRemoveWorktree` deletes them, or only stops kept ones.
         options.keepsVMs = keepsVMs
         options.deleteBranchIfMerged = deleteBranchIfMerged
         options.verifiedMergedBranchSHA = verifiedMergedBranchSHA

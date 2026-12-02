@@ -609,9 +609,9 @@ struct AlasCoreContextTests {
     }
 
     /// Every deletion path ends in the core's removal, so the VMs of a deleted
-    /// worktree go with it there, unless the deletion asked to keep them.
+    /// worktree are settled there: deleted, or stopped when the deletion keeps them.
     @Test(arguments: [false, true])
-    func removalHandsTheWorktreeOverForItsVMsUnlessTheyAreKept(keepsVMs: Bool) async throws {
+    func removalHandsTheWorktreeOverForItsVMs(keepsVMs: Bool) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("alas-core-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -627,14 +627,15 @@ struct AlasCoreContextTests {
         let worktree = try await context.createWorktree(
             projectID: project.id, branch: "feature", base: "main", destination: root.appendingPathComponent("feature")
         )
-        var removed: [String] = []
-        context.didRemoveWorktree = { removed.append($0.id) }
+        var removed: [(id: String, keepsVMs: Bool)] = []
+        context.didRemoveWorktree = { removed.append(($0.id, $1)) }
 
         let claim = try context.beginDelete(worktree)
         var options = WorktreeDeleteOptions()
         options.keepsVMs = keepsVMs
         #expect(await context.deleteWorktree(worktree, claim: claim, options: options) == .deleted)
-        #expect(removed == (keepsVMs ? [] : [worktree.id]))
+        #expect(removed.map(\.id) == [worktree.id])
+        #expect(removed.map(\.keepsVMs) == [keepsVMs])
     }
 
     /// A checkout recreated at the deleted one's path is someone else's work,
