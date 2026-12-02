@@ -1985,8 +1985,10 @@ struct NativePeerSessionsTests {
         #expect(links.sent(to: "B").contains(.sendPrompt(sessionId: "s", text: text, attachments: [wire], intent: "auto")))
         #expect(client.attachments.count == 1)
 
-        // The host labels each image on the user row it records.
-        let rowText = text.isEmpty ? "🖼 shot.png" : text + "\n\n🖼 shot.png"
+        // The host labels each image on the user row it records with the
+        // file it stored it as, not the name the viewer sent.
+        let label = "🖼 3F2504E0-4F89-11D3-9A0C-0305E82C3301.png"
+        let rowText = text.isEmpty ? label : text + "\n\n" + label
         links.receive(.transcriptDelta(sessionId: "s", streamingState: "streaming", canDrive: true, upserts: [
             .init(stableId: "m0", kind: "user", text: rowText, json: nil, index: 0),
         ], epoch: 1, revision: 1), from: "B")
