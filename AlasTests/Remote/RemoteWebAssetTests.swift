@@ -996,8 +996,7 @@ struct RemoteWebAssetTests {
         #expect(js.contains("function refreshFileTree()"))
         // `showTab`'s files branch must unconditionally refresh on every
         // reopen, not just the first time (`needsChildren(null)`).
-        let showTabBody = try #require(
-            js.range(of: "function showTab(name, keepDocument = false) {").map { js[$0.lowerBound...].prefix(1200) })
+        let showTabBody = try javascriptSource("showTab")
         #expect(showTabBody.contains(#"if (name === "files") refreshFileTree();"#))
         // The old gate (only fetch the FIRST time this tab is opened) must
         // be gone from the live condition — a bare `needsChildren` check
