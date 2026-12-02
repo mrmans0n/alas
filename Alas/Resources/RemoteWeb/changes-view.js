@@ -546,7 +546,57 @@ function hunkActionAnnotations(hunks) {
   });
 }
 
+// ---- gg stacks, as the Mac decides for a host's stack drawer.
+
+function ggEntryID(entry) { return entry.ggId || entry.sha; }
+
+// A read without `refresh` has no pull request state: keep what the last refresh read for the same
+// entry, never for one whose pull request changed (GGStack.mergingRemoteMetadata).
+function ggWithRemoteMetadata(stack, previous) {
+  if (!stack || !previous || stack.name !== previous.name) return stack;
+  const entries = stack.entries.map(entry => {
+    const match = previous.entries.find(old => {
+      if (entry.ggId) return old.ggId === entry.ggId && (entry.prNumber == null || old.prNumber == null || entry.prNumber === old.prNumber);
+      if (entry.prNumber != null) return old.prNumber === entry.prNumber;
+      return entry.sha.startsWith(old.sha) || old.sha.startsWith(entry.sha);
+    });
+    return match ? { ...entry, prNumber: entry.prNumber ?? match.prNumber, prState: match.prState, approved: match.approved,
+      ciStatus: match.ciStatus, autoMerge: match.autoMerge } : entry;
+  });
+  return { ...stack, entries };
+}
+
+// Open, approved and not red: gg land merges it at once.
+function ggIsMergeable(entry) {
+  return entry.prState === "open" && !!entry.approved && (!entry.ciStatus || entry.ciStatus === "success");
+}
+
+// Whether a land can stop at `entry` now: it and everything below it unmerged are mergeable
+// (GGLandReadiness with canWaitForReadiness false).
+function ggLandable(stack, entry) {
+  return entry.prState !== "merged" && ggIsMergeable(entry)
+    && stack.entries.every(lower => lower.position >= entry.position || lower.prState === "merged" || ggIsMergeable(lower));
+}
+
+// The ids a land through `entry` merges, bottom first: the scope the host checks before landing.
+function ggLandScope(stack, entry) {
+  return stack.entries.filter(lower => lower.position <= entry.position && lower.prState !== "merged")
+    .sort((a, b) => a.position - b.position).map(ggEntryID);
+}
+
+// Whether a reorder drafted from `order` still applies to `read`.
+function ggOrderStillFits(order, read) {
+  if (!read || read.isPaused === true || !read.stack) return false;
+  const ids = entries => entries.map(ggEntryID).sort().join("\n");
+  return ids(order) === ids(read.stack.entries);
+}
+
 globalThis.RemoteChangesView = {
+  ggEntryID,
+  ggWithRemoteMetadata,
+  ggLandable,
+  ggLandScope,
+  ggOrderStillFits,
   hunkLinesHash,
   hunkActionAnnotations,
   movedDrafts,

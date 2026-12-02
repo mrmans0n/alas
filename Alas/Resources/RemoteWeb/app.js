@@ -1567,16 +1567,6 @@ function ggKey() {
   return target && activeCapabilities().includes("host.worktrees.ggStack.v1") ? currentSession + "|" + target.worktree.path : null;
 }
 
-// A read without `refresh` has no pull request state: keep what the last refresh read, as the Mac does.
-function ggWithRemoteMetadata(stack, previous) {
-  if (!stack || !previous || stack.name !== previous.name) return stack;
-  const entries = stack.entries.map(entry => {
-    const match = previous.entries.find(old => entry.ggId ? old.ggId === entry.ggId : old.sha === entry.sha);
-    return match ? { ...entry, prNumber: entry.prNumber ?? match.prNumber, prState: match.prState, approved: match.approved, ciStatus: match.ciStatus, autoMerge: match.autoMerge } : entry;
-  });
-  return { ...stack, entries };
-}
-
 async function loadGGStack(refresh) {
   const key = ggKey();
   if (!key) return;
@@ -1592,8 +1582,10 @@ async function loadGGStack(refresh) {
   Object.assign(ggState, { loading: false, refreshing: false });
   const read = result && result.ggStack && result.ggStack.read;
   if (read) {
-    if (!refresh && read.stack) read.stack = ggWithRemoteMetadata(read.stack, ggState.read && ggState.read.stack);
+    if (!refresh && read.stack) read.stack = RemoteChangesView.ggWithRemoteMetadata(read.stack, ggState.read && ggState.read.stack);
     ggState.read = read;
+    // A draft order is of the stack it was made from: a pause, a missing stack or other entries end it.
+    if (ggState.order && !RemoteChangesView.ggOrderStillFits(ggState.order, read)) ggState.order = null;
   }
   if (ggState.reload) return loadGGStack(ggState.reload === true);
   renderChanges();
@@ -1616,20 +1608,6 @@ function ggStackRequest(verb, fields) {
   return { [verb]: { worktree: gitTarget().worktree, stackName: ggState.read.stack ? ggState.read.stack.name : "", ...fields } };
 }
 
-// Entries a land can stop at now: open, and it and everything below it approved and green.
-function ggIsMergeable(entry) {
-  return entry.prState === "open" && !!entry.approved && (!entry.ciStatus || entry.ciStatus === "success");
-}
-function ggLandable(stack, entry) {
-  return entry.prState !== "merged" && ggIsMergeable(entry)
-    && stack.entries.every(lower => lower.position >= entry.position || lower.prState === "merged" || ggIsMergeable(lower));
-}
-function ggEntryID(entry) { return entry.ggId || entry.sha; }
-function ggLandScope(stack, entry) {
-  return stack.entries.filter(lower => lower.position <= entry.position && lower.prState !== "merged")
-    .sort((a, b) => a.position - b.position).map(ggEntryID);
-}
-
 function ggEntryStatus(entry) {
   if (entry.prNumber == null) return null;
   const parts = ["#" + entry.prNumber + (entry.prState ? " " + entry.prState : "")];
@@ -1639,10 +1617,10 @@ function ggEntryStatus(entry) {
 }
 
 function ggLand(stack, entry) {
-  const scope = ggLandScope(stack, entry);
+  const scope = RemoteChangesView.ggLandScope(stack, entry);
   const merges = `${scope.length} pull request${scope.length === 1 ? "" : "s"}`;
   if (!confirm(`Land the stack up to and including “${entry.title}”? The host merges ${merges} from the bottom of the stack.`)) return;
-  runGGStackRequest("land:" + ggEntryID(entry), ggStackRequest("ggStackLand", { through: ggEntryID(entry), scope }));
+  runGGStackRequest("land:" + RemoteChangesView.ggEntryID(entry), ggStackRequest("ggStackLand", { through: RemoteChangesView.ggEntryID(entry), scope }));
 }
 
 function ggStartReorder(stack) {
@@ -1705,8 +1683,8 @@ function appendGGStack(list) {
     if (order) {
       add("↑", () => ggMove(index, -1), index === 0 || entry.prState === "merged" || order[index - 1].prState === "merged");
       add("↓", () => ggMove(index, 1), index === order.length - 1 || entry.prState === "merged" || order[index + 1].prState === "merged");
-    } else if (lands && ggLandable(stack, entry)) {
-      add(running === "land:" + ggEntryID(entry) ? "Landing…" : "Land", () => ggLand(stack, entry));
+    } else if (lands && RemoteChangesView.ggLandable(stack, entry)) {
+      add(running === "land:" + RemoteChangesView.ggEntryID(entry) ? "Landing…" : "Land", () => ggLand(stack, entry));
       actions.lastChild.title = "Merge this pull request and every one below it";
     }
     row.append(text, actions);
@@ -1726,8 +1704,8 @@ function appendGGActions(list, read) {
     buttons.append(button);
   };
   if (ggState.order) {
-    const ids = ggState.order.map(ggEntryID);
-    const changed = ids.join() !== [...stack.entries].sort((a, b) => a.position - b.position).map(ggEntryID).join();
+    const ids = ggState.order.map(RemoteChangesView.ggEntryID);
+    const changed = ids.join() !== [...stack.entries].sort((a, b) => a.position - b.position).map(RemoteChangesView.ggEntryID).join();
     add("Apply order", ["reorder", "Reordering…"], () => runGGStackRequest("reorder", ggStackRequest("ggStackReorder", { order: ids })), true);
     buttons.lastChild.disabled = !!running || !changed;
     add("Cancel", [], () => { ggState.order = null; renderChanges(); });
