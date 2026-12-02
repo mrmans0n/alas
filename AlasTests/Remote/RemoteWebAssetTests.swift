@@ -1303,7 +1303,7 @@ struct RemoteWebAssetTests {
     @Test func openingASessionRequestsChangesForTheBadgesScope() throws {
         let js = try asset("app.js")
         let body = try #require(
-            js.range(of: "function openSession(id) {").map { js[$0.lowerBound...].prefix(3600) })
+            js.range(of: "function openSession(id) {").map { js[$0.lowerBound...].prefix(4000) })
         #expect(body.contains("if (summary && summary.worktree) requestChanges();"))
     }
 
