@@ -54,7 +54,9 @@ struct OrderedChoiceList<Item: Identifiable, Row: View>: View where Item.ID == S
                     .font(scale.metaFont)
                     .foregroundColor(theme.color("fg-dim"))
                 Spacer(minLength: 0)
-                if chosen.count + others.count > Self.filterThreshold {
+                // A query stays visible while it filters, even after the list
+                // shrinks below the threshold, so it can always be cleared.
+                if chosen.count + others.count > Self.filterThreshold || !filter.isEmpty {
                     AlasField(text: $filter, placeholder: filterPlaceholder, leadingIcon: "magnifyingglass")
                         .frame(width: 200)
                 }
