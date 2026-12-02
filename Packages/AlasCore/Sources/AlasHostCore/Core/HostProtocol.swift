@@ -85,6 +85,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case restartRun(scriptKey: String, worktree: WorktreeRef)
     case createSession(target: SessionTarget, agentID: String, modelID: String?, autoRun: Bool)
     case sendPrompt(sessionID: String, prompt: String)
+    /// Sends a prompt as the session's next user turn, or queues it behind
+    /// the running one, and answers once the host has taken it rather than
+    /// when its turn ends (`host.sessions.submit.v1`). Only the session's writer can.
+    case submitPrompt(sessionID: String, prompt: String)
     case stopSession(sessionID: String)
     case renameSession(sessionID: String, title: String)
     case archiveSession(sessionID: String)

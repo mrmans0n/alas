@@ -413,6 +413,8 @@ final class NativePeerSessions {
     /// Host run failures dismissed from the tab bar's activity pill; the host
     /// keeps its failed records, so the peer remembers what it put away.
     var dismissedRunFailureIDs: Set<String> = []
+    /// The Agents tab's follow-up drafts, by federated session id.
+    var railFollowUps: [String: AgentSidebarFollowUpDraft] = [:]
     /// A host commit opened in the commit editor over the center pane.
     private(set) var openedCommitEditor: NativePeerCommitEditorSelection?
     /// A host file's history opened over the center pane, its selected row's diff the open document.
@@ -1787,6 +1789,28 @@ final class NativePeerSessions {
     func stopSelected() { routeWhileOnline { .stop(sessionId: $0) } }
 
     /// Stops `sessionId`'s turn on its host, whether or not it is selected.
+    /// Whether the Agents tab offers Follow up on `serverId`'s sessions.
+    func canSendFollowUps(serverId: String) -> Bool {
+        hosts?.canSubmitPrompts(serverId: serverId) == true
+    }
+
+    /// Sends the Agents tab's follow-up to a host session, as the local rail
+    /// does: the draft clears once the host takes it, and is marked failed
+    /// when it doesn't.
+    func sendFollowUp(_ text: String, to sessionId: String) {
+        guard let hosts,
+              let id = RemoteFederatedSessionID.parse(sessionId, peers: Set(snapshot.groups.map(\.serverId))),
+              railFollowUps[sessionId]?.delivery != .sending,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return }
+        railFollowUps[sessionId] = .init(text: text, delivery: .sending)
+        Task {
+            let delivered = await hosts.submitPrompt(text, to: id.sessionId, serverId: id.serverId)
+            railFollowUps[sessionId]?.delivery = delivered ? .sent : .failed
+            if delivered, railFollowUps[sessionId]?.text == text { railFollowUps[sessionId]?.text = "" }
+        }
+    }
+
     func stop(sessionId: String) {
         guard let downstream,
               snapshot.groups.first(where: { sessionId.hasPrefix($0.serverId + ":") })?.state.carriesSessions == true

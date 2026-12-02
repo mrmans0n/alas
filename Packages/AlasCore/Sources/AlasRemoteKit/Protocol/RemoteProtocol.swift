@@ -2048,6 +2048,10 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `upstreamStatus`, which a peer's main worktree row
     /// shows as its ahead and behind counts. Only a headless host.
     public static let worktreesUpstreamV1 = "host.worktrees.upstream.v1"
+    /// Hosts that serve `submitPrompt`, which answers once the host has
+    /// taken a prompt rather than when its turn ends: a peer's Agents tab
+    /// sends follow-ups with it.
+    public static let sessionsSubmitV1 = "host.sessions.submit.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

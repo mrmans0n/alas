@@ -1336,13 +1336,15 @@ struct NativePeerRightPaneView: View {
                         if case .acp(let sessionID) = rowID { client.openSession(sessionID) }
                     },
                     onInterrupt: { client.stop(sessionId: $0) },
-                    onFollowUp: nil,
+                    onFollowUp: client.selectedWorktree.map { client.canSendFollowUps(serverId: $0.serverId) } == true
+                        ? { sessionID, text in client.sendFollowUp(text, to: sessionID) }
+                        : nil,
                     onDelegate: nil
                 ),
                 controllableSessionIDs: client.selectedWorktreePeer?.state.carriesSessions == true
                     ? Set((client.selectedWorktreeGroup?.sessions ?? []).filter(\.isActive).map(\.id))
                     : [],
-                followUps: .constant([:]),
+                followUps: $client.railFollowUps,
                 // Peer rows carry no context usage or subagents to unfold.
                 disclosure: .constant(.init()),
                 disabledReason: { row in
