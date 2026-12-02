@@ -78,7 +78,7 @@ actor LocalTextInferenceEngine: LocalTextGenerating {
                     inputTokenLimit: inputTokenLimit,
                     maxTokens: parameters.maxTokens ?? 0,
                     temperature: parameters.temperature,
-                    prefillStepSize: parameters.prefillStepSize,
+                    prefillStepSize: parameters.prefill.resolvedStepSize(),
                     timeout: .seconds(15)
                 ))
             }
@@ -208,7 +208,7 @@ actor LocalTextInferenceEngine: LocalTextGenerating {
             let parameters = GenerateParameters(
                 maxTokens: selectedRequest.maxTokens,
                 temperature: selectedRequest.temperature,
-                prefillStepSize: selectedRequest.prefillStepSize
+                prefill: .init(stepSize: selectedRequest.prefillStepSize, chunking: .remainder)
             )
             let worker = Task.detached {
                 try await evaluation.evaluate(
@@ -397,15 +397,16 @@ actor LocalTextInferenceEngine: LocalTextGenerating {
                         throw LocalTextInferenceFailure.inputTooLarge
                     }
                     var remaining = input.text
-                    let cache = context.model.newCache(parameters: parameters)
-                    while remaining.tokens.size > parameters.prefillStepSize {
+                    let prefillStepSize = parameters.prefill.resolvedStepSize()
+                    let cache = try context.model.newCache(parameters: parameters)
+                    while remaining.tokens.size > prefillStepSize {
                         try Task.checkCancellation()
                         _ = context.model(
-                            remaining[.newAxis, ..<parameters.prefillStepSize], cache: cache, state: nil
+                            remaining[.newAxis, ..<prefillStepSize], cache: cache, state: nil
                         )
                         eval(cache)
                         MLX.Stream().synchronize()
-                        remaining = remaining[parameters.prefillStepSize...]
+                        remaining = remaining[prefillStepSize...]
                     }
                     try Task.checkCancellation()
                     let (stream, worker) = try MLXLMCommon.generateTokensTask(
