@@ -437,6 +437,9 @@ struct NativePeerRightPaneView: View {
                     commitFiles: client.workspace.commitFiles,
                     onLoadCommitFiles: { client.loadCommitFiles(sha: $0) },
                     onOpen: { client.openDocumentTab($0) },
+                    onOpenCommit: { commit in
+                        commit.sha.map { client.openCommitTab(sha: $0, title: NativePeerCenterTab.commitTitle(commit)) }
+                    },
                     // A rename's history follows its old path, as locally.
                     onFileHistory: fileHistoryAction.map { history in { history($0.renameFrom ?? $0.path) } },
                     onCopyDiff: client.hostDiffTarget.map { target in { copyDiff($0, on: target) } },

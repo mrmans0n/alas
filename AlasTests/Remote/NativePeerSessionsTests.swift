@@ -876,6 +876,13 @@ struct NativePeerSessionsTests {
                 return (message.id, path)
             }
         }
+
+        var commitFilesReads: [(id: Int, sha: String)] {
+            all.compactMap { message in
+                guard case .readWorktree(_, .commitFiles(let sha)) = message.request else { return nil }
+                return (message.id, sha)
+            }
+        }
     }
 
     private struct HistoryHost {
@@ -1014,6 +1021,43 @@ struct NativePeerSessionsTests {
         client.openDocumentTab(.commitDiff(path: "b.txt", sha: "b2"))
         #expect(client.openedFileHistory == nil)
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
+    }
+
+    /// A commit tab shows its first file's diff once the host lists its files and stays the active tab as
+    /// files are picked. Another document closes it; selecting its tab again shows the files it read, and
+    /// closing the tab leaves nothing behind.
+    @Test func aHostCommitTabShowsItsFilesDiffsUntilAnotherDocumentOpens() async throws {
+        let host = try await historyHost()
+        let client = host.client
+        defer { client.stop() }
+        let tab = NativePeerCenterTab.commit(sha: "c1")
+        client.openCommitTab(sha: "c1", title: "c1 subject")
+        try await eventually("commit files read") { host.sent.commitFilesReads.count == 1 }
+        let files = ["a.txt", "b.txt"].map {
+            RemoteChangedFile(path: $0, status: "M", add: 1, del: 0, conflict: nil, renameFrom: nil)
+        }
+        host.answer(host.sent.commitFilesReads[0].id, .commitFiles(sessionId: host.idle.id, sha: "c1", files: files, truncated: false))
+        try await eventually("first file's diff") { client.workspace.document == .commitDiff(path: "a.txt", sha: "c1") }
+        #expect(client.localTabs == [tab])
+        #expect(client.activeCenterTab == tab)
+        #expect(client.commitTabTitle("c1") == "c1 subject")
+
+        client.selectCommitFile("b.txt")
+        #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "c1"))
+        #expect(client.activeCenterTab == tab)
+
+        client.open(.diff(path: "a.txt", stage: .unstaged))
+        #expect(client.openedCommit == nil)
+        #expect(client.activeCenterTab != tab)
+
+        client.selectCenterTab(tab)
+        #expect(client.activeCenterTab == tab)
+        #expect(client.workspace.document == .commitDiff(path: "a.txt", sha: "c1"))
+
+        client.closeLocalTab(tab)
+        #expect(client.openedCommit == nil)
+        #expect(client.localTabs.isEmpty)
+        #expect(client.commitTabTitle("c1") == "c1")
     }
 
     /// A host file is followed once for all its followers, again on each new subscription (which
