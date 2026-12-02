@@ -274,7 +274,8 @@ function createFlow(sendCommand) {
   function back() {
     if (state.submitting || state.outcomeUnknown) return false;
     if (state.step === "agent") {
-      update({ step: "worktree", error: null });
+      // A pending hook question was about the selection being left; the next create asks about the new one.
+      update({ step: "worktree", error: null, repoHook: null });
       return true;
     }
     if (state.mode === "new") {

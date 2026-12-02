@@ -575,6 +575,20 @@ console.log("remote web worktree creation tests passed");
   skipped.flow.answerRepoHook(false);
   assert.deepStrictEqual(skipped.commands.at(-1).repoHook, { skip: {} });
 
+  // Going back drops the question: it was about the selection being left, and creating again asks anew.
+  const backed = newFlow();
+  backed.flow.selectProject("project-1");
+  backed.flow.receive({ type: "branchList", projectId: "project-1", branches: ["main"], preferredBase: "main" });
+  backed.flow.setBranch("feature/hooked");
+  assert.equal(backed.flow.next(), true);   // the agent step, where the sheet creates
+  backed.flow.setAgent("agent-1");
+  assert.equal(backed.flow.submit({ ask: {} }), true);
+  assert.equal(backed.flow.receive({ type: "worktreeSessionNeedsRepoHookApproval", hook }), true);
+  assert.equal(backed.flow.back(), true);
+  assert.equal(backed.flow.snapshot().step, "worktree");
+  assert.equal(backed.flow.snapshot().repoHook, null);
+  assert.equal(backed.flow.answerRepoHook(true), false);
+
   // An unasked question, or one without a hash, changes nothing.
   const idle = newFlow();
   assert.equal(idle.flow.receive({ type: "worktreeSessionNeedsRepoHookApproval", hook }), false);
