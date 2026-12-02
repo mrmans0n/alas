@@ -99,6 +99,8 @@ public final class ReviewShepherd {
         case queued(ShepherdRecord, title: String)
         case closed(ShepherdRecord, title: String)
         case escalated(ShepherdRecord, ShepherdEscalation, title: String?)
+        /// Feedback has waited `ShepherdPolicy.heldNotifyAfter` on a busy owner.
+        case held(ShepherdRecord, since: Date, title: String)
     }
 
     /// How a prompt delivery ended.
@@ -201,6 +203,13 @@ public final class ReviewShepherd {
     /// on the same observation the policy decided on (rules, reviewers on the
     /// head, head stability), so ready badges agree with what it would do.
     public private(set) var gatePasses: [ShepherdRecordID: Bool] = [:]
+    /// What the last polls decided per record, oldest first, repeats skipped.
+    // ponytail: in memory, so a relaunch starts empty; persist next to the
+    // records if the history has to survive one.
+    public private(set) var activity: [ShepherdRecordID: [ShepherdActivityEntry]] = [:]
+    /// Since when feedback has waited on a busy owner, per record.
+    public private(set) var heldSince: [ShepherdRecordID: Date] = [:]
+    @ObservationIgnored private var heldNotified: Set<ShepherdRecordID> = []
 
     @ObservationIgnored private let store: any PersistenceStoreProtocol
     @ObservationIgnored private let fileURL: URL
@@ -618,6 +627,7 @@ public final class ReviewShepherd {
         let count = (failureCounts[id] ?? 0) + 1
         failureCounts[id] = count
         dueAt[id] = now().addingTimeInterval(ShepherdSchedule.backoff(afterFailures: count))
+        note(id, "couldn't read the request; retrying")
         shepherdLogger.notice(
             "PR shepherd fetch for \(id.storageKey, privacy: .private) failed (\(count, privacy: .public) in a row): \(message, privacy: .public)"
         )
@@ -703,6 +713,11 @@ public final class ReviewShepherd {
             reviewGate: reviewGate
         )
         let decision = ShepherdPolicy.decide(current, observation)
+        // A fix turn is noted once its delivery is known.
+        if case .dispatchFix = decision.action {} else {
+            note(id, ShepherdPresentation.activityLine(before: current, decision: decision, request: observed.reviewRequest))
+        }
+        trackHold(id, decision, title: observed.reviewRequest?.title ?? "")
         gatePasses[id] = ShepherdPolicy.mergeGatePasses(decision.record, observation)
         var next = decision.record
         if next.phase.isTerminal, next.finishedAt == nil {
@@ -821,7 +836,10 @@ public final class ReviewShepherd {
             }
             if delivery == .failed {
                 delivered.retryFixDelivery(restoring: before, now: now())
+                note(id, "couldn't deliver the fix turn; retrying")
             } else {
+                note(id, ShepherdPresentation.activityLine(
+                    before: before, decision: ShepherdDecision(record: record, action: .dispatchFix(fix)), request: request))
                 delivered.deliveryFailures = nil
                 delivered.deliveryRetryAt = nil
             }
@@ -1135,6 +1153,31 @@ public final class ReviewShepherd {
         return true
     }
 
+    /// Appends `line` to the record's activity unless it repeats the last one.
+    private func note(_ id: ShepherdRecordID, _ line: String?) {
+        guard let line, activity[id]?.last?.text != line else { return }
+        activity[id] = Array(((activity[id] ?? []) + [ShepherdActivityEntry(at: now(), text: line)])
+            .suffix(ShepherdActivityEntry.limit))
+        shepherdLogger.notice("PR shepherd \(id.storageKey, privacy: .private): \(line, privacy: .public)")
+    }
+
+    /// Starts or clears the record's hold clock, and notifies once when
+    /// feedback has waited `ShepherdPolicy.heldNotifyAfter` on a busy owner.
+    private func trackHold(_ id: ShepherdRecordID, _ decision: ShepherdDecision, title: String) {
+        guard decision.hold == .ownerBusy else {
+            heldSince[id] = nil
+            heldNotified.remove(id)
+            return
+        }
+        let since = heldSince[id] ?? now()
+        if heldSince[id] == nil { heldSince[id] = since }
+        guard now().timeIntervalSince(since) >= ShepherdPolicy.heldNotifyAfter,
+              heldNotified.insert(id).inserted
+        else { return }
+        note(id, "still held after \(Int(ShepherdPolicy.heldNotifyAfter / 60)) min; notified you")
+        effects?.notify(.held(decision.record, since: since, title: title))
+    }
+
     // MARK: - Storage
 
     private func reviewLoop(for record: ShepherdRecord, path: URL) -> ReviewLoopState {
@@ -1161,6 +1204,9 @@ public final class ReviewShepherd {
         records[id] = nil
         snapshots[id] = nil
         gatePasses[id] = nil
+        activity[id] = nil
+        heldSince[id] = nil
+        heldNotified.remove(id)
         loops[id] = nil
         dueAt[id] = nil
         failureCounts[id] = nil
