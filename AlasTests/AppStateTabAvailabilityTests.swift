@@ -52,6 +52,14 @@ struct AppStateTabAvailabilityTests {
         _ = state.tabs.appendEditor(worktreeId: trees[0].id, title: "a.txt", relativePath: "a.txt")
 
         #expect(state.hasActiveEditorTab)
+
+        // A peer covering the center pane hides it: Save As and Rename must not reach it.
+        let peers = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: FederatedSessionsProviderTests.FakeLinks()), peers: { [] }
+        )
+        state.installNativePeerSessionsForTesting(peers)
+        peers.openPeer(serverId: "B")
+        #expect(!state.hasActiveEditorTab)
     }
 
     @Test func hasActiveCodeEditorTabTrueForCodeEditor() async throws {

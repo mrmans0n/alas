@@ -1394,6 +1394,12 @@ private struct RootBaseHandlers: ViewModifier {
             }
         let c = b
             .onReceive(NotificationCenter.default.publisher(for: .alasNewWorktree)) { notification in
+                // The menu command names no project: on a covering peer
+                // worktree it starts a session in a new worktree on its host.
+                if notification.object == nil, let client = state.nativePeerSessions, client.coversCenterPane {
+                    client.beginNewWorktreeSession()
+                    return
+                }
                 newWorktreePresentation = NewWorktreePresentation(projectId: notification.object as? String)
             }
         let d = c
@@ -1451,6 +1457,8 @@ private struct RootBaseHandlers: ViewModifier {
             }
         let fReopenClosedTab = f
             .onReceive(NotificationCenter.default.publisher(for: .alasReopenClosedTab)) { _ in
+                // The history is the local worktrees': it would reopen under the peer.
+                guard !state.peerCoversCenterPane else { return }
                 Task { @MainActor in
                     await state.reopenLastClosedTab()
                 }
@@ -1487,13 +1495,13 @@ private struct RootBaseHandlers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .alasSaveActiveTab)) { _ in
                 if state.hasOpenPeerHostFile {
                     state.nativePeerSessions?.saveOpenedHostFile()
-                } else if let wt = selectedWorktree() {
+                } else if !state.peerCoversCenterPane, let wt = selectedWorktree() {
                     state.saveActiveTab(worktreeId: wt.id)
                 }
             }
         let i = h
             .onReceive(NotificationCenter.default.publisher(for: .alasSaveActiveTabAs)) { _ in
-                if let wt = selectedWorktree() {
+                if state.hasActiveEditorTab, let wt = selectedWorktree() {
                     state.saveActiveTabAs(worktreeId: wt.id)
                 }
             }
@@ -1505,19 +1513,21 @@ private struct RootBaseHandlers: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for: .alasRevertActiveTab)) { _ in
                 if state.hasOpenPeerHostFile {
                     state.nativePeerSessions?.revertOpenedHostFile()
-                } else if let wt = selectedWorktree() {
+                } else if !state.peerCoversCenterPane, let wt = selectedWorktree() {
                     state.revertActiveTab(worktreeId: wt.id)
                 }
             }
         let l = k
             .onReceive(NotificationCenter.default.publisher(for: .alasNewFile)) { _ in
-                if let wt = selectedWorktree() {
+                if state.peerCoversCenterPane {
+                    state.newPeerHostFile()
+                } else if let wt = selectedWorktree() {
                     state.newFile(in: wt.id)
                 }
             }
         let m = l
             .onReceive(NotificationCenter.default.publisher(for: .alasRenameActiveFile)) { _ in
-                if let wt = selectedWorktree() {
+                if state.hasActiveEditorTab, let wt = selectedWorktree() {
                     state.renameActiveFile(worktreeId: wt.id)
                 }
             }
@@ -1550,12 +1560,27 @@ private struct RootBaseHandlers: ViewModifier {
             }
         let r = q
             .onReceive(NotificationCenter.default.publisher(for: .alasOpenAgentLauncher)) { notification in
-                guard selectedWorktree() != nil else { return }
                 let request = notification.object as? AgentLauncherRequest ?? .picker
+                // A covering peer worktree starts its sessions in chat on the
+                // host, from its New Session sheet; it has no terminal agents.
+                if let client = state.nativePeerSessions, client.coversCenterPane {
+                    if request.mode != .terminal, let selection = client.selectedWorktree {
+                        client.beginNewSession(in: selection)
+                    }
+                    return
+                }
+                guard selectedWorktree() != nil else { return }
                 state.openAgentLauncherOverlay(request)
             }
         let r2 = r
             .onReceive(NotificationCenter.default.publisher(for: .alasOpenRunScriptPalette)) { _ in
+                // A covering peer worktree runs its scripts from its Run tab.
+                if state.peerCoversCenterPane {
+                    if state.peerServesRuns {
+                        state.showPeerRightPaneTab(.run)
+                    }
+                    return
+                }
                 guard selectedWorktree() != nil else { return }
                 state.openRunScriptPaletteOverlay()
             }
