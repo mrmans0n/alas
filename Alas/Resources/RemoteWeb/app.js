@@ -3591,6 +3591,8 @@ async function showFileHistory(path) {
       el("span", "commit-author", [commit.author, when].filter(Boolean).join(" · ")));
     if (entry.pathAtCommit && entry.pathAtCommit !== path) row.title = "Then " + entry.pathAtCommit;
     row.onclick = () => {
+      // The diff takes the file's place: one document at a time, whatever the window's width later.
+      closeDocument();
       if (!wideLayout.matches) showTab("changes", true);   // a diff shows in Changes on a phone
       openDiff(entry.pathAtCommit || path, "commit:" + commit.sha);
     };
