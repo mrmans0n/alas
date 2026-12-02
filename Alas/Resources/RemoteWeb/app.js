@@ -1544,7 +1544,10 @@ async function toggleStash(stash) {
   renderChanges();
 }
 
+let stashDiffRead = 0;   // only the latest read lands: a reconnect replays one while the first may still time out
+
 async function loadStashDiff(path, stage) {
+  const read = ++stashDiffRead;
   const stash = (stashState.stashes || []).find(entry => "stash:" + entry.sha === stage);
   if (!stash || !gitTarget()) {
     clearDiff();
@@ -1552,7 +1555,7 @@ async function loadStashDiff(path, stage) {
     return;
   }
   const result = await hostRequest({ stashDiff: { worktree: gitTarget().worktree, stash: { ref: stash.ref, sha: stash.sha }, path } });
-  if (!isActiveDiff(path, stage)) return;
+  if (read !== stashDiffRead || !isActiveDiff(path, stage)) return;
   const diff = result && result.diff && result.diff.diff;
   if (diff) return renderDiff(path, stage, diff.hunks || [], !!diff.truncated, diff.note || null);
   clearDiff();
