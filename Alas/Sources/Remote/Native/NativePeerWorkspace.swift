@@ -540,6 +540,41 @@ struct NativePeerWorkspace: Equatable {
         }
     }
 
+    /// A changed file's host diff as a patch, as Copy Diff copies it locally:
+    /// git's file header, then every hunk. The host sends hunks without git's
+    /// header, so this writes it back from the file's status and rename.
+    static func patchText(for file: ChangedFile, hunks: [RemoteDiffHunk]) -> String {
+        let newPath = file.path
+        let oldPath = file.renameFrom ?? file.path
+        let a = HunkPatchBuilder.quotedHeaderPath(prefix: "a/", file: oldPath)
+        let b = HunkPatchBuilder.quotedHeaderPath(prefix: "b/", file: newPath)
+        var lines = ["diff --git \(a) \(b)"]
+        switch file.status {
+        case "A":
+            lines += ["new file mode \(HunkPatchBuilder.defaultUntrackedMode)", "--- /dev/null", "+++ \(b)"]
+        case "D":
+            lines += ["deleted file mode \(HunkPatchBuilder.defaultUntrackedMode)", "--- \(a)", "+++ /dev/null"]
+        default:
+            if oldPath != newPath {
+                lines += ["rename from \(oldPath)", "rename to \(newPath)"]
+            }
+            lines += ["--- \(a)", "+++ \(b)"]
+        }
+        for hunk in hunks {
+            lines.append(hunk.header)
+            for line in hunk.lines {
+                let sigil = switch line.kind {
+                case "add": "+"
+                case "delete": "-"
+                default: " "
+                }
+                lines.append(sigil + line.text)
+                if line.noTrailingNewline { lines.append("\\ No newline at end of file") }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
     static func describe(_ reason: RemoteFileAccessReason, message: String?) -> String {
         if let message, !message.isEmpty { return message }
         switch reason {
