@@ -848,7 +848,12 @@ public final class ACPSessionManager: ChangeTracking {
     /// over but `attach` is still in flight, or the session was created by a
     /// surface that chose a model before ever attaching (a schedule). Keyed
     /// by session id. Applied in `attach`, before any queued prompt goes out.
-    public var pendingModel: [ACPSession.ID: String] = [:]
+    /// Any model recorded here was asked for, so the session no longer starts
+    /// on the curated one, even after `session/new` applied it and the
+    /// entry is dropped.
+    public var pendingModel: [ACPSession.ID: String] = [:] {
+        didSet { startsOnCuratedModel.subtract(pendingModel.keys) }
+    }
     public var pendingMode: [ACPSession.ID: String] = [:]
     public private(set) var pendingConfigOptionValues: [ACPSession.ID: [String: ACPConfigValue]] = [:]
     /// The `configOptions` each session's `session/new` carries, once decided.
@@ -8998,7 +9003,8 @@ extension ACPSessionManager {
             // choice before dispatching queued or transcript-recovery prompts.
             let loadedMode = session.currentMode
             // A new session nobody picked a model for starts on the curated
-            // one, if the agent still lists it.
+            // one, if the agent still lists it. A picked model, even one
+            // `session/new` already applied, removed the session from the set.
             let curatedModel = startsOnCuratedModel.remove(sessionId).flatMap { _ in
                 ModelCuration.preferredModelID(
                     ids: session.chipState.models?.options.map(\.id) ?? [],
