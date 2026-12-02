@@ -17,7 +17,14 @@ struct NativePeerTabBar: View {
     let onCopySessionMarkdown: (RemoteSessionSummary) -> Void
     let onSaveSessionMarkdown: (RemoteSessionSummary) -> Void
     let onArchiveSession: (RemoteSessionSummary) -> Void
+    /// A context menu's batch close, which asks once for the host tabs in it.
+    let onCloseTabs: ([NativePeerCenterTab]) -> Void
+    /// Brings the peer's Run tab forward, as the activity pill's run list does locally.
+    let onShowRuns: () -> Void
     @Environment(\.designScale) private var scale
+    /// The host's run scripts for the selected worktree, read when it is
+    /// selected and as its runs change; the ▶ menu lists them.
+    @State private var runScripts: [HostRunScript]?
 
     private var peer: NativePeerGroup? {
         client.snapshot.groups.first { $0.serverId == selection.serverId }
@@ -33,6 +40,14 @@ struct NativePeerTabBar: View {
         let activeTab = client.activeCenterTab
         let canCloseSessions = client.canCloseSessionTabs(on: selection.serverId)
         let canCloseConsoles = client.consoles?.canTerminate(serverId: selection.serverId) == true
+        let strip = rows.map { NativePeerCenterTab.host($0.id) } + client.localTabs
+        let closable: (NativePeerCenterTab) -> Bool = { tab in
+            switch tab {
+            case .host(.session): canCloseSessions
+            case .host(.console): canCloseConsoles
+            case .document, .fileHistory, .review: true
+            }
+        }
         TabStrip(
             activeId: activeTab,
             isEmpty: rows.isEmpty && client.localTabs.isEmpty,
@@ -68,7 +83,18 @@ struct NativePeerTabBar: View {
                     }
                 }
                 .contextMenu {
+                    let tab = NativePeerCenterTab.host(row.id)
+                    if closable(tab) {
+                        Button("Close") {
+                            switch row {
+                            case .session(let session): onCloseSession(session.id)
+                            case .console(let console): onCloseConsole(console.consoleId, peer?.name ?? "")
+                            }
+                        }
+                    }
+                    batchCloseItems(around: tab, in: strip, closable: closable)
                     if case .session(let session) = row {
+                        Divider()
                         Button("Rename…") { onRenameSession(session) }
                             .disabled(peer?.state.carriesSessions != true)
                         // Only the selected tab's transcript is here, and
@@ -92,13 +118,14 @@ struct NativePeerTabBar: View {
                     TabCloseButton(dirtyLookup: { false }) { client.closeLocalTab(tab) }
                 }
                 .contextMenu {
-                    if let path = Self.path(of: tab) {
-                        Button("Copy Relative Path") { Self.copy(path) }
-                        Divider()
-                    }
                     Button("Close") { client.closeLocalTab(tab) }
-                    Button("Close Others") {
-                        for other in client.localTabs where other != tab { client.closeLocalTab(other) }
+                    batchCloseItems(around: tab, in: strip, closable: closable)
+                    if let path = Self.path(of: tab) {
+                        Divider()
+                        if let root = client.selectedWorktreeGroup?.host?.snapshot.worktree.path {
+                            Button("Copy Path") { Self.copy(root.appendingPathComponent(path).path) }
+                        }
+                        Button("Copy Relative Path") { Self.copy(path) }
                     }
                 }
                 .id(tab)
@@ -116,7 +143,124 @@ struct NativePeerTabBar: View {
                 ToolbarIconButton(iconName: "sparkle", tooltip: "New session on \(target.peer.name)") {
                     client.beginNewSession(in: selection)
                 }
+                .padding(.trailing, runTarget == nil ? scale.space[2] : scale.space[0])
+            }
+            if let run = runTarget {
+                HStack(spacing: scale.space[1]) {
+                    runScriptMenu(run)
+                    RunActivityPill(input: RunActivityInput(records: runRecords(run)), actions: runActivityActions(run))
+                }
                 .padding(.trailing, scale.space[2])
+            }
+        }
+        .task(id: RunScriptsKey(selection: selection, served: runTarget != nil, runs: runTarget.map(runRecords) ?? [])) {
+            guard let run = runTarget else {
+                runScripts = nil
+                return
+            }
+            runScripts = await run.hosts.runScripts(in: run.worktree, serverId: selection.serverId)
+        }
+    }
+
+    /// The local menu's batch closes, over every tab in the strip; the host
+    /// tabs this peer can't close are left out of each batch.
+    @ViewBuilder
+    private func batchCloseItems(
+        around tab: NativePeerCenterTab, in strip: [NativePeerCenterTab], closable: @escaping (NativePeerCenterTab) -> Bool
+    ) -> some View {
+        let batch = { (kind: NativePeerCenterTab.BatchClose) in
+            NativePeerCenterTab.closing(kind, around: tab, in: strip).filter(closable)
+        }
+        Button("Close Other Tabs") { onCloseTabs(batch(.others)) }
+            .disabled(batch(.others).isEmpty)
+        Button("Close All Tabs") { onCloseTabs(batch(.all)) }
+            .disabled(batch(.all).isEmpty)
+        Button("Close Tabs to the Left") { onCloseTabs(batch(.left)) }
+            .disabled(batch(.left).isEmpty)
+        Button("Close Tabs to the Right") { onCloseTabs(batch(.right)) }
+            .disabled(batch(.right).isEmpty)
+    }
+
+    // MARK: - Runs
+
+    private struct RunTarget {
+        let hosts: NativePeerHosts
+        let worktree: PeerHostWorktree
+    }
+
+    private struct RunScriptsKey: Equatable {
+        let selection: NativePeerWorktreeSelection
+        let served: Bool
+        let runs: [RunRecord]
+    }
+
+    /// The selected worktree on a host that serves its Run tab.
+    private var runTarget: RunTarget? {
+        guard let hosts = client.hosts, hosts.servesRuns(serverId: selection.serverId),
+              let worktree = client.selectedWorktreeGroup?.host
+        else { return nil }
+        return RunTarget(hosts: hosts, worktree: worktree)
+    }
+
+    private func runRecords(_ run: RunTarget) -> [RunRecord] {
+        (run.hosts.runs[selection.serverId] ?? []).filter { $0.worktreeID == run.worktree.snapshot.worktree.id }
+    }
+
+    private func runRows(_ run: RunTarget) -> [PeerRuns.Row] {
+        PeerRuns.rows(scripts: runScripts, runs: run.hosts.runs[selection.serverId] ?? [],
+                      worktreeID: run.worktree.snapshot.worktree.id)
+    }
+
+    /// The local ▶ menu over the host's scripts. Scripts are written on the
+    /// host, so New and Edit are left to it.
+    private func runScriptMenu(_ run: RunTarget) -> some View {
+        ToolbarMenuButton(iconName: "play", help: "Run script (⌘R)") {
+            let rows = runRows(run)
+            ForEach(RunScriptScope.allCases, id: \.self) { scope in
+                let scoped = rows.filter { $0.script.scope == scope }
+                if !scoped.isEmpty {
+                    Section(scope.sectionTitle) {
+                        ForEach(scoped, id: \.script.key) { row in
+                            let running = row.record?.status.isActive == true
+                            Button {
+                                perform(.start, on: row, run)
+                            } label: {
+                                if running {
+                                    Label(row.script.name, systemImage: "circle.fill")
+                                } else {
+                                    Text(row.script.name)
+                                }
+                            }
+                            if running {
+                                Button("Restart \(row.script.name)") { perform(.restart, on: row, run) }
+                            }
+                        }
+                    }
+                }
+            }
+            if rows.isEmpty {
+                Text(runScripts == nil ? "Couldn't read scripts from the host" : "No run scripts")
+            }
+            Divider()
+            Button("Show Runs") { onShowRuns() }
+        }
+    }
+
+    private func runActivityActions(_ run: RunTarget) -> RunActivityActions {
+        let row = { (key: String) in runRows(run).first { $0.script.key == key } }
+        return RunActivityActions(
+            stop: { key in if let row = row(key) { perform(.stop, on: row, run) } },
+            restart: { key in if let row = row(key) { perform(.restart, on: row, run) } },
+            showOutput: { _ in onShowRuns() },
+            showReport: { _ in onShowRuns() }
+        )
+    }
+
+    private func perform(_ command: PeerRuns.Command, on row: PeerRuns.Row, _ run: RunTarget) {
+        let serverId = selection.serverId
+        Task { @MainActor in
+            if case .refused(let title, let message) = await run.hosts.perform(command, on: row, in: run.worktree, serverId: serverId) {
+                run.hosts.showError(title, message)
             }
         }
     }

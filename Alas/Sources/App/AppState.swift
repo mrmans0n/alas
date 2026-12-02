@@ -10114,6 +10114,34 @@ final class AppState {
         consoles.terminate(serverId: serverId, consoleId: consoleId)
     }
 
+    /// A peer tab bar's batch close. Asks once, as closing the first host tab
+    /// on its own would: a console always, a session as `confirmCloseChatTabs`
+    /// says. Documents this Mac opened close without asking.
+    func requestClosePeerTabs(_ tabs: [NativePeerCenterTab], serverId: String, peerName: String) {
+        guard let client = nativePeerSessions else { return }
+        let consoles = tabs.compactMap { tab -> String? in
+            if case .host(.console(let id)) = tab { return id } else { return nil }
+        }
+        let sessions = tabs.compactMap { tab -> String? in
+            if case .host(.session(let id)) = tab { return id } else { return nil }
+        }
+        if !consoles.isEmpty {
+            guard confirmCloseTab(.terminal, onPeer: peerName) else { return }
+        } else if !sessions.isEmpty, config.harness.confirmCloseChatTabs {
+            guard confirmCloseTab(.chat, onPeer: peerName) else { return }
+        }
+        if let peerConsoles = client.consoles, peerConsoles.canTerminate(serverId: serverId) {
+            for id in consoles { peerConsoles.terminate(serverId: serverId, consoleId: id) }
+        }
+        if client.canCloseSessionTabs(on: serverId) {
+            for id in sessions { client.closeSessionTab(id) }
+        }
+        for tab in tabs {
+            if case .host = tab { continue }
+            client.closeLocalTab(tab)
+        }
+    }
+
     private func confirmCloseTab(_ prompt: CloseTabConfirmationPolicy.Prompt, onPeer peer: String? = nil) -> Bool {
         if let closeTabConfirmer {
             return closeTabConfirmer(prompt)
