@@ -3504,6 +3504,7 @@ function renderFileContents(path, text, truncated, version) {
   const lines = text.split("\n");
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
   fileEdit = { path, text, version, draft: null, saving: false, error: "" };
+  fileHistoryRead++;   // the file's text replaces any history still loading
   const editable = version && !truncated && !linesTruncated && fileEditTarget();
   if (editable || fileHistoryTarget()) body.append(fileEditBar(!!editable));
   const shown = linesTruncated ? lines.slice(0, MAX_RENDERED_FILE_LINES) : lines;
@@ -3560,14 +3561,16 @@ function fileHistoryTarget() {
   return activeCapabilities().includes("host.worktrees.fileHistory.v1") ? sessionWorktree() : null;
 }
 
+let fileHistoryRead = 0;   // only the latest history read lands, and none once the file shows again
+
 async function showFileHistory(path) {
-  const target = fileHistoryTarget(), sessionId = currentSession;
+  const target = fileHistoryTarget(), sessionId = currentSession, read = ++fileHistoryRead;
   if (!target) return;
   const body = $("file-view-body");
   body.innerHTML = "";
   body.append(fileHistoryBar(path), el("p", "perm-meta checkpoint-note", "Loading history…"));
   const result = await hostRequest({ readWorktree: { worktree: target.worktree, read: { fileHistory: { path } } } });
-  if (currentSession !== sessionId || $("file-view-path").textContent !== path || fileEdit.draft !== null) return;
+  if (read !== fileHistoryRead || currentSession !== sessionId || $("file-view-path").textContent !== path || fileEdit.draft !== null) return;
   const reply = result && result.worktreeRead && result.worktreeRead.reply;
   body.innerHTML = "";
   body.append(fileHistoryBar(path));
@@ -3601,6 +3604,7 @@ function fileHistoryBar(path) {
   const back = el("button", "review-btn", "Back to file");
   back.type = "button";
   back.onclick = () => {
+    fileHistoryRead++;
     $("file-view-body").textContent = "Loading…";
     send({ type: "readFile", sessionId: currentSession, path });
   };
