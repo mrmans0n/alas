@@ -2888,6 +2888,22 @@ extension WorktreeVMManager {
             guard guest == .macOS || generalizedShutdowns[id] == generation else {
                 throw Self.projectDraftNeedsCleanStop(guest)
             }
+            // VMs cloned from the base get its clean point without a first boot: the grants of the
+            // draft's playbook have to be on the disk it publishes. The record still names this
+            // process as owner, so nothing boots the draft meanwhile.
+            if guest == .macOS, let grants = draft.playbook?.grants, !grants.isEmpty {
+                do {
+                    try await grantAppsOffline(bundle(forID: id), grants)
+                } catch is VMDiskSession.DetachFailed {
+                    // The image may still be attached and writable: the draft stays claimed.
+                    claimed = false
+                    publishingDrafts.remove(id)
+                    diskClaims.insert(id)
+                    throw VMError(message: "The draft's disk couldn't be detached after granting its app permissions. Restart Alas.")
+                } catch {
+                    throw VMError(message: "Couldn't grant the app permissions in macos.grants: \(error.localizedDescription)")
+                }
+            }
             return try registry.withSnapshotLocked { records in
                 try requireOwnedDraftBoot(id, generation: generation, records: records)
                 return try projectBases(guest).withProject(projectID) { transaction in

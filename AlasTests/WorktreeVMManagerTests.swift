@@ -1432,6 +1432,26 @@ final class WorktreeVMManagerTests {
         #expect(try manager.projectBaseStatus(projectID: "p1").draft?.setup == .ready)
     }
 
+    /// VMs cloned from a base never run a first boot, so the base's disk must carry the grants.
+    @Test func savingAProjectBaseGrantsItsPlaybooksAppsOnTheDiskItPublishes() async throws {
+        try makeSealedGoldens()
+        let manager = makeManager()
+        manager.makeDraftSetup = { self.makeFirstBootSetup($0, runs: PlaybookRuns()) }
+        manager.grantAppsOffline = { bundle, ids in
+            try Data("granted \(ids.joined(separator: ","))".utf8).write(to: bundle.diskImage)
+        }
+        let draft = try await prepareDraft(manager, playbook: playbookSnapshot("grants", grants: "com.example.app\n"))
+        _ = try await manager.startProjectDraft(projectID: "p1", draftID: draft.id)
+        await eventually { !manager.isProjectDraftSettingUp(draft.id) }
+
+        _ = try await manager.saveProjectBase(projectID: "p1", draftID: draft.id)
+
+        manager.projectVMOwner = { _ in "p1" }
+        try manager.createVM(worktreeID: "/repo/a")
+        let clone = VMBundle(url: URL(fileURLWithPath: try record("/repo/a").bundlePath))
+        #expect(try contents(clone.diskImage) == "granted com.example.app")
+    }
+
     @Test func storageScanRecoversUnselectedDraftsWithoutVisitingTheirProjects() async throws {
         try makeSealedGoldens()
         let manager = makeManager()
@@ -1528,10 +1548,11 @@ final class WorktreeVMManagerTests {
 
     /// A one-file playbook, its body naming `label`, written into a source directory of its own
     /// and resolved there, for a draft to copy.
-    private func playbookSnapshot(_ label: String) throws -> VMPlaybookSnapshot {
+    private func playbookSnapshot(_ label: String, grants: String? = nil) throws -> VMPlaybookSnapshot {
         let source = root.appendingPathComponent("playbook-\(label)", isDirectory: true)
         try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
         try Data("- hosts: localhost  # \(label)\n".utf8).write(to: source.appendingPathComponent("macos.yml"))
+        if let grants { try Data(grants.utf8).write(to: source.appendingPathComponent(VMPlaybookResolver.grantsFileName)) }
         let resolved = VMPlaybookResolver.resolve(
             directory: source, checkout: nil, guest: .macOS, runnerTag: VMPlaybookPins.runnerTag)
         return VMPlaybookSnapshot(source: source, playbook: try #require(resolved.playbook))
