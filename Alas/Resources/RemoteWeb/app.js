@@ -530,6 +530,7 @@ function handle(msg) {
       refreshReview();
       refreshPullRequest();
       loadCheckpoints();   // a prompt saves one, and a change can make one unavailable
+      loadStashes();
       break;
     case "changeListFailed":
       if (msg.sessionId !== currentSession) break;
@@ -1155,7 +1156,8 @@ function renderChanges() {
   renderReviewBar();
   renderGitBar();
   const list = $("changes-list");
-  checkpointFormFocused = !!checkpointFormNode && checkpointFormNode.contains(document.activeElement);
+  // A kept form's field that had focus gets it back once the list is drawn again.
+  keptFocus = document.activeElement && document.activeElement.closest && document.activeElement.closest(".kept-form") ? document.activeElement : null;
   list.innerHTML = "";
   $("changes-summary").textContent = changesState.loaded
     ? RemoteChangesView.formatSummary(changesState)
@@ -1163,13 +1165,13 @@ function renderChanges() {
 
   if (changesState.loaded && !changesState.metricsAvailable) {
     list.append(el("p", "placeholder-card", "Change metrics are unavailable for this worktree."));
-    return appendCheckpoints(list);
+    return appendWorktreeExtras(list);
   }
 
   const sections = RemoteChangesView.changeSections(changesState);
   if (changesState.loaded && sections.length === 0) {
     list.append(el("p", "placeholder-card", "No changes yet."));
-    return appendCheckpoints(list);
+    return appendWorktreeExtras(list);
   }
 
   const git = !!gitTarget();
@@ -1222,7 +1224,16 @@ function renderChanges() {
   const notice = RemoteChangesView.truncationNotice(changesState.truncated, "files");
   if (notice) list.append(el("p", "placeholder-card", notice));
   if (changesState.commitsTruncated) list.append(el("p", "placeholder-card", "Commit list truncated — showing the first 100 commits."));
+  appendWorktreeExtras(list);
+}
+
+let keptFocus = null;
+
+function appendWorktreeExtras(list) {
+  appendStashes(list);
   appendCheckpoints(list);
+  if (keptFocus && keptFocus.isConnected) keptFocus.focus();
+  keptFocus = null;
 }
 
 // ---- Git actions on the session's worktree, as the phone offers them: no amend, no force push.
@@ -1480,6 +1491,185 @@ function conflictActions(file) {
   return box;
 }
 
+// ---- Stashes of the session's repository, as the Mac's Stashes list offers them: stash the changes,
+// look through a stash's files and diffs, apply, pop or drop one.
+
+// open: the sha of the stash whose files show. draft: { message, untracked } while the form is open.
+let stashState = { key: null, stashes: null, loading: false, reload: false, error: "", open: null, files: null, draft: null };
+let stashFormNode = null;   // kept across the list's redraws
+
+// HostWorktreeChange's apply, pop and drop take the stash unlabeled.
+function stashChangeRef(stash) { return { _0: { ref: stash.ref, sha: stash.sha } }; }
+function isStashStage(stage) { return typeof stage === "string" && stage.startsWith("stash:"); }
+
+function stashKey() {
+  const target = gitTarget();
+  return target && activeCapabilities().includes("host.worktrees.stash.v1") ? currentSession + "|" + target.worktree.path : null;
+}
+
+async function loadStashes() {
+  const key = stashKey();
+  if (!key) return;
+  // Another worktree's reads still in flight land nowhere: they check the key.
+  if (stashState.key !== key) Object.assign(stashState, { key, stashes: null, loading: false, reload: false, error: "", open: null, files: null, draft: null });
+  if (stashState.loading) { stashState.reload = true; return; }
+  stashState.loading = true;
+  stashState.reload = false;
+  const result = await hostRequest({ listStashes: { worktree: gitTarget().worktree } });
+  if (stashState.key !== key) return;
+  stashState.loading = false;
+  if (stashState.reload) return loadStashes();
+  const stashes = result && result.stashes && result.stashes.stashes;
+  stashState.error = stashes ? "" : hostFailure(result) || "Could not list stashes.";
+  if (stashes) {
+    stashState.stashes = stashes;
+    // Stash refs shift as stashes come and go; the sha names one.
+    if (stashState.open && !stashes.some(stash => stash.sha === stashState.open)) Object.assign(stashState, { open: null, files: null });
+  }
+  renderChanges();
+}
+
+async function toggleStash(stash) {
+  if (stashState.open === stash.sha) {
+    Object.assign(stashState, { open: null, files: null });
+    return renderChanges();
+  }
+  const key = stashState.key;
+  Object.assign(stashState, { open: stash.sha, files: null });
+  renderChanges();
+  const result = await hostRequest({ stashFiles: { worktree: gitTarget().worktree, stash: { ref: stash.ref, sha: stash.sha } } });
+  if (stashState.key !== key || stashState.open !== stash.sha) return;
+  const files = result && result.stashFiles && result.stashFiles.files;
+  stashState.files = files || { error: hostFailure(result) || "Could not read the stash's files." };
+  renderChanges();
+}
+
+async function loadStashDiff(path, stage) {
+  const stash = (stashState.stashes || []).find(entry => "stash:" + entry.sha === stage);
+  if (!stash || !gitTarget()) {
+    clearDiff();
+    $("diff-rows").append(el("p", "placeholder-card", "This stash is gone."));
+    return;
+  }
+  const result = await hostRequest({ stashDiff: { worktree: gitTarget().worktree, stash: { ref: stash.ref, sha: stash.sha }, path } });
+  if (!isActiveDiff(path, stage)) return;
+  const diff = result && result.diff && result.diff.diff;
+  if (diff) return renderDiff(path, stage, diff.hunks || [], !!diff.truncated, diff.note || null);
+  clearDiff();
+  $("diff-rows").append(el("p", "placeholder-card", hostFailure(result) || "Could not read this diff."));
+}
+
+async function runStashChange(change) {
+  const ok = await runGit(change);   // its change list lists the stashes again
+  if (ok) stashState.draft = null;
+  renderChanges();
+}
+
+// Built once when it opens, so the list's redraws never take the message being typed.
+function stashForm() {
+  const draft = () => stashState.draft;
+  const form = el("div", "git-integrate checkpoint-form kept-form");
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "Message (optional)";
+  input.setAttribute("aria-label", "Stash message");
+  input.value = draft().message;
+  input.oninput = () => { draft().message = input.value; };
+  const untracked = el("label", "stash-untracked");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = draft().untracked;
+  box.onchange = () => { draft().untracked = box.checked; };
+  untracked.append(box, document.createTextNode("Include untracked"));
+  const save = el("button", "review-btn is-primary", "Stash");
+  save.type = "button";
+  save.onclick = () => runStashChange({ stash: { message: draft().message.trim(), includeUntracked: draft().untracked } });
+  input.onkeydown = (event) => { if (event.key === "Enter" && !save.disabled) save.onclick(); };
+  const cancel = el("button", "review-btn", "Cancel");
+  cancel.type = "button";
+  cancel.onclick = () => { stashState.draft = null; renderChanges(); };
+  form.append(input, untracked, save, cancel);
+  return form;
+}
+
+function stashRow(stash) {
+  const running = !!gitState.running;
+  const item = el("div", "checkpoint-item");
+  const row = el("div", "checkpoint-row");
+  const text = document.createElement("button");
+  text.type = "button";
+  text.className = "checkpoint-text stash-toggle";
+  text.setAttribute("aria-expanded", String(stashState.open === stash.sha));
+  text.onclick = () => toggleStash(stash);
+  text.append(el("span", "checkpoint-label", stash.subject || stash.ref), el("span", "checkpoint-meta", [stash.ref, stash.relativeTime].filter(Boolean).join(" · ")));
+  text.title = stash.subject || stash.ref;
+  const actions = el("span", "change-actions");
+  const add = (label, run, danger) => {
+    const button = el("button", "change-action" + (danger ? " is-danger" : ""), label);
+    button.type = "button";
+    button.disabled = running;
+    button.onclick = run;
+    actions.append(button);
+  };
+  add("Apply", () => runStashChange({ applyStash: stashChangeRef(stash) }));
+  add("Pop", () => runStashChange({ popStash: stashChangeRef(stash) }));
+  add("Drop", () => {
+    if (confirm(`Drop ${stash.ref}, “${stash.subject}”? It can't be brought back from here.`)) runStashChange({ dropStash: stashChangeRef(stash) });
+  }, true);
+  row.append(text, actions);
+  item.append(row);
+  if (stashState.open === stash.sha) {
+    const files = stashState.files;
+    if (!files) item.append(el("p", "perm-meta checkpoint-note", "Loading files…"));
+    else if (files.error) item.append(el("p", "sheet-error checkpoint-note", files.error));
+    for (const file of Array.isArray(files) ? files : []) {
+      const fileRow = document.createElement("button");
+      fileRow.type = "button";
+      fileRow.className = "change-row change-row-nested";
+      fileRow.onclick = () => openDiff(file.path, "stash:" + stash.sha);
+      fileRow.append(el("span", "change-name", file.path));
+      fileRow.append(el("span", "change-status status-" + file.status, file.isUntracked ? "untracked" : file.status));
+      if (file.add || file.del) {
+        const counts = el("span", "change-counts");
+        if (file.add) counts.append(el("span", "count-add", "+" + file.add));
+        if (file.del) counts.append(el("span", "count-del", "−" + file.del));
+        fileRow.append(counts);
+      }
+      item.append(fileRow);
+    }
+  }
+  return item;
+}
+
+function appendStashes(list) {
+  const key = stashKey();
+  if (!key) return;
+  if (stashState.key !== key) { loadStashes(); return; }
+  const title = el("h2", "changes-section-title", "Stashes");
+  if (stashState.draft === null) {
+    const box = el("span", "change-actions is-section");
+    const button = el("button", "change-action", "Stash changes");
+    button.type = "button";
+    button.disabled = !!gitState.running;
+    button.onclick = () => { stashState.draft = { message: "", untracked: true }; renderChanges(); stashFormNode?.querySelector("input").focus(); };
+    box.append(button);
+    title.append(box);
+  }
+  list.append(title);
+  if (stashState.draft === null) stashFormNode = null;
+  else {
+    stashFormNode = stashFormNode || stashForm();
+    const save = stashFormNode.querySelector(".is-primary");
+    save.textContent = gitState.running === "stash" ? "Stashing…" : "Stash";
+    save.disabled = !!gitState.running;
+    list.append(stashFormNode);
+  }
+  if (stashState.error) list.append(el("p", "sheet-error", stashState.error));
+  if (!stashState.stashes) list.append(el("p", "perm-meta checkpoint-note", "Loading stashes…"));
+  else if (!stashState.stashes.length) list.append(el("p", "perm-meta checkpoint-note", "No stashes."));
+  for (const stash of stashState.stashes || []) list.append(stashRow(stash));
+}
+
 // ---- Checkpoints of the session's worktree, as the Mac's Checkpoints list offers them: save one,
 // restore one after previewing what it changes, delete one, recover an interrupted restore.
 
@@ -1637,12 +1827,11 @@ function checkpointRestoreCard(preview) {
 }
 
 let checkpointFormNode = null;   // kept across the list's redraws
-let checkpointFormFocused = false;   // whether its field had focus when the list was cleared
 
 // Built once when it opens, so the list's redraws never take the label being typed.
 function checkpointForm() {
   const state = checkpointState;
-  const form = el("div", "git-integrate checkpoint-form");
+  const form = el("div", "git-integrate checkpoint-form kept-form");
   const input = document.createElement("input");
   input.type = "text";
   input.maxLength = 120;
@@ -1685,7 +1874,6 @@ function appendCheckpoints(list) {
     save.textContent = state.running === "createCheckpoint" ? "Saving…" : "Save";
     save.disabled = !!state.running || !state.draft.trim();
     list.append(checkpointFormNode);
-    if (checkpointFormFocused) checkpointFormNode.querySelector("input").focus();
   }
   if (state.interrupted) {
     const card = el("div", "git-operation");
@@ -1835,6 +2023,7 @@ function openDiff(path, stage = null) {
   clearDiff();
   // A pull request's files come with its review, already read.
   if (isPullRequestStage(stage)) redrawPullRequestDiff();
+  else if (isStashStage(stage)) loadStashDiff(path, stage);
   else send({ type: "fileDiff", sessionId: currentSession, path, stage });
   setCenter("document");
 }
@@ -1869,6 +2058,8 @@ function replayActiveDetailRequest() {
     send({ type: "readFile", sessionId: currentSession, path: top.path });
   } else if (top.tab === "changes" && isPullRequestStage(top.stage)) {
     redrawPullRequestDiff();
+  } else if (top.tab === "changes" && isStashStage(top.stage)) {
+    loadStashDiff(top.path, top.stage);
   } else if (top.tab === "changes") {
     send({ type: "fileDiff", sessionId: currentSession, path: top.path, stage: top.stage || null });
   }
@@ -1968,7 +2159,7 @@ async function renderDiff(path, stage, hunks, truncated, metadataNote) {
     const fileDiff = getSingularPatch(RemoteChangesView.unifiedPatch(path, hunks));
     diffContext = { path, stage, hunks };
     // Working-tree and pull request diffs: the local-changes review takes no branch changes.
-    const commentable = !!stage && !!diffReview(stage).target;
+    const commentable = !!stage && !isStashStage(stage) && !!diffReview(stage).target;
     if (commentable) reviewDraft = replacedDraft(keptDraft);
     diffView = new FileDiff({
       theme: "pierre-dark", themeType: "dark", disableFileHeader: true, overflow: "scroll", hunkSeparators: "line-info-basic",
