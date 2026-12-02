@@ -643,6 +643,12 @@ function handle(msg) {
     case "fileUnavailable":
       if (msg.sessionId !== currentSession) break;
       if ($("file-view-path").textContent === msg.path) {
+        // A replayed read failing keeps an open editor, so its text can still be copied.
+        if (fileEdit.path === msg.path && fileEdit.draft !== null) {
+          fileEdit.error = fileAccessMessage(msg.reason, msg.byteSize);
+          renderFileEditor();
+          break;
+        }
         $("file-view-body").innerHTML = "";
         $("file-view-body").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, msg.byteSize)));
       }
@@ -992,6 +998,7 @@ function resetChangesAndFilesDOM() {
 }
 
 function openSession(id) {
+  if (id !== currentSession && !leaveFileEdit()) return;   // another session's files replace the editor
   // Leaving closes its side question; reopening re-follows it for its requests.
   if (sideQuestion && sideQuestion.parent !== id) closeSideQuestion();
   else if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
@@ -1071,6 +1078,7 @@ function showTabListLevel() {
 }
 
 function showTab(name, keepDocument = false) {
+  if (!wideLayout.matches && !keepDocument && !leaveFileEdit()) return;   // narrow: the editor would close
   activeTab = name;
   if (!wideLayout.matches && !keepDocument) {   // wide: a document keeps its tab in the middle
     closeDocument();
@@ -3502,6 +3510,7 @@ let fileEdit = { path: null, text: "", version: null, draft: null, saving: false
 // Whether the open file's editor may close: nothing unsaved, or its user lets it go.
 function leaveFileEdit() {
   if (fileEdit.draft === null) return true;
+  // Not while saving: a refused save shows in the editor, with its text.
   if (fileEdit.saving || (fileEdit.draft !== fileEdit.text && !confirm("Discard your changes to " + fileEdit.path + "?"))) return false;
   fileEdit.draft = null;
   return true;
@@ -3577,7 +3586,7 @@ async function saveFileEdit() {
 
 // New file or folder at a path in the worktree, from the Files list.
 async function createInWorktree(kind) {
-  const target = fileEditTarget();
+  const target = fileEditTarget(), sessionId = currentSession, server = hub.activeId;
   if (!target) return;
   const input = prompt(kind === "file" ? "New file path, from the worktree's root:" : "New folder path, from the worktree's root:");
   const path = (input || "").trim().replace(/^\/+|\/+$/g, "");
@@ -3586,6 +3595,7 @@ async function createInWorktree(kind) {
     ? { writeFile: { worktree: target.worktree, path, text: "", expected: null } }
     : { createFolder: { worktree: target.worktree, path } };
   const result = await hostRequest(request, 60000);
+  if (currentSession !== sessionId || hub.activeId !== server) return;   // its Files list is gone
   const error = result && result.failure && result.failure.error;
   const failure = error && error.fileChanged ? "Something is already at " + path + "."
     : hostFailure(result) || (result && (result.fileWritten || result.done) ? null : "The host's answer couldn't be read.");
