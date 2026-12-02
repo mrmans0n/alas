@@ -1112,6 +1112,15 @@ final class NativePeerSessions {
         return (selectedWorktree.serverId, host)
     }
 
+    /// The selected worktree on a host that reads it over its channel, with a
+    /// session tab selected or not: Copy Diff reads its files' diffs there.
+    var hostDiffTarget: (serverId: String, worktree: PeerHostWorktree)? {
+        guard let selectedWorktree, let group = selectedWorktreeGroup, !group.isFolder, let host = group.host,
+              hosts?.canRead(serverId: selectedWorktree.serverId) == true
+        else { return nil }
+        return (selectedWorktree.serverId, host)
+    }
+
     /// The selected tab-less worktree, read over its host's channel.
     private var hostReadTarget: (serverId: String, worktree: PeerHostWorktree)? {
         guard selectedTab == nil, let selectedWorktree, let host = selectedWorktreeGroup?.host,

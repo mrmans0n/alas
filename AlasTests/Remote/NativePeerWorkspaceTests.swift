@@ -21,6 +21,25 @@ struct NativePeerWorkspaceTests {
               badge: "M", childrenState: "loaded", isSubmodule: false)
     }
 
+    @Test(arguments: [
+        ("M", String?.none, "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n"),
+        // An unstaged edit of a staged rename applies to the renamed file.
+        ("M", "old/a.txt", "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n"),
+        ("A", nil, "diff --git a/src/a.txt b/src/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/src/a.txt\n"),
+        ("D", nil, "diff --git a/src/a.txt b/src/a.txt\ndeleted file mode 100644\n--- a/src/a.txt\n+++ /dev/null\n"),
+        ("R", "old\na.txt", "diff --git \"a/old\\na.txt\" b/src/a.txt\nrename from \"old\\na.txt\"\nrename to src/a.txt\n--- \"a/old\\na.txt\"\n+++ b/src/a.txt\n"),
+    ])
+    func copyDiffWritesGitsHeaderBackOverTheHostsHunks(status: String, renameFrom: String?, header: String) {
+        let file = ChangedFile(path: "src/a.txt", status: status, stage: .unstaged, add: 1, del: 1, renameFrom: renameFrom)
+        let hunk = RemoteDiffHunk(header: "@@ -1,2 +1,2 @@", oldStart: 1, newStart: 1, lines: [
+            .init(kind: "context", text: "keep", oldNumber: 1, newNumber: 1),
+            .init(kind: "delete", text: "old", oldNumber: 2, newNumber: nil, noTrailingNewline: true),
+            .init(kind: "add", text: "new", oldNumber: nil, newNumber: 2),
+        ])
+        #expect(NativePeerWorkspace.patchText(for: file, hunks: [hunk])
+            == header + "@@ -1,2 +1,2 @@\n keep\n-old\n\\ No newline at end of file\n+new\n")
+    }
+
     @Test func openingALocalTabReusesTheOneAlreadyOpen() {
         let a = NativePeerCenterTab.document(.diff(path: "a", stage: .unstaged))
         let staged = NativePeerCenterTab.document(.diff(path: "a", stage: .staged))
