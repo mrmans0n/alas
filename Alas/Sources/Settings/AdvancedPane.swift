@@ -16,20 +16,6 @@ struct AdvancedPane: View {
                     .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
                     .padding(.bottom, scale.space[3])
 
-                SettingsGroup(title: "Sidebar") {
-                    SettingsRow(
-                        name: "No project entry",
-                        desc: state.noProjectEntryHomeOwner.map {
-                            "Unavailable while \"\($0.name)\" uses your home folder."
-                        } ?? "Pins a No project entry above the sidebar's projects. Its sessions start in your home folder; turning it off closes them."
-                    ) {
-                        AlasToggle(on: Binding(
-                            get: { state.config.noProjectEntryEnabled },
-                            set: { state.setNoProjectEntryEnabled($0) }
-                        ))
-                    }
-                }
-
 #if DEBUG
                 SettingsGroup(title: "Experiments") {
                     SettingsRow(

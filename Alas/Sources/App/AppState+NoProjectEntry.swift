@@ -4,7 +4,7 @@ import os
 private let noProjectEntryLogger = Logger(subsystem: "io.nlopez.alas", category: "NoProjectEntry")
 
 extension AppState {
-    /// Turns the "No project" debug flag on or off.
+    /// Turns the "No project" sidebar entry on or off.
     func setNoProjectEntryEnabled(_ enabled: Bool) {
         guard config.noProjectEntryEnabled != enabled else { return }
         config.noProjectEntryEnabled = enabled
@@ -17,7 +17,7 @@ extension AppState {
     }
 
     /// Keeps the built-in folder project behind the "No project" entry in step
-    /// with its flag. It exists only while the flag is on, so it never holds
+    /// with its setting. It exists only while the setting is on, so it never holds
     /// the home folder against a project the user adds there, and it is not
     /// created while one of the user's projects already owns the home folder.
     func syncNoProjectEntry() async {
@@ -49,8 +49,8 @@ extension AppState {
         _ = await refreshAllProjectTopologies()
     }
 
-    /// Removes the built-in project after its flag was turned off. Cancelling
-    /// the prompt for its unsaved tabs keeps it, so the flag goes back on
+    /// Removes the built-in project after its setting was turned off. Cancelling
+    /// the prompt for its unsaved tabs keeps it, so the setting goes back on
     /// rather than leaving a project the sidebar no longer explains. While
     /// those tabs save before removal, the entry stays visible.
     private func removeNoProjectEntry() {

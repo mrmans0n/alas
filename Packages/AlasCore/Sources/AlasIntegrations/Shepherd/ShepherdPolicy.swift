@@ -104,13 +104,32 @@ public struct ShepherdObservation: Equatable, Sendable {
     }
 }
 
+/// Why the policy answered `.wait` although the request has work for the
+/// session or a fix turn is outstanding.
+public enum ShepherdHold: Equatable, Sendable {
+    /// Problems are waiting, but the owner is busy with something else.
+    case ownerBusy
+    case deliveringContext
+    case deliveryRetry(at: Date)
+    case reviewBeforePush
+    /// A fix turn ended and its checks have not finished.
+    case checksRunning
+    /// The provider's answer is partial, so the fix turn can't be judged.
+    case incompleteData
+    /// A fix turn ended without a push or a reply.
+    case idleGrace(until: Date)
+}
+
 public struct ShepherdDecision: Equatable, Sendable {
     public let record: ShepherdRecord
     public let action: ShepherdAction
+    /// Nil unless `action` is `.wait` for one of the `ShepherdHold` reasons.
+    public let hold: ShepherdHold?
 
-    public init(record: ShepherdRecord, action: ShepherdAction) {
+    public init(record: ShepherdRecord, action: ShepherdAction, hold: ShepherdHold? = nil) {
         self.record = record
         self.action = action
+        self.hold = hold
     }
 }
 
@@ -118,6 +137,8 @@ public struct ShepherdDecision: Equatable, Sendable {
 /// provider fetch; fetch errors are the poller's business.
 public enum ShepherdPolicy {
     public static let idleGracePeriod: TimeInterval = 5 * 60
+    /// How long feedback may wait on a busy owner before the user hears.
+    public static let heldNotifyAfter: TimeInterval = 15 * 60
     public static let requiredStablePolls = 2
     /// A head that reports no checks at all may just not have its CI
     /// registered yet, so the empty list counts as green only this long
@@ -131,9 +152,10 @@ public enum ShepherdPolicy {
         else { return ShepherdDecision(record: record, action: .wait) }
 
         var next = record
-        let action = evaluate(&next, request: request, observation: observation)
+        var hold: ShepherdHold?
+        let action = evaluate(&next, hold: &hold, request: request, observation: observation)
         if next != record { next.updatedAt = observation.now }
-        return ShepherdDecision(record: next, action: action)
+        return ShepherdDecision(record: next, action: action, hold: action == .wait ? hold : nil)
     }
 
     /// The dispatchable problems. Threads whose current revision is in
@@ -217,6 +239,7 @@ public enum ShepherdPolicy {
 
     private static func evaluate(
         _ record: inout ShepherdRecord,
+        hold: inout ShepherdHold?,
         request: ReviewRequest,
         observation: ShepherdObservation
     ) -> ShepherdAction {
@@ -294,7 +317,7 @@ public enum ShepherdPolicy {
 
         // Rule 3: auto-fix off skips straight to the merge rules.
         if record.autoFix {
-            if let action = fixRules(&record, request: request, problems: problems, conclusive: conclusive,
+            if let action = fixRules(&record, hold: &hold, request: request, problems: problems, conclusive: conclusive,
                                      cleared: cleared, observation: observation) {
                 return action
             }
@@ -311,6 +334,7 @@ public enum ShepherdPolicy {
     /// Rules 4 to 7. Nil means "continue to rule 8".
     private static func fixRules(
         _ record: inout ShepherdRecord,
+        hold: inout ShepherdHold?,
         request: ReviewRequest,
         problems: ShepherdFixRequest,
         conclusive: Bool,
@@ -328,12 +352,19 @@ public enum ShepherdPolicy {
                 // a new idle grace only after that work has actually finished.
                 record.phase = .fixing(dispatchedAt: record.lastFixDispatchedAt ?? observation.now)
             }
+            if record.phase == .watching, !problems.isEmpty { hold = .ownerBusy }
             return .wait
         case .idle:
             break
         }
-        if record.pendingBindDelivery != nil { return .wait }
-        if let retryAt = record.deliveryRetryAt, observation.now < retryAt { return .wait }
+        if record.pendingBindDelivery != nil {
+            hold = .deliveringContext
+            return .wait
+        }
+        if let retryAt = record.deliveryRetryAt, observation.now < retryAt {
+            hold = .deliveryRetry(at: retryAt)
+            return .wait
+        }
 
         // Rule 6: fix turn settled. Covers a normal turn end and a turn lost
         // to an app restart.
@@ -344,11 +375,15 @@ public enum ShepherdPolicy {
         if case .awaitingPush(let turnEndedAt, _) = record.phase {
             // Review before push owns the fix's commits until it pushes or
             // hands findings back; the owner's quiet turn is not a miss.
-            if observation.reviewGate?.reviewing == true { return .wait }
+            if observation.reviewGate?.reviewing == true {
+                hold = .reviewBeforePush
+                return .wait
+            }
             if hasIncompleteChecks(request) || awaitingFirstChecks(record, request: request, now: observation.now) {
                 // Reruns can outlive a foreground turn, including review-only
                 // fixes. Waiting is not an ineffective fix attempt.
                 record.phase = .awaitingPush(turnEndedAt: observation.now, pollsWithoutProgress: 0)
+                hold = .checksRunning
                 return .wait
             }
             let replied = repliedRevisions(record, problems: problems)
@@ -364,9 +399,11 @@ public enum ShepherdPolicy {
             } else if !conclusive {
                 // Incomplete data about what was dispatched can hide the
                 // problems; neither progress nor a miss.
+                hold = .incompleteData
                 return .wait
             } else if observation.now.timeIntervalSince(turnEndedAt) < idleGracePeriod {
                 record.phase = .awaitingPush(turnEndedAt: turnEndedAt, pollsWithoutProgress: 0)
+                hold = .idleGrace(until: turnEndedAt.addingTimeInterval(idleGracePeriod))
                 return .wait
             }
             // A genuinely idle fix gets another bounded turn automatically.

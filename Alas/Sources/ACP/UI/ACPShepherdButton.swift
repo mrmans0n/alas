@@ -170,6 +170,8 @@ struct ShepherdSessionContext {
     private let shepherdGatePasses: Bool?
     /// The review before push line for the bound record's head.
     let review: ShipReviewLine?
+    /// Since when the bound record's feedback has waited on a busy session.
+    let heldSince: Date?
 
     init(sessionID: String, worktree: Worktree, state: AppState, fetched: ReviewLoopSnapshot? = nil) {
         let shepherd = state.reviewShepherd
@@ -192,6 +194,7 @@ struct ShepherdSessionContext {
             snapshot = pane ?? fetched
         }
         shepherdGatePasses = own.map { shepherd.gatePasses[$0.id] ?? false }
+        heldSince = own.flatMap { shepherd.heldSince[$0.id] }
         review = own.flatMap { own in
             ShipReviewContext(sessionID: sessionID, worktree: worktree, state: state)
                 .line(providerName: own.id.providerKind.displayName)
@@ -216,7 +219,9 @@ struct ShepherdSessionContext {
     }
 
     var presentation: ShepherdPresentation {
-        ShepherdPresentation.make(record: record, request: request, mergeGatePasses: mergeGatePasses, review: review)
+        ShepherdPresentation.make(
+            record: record, request: request, mergeGatePasses: mergeGatePasses, review: review, heldSince: heldSince
+        )
     }
 }
 
@@ -549,8 +554,35 @@ private struct ShepherdPopover: View {
         }
         .padding(.horizontal, scale.space[3])
         .padding(.vertical, scale.space[2])
+        if let activity = state.reviewShepherd.activity[record.id], !activity.isEmpty {
+            Divider().background(theme.color("line"))
+            activityList(activity)
+        }
         Divider().background(theme.color("line"))
         footer(record: record)
+    }
+
+    /// The shepherd's recent decisions, newest last, so a stall shows why.
+    private func activityList(_ entries: [ShepherdActivityEntry]) -> some View {
+        DisclosureGroup("Recent activity") {
+            VStack(alignment: .leading, spacing: scale.space[1]) {
+                ForEach(Array(entries.suffix(6).enumerated()), id: \.offset) { _, entry in
+                    HStack(alignment: .firstTextBaseline, spacing: scale.space[2]) {
+                        Text(entry.at, format: .dateTime.hour().minute())
+                            .font(scale.caption.font(weight: .regular, design: .monospaced))
+                            .foregroundStyle(theme.color("fg-muted"))
+                        Text(entry.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, scale.space[1])
+        }
+        .font(scale.caption.font(weight: .regular))
+        .foregroundStyle(theme.color("fg-dim"))
+        .padding(.horizontal, scale.space[3])
+        .padding(.vertical, scale.space[2])
     }
 
     /// Once `load()` has the rules and head reviewers, use the policy's exact
@@ -573,7 +605,8 @@ private struct ShepherdPopover: View {
             record: record,
             request: context.request,
             mergeGatePasses: ShepherdPolicy.mergeGatePasses(record, observation),
-            review: context.review
+            review: context.review,
+            heldSince: context.heldSince
         )
     }
 

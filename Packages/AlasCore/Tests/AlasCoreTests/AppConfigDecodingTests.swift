@@ -4,6 +4,25 @@ import Testing
 @testable import AlasHostCore
 
 struct AppConfigDecodingTests {
+    @Test(arguments: [
+        #"{}"#,
+        #"{"noProjectEntryEnabled":false}"#,
+        #"{"noProjectEntryEnabled":true}"#,
+    ])
+    func configurationsWithoutTheSidebarPreferenceShowNoProject(_ json: String) throws {
+        let config = try JSONDecoder().decode(AppConfig.self, from: Data(json.utf8))
+        #expect(config.noProjectEntryEnabled)
+    }
+
+    @Test func noProjectSidebarOptOutSurvivesSaving() throws {
+        var config = AppConfig.defaults
+        config.noProjectEntryEnabled = false
+        let data = try JSONEncoder().encode(config)
+        let saved = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(saved["showNoProjectEntry"] as? Bool == false)
+        #expect(try !JSONDecoder().decode(AppConfig.self, from: data).noProjectEntryEnabled)
+    }
+
     @Test func experimentalACP2OptInSurvivesConfigurationRoundTrip() throws {
         let config = try JSONDecoder().decode(
             AppConfig.self, from: Data(#"{"experimentalACP2Enabled":true}"#.utf8))
