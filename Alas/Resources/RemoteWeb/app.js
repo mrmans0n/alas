@@ -1483,6 +1483,7 @@ function conflictActions(file) {
 // ---- Checkpoints of the session's worktree, as the Mac's Checkpoints list offers them: save one,
 // restore one after previewing what it changes, delete one, recover an interrupted restore.
 
+// One object for the page's life, changed in place: the kept name field's handlers hold it.
 // key: the session and worktree the list belongs to. draft: the label being typed, or null.
 // preview: the host's restore preview, with `selected` group ids, shown under its checkpoint.
 let checkpointState = { key: null, catalog: null, interrupted: false, loading: false, running: null, draft: null, preview: null, selected: null, error: "", note: "" };
@@ -1496,7 +1497,7 @@ async function loadCheckpoints() {
   const key = checkpointKey();
   if (!key) return;
   // Another worktree's requests still in flight land nowhere: they check the key.
-  if (checkpointState.key !== key) checkpointState = { key, catalog: null, interrupted: false, loading: false, running: null, draft: null, preview: null, selected: null, error: "", note: "" };
+  if (checkpointState.key !== key) Object.assign(checkpointState, { key, catalog: null, interrupted: false, loading: false, reload: false, running: null, draft: null, preview: null, selected: null, error: "", note: "" });
   // One read at a time; one asked for meanwhile runs after it, so a change it missed still lands.
   if (checkpointState.loading) { checkpointState.reload = true; return; }
   checkpointState.loading = true;
@@ -1518,12 +1519,12 @@ async function runCheckpointChange(change, note) {
   const key = checkpointState.key;
   const target = gitTarget();
   if (!target || checkpointState.running || checkpointKey() !== key) return false;
-  checkpointState = { ...checkpointState, running: Object.keys(change)[0], error: "", note: "" };
+  Object.assign(checkpointState, { running: Object.keys(change)[0], error: "", note: "" });
   renderChanges();
   const result = await hostRequest({ mutateWorktree: { ...target, change } }, 300000);
   if (checkpointState.key !== key) return false;
   const failure = hostFailure(result);
-  checkpointState = { ...checkpointState, running: null, error: failure || "", note: failure ? "" : note };
+  Object.assign(checkpointState, { running: null, error: failure || "", note: failure ? "" : note });
   if (!failure) { checkpointState.draft = null; checkpointState.preview = null; }
   renderChanges();
   requestChanges();   // its answer lists the checkpoints again
@@ -1532,7 +1533,7 @@ async function runCheckpointChange(change, note) {
 
 async function previewCheckpointRestore(id) {
   const key = checkpointState.key;
-  checkpointState = { ...checkpointState, running: "preview", preview: null, error: "", note: "" };
+  Object.assign(checkpointState, { running: "preview", preview: null, error: "", note: "" });
   renderChanges();
   const result = await hostRequest({ checkpointRestorePreview: { worktree: gitTarget().worktree, id } }, 120000);
   if (checkpointState.key !== key) return;
