@@ -14,6 +14,21 @@ struct GeneralPane: View {
                     .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
                     .padding(.bottom, scale.space[3])
 
+                SettingsGroup(title: "Sidebar") {
+                    SettingsRow(
+                        name: "Show “No project”",
+                        desc: state.noProjectEntryHomeOwner.map {
+                            "Unavailable while “\($0.name)” uses your home folder."
+                        } ?? "Start sessions in your home folder. Turning this off closes those sessions."
+                    ) {
+                        AlasToggle(on: Binding(
+                            get: { state.config.noProjectEntryEnabled },
+                            set: { state.setNoProjectEntryEnabled($0) }
+                        ))
+                        .accessibilityLabel("Show No project")
+                    }
+                }
+
                 SettingsGroup(title: "Updates") {
                     SettingsRow(
                         name: "Automatically check for updates",

@@ -3489,8 +3489,8 @@ final class AppState {
     /// sidebar's "No project" entry. Lists, pickers and counts use this.
     var userProjects: [ProjectConfig] { projects.filter { !$0.isNoProject } }
 
-    /// The built-in "No project" project. It exists only while its debug
-    /// flag is on, or while turning the flag off waits for its unsaved tabs
+    /// The built-in "No project" project. It exists while its setting is
+    /// on or while turning it off waits for its unsaved tabs
     /// to be saved, so the entry stays reachable until it is really gone.
     var noProjectEntryProject: ProjectConfig? {
         projects.first { $0.isNoProject }
