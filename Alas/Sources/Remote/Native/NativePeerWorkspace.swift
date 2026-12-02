@@ -542,10 +542,12 @@ struct NativePeerWorkspace: Equatable {
 
     /// A changed file's host diff as a patch, as Copy Diff copies it locally:
     /// git's file header, then every hunk. The host sends hunks without git's
-    /// header, so this writes it back from the file's status and rename.
+    /// header, so this writes it back from the file's status and rename. Only
+    /// a rename's own stage renames: a row's unstaged entry carries its staged
+    /// rename, but its hunks already apply to the renamed file.
     static func patchText(for file: ChangedFile, hunks: [RemoteDiffHunk]) -> String {
         let newPath = file.path
-        let oldPath = file.renameFrom ?? file.path
+        let oldPath = file.status == "R" ? file.renameFrom ?? file.path : file.path
         let a = HunkPatchBuilder.quotedHeaderPath(prefix: "a/", file: oldPath)
         let b = HunkPatchBuilder.quotedHeaderPath(prefix: "b/", file: newPath)
         var lines = ["diff --git \(a) \(b)"]
@@ -556,7 +558,10 @@ struct NativePeerWorkspace: Equatable {
             lines += ["deleted file mode \(HunkPatchBuilder.defaultUntrackedMode)", "--- \(a)", "+++ /dev/null"]
         default:
             if oldPath != newPath {
-                lines += ["rename from \(oldPath)", "rename to \(newPath)"]
+                lines += [
+                    "rename from \(HunkPatchBuilder.quotedHeaderPath(prefix: "", file: oldPath))",
+                    "rename to \(HunkPatchBuilder.quotedHeaderPath(prefix: "", file: newPath))",
+                ]
             }
             lines += ["--- \(a)", "+++ \(b)"]
         }

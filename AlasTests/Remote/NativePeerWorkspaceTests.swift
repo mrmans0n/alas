@@ -23,9 +23,11 @@ struct NativePeerWorkspaceTests {
 
     @Test(arguments: [
         ("M", String?.none, "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n"),
+        // An unstaged edit of a staged rename applies to the renamed file.
+        ("M", "old/a.txt", "diff --git a/src/a.txt b/src/a.txt\n--- a/src/a.txt\n+++ b/src/a.txt\n"),
         ("A", nil, "diff --git a/src/a.txt b/src/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/src/a.txt\n"),
         ("D", nil, "diff --git a/src/a.txt b/src/a.txt\ndeleted file mode 100644\n--- a/src/a.txt\n+++ /dev/null\n"),
-        ("R", "old/a.txt", "diff --git a/old/a.txt b/src/a.txt\nrename from old/a.txt\nrename to src/a.txt\n--- a/old/a.txt\n+++ b/src/a.txt\n"),
+        ("R", "old\na.txt", "diff --git \"a/old\\na.txt\" b/src/a.txt\nrename from \"old\\na.txt\"\nrename to src/a.txt\n--- \"a/old\\na.txt\"\n+++ b/src/a.txt\n"),
     ])
     func copyDiffWritesGitsHeaderBackOverTheHostsHunks(status: String, renameFrom: String?, header: String) {
         let file = ChangedFile(path: "src/a.txt", status: status, stage: .unstaged, add: 1, del: 1, renameFrom: renameFrom)
