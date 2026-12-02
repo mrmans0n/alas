@@ -98,6 +98,14 @@ struct VMGuestProvisioningTests {
             #expect(row["auth_reason"] as? Int64 == 4)
             #expect(row["csreq"] as? Data == csreq)
         }
+        // A project's app gets the permissions its line names, by bundle id alone, next to the helper's rows.
+        let grant = VMAppGrant(bundleID: "com.example.app", permissions: [.fullDiskAccess, .inputMonitoring])
+        for row in VMGuestProvisioning.tccUpsertSQL(VMGuestProvisioning.TCCGrant.apps([grant])) {
+            try db.exec(row.sql, bindings: [row.csreq])
+        }
+        let app = try db.query("SELECT service, auth_value, csreq FROM access WHERE client = 'com.example.app' ORDER BY service")
+        #expect(app.compactMap { $0["service"] as? String } == ["kTCCServiceListenEvent", "kTCCServiceSystemPolicyAllFiles"])
+        #expect(app.allSatisfy { $0["auth_value"] as? Int64 == 2 && $0["csreq"] as? Data == nil })
     }
 
     private func pbkdf2(_ password: String, salt: Data, iterations: Int) -> Data {

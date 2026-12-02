@@ -149,8 +149,12 @@ extension AppState {
         let vm = VMIdentity.parse(recordID: recordID)
         vmCleanPointIssues.removeValue(forKey: recordID)
         let fingerprint = vmPlaybookSucceeded[recordID] ?? playbookFingerprint
+        // Only the grants of the playbook this point is recorded with.
+        let playbook = vmPlaybookSource(recordID: recordID).playbook
+        let grants = playbook?.fingerprint == fingerprint ? playbook?.grants ?? [] : []
         do {
-            try await vmManager.takeCleanPoint(worktreeID: vm.worktree, guest: vm.guest, playbookFingerprint: fingerprint)
+            try await vmManager.takeCleanPoint(
+                worktreeID: vm.worktree, guest: vm.guest, playbookFingerprint: fingerprint, grants: grants)
         } catch let error as WorktreeVMManager.RestartFailed {
             vmCleanPointTaken(recordID: recordID)
             vmCleanPointIssues[recordID] = .notRestarted(error.message)
