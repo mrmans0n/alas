@@ -1,0 +1,21 @@
+# Provisions a macOS worktree VM for Alas. See README "Worktree VMs".
+- hosts: localhost
+  gather_facts: false
+  tasks:
+    # The installer runs as the alas user and calls sudo itself. It also installs the
+    # Command Line Tools, which outlasts a cached sudo timestamp, so sudo gets the
+    # password through an askpass helper instead.
+    - name: Install Homebrew
+      ansible.builtin.shell: |
+        askpass=$(mktemp) && trap 'rm -f "$askpass"' EXIT
+        printf '#!/bin/sh\necho %s\n' '{{ ansible_become_password }}' >"$askpass" && chmod 700 "$askpass"
+        SUDO_ASKPASS="$askpass" NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+      args: { creates: /opt/homebrew/bin/brew }
+
+    # vm_run and Terminal start login shells; without this neither finds brew.
+    - name: Put Homebrew on the login shell PATH
+      ansible.builtin.lineinfile:
+        path: ~/.zprofile
+        line: eval "$(/opt/homebrew/bin/brew shellenv)"
+        create: true
+        mode: "0644"
