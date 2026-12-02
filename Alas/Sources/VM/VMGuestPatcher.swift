@@ -89,6 +89,15 @@ enum VMGuestPatcher {
         try enableSSH(volume: volume)
     }
 
+    /// Accessibility and Screen Recording for a project's own apps (`.alas/vm/macos.grants`), in
+    /// a guest that is shut down.
+    static func grantApps(dataVolume: URL, bundleIDs: [String]) throws {
+        let volume = Volume(root: dataVolume)
+        let tccDatabase = volume.url(tccDatabasePath)
+        guard volume.exists(tccDatabase) else { throw PatchError.missingTCCDatabase(tccDatabase.path) }
+        try grant(VMGuestProvisioning.TCCGrant.apps(bundleIDs: bundleIDs), in: tccDatabase)
+    }
+
     /// Turns sshd off again in the guest's launchd overrides, edited in
     /// place. For a guest the patch left with sshd on whose in-guest
     /// finishing step (which disables it) never ran.
@@ -283,9 +292,9 @@ enum VMGuestPatcher {
                 var statement: OpaquePointer?
                 guard sqlite3_prepare_v2(db, row.sql, -1, &statement, nil) == SQLITE_OK else { throw fail() }
                 defer { sqlite3_finalize(statement) }
-                let bound = row.csreq.withUnsafeBytes { bytes in
+                let bound = row.csreq?.withUnsafeBytes { bytes in
                     sqlite3_bind_blob(statement, 1, bytes.baseAddress, Int32(bytes.count), sqliteTransient)
-                }
+                } ?? sqlite3_bind_null(statement, 1)
                 guard bound == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else { throw fail() }
             }
             guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { throw fail() }

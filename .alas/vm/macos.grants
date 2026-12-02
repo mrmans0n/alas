@@ -1,0 +1,4 @@
+# Apps that get Accessibility and Screen Recording in the VM, so an agent can
+# drive Alas's own computer use there. Matched by bundle id.
+io.nlopez.alas
+io.nlopez.alas.dev

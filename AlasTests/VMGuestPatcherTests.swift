@@ -120,6 +120,18 @@ struct VMGuestPatcherTests {
         #expect(rows.allSatisfy { $0.client == VMGuestProvisioning.helperBundleID && $0.csreq == Self.csreq })
     }
 
+    /// An app's rows carry no code requirement, so every build of it matches.
+    @Test func grantAppsAddsRowsWithoutACodeRequirement() throws {
+        let volume = try Self.makeDataVolume()
+        defer { Self.remove(volume) }
+
+        try VMGuestPatcher.grantApps(dataVolume: volume, bundleIDs: ["com.example.app"])
+
+        let rows = try Self.tccRows(volume)
+        #expect(rows.map(\.service) == ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"])
+        #expect(rows.allSatisfy { $0.client == "com.example.app" && $0.csreq == nil })
+    }
+
     @Test func patchRefusesAVolumeWithoutTCCDatabase() throws {
         let volume = try Self.makeDataVolume()
         defer { Self.remove(volume) }

@@ -1054,6 +1054,25 @@ final class WorktreeVMManagerTests {
         #expect(manager.running("/repo/a", guest: guest) != nil)
     }
 
+    /// Grants are written to the disk, which a saved state wouldn't survive: the guest shuts
+    /// down, and the clean point copies the disk with the grants on it.
+    @Test func aCleanPointWithGrantsShutsDownAndPatchesTheDiskItCopies() async throws {
+        let bundle = try addRecord("/repo/a")
+        let manager = makeManager()
+        manager.grantAppsOffline = { bundle, ids in
+            try Data("disk+\(ids.joined(separator: ","))".utf8).write(to: bundle.diskImage)
+        }
+        _ = try await manager.startVM(worktreeID: "/repo/a")
+
+        try await manager.takeCleanPoint(worktreeID: "/repo/a", guest: .macOS, grants: ["com.example.app"])
+
+        let clean = cleanDirectory(bundle)
+        #expect(try contents(clean.appendingPathComponent("disk.img")) == "disk+com.example.app")
+        #expect(!FileManager.default.fileExists(atPath: clean.appendingPathComponent("state.vzvmsave").path))
+        #expect(hypervisor.shutdownCommands == [GoldenProvisioner.shutdownCommand(account: .alas)])
+        #expect(manager.running("/repo/a") != nil)
+    }
+
     @Test func resetToCleanStopsTheVMAndSwapsTheDisk() async throws {
         let bundle = try addRecord("/repo/a")
         let manager = makeManager()

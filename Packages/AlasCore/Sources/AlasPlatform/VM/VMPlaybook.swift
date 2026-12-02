@@ -11,11 +11,15 @@ public struct VMPlaybook: Codable, Equatable, Sendable {
     /// Every file a run stages, `entry` included.
     public var files: [String]
     public var fingerprint: String
+    /// macOS only: bundle ids from `macos.grants` that get Accessibility and Screen Recording
+    /// when the VM's clean point is taken. Nil in records written before grants existed.
+    public var grants: [String]?
 
-    public init(entry: String, files: [String], fingerprint: String) {
+    public init(entry: String, files: [String], fingerprint: String, grants: [String]? = nil) {
         self.entry = entry
         self.files = files
         self.fingerprint = fingerprint
+        self.grants = grants
     }
 }
 
@@ -51,6 +55,24 @@ public enum VMPlaybookResolver {
     /// `guest`'s per-user entry, which wins, and its committed one.
     public static func entryNames(_ guest: VMGuestOS) -> (local: String, shared: String) {
         ("\(guest.wireName).local.yml", "\(guest.wireName).yml")
+    }
+
+    /// Bundle ids of apps that get Accessibility and Screen Recording in a macOS guest, one per
+    /// line; `#` starts a comment. A file like any other in the directory, so it is part of
+    /// both guests' fingerprints.
+    public static let grantsFileName = "macos.grants"
+
+    /// The bundle ids `macos.grants` lists, or nil when a line isn't one: a typo must block
+    /// provisioning rather than publish a base without the grant.
+    static func parseGrants(_ data: Data) -> [String]? {
+        var ids: [String] = []
+        for line in String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline) {
+            let id = line.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+            if id.isEmpty || ids.contains(id) { continue }
+            guard id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9.-]*/) != nil else { return nil }
+            ids.append(id)
+        }
+        return ids
     }
 
     /// Resolves `<checkout>/.alas/vm/` for `guest`. `runnerTag` names the runner pins, which
@@ -137,9 +159,17 @@ public enum VMPlaybookResolver {
             }
             files.append((path, data))
         }
+        var grants: [String]?
+        if guest == .macOS, let file = files.first(where: { $0.path == grantsFileName }) {
+            guard let ids = parseGrants(file.data) else {
+                return .invalid("\(relativeDirectory)/\(grantsFileName) must list one bundle id per line.")
+            }
+            grants = ids
+        }
         return .playbook(VMPlaybook(
             entry: entry, files: files.map(\.path),
-            fingerprint: fingerprint(guest: guest, runnerTag: runnerTag, entry: entry, files: files)))
+            fingerprint: fingerprint(guest: guest, runnerTag: runnerTag, entry: entry, files: files),
+            grants: grants))
     }
 
     static func fingerprint(

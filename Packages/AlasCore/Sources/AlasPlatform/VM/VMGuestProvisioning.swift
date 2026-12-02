@@ -278,10 +278,11 @@ public enum VMGuestProvisioning {
     public struct TCCGrant: Equatable, Sendable {
         public var service: String
         public var client: String
-        /// The client's compiled designated requirement.
-        public var csreq: Data
+        /// The client's compiled designated requirement. Nil matches any code with the bundle
+        /// id, which an ad-hoc signed build needs: its requirement changes on every build.
+        public var csreq: Data?
 
-        public init(service: String, client: String, csreq: Data) {
+        public init(service: String, client: String, csreq: Data?) {
             self.service = service
             self.client = client
             self.csreq = csreq
@@ -289,16 +290,26 @@ public enum VMGuestProvisioning {
 
         /// Accessibility and Screen Recording for the guest helper.
         public static func helper(csreq: Data) -> [TCCGrant] {
+            computerUse(client: VMGuestProvisioning.helperBundleID, csreq: csreq)
+        }
+
+        /// Accessibility and Screen Recording for the apps a project's `.alas/vm/macos.grants`
+        /// names, by bundle id alone.
+        public static func apps(bundleIDs: [String]) -> [TCCGrant] {
+            bundleIDs.flatMap { computerUse(client: $0, csreq: nil) }
+        }
+
+        private static func computerUse(client: String, csreq: Data?) -> [TCCGrant] {
             ["kTCCServiceAccessibility", "kTCCServiceScreenCapture"].map {
-                TCCGrant(service: $0, client: VMGuestProvisioning.helperBundleID, csreq: csreq)
+                TCCGrant(service: $0, client: client, csreq: csreq)
             }
         }
     }
 
     /// `INSERT OR REPLACE` statements for the system `TCC.db`, one per grant:
     /// bundle-id client (`client_type` 0), allowed (`auth_value` 2),
-    /// `auth_reason` 4, `auth_version` 1. `csreq` is the only bound parameter.
-    public static func tccUpsertSQL(_ grants: [TCCGrant]) -> [(sql: String, csreq: Data)] {
+    /// `auth_reason` 4, `auth_version` 1. `csreq` is the only bound parameter, NULL when nil.
+    public static func tccUpsertSQL(_ grants: [TCCGrant]) -> [(sql: String, csreq: Data?)] {
         grants.map { grant in
             let sql = """
             INSERT OR REPLACE INTO access (service, client, client_type, auth_value, auth_reason, auth_version, \
