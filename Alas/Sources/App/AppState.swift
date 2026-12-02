@@ -1919,6 +1919,8 @@ final class AppState {
         /// The deletion's claim, held as `.preparingDelete` while the prompt is up.
         let claim: UUID
         var acknowledgedDirtyTabs: [TabID: Int] = [:]
+        /// The user unticked deleting the worktree's VMs.
+        var keepsVMs = false
     }
     var pendingForceDeleteWorktree: PendingForceDeleteWorktree?
 
@@ -2297,6 +2299,13 @@ final class AppState {
         }
         vmManager.worktreePath = { [weak self] worktreeID in
             self?.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.path
+        }
+        core.didRemoveWorktree = { [vmManager] worktree in
+            Task {
+                if let reason = await vmManager.deleteVMs(forWorktree: worktree.id) {
+                    Self.logger.error("Kept the VMs of deleted worktree \(worktree.id, privacy: .public): \(reason, privacy: .public)")
+                }
+            }
         }
         vmManager.onVMStopped = { [weak self] recordID in self?.vmStopped(recordID: recordID) }
         vmManager.onVMDeleted = { [weak self] recordID in
@@ -4847,6 +4856,9 @@ final class AppState {
 
     private func cleanupDeletedWorkspaceMemberRuntime(_ worktree: Worktree, claimed: [(worktree: Worktree, claim: UUID)]) async {
         cleanupWorktreeState(worktreeId: worktree.id)
+        // Removed by the Workspace coordinator, not the core's removal, which
+        // would have deleted its VMs through `didRemoveWorktree`.
+        core.didRemoveWorktree?(worktree)
         removePersistedGGWorktreeMode(projectId: worktree.projectId, worktreeId: worktree.id)
         // A session may have run in the member directly and published there.
         await host.artifacts.removeOwner(of: worktree)
@@ -7477,6 +7489,9 @@ final class AppState {
             : "This removes their files from disk. Local branches will be kept."
         if deletable.count < Set(archived.map(\.id)).count {
             message += " Remote, busy, or Workspace-referenced worktrees are skipped; delete them individually."
+        }
+        if deletable.contains(where: { Self.worktreeVMsNoun(guests: vmManager.vmKinds(forWorktree: $0.id)) != nil }) {
+            message += " Their VMs are deleted too."
         }
         alert.informativeText = message
         alert.alertStyle = .warning
@@ -11873,6 +11888,7 @@ final class AppState {
             projectId: projectId,
             worktrees: worktreeCleanupScanTargets(project: project),
             keepBranches: !config.worktrees.deleteBranchOnRemove,
+            vmsNoun: { [vmManager] worktree in Self.worktreeVMsNoun(guests: vmManager.vmKinds(forWorktree: worktree.id)) },
             loadWorktrees: { [weak self] in
                 self?.worktreeCleanupScanTargets(project: project) ?? []
             },
@@ -12309,8 +12325,9 @@ final class AppState {
             showFileActionError(title: "Delete Failed", message: error.localizedDescription)
             return
         }
-        guard confirmDeleteWorktree(
-            Self.deleteConfirmation(branch: worktree.branch, keepBranch: keepBranch)
+        guard let keepsVMs = confirmDeleteWorktree(
+            Self.deleteConfirmation(branch: worktree.branch, keepBranch: keepBranch),
+            vmCheckboxTitle: Self.worktreeVMsNoun(guests: vmManager.vmKinds(forWorktree: worktree.id)).map { "Also delete its \($0)" }
         ) else {
             host.worktrees.releaseClaim(claim, for: worktree)
             return
@@ -12329,7 +12346,8 @@ final class AppState {
                 ),
                 force: false,
                 removedIndex: removedIndex,
-                acknowledgedDirtyTabs: acknowledgedDirtyTabs
+                acknowledgedDirtyTabs: acknowledgedDirtyTabs,
+                keepsVMs: keepsVMs
             )
         }
     }
@@ -12446,10 +12464,13 @@ final class AppState {
         isBatch: Bool = false,
         authorizedDeleteContentFingerprint: String? = nil,
         acknowledgedDirtyTabs: [TabID: Int] = [:],
-        verifiedMergedBranchSHA: String? = nil
+        verifiedMergedBranchSHA: String? = nil,
+        keepsVMs: Bool = false
     ) async -> WorktreeBatchOutcome {
         var options = WorktreeDeleteOptions()
         options.force = force
+        // Otherwise the core's `didRemoveWorktree` deletes them.
+        options.keepsVMs = keepsVMs
         options.deleteBranchIfMerged = deleteBranchIfMerged
         options.verifiedMergedBranchSHA = verifiedMergedBranchSHA
         options.authorizedContentFingerprint = authorizedDeleteContentFingerprint
@@ -12479,7 +12500,6 @@ final class AppState {
         switch outcome {
         case .deleted, .deletedButNotSaved:
             removePersistedGGWorktreeMode(projectId: worktree.projectId, worktreeId: worktree.id)
-            Task { [vmManager] in await vmManager.deleteVMs(forWorktree: worktree.id) }
             for guest in [VMGuestOS.macOS, .linux] {
                 tabs.close(worktreeId: worktree.id, tabId: VirtualMachineTabState(ownerKey: worktree.id, guest: guest).id)
             }
@@ -12501,7 +12521,8 @@ final class AppState {
                 deleteBranchIfMerged: deleteBranchIfMerged,
                 removedIndex: removedIndex,
                 stderr: refusal,
-                acknowledgedDirtyTabs: acknowledgedDirtyTabs
+                acknowledgedDirtyTabs: acknowledgedDirtyTabs,
+                keepsVMs: keepsVMs
             ) {
                 // The core kept the claim as `.preparingDelete` for this
                 // SwiftUI alert, which yields to other main-actor work as
@@ -12533,7 +12554,8 @@ final class AppState {
                 deleteBranchIfMerged: pending.deleteBranchIfMerged,
                 force: true,
                 removedIndex: pending.removedIndex,
-                acknowledgedDirtyTabs: pending.acknowledgedDirtyTabs
+                acknowledgedDirtyTabs: pending.acknowledgedDirtyTabs,
+                keepsVMs: pending.keepsVMs
             )
         }
     }
@@ -12596,7 +12618,8 @@ final class AppState {
         deleteBranchIfMerged: Bool,
         removedIndex: Int,
         stderr: String,
-        acknowledgedDirtyTabs: [TabID: Int] = [:]
+        acknowledgedDirtyTabs: [TabID: Int] = [:],
+        keepsVMs: Bool = false
     ) -> PendingForceDeleteWorktree? {
         guard requiresForceRetry(forRemovalRefusal: stderr) else { return nil }
         return PendingForceDeleteWorktree(
@@ -12608,7 +12631,8 @@ final class AppState {
             deleteBranchIfMerged: deleteBranchIfMerged,
             removedIndex: removedIndex,
             claim: claim,
-            acknowledgedDirtyTabs: acknowledgedDirtyTabs
+            acknowledgedDirtyTabs: acknowledgedDirtyTabs,
+            keepsVMs: keepsVMs
         )
     }
 
@@ -12617,6 +12641,15 @@ final class AppState {
     }
 
     func confirmDeleteWorktree(_ confirmation: WorktreeDeleteConfirmation) -> Bool {
+        confirmDeleteWorktree(confirmation, vmCheckboxTitle: nil) != nil
+    }
+
+    /// Asks to delete a worktree: nil when cancelled, otherwise whether its
+    /// VMs are kept. With `vmCheckboxTitle`, a checked box offers deleting
+    /// its VMs too, and unticking it keeps them.
+    func confirmDeleteWorktree(
+        _ confirmation: WorktreeDeleteConfirmation, vmCheckboxTitle: String?
+    ) -> Bool? {
         let alert = NSAlert()
         alert.messageText = confirmation.title
         alert.informativeText = confirmation.message
@@ -12624,7 +12657,23 @@ final class AppState {
         let deleteButton = alert.addButton(withTitle: "Delete")
         alert.addButton(withTitle: "Cancel")
         deleteButton.hasDestructiveAction = true
-        return alert.runModal() == .alertFirstButtonReturn
+        if let vmCheckboxTitle {
+            alert.showsSuppressionButton = true
+            alert.suppressionButton?.title = vmCheckboxTitle
+            alert.suppressionButton?.state = .on
+        }
+        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
+        return vmCheckboxTitle != nil && alert.suppressionButton?.state == .off
+    }
+
+    /// A worktree's VMs as a noun phrase ("macOS VM", "macOS and Linux VMs"); nil without any.
+    nonisolated static func worktreeVMsNoun(guests: Set<VMGuestOS>?) -> String? {
+        switch (guests?.contains(.macOS) ?? false, guests?.contains(.linux) ?? false) {
+        case (true, true): "macOS and Linux VMs"
+        case (true, false): "macOS VM"
+        case (false, true): "Linux VM"
+        case (false, false): nil
+        }
     }
 
     private enum DirtyBufferChoice {

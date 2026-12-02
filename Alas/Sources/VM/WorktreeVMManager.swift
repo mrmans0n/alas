@@ -2135,10 +2135,10 @@ final class WorktreeVMManager {
     }
 
     /// Deletes the orphans among `ids` (`VMBundleSummary.id`s) that a fresh scan still finds
-    /// orphaned, with their records, then the leftovers of interrupted resets and clean points in
-    /// VMs no Alas runs. Returns why some were left, if any.
+    /// orphaned, with their records, then, with `leftovers`, the leftovers of interrupted resets
+    /// and clean points in VMs no Alas runs. Returns why some were left, if any.
     @discardableResult
-    func deleteOrphans(_ ids: [String]) -> String? {
+    func deleteOrphans(_ ids: [String], leftovers: Bool = true) -> String? {
         guard vmsExist else { return nil }
         // Listed a while ago: a VM started or a worktree came back since is kept, and what is
         // deleted is what the registry says now.
@@ -2172,6 +2172,7 @@ final class WorktreeVMManager {
                 reasons.append("\(orphan.name): \(error.localizedDescription)")
             }
         }
+        guard leftovers else { return reasons.isEmpty ? nil : reasons.joined(separator: "; ") }
         do {
             try registry.update { records in
                 for record in records where !record.id.hasPrefix(Self.goldenIDPrefix) && record.runOwner == nil

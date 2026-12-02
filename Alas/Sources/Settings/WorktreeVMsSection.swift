@@ -1,8 +1,8 @@
 import AlasCore
 import SwiftUI
 
-/// Settings › Worktrees › Virtual Machines: the disk base images, worktree VMs, orphaned VMs
-/// and downloaded installers use, with Delete, Clean up and Remove.
+/// Settings › Worktrees › Virtual Machines: the disk base images, worktree VMs, VMs of deleted
+/// worktrees and downloaded installers use, with Delete, Delete All, Clean up and Remove.
 struct WorktreeVMsSection: View {
     @Environment(\.designScale) private var scale
     @Bindable var state: AppState
@@ -19,6 +19,8 @@ struct WorktreeVMsSection: View {
     @State private var errorMessage: String?
     @State private var confirmingGolden: VMBundleSummary?
     @State private var confirmingVM: VMBundleSummary?
+    @State private var confirmingOrphan: VMBundleSummary?
+    @State private var confirmingDeleteAllOrphans = false
     @State private var confirmingProjectBundle: VMBundleSummary?
     @State private var confirmingCleanUp = false
     @State private var confirmingRemoveInstallers = false
@@ -46,7 +48,7 @@ struct WorktreeVMsSection: View {
                     .padding(.vertical, scale.space[3])
             } else if !loaded {
                 Spinner().frame(width: 16, height: 16).padding(.vertical, scale.space[3])
-            } else if bundles.isEmpty && projectOrphans.isEmpty && !showsCleanUp {
+            } else if bundles.isEmpty && projectOrphans.isEmpty && orphans.isEmpty && leftoverBytes == 0 {
                 Text("No base images or VMs yet.")
                     .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
                     .padding(.vertical, scale.space[3])
@@ -57,7 +59,11 @@ struct WorktreeVMsSection: View {
             ForEach(projectOrphans) { bundle in
                 bundleRow(bundle)
             }
-            if showsCleanUp { cleanUpRow }
+            ForEach(orphans) { orphan in
+                orphanRow(orphan)
+            }
+            if orphans.count > 1 { deleteAllOrphansRow }
+            if leftoverBytes > 0 { cleanUpRow }
             if installerBytes > 0 { installersRow }
             Text("Clones share blocks with their base image, so these sizes can add up to more than the disk used.")
                 .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
@@ -71,11 +77,23 @@ struct WorktreeVMsSection: View {
         } message: { _ in
             Text("New worktree VMs need a base image, which is downloaded and set up again.")
         }
-        .alert("Delete this worktree's VM?", isPresented: present($confirmingVM), presenting: confirmingVM) { vm in
-            Button("Delete", role: .destructive) { deleteVM(vm) }
+        .alert("Delete the VM of an existing worktree?", isPresented: present($confirmingVM), presenting: confirmingVM) { vm in
+            Button("Delete VM", role: .destructive) { deleteVM(vm) }
+            Button("Cancel", role: .cancel) {}
+        } message: { vm in
+            Text(Self.liveWorktreeVMMessage(worktree: worktreeName(of: vm)))
+        }
+        .alert("Delete this VM?", isPresented: present($confirmingOrphan), presenting: confirmingOrphan) { orphan in
+            Button("Delete", role: .destructive) { deleteOrphans([orphan]) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
-            Text("Its disk and everything inside it are removed.")
+            Text("Its worktree was deleted. Its disk and everything inside it are removed.")
+        }
+        .alert("Delete the VMs of deleted worktrees?", isPresented: $confirmingDeleteAllOrphans) {
+            Button("Delete All", role: .destructive) { deleteOrphans(orphans) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(deleteAllOrphansMessage)
         }
         .alert(confirmingProjectBundle?.kind == .projectDraft ? "Discard this draft?" : "Remove this project base?",
                isPresented: present($confirmingProjectBundle), presenting: confirmingProjectBundle) { bundle in
@@ -86,11 +104,11 @@ struct WorktreeVMsSection: View {
                  ? "This deletes the draft without changing the saved base."
                  : "Future \(bundle.guest == .linux ? "Linux" : "macOS") worktree VMs use the default again. Existing VMs are unchanged.")
         }
-        .alert("Clean up orphaned VMs?", isPresented: $confirmingCleanUp) {
+        .alert("Clean up leftovers?", isPresented: $confirmingCleanUp) {
             Button("Clean up", role: .destructive, action: cleanUp)
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(cleanUpMessage)
+            Text("Files left by interrupted resets are deleted.")
         }
         .alert("Remove downloaded installers?", isPresented: $confirmingRemoveInstallers) {
             Button("Remove", role: .destructive, action: removeInstallers)
@@ -119,12 +137,33 @@ struct WorktreeVMsSection: View {
         }
     }
 
+    private func orphanRow(_ orphan: VMBundleSummary) -> some View {
+        diskRow(title: orphanTitle(orphan), bytes: orphan.allocatedBytes, tint: theme.color("warn")) {
+            AlasButton(title: "Delete", compact: true) {
+                errorMessage = nil
+                confirmingOrphan = orphan
+            }
+        }
+    }
+
+    private var deleteAllOrphansRow: some View {
+        diskRow(
+            title: "\(orphans.count) VMs of deleted worktrees",
+            bytes: orphans.reduce(0) { $0 + $1.allocatedBytes }, tint: theme.color("warn")
+        ) {
+            AlasButton(title: "Delete All…", compact: true) {
+                errorMessage = nil
+                confirmingDeleteAllOrphans = true
+            }
+        }
+    }
+
     private var cleanUpRow: some View {
-        let title = orphans.isEmpty
-            ? "Leftovers of interrupted resets"
-            : "\(orphans.count) orphaned VM\(orphans.count == 1 ? "" : "s") (worktree gone)"
-        return diskRow(title: title, bytes: cleanUpBytes, tint: theme.color("warn")) {
-            AlasButton(title: "Clean up", compact: true) { confirmingCleanUp = true }
+        diskRow(title: "Leftovers of interrupted resets", bytes: leftoverBytes, tint: theme.color("warn")) {
+            AlasButton(title: "Clean up", compact: true) {
+                errorMessage = nil
+                confirmingCleanUp = true
+            }
         }
     }
 
@@ -173,8 +212,7 @@ struct WorktreeVMsSection: View {
                 ? "Ubuntu base image \(LinuxGoldenImage.release) · \(bundle.name)"
                 : "Ubuntu base image \(bundle.name)"
         case (.worktree, _):
-            let name = bundle.worktreeID.flatMap { state.projectAndWorktree(withWorktreeId: $0)?.worktree.name }
-            return "\(name ?? bundle.name) · \(bundle.guest == .linux ? "Linux" : "macOS")"
+            return "\(worktreeName(of: bundle) ?? bundle.name) · \(bundle.guest == .linux ? "Linux" : "macOS")"
         case (.projectBase, _), (.projectDraft, _):
             let owner = state.projects.first { $0.id == bundle.projectID }?.name ?? bundle.name
             let guest = bundle.guest == .linux ? "Linux" : "macOS"
@@ -183,16 +221,25 @@ struct WorktreeVMsSection: View {
         }
     }
 
-    private var showsCleanUp: Bool { !orphans.isEmpty || leftoverBytes > 0 }
-    private var leftoverBytes: Int64 { bundles.reduce(0) { $0 + $1.leftoverBytes } }
-    private var cleanUpBytes: Int64 { orphans.reduce(leftoverBytes) { $0 + $1.allocatedBytes } }
+    private func worktreeName(of bundle: VMBundleSummary) -> String? {
+        bundle.worktreeID.flatMap { state.projectAndWorktree(withWorktreeId: $0)?.worktree.name }
+    }
 
-    private var cleanUpMessage: String {
-        var lines = orphans.map { orphan in
-            "\(orphan.worktreeID ?? orphan.name) · \(orphan.guest == .linux ? "Linux" : "macOS")"
-        }
-        if leftoverBytes > 0 { lines.append("Files left by interrupted resets") }
-        return "These are deleted, with everything inside them:\n" + lines.joined(separator: "\n")
+    /// A deleted worktree's VM by its checkout folder, the last part of the worktree id (its path).
+    private func orphanTitle(_ orphan: VMBundleSummary) -> String {
+        let name = orphan.worktreeID.map { URL(fileURLWithPath: $0).lastPathComponent } ?? orphan.name
+        return "\(name) · \(orphan.guest == .linux ? "Linux" : "macOS") · worktree deleted"
+    }
+
+    private var leftoverBytes: Int64 { bundles.reduce(0) { $0 + $1.leftoverBytes } }
+
+    private var deleteAllOrphansMessage: String {
+        "These are deleted, with everything inside them:\n" + orphans.map(orphanTitle).joined(separator: "\n")
+    }
+
+    private static func liveWorktreeVMMessage(worktree: String?) -> String {
+        let owner = worktree.map { "The worktree \u{201C}\($0)\u{201D}" } ?? "Its worktree"
+        return "\(owner) still exists and is kept. Only the VM is deleted, with its disk and everything inside it."
     }
 
     private func installBusy(_ guest: VMGuestOS) -> Bool {
@@ -291,10 +338,18 @@ struct WorktreeVMsSection: View {
         }
     }
 
+    private func deleteOrphans(_ selected: [VMBundleSummary]) {
+        errorMessage = nil
+        if let reason = vms.deleteOrphans(selected.map(\.id), leftovers: false) {
+            errorMessage = "Some VMs couldn't be deleted: \(Self.sentence(reason))"
+        }
+        Task { await refresh() }
+    }
+
     private func cleanUp() {
         errorMessage = nil
-        if let reason = vms.deleteOrphans(orphans.map(\.id)) {
-            errorMessage = "Some VMs couldn't be cleaned up: \(Self.sentence(reason))"
+        if let reason = vms.deleteOrphans([]) {
+            errorMessage = "Some leftovers couldn't be cleaned up: \(Self.sentence(reason))"
         }
         Task { await refresh() }
     }

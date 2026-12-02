@@ -27,6 +27,8 @@ private let removalLogger = Logger(subsystem: "io.nlopez.alas", category: "Workt
     /// Refuse, as the editors close, any unsaved change; see
     /// `WorktreeDeleteOptions.refusesUnsavedEdits`.
     public var refusesUnsavedEdits = false
+    /// Leave the worktree's VMs in place; see `WorktreeDeleteOptions.keepsVMs`.
+    public var keepsVMs = false
 
     public init(
         worktree: Worktree,
@@ -89,6 +91,9 @@ public struct WorktreeDeleteOptions: Sendable {
     /// the deletion runs refuses it as the editors close, rather than being
     /// discarded with them.
     public var refusesUnsavedEdits = false
+    /// Leave the worktree's VMs in place. They then belong to no worktree,
+    /// and Settings lists them among the VMs of deleted worktrees.
+    public var keepsVMs = false
 
     public init() {}
 }
@@ -172,6 +177,7 @@ extension AlasCoreContext {
             return .failed("\(error)")
         }
 
+        if !request.keepsVMs { didRemoveWorktree?(worktree) }
         await discardRuns(worktreeID: worktree.id, deletingHistory: true)?.value
         // Its artifacts go too, except the Kept ones, which move to its scope's kept area.
         await ArtifactsAPI(core: self).removeOwner(of: worktree)
@@ -589,6 +595,7 @@ extension AlasCoreContext {
             }
         )
         removal.refusesUnsavedEdits = options.refusesUnsavedEdits
+        removal.keepsVMs = options.keepsVMs
         let result = await removeWorktree(removal)
         switch result {
         case .removed:

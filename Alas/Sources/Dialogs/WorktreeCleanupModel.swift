@@ -70,6 +70,9 @@ final class WorktreeCleanupModel {
     private(set) var scanError: String?
     var keepBranches: Bool
 
+    /// A worktree's VMs as a noun phrase, nil without any: deleting the
+    /// worktree deletes them too, which the confirmation says.
+    private let vmsNoun: (Worktree) -> String?
     private let loadWorktrees: () -> [Worktree]
     private let scan: @Sendable (
         [Worktree],
@@ -101,6 +104,7 @@ final class WorktreeCleanupModel {
         projectId: String,
         worktrees: [Worktree],
         keepBranches: Bool,
+        vmsNoun: @escaping (Worktree) -> String? = { _ in nil },
         loadWorktrees: @escaping () -> [Worktree],
         scan: @escaping @Sendable (
             [Worktree],
@@ -119,6 +123,7 @@ final class WorktreeCleanupModel {
             WorktreeCleanupRowState(worktree: $0, candidate: nil, isScanning: false)
         }
         self.keepBranches = keepBranches
+        self.vmsNoun = vmsNoun
         self.loadWorktrees = loadWorktrees
         self.scan = scan
         self.deleteBatch = deleteBatch
@@ -259,6 +264,9 @@ final class WorktreeCleanupModel {
             let sessionCount = authorization.sessionIDsByWorktree[candidate.id]?.count ?? 0
             if sessionCount > 0 {
                 warnings.append("\(sessionCount) attached \(sessionCount == 1 ? "session" : "sessions") will close")
+            }
+            if let vms = vmsNoun(candidate.worktree) {
+                warnings.append("its \(vms) will be deleted")
             }
             let forceReasons = authorization.forceReasons[candidate.id] ?? []
             let bufferCount = authorization.dirtyTabsByWorktree[candidate.id]?.count ?? 0
