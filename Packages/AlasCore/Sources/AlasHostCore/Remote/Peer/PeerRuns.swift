@@ -25,6 +25,23 @@ public enum PeerRuns {
         case output(RunReportOutputPresentation)
     }
 
+    /// `worktreeID`'s failed runs as the activity pill's failures, newest
+    /// first: the host sends records, not its failure queue. `dismissed`
+    /// holds the failure IDs this peer has dismissed.
+    public static func failures(runs: [RunRecord], worktreeID: String, dismissed: Set<String>) -> [RunScriptFailure] {
+        runs.compactMap { record -> RunScriptFailure? in
+            guard record.worktreeID == worktreeID, case .finished(.failed(let exitCode)) = record.status else { return nil }
+            let id = record.failureID ?? record.id
+            guard !dismissed.contains(id) else { return nil }
+            return RunScriptFailure(
+                id: id, runID: record.id, scriptKey: record.scriptKey, scriptName: record.scriptName,
+                worktreeID: record.worktreeID, branch: record.branch, exitCode: exitCode,
+                completedAt: record.finishedAt ?? record.startedAt
+            )
+        }
+        .sorted { $0.completedAt > $1.completedAt }
+    }
+
     /// The listed scripts in order, then active runs of `worktreeID` the
     /// listing lacks, as the local Run tab shows them. `scripts` is nil when
     /// the listing failed, which leaves only those active runs.
