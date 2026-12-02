@@ -112,20 +112,22 @@ public struct ShepherdPresentation: Equatable, Sendable {
         }
         if mergeGatePasses { return (.ready, "ready to merge") }
         guard let request else { return (.waiting, "watching") }
-        if request.checks.contains(where: { $0.bucket == .pending }) { return (.waiting, "checks running") }
         let problems = ShepherdPolicy.problems(in: request, handled: record.handledThreadRevisions ?? [])
-        guard !problems.isEmpty else { return (.waiting, "watching") }
         let what = summary(
             hasConflict: problems.hasConflict,
             checkNames: problems.failingChecks.map(\.name),
             threadCount: problems.threads.count
         )
-        guard record.autoFix else { return (.attention, "auto-fix off: \(what)") }
-        if let heldSince {
+        // Held feedback outranks running checks: CI must not hide a thread
+        // the agent hasn't seen.
+        if record.autoFix, let heldSince, !problems.isEmpty {
             let held = now.timeIntervalSince(heldSince)
             let line = "held \(Int(held / 60)) min: session busy, \(what) not sent yet"
             return (held >= ShepherdPolicy.heldNotifyAfter ? .attention : .waiting, line)
         }
+        if request.checks.contains(where: { $0.bucket == .pending }) { return (.waiting, "checks running") }
+        guard !problems.isEmpty else { return (.waiting, "watching") }
+        guard record.autoFix else { return (.attention, "auto-fix off: \(what)") }
         return (.waiting, "needs a fix: \(what)")
     }
 

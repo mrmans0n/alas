@@ -713,7 +713,10 @@ public final class ReviewShepherd {
             reviewGate: reviewGate
         )
         let decision = ShepherdPolicy.decide(current, observation)
-        note(id, ShepherdPresentation.activityLine(before: current, decision: decision, request: observed.reviewRequest))
+        // A fix turn is noted once its delivery is known.
+        if case .dispatchFix = decision.action {} else {
+            note(id, ShepherdPresentation.activityLine(before: current, decision: decision, request: observed.reviewRequest))
+        }
         trackHold(id, decision, title: observed.reviewRequest?.title ?? "")
         gatePasses[id] = ShepherdPolicy.mergeGatePasses(decision.record, observation)
         var next = decision.record
@@ -833,7 +836,10 @@ public final class ReviewShepherd {
             }
             if delivery == .failed {
                 delivered.retryFixDelivery(restoring: before, now: now())
+                note(id, "couldn't deliver the fix turn; retrying")
             } else {
+                note(id, ShepherdPresentation.activityLine(
+                    before: before, decision: ShepherdDecision(record: record, action: .dispatchFix(fix)), request: request))
                 delivered.deliveryFailures = nil
                 delivered.deliveryRetryAt = nil
             }

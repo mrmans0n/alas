@@ -372,6 +372,8 @@ struct ReviewShepherdTests {
             await shepherd.evaluateNow(record.id)
             #expect(deliveries == expectedDeliveries)
             #expect(shepherd.records[record.id]?.fixAttempts == (deliveries < 3 ? 0 : 1))
+            let sent = shepherd.activity[record.id]?.contains { $0.text.hasPrefix("sent a fix turn") } ?? false
+            #expect(sent == (deliveries == 3 && elapsed == 90))
             #expect(shepherd.records[record.id]?.phase.isResumable == false)
             // Simulate relaunch, including a reload during delivery backoff.
             shepherd = makeShepherd(request: request, store: store, deliverPrompt: deliver, now: { time })
