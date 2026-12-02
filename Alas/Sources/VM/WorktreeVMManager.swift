@@ -162,6 +162,8 @@ final class WorktreeVMManager {
     /// Turns sshd off on a stopped VM's disk, attached on the host. Called
     /// under a disk claim by `turnOffLeftoverSSH`.
     @ObservationIgnored var disableSSHOffline: @MainActor (VMBundle) async throws -> Void
+    /// Writes these apps' privacy permissions to a shut down macOS VM's disk.
+    @ObservationIgnored var grantAppsOffline: @MainActor (VMBundle, [VMAppGrant]) async throws -> Void
     /// Sends VM `id`'s guest helper a command that takes the guest down; whether it was sent.
     @ObservationIgnored var sendGuestShutdown: @MainActor (_ id: String, _ command: String) async -> Bool = { _, _ in false }
 
@@ -271,7 +273,14 @@ final class WorktreeVMManager {
         self.helperDirectory = helperDirectory
         self.linuxHelperDirectory = linuxHelperDirectory
         self.start = start
-        disableSSHOffline = { bundle in try await Self.disableSSHOnDisk(bundle, root: root) }
+        disableSSHOffline = { bundle in
+            try await Self.patchDisk(bundle, root: root) { try VMGuestPatcher.disableSSH(dataVolume: $0) }
+        }
+        grantAppsOffline = { bundle, grants in
+            try await Self.patchDisk(bundle, root: root) {
+                try VMGuestPatcher.grantApps(dataVolume: $0, grants: grants)
+            }
+        }
         sendGuestShutdown = { [weak self] id, command in
             guard let self else { return false }
             let client: VMGuestClient?
@@ -286,11 +295,14 @@ final class WorktreeVMManager {
         }
     }
 
-    private static func disableSSHOnDisk(_ bundle: VMBundle, root: URL) async throws {
+    /// Runs `patch` on the Data volume of a stopped macOS VM's disk.
+    private static func patchDisk(
+        _ bundle: VMBundle, root: URL, _ patch: @escaping @Sendable (URL) throws -> Void
+    ) async throws {
         let image = bundle.diskImage
         try await Task.detached {
             let session = try VMDiskSession.open(diskImage: image, root: root)
-            let result = Result { try VMGuestPatcher.disableSSH(dataVolume: session.dataVolume) }
+            let result = Result { try patch(session.dataVolume) }
             guard session.close() else { throw VMDiskSession.DetachFailed() }
             try result.get()
         }.value
@@ -1206,17 +1218,34 @@ final class WorktreeVMManager {
     /// `playbookFingerprint` is the project's playbook the point was taken after.
     /// With `publishTemplate`, a first boot's point also becomes its project's template for that
     /// playbook (see `templateToPublish`): the guest then shuts down instead of pausing.
+    /// `grants` are the playbook's `macos.grants` apps. They are written to the disk before
+    /// it is copied, which also needs the guest shut down, and so a VM running here.
     func takeCleanPoint(
-        worktreeID: String, guest: VMGuestOS = .macOS, playbookFingerprint: String? = nil, publishTemplate: Bool = false
+        worktreeID: String, guest: VMGuestOS = .macOS, playbookFingerprint: String? = nil, publishTemplate: Bool = false,
+        grants: [VMAppGrant] = []
     ) async throws {
         let id = VMIdentity.recordID(worktree: worktreeID, guest: guest)
         try await withDiskOperation(id) {
             let bundle = bundle(forID: id)
             var template = publishTemplate
                 ? templateToPublish(id, bundle: bundle, playbookFingerprint: playbookFingerprint) : nil
-            let wasRunning = try await shutDownForCleanPoint(id, template: &template)
-            guard wasRunning || Self.isPaused(bundle) else {
+            let grants = guest == .macOS ? grants : []
+            let wasRunning = try await shutDownForCleanPoint(id, template: &template, poweringOff: !grants.isEmpty)
+            guard wasRunning || (grants.isEmpty && Self.isPaused(bundle)) else {
                 throw VMError(message: "Start the VM to save its clean point")
+            }
+            if !grants.isEmpty {
+                try claimDisk(id: id)
+                do {
+                    try await grantAppsOffline(bundle, grants)
+                } catch is VMDiskSession.DetachFailed {
+                    // The image may still be attached and writable: it stays claimed.
+                    throw VMError(message: "The VM's disk couldn't be detached after granting its app permissions. Restart Alas.")
+                } catch {
+                    releaseDisk(id: id)
+                    throw VMError(message: "Couldn't grant the app permissions in macos.grants: \(error.localizedDescription)")
+                }
+                releaseDisk(id: id)
             }
             try withDiskClaimed(id) {
                 try writeCleanPoint(id, bundle: bundle, playbookFingerprint: playbookFingerprint)
@@ -1323,10 +1352,14 @@ final class WorktreeVMManager {
     /// With a `template`, it always shuts the guest down, from inside where the helper is connected,
     /// and generalizes a Linux guest on the way: a template's disk must be consistent without
     /// memory. A Linux guest the power button shut down wasn't generalized: `template` becomes nil.
-    private func shutDownForCleanPoint(_ id: String, template: inout VMTemplate?) async throws -> Bool {
+    /// `poweringOff` shuts the guest down the same way without a template: its disk is about to
+    /// be edited, which a saved state wouldn't survive.
+    private func shutDownForCleanPoint(
+        _ id: String, template: inout VMTemplate?, poweringOff: Bool = false
+    ) async throws -> Bool {
         if let pause = pauses[id] { _ = await pause.value }
         guard let vm = runningVMs[id] else { return false }
-        if template != nil {
+        if template != nil || poweringOff {
             // macOS through `shutdown`, which a logged-in guest obeys where the power button only asks.
             let linux = VMIdentity.parse(recordID: id).guest == .linux
             let command = linux ? VMGuestClient.generalizingPoweroffCommand : GoldenProvisioner.shutdownCommand(account: .alas)
@@ -2854,6 +2887,22 @@ extension WorktreeVMManager {
             // Clones of a Linux disk that wasn't generalized would share its machine-id and SSH host keys.
             guard guest == .macOS || generalizedShutdowns[id] == generation else {
                 throw Self.projectDraftNeedsCleanStop(guest)
+            }
+            // VMs cloned from the base get its clean point without a first boot: the grants of the
+            // draft's playbook have to be on the disk it publishes. The record still names this
+            // process as owner, so nothing boots the draft meanwhile.
+            if guest == .macOS, let grants = draft.playbook?.grants, !grants.isEmpty {
+                do {
+                    try await grantAppsOffline(bundle(forID: id), grants)
+                } catch is VMDiskSession.DetachFailed {
+                    // The image may still be attached and writable: the draft stays claimed.
+                    claimed = false
+                    publishingDrafts.remove(id)
+                    diskClaims.insert(id)
+                    throw VMError(message: "The draft's disk couldn't be detached after granting its app permissions. Restart Alas.")
+                } catch {
+                    throw VMError(message: "Couldn't grant the app permissions in macos.grants: \(error.localizedDescription)")
+                }
             }
             return try registry.withSnapshotLocked { records in
                 try requireOwnedDraftBoot(id, generation: generation, records: records)

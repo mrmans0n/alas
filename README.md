@@ -247,13 +247,14 @@ editing `linux.yml` leaves macOS VMs alone.
 ```
 
 ```yaml
-# .alas/vm/macos.yml (Homebrew installs as the alas user; its installer asks sudo for the password)
+# .alas/vm/macos.yml (Homebrew installs as the alas user; its installer gets the sudo password from an askpass helper)
 - hosts: localhost
   tasks:
     - name: Install Homebrew
       ansible.builtin.shell: |
-        echo "{{ ansible_become_password }}" | sudo -S -v
-        NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+        askpass=$(mktemp) && trap 'rm -f "$askpass"' EXIT
+        printf '#!/bin/sh\necho %s\n' '{{ ansible_become_password }}' >"$askpass" && chmod 700 "$askpass"
+        SUDO_ASKPASS="$askpass" NONINTERACTIVE=1 /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
       args: { creates: /opt/homebrew/bin/brew }
     - name: Install jq
       community.general.homebrew: { name: jq }
@@ -261,6 +262,22 @@ editing `linux.yml` leaves macOS VMs alone.
 
 The macOS example needs `community.general`: list it in `.alas/vm/requirements.yml`
 (`collections: [{ name: community.general }]`).
+
+A playbook can't grant macOS privacy permissions: System Integrity Protection keeps
+even root out of the guest's permission database. List apps in
+**`.alas/vm/macos.grants`** instead, and Alas writes their grants to the VM's disk
+when it takes the clean point after the playbook, or saves a project base:
+
+```text
+# A bundle id alone gets Accessibility and Screen Recording.
+com.example.app
+# Or name the permissions: accessibility, screen-recording, full-disk-access, input-monitoring.
+com.example.helper  full-disk-access input-monitoring
+```
+
+A grant matches the bundle id alone, so it also holds for ad-hoc signed builds.
+The file needs a `macos.yml`, and counts as part of the playbook: changing it gets
+a new template. Camera, microphone and Automation aren't covered.
 
 Playbooks see `alas_guest_os` (`macos` or `linux`), `alas_context` (`worktree` or
 `project_base`), `alas_transfer_dir`, `alas_project_name`, and, in worktree VMs,

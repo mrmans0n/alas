@@ -1226,6 +1226,20 @@ final class NativePeerSessions {
         return PeerWorktreeShepherd(owner: owner, candidates: candidates.sorted { $0.summary.updatedAt > $1.summary.updatedAt })
     }
 
+    /// The shepherd note a host worktree's row shows, as a local row's, keyed
+    /// by the federated session id a click opens. Nil when the host can't shepherd.
+    func shepherdNote(for worktree: NativePeerWorktreeGroup, serverId: String) -> WorktreeRowPresentation.ShepherdNote? {
+        guard hosts?.canShepherd(serverId: serverId) == true, let shepherds = hosts?.shepherds[serverId], !shepherds.isEmpty
+        else { return nil }
+        let peers = Set(snapshot.groups.map(\.serverId))
+        let held = worktree.sessions.compactMap { summary -> (sessionID: String, shepherd: HostSessionShepherd)? in
+            guard let id = RemoteFederatedSessionID.parse(summary.id, peers: peers),
+                  let shepherd = shepherds[id.sessionId] else { return nil }
+            return (summary.id, shepherd)
+        }
+        return WorktreeRowPresentation.shepherdNote(host: held)
+    }
+
     /// The selected session's shepherd pill on its host.
     var selectedShepherd: HostSessionShepherd? {
         guard let selectedSessionId,

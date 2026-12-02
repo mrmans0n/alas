@@ -85,7 +85,7 @@ struct VMFirstBootSetup {
         do {
             try await manager.takeCleanPoint(
                 worktreeID: vm.worktree, guest: vm.guest, playbookFingerprint: playbook?.fingerprint,
-                publishTemplate: playbook != nil)
+                publishTemplate: playbook != nil, grants: playbook?.grants ?? [])
         } catch let error as WorktreeVMManager.RestartFailed {
             return .notRestarted(error.message)
         } catch {

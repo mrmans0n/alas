@@ -5,6 +5,12 @@ import AlasModel
 /// Pure helper that resolves a startup script from global, repo, and
 /// per-user project configuration.
 public enum StartupScriptResolver {
+    /// How long a worktree create script may run before it is stopped. These
+    /// scripts install dependencies and clone submodules, so they get far
+    /// more than `Process.defaultTimeout`, which guards quick git calls; the
+    /// cap only stops a script that hangs.
+    public static let worktreeCreateTimeout: TimeInterval = 10 * 60
+
     /// Compute the effective "session open" script for a terminal pane.
     public static func sessionOpenScript(
         global: AppConfig.Terminal,

@@ -531,12 +531,33 @@ function handle(msg) {
       refreshPullRequest();
       loadCheckpoints();   // a prompt saves one, and a change can make one unavailable
       loadStashes();
+      // A rewritten history drops the open commit; a reconnect drops its files read.
+      if (commitView.sha && !changesState.commits.some(commit => commit.sha === commitView.sha)) commitView = { sha: null, files: null };
+      else if (commitView.sha && !commitView.files) send({ type: "listCommitFiles", sessionId: currentSession, sha: commitView.sha });
       break;
     case "changeListFailed":
       if (msg.sessionId !== currentSession) break;
       changesState.loaded = true;
       changesState.failed = true;
       showChangesError(fileAccessMessage(msg.reason, null));
+      break;
+    case "commitFiles":
+    case "commitFilesFailed":
+      if (msg.sessionId !== currentSession || msg.sha !== commitView.sha) break;
+      commitView.files = msg.type === "commitFiles" ? msg.files || [] : { error: fileAccessMessage(msg.reason, null) };
+      commitView.truncated = !!msg.truncated;
+      renderChanges();
+      break;
+    case "commitDiffResult":
+      if (msg.sessionId === currentSession && isActiveDiff(msg.path, "commit:" + msg.sha)) {
+        renderDiff(msg.path, "commit:" + msg.sha, msg.hunks || [], !!msg.truncated, msg.metadataNote || null);
+      }
+      break;
+    case "commitDiffFailed":
+      if (msg.sessionId === currentSession && isActiveDiff(msg.path, "commit:" + msg.sha)) {
+        clearDiff();
+        $("diff-rows").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, null)));
+      }
       break;
     case "fileDiffResult":
       if (msg.sessionId !== currentSession) break;
@@ -1005,6 +1026,7 @@ function openSession(id) {
   prState = { pr: null, shepherd: null, shepherdLoaded: false, shipsStack: false, running: null, error: "", checksOpen: false };
   prReview = emptyPullRequestReview();
   gitState = { running: null, error: "" };
+  commitView = { sha: null, files: null };
   closeCommitForm();
   renderPullRequestCard();
   renderPullRequestReview();
@@ -1211,13 +1233,20 @@ function renderChanges() {
       }
     }
     for (const commit of section.commits || []) {
-      const row = document.createElement("div");
+      // Older peers list commits without their full SHA, which reading a commit's files needs.
+      const row = document.createElement(commit.sha ? "button" : "div");
       row.className = "commit-row";
+      if (commit.sha) {
+        row.type = "button";
+        row.setAttribute("aria-expanded", String(commitView.sha === commit.sha));
+        row.onclick = () => toggleCommit(commit.sha);
+      }
       row.append(el("code", "commit-sha", commit.shortSha), el("span", "commit-subject", commit.subject), el("span", "commit-author", commit.author));
       const counts = el("span", "change-counts");
       counts.append(el("span", "count-add", "+" + (commit.add || 0)), el("span", "count-del", "−" + (commit.del || 0)));
       row.append(counts);
       list.appendChild(row);
+      if (commit.sha && commitView.sha === commit.sha) appendCommitFiles(list, commit.sha);
     }
   }
 
@@ -1228,6 +1257,39 @@ function renderChanges() {
 }
 
 let keptFocus = null;
+
+// The commit whose files show under its row, and those files once read: an array, or { error }.
+let commitView = { sha: null, files: null };
+function isCommitStage(stage) { return typeof stage === "string" && stage.startsWith("commit:"); }
+
+function toggleCommit(sha) {
+  const open = commitView.sha !== sha;
+  commitView = { sha: open ? sha : null, files: null };
+  if (open) send({ type: "listCommitFiles", sessionId: currentSession, sha });
+  renderChanges();
+}
+
+function appendCommitFiles(list, sha) {
+  const files = commitView.files;
+  if (!files) list.append(el("p", "perm-meta checkpoint-note", "Loading files…"));
+  else if (files.error) list.append(el("p", "sheet-error checkpoint-note", files.error));
+  for (const file of Array.isArray(files) ? files : []) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "change-row change-row-nested";
+    row.onclick = () => openDiff(file.path, "commit:" + sha);
+    row.append(el("span", "change-name", file.renameFrom ? `${file.renameFrom} → ${file.path}` : file.path));
+    row.append(el("span", "change-status status-" + file.status, file.status));
+    if (file.add || file.del) {
+      const counts = el("span", "change-counts");
+      if (file.add) counts.append(el("span", "count-add", "+" + file.add));
+      if (file.del) counts.append(el("span", "count-del", "−" + file.del));
+      row.append(counts);
+    }
+    list.append(row);
+  }
+  if (commitView.truncated) list.append(el("p", "perm-meta checkpoint-note", "Showing the first files only."));
+}
 
 function appendWorktreeExtras(list) {
   appendStashes(list);
@@ -2027,6 +2089,7 @@ function openDiff(path, stage = null) {
   // A pull request's files come with its review, already read.
   if (isPullRequestStage(stage)) redrawPullRequestDiff();
   else if (isStashStage(stage)) loadStashDiff(path, stage);
+  else if (isCommitStage(stage)) send({ type: "commitFileDiff", sessionId: currentSession, sha: stage.slice(7), path });
   else send({ type: "fileDiff", sessionId: currentSession, path, stage });
   setCenter("document");
 }
@@ -2063,6 +2126,8 @@ function replayActiveDetailRequest() {
     redrawPullRequestDiff();
   } else if (top.tab === "changes" && isStashStage(top.stage)) {
     loadStashDiff(top.path, top.stage);
+  } else if (top.tab === "changes" && isCommitStage(top.stage)) {
+    send({ type: "commitFileDiff", sessionId: currentSession, sha: top.stage.slice(7), path: top.path });
   } else if (top.tab === "changes") {
     send({ type: "fileDiff", sessionId: currentSession, path: top.path, stage: top.stage || null });
   }
@@ -2162,7 +2227,7 @@ async function renderDiff(path, stage, hunks, truncated, metadataNote) {
     const fileDiff = getSingularPatch(RemoteChangesView.unifiedPatch(path, hunks));
     diffContext = { path, stage, hunks };
     // Working-tree and pull request diffs: the local-changes review takes no branch changes.
-    const commentable = !!stage && !isStashStage(stage) && !!diffReview(stage).target;
+    const commentable = !!stage && !isStashStage(stage) && !isCommitStage(stage) && !!diffReview(stage).target;
     if (commentable) reviewDraft = replacedDraft(keptDraft);
     diffView = new FileDiff({
       theme: "pierre-dark", themeType: "dark", disableFileHeader: true, overflow: "scroll", hunkSeparators: "line-info-basic",

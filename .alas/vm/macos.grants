@@ -1,0 +1,4 @@
+# Alas and Alas Dev get Accessibility and Screen Recording in the VM, so an agent
+# can drive Alas's own computer use there. See README "Worktree VMs".
+io.nlopez.alas
+io.nlopez.alas.dev

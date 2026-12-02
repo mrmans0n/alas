@@ -2195,10 +2195,20 @@ public struct WorkspaceSetupScriptRunner: WorkspaceScriptRunning, Sendable {
         guard !operation.script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         switch operation.executionLocation.normalized {
         case .local:
-            let result = try await Process.run("/bin/zsh", args: ["-c", operation.script], cwd: URL(fileURLWithPath: operation.worktreePath))
+            let result = try await Process.run(
+                "/bin/zsh",
+                args: ["-c", operation.script],
+                cwd: URL(fileURLWithPath: operation.worktreePath),
+                timeout: StartupScriptResolver.worktreeCreateTimeout
+            )
             guard result.exitCode == 0 else { throw WorktreeService.WorktreeError.gitFailed(result.stderr) }
         case .ssh(let host):
-            let result = try await RemoteExec.run(host: host, cwd: operation.worktreePath, command: operation.script)
+            let result = try await RemoteExec.run(
+                host: host,
+                cwd: operation.worktreePath,
+                command: operation.script,
+                timeout: StartupScriptResolver.worktreeCreateTimeout
+            )
             guard result.exitCode == 0 else { throw WorktreeService.WorktreeError.gitFailed(result.stderr) }
         }
     }

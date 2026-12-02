@@ -8,11 +8,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Commit files on the web.** In Remote Web and Alas Lite, tapping a commit under Changes lists its files, and each file opens the diff the commit made to it.
 - **Stashes on the web.** Remote Web and Alas Lite list the repository's stashes under Changes, stash the working tree with a message and untracked files, show a stash's files and diffs, and apply, pop or drop one.
 - **Checkpoints on the web.** Remote Web and Alas Lite list a session's worktree checkpoints under Changes, save one, preview and restore one file by file, delete one, and recover an interrupted restore.
 
 ### 🐛 Fixes
 
+- Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications.
 - **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar.
 
 ## [0.24.14] - 2026-12-02

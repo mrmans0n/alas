@@ -278,6 +278,35 @@ struct WorktreeRowPresentationTests {
         #expect(result?.sessionID == "stack-session")
     }
 
+    /// A peer row words its host's shepherds as a local row words its own:
+    /// a live stack wins over a request, and finished ones say nothing.
+    @Test func peerShepherdNoteWordsTheHostsShepherdsAsALocalRow() {
+        func entry(_ badge: ShepherdBadgeState) -> HostSessionShepherd.StackEntry {
+            .init(position: 0, number: "#1", title: "", badge: badge.rawValue, phaseLine: "")
+        }
+        func stack(_ badge: ShepherdBadgeState, entries: [ShepherdBadgeState]) -> HostSessionShepherd {
+            var shepherd = HostSessionShepherd(badge: badge.rawValue, number: nil, tooltip: "stack")
+            shepherd.detail = .init(
+                provider: "GitHub", requestLabel: "PR", fixAttempts: 0, fixAttemptBudget: 0,
+                stackEntries: entries.map(entry)
+            )
+            return shepherd
+        }
+        let request = HostSessionShepherd(badge: ShepherdBadgeState.attention.rawValue, number: "#7", tooltip: "pr")
+        let merged = HostSessionShepherd(badge: ShepherdBadgeState.merged.rawValue, number: "#8", tooltip: "done")
+
+        let stackNote = WorktreeRowPresentation.shepherdNote(host: [
+            (sessionID: "b:pr", shepherd: request),
+            (sessionID: "b:stack", shepherd: stack(.waiting, entries: [.merged, .waiting, .waiting])),
+        ])
+        #expect(stackNote == .init(
+            number: "3 PRs", note: "1 merged", isLoud: false, tooltip: "stack", sessionID: "b:stack", replacesStackChip: true
+        ))
+        #expect(WorktreeRowPresentation.shepherdNote(host: [(sessionID: "b:done", shepherd: merged), (sessionID: "b:pr", shepherd: request)])
+            == .init(number: "#7", note: "needs you", isLoud: true, tooltip: "pr", sessionID: "b:pr", replacesStackChip: false))
+        #expect(WorktreeRowPresentation.shepherdNote(host: [(sessionID: "b:done", shepherd: merged)]) == nil)
+    }
+
     /// The note reads the shepherd's last gate, so it says what its controls say.
     @Test func passingMergeGateReadsReadyToMerge() {
         let pr = WorktreeRowPresentation.shepherdNote(

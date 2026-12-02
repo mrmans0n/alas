@@ -38,16 +38,19 @@ struct WorkspaceDefinitionDialogModelTests {
         #expect(model.saveTitle == "Save for Future Checkouts")
     }
 
-    @Test func keepsOrderedMembershipWhenMovingMembers() {
-        let one = project(id: "one", name: "One", path: "/repos/one")
-        let two = project(id: "two", name: "Two", path: "/repos/two")
-        var model = WorkspaceDefinitionDialogModel(name: "Release", executionLocation: .local, projects: [one, two])
-        _ = model.add(project: one)
-        _ = model.add(project: two)
+    @Test(arguments: [
+        ("three", "one", ["three", "one", "two"]),
+        ("one", "three", ["two", "three", "one"]),
+        ("one", "missing", ["one", "two", "three"]),
+    ])
+    func movesMemberToTheTargetsPlace(moving: String, target: String, expected: [String]) {
+        let projects = ["one", "two", "three"].map { project(id: $0, name: $0, path: "/repos/\($0)") }
+        var model = WorkspaceDefinitionDialogModel(name: "Release", executionLocation: .local, projects: projects)
+        projects.forEach { model.add(project: $0) }
 
-        model.moveMember(from: 1, to: 0)
+        model.moveMember(projectID: moving, to: target)
 
-        #expect(model.members.map(\.projectID) == ["two", "one"])
+        #expect(model.members.map(\.projectID) == expected)
     }
 
     @Test @MainActor func typedPlacementRetainsLegacyProjectProjection() {
