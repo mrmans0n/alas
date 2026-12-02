@@ -6,23 +6,28 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.14] - 2026-12-02
+
 ### ✨ Features
 
-- **Claude's Artifact tool.** Claude sessions now start with Claude Code's own Artifact tool on and its browser auto-open off, unless `CLAUDE_CODE_ARTIFACT` or `CLAUDE_CODE_ARTIFACT_AUTO_OPEN` is already set. Claude is told to keep using Alas artifacts and to use its Artifact tool, which publishes to claude.ai, only when you ask for a link to share.
-- **Artifacts on iPhone, the web and paired Macs.** An artifact card in a session transcript now opens the artifact on iPhone, in the web client and in a paired Mac's transcript when the host supports it: HTML in the visual-aid sandbox, Markdown rendered, images as images, and anything else by title and size. Versions over 4 MiB ask you to open them on the Mac. A full HTML document without styles of its own now reads in the theme's text color everywhere.
-- **Artifacts on Machines.** Agents and terminals on a Machine or an SSH Workspace Checkout get `$ALAS_ARTIFACTS_DIR` and can publish artifacts like local ones, up to 512 KiB a version. The Artifacts rail lists a Machine's folder when it is shown and after each publish, with a Refresh button, and supports Keep and Delete there too.
-- **Project Linux VM bases.** Project Settings › Worktree VMs now has **Customize Linux base…**, which works like the macOS one. Set up an Ubuntu draft VM, save it, and new Linux worktree VMs and Reset from scratch clone it without running the playbook. Alas powers the draft off itself before saving, clearing its machine ID and SSH host keys so clones don't share them. An agent that asks for a Linux VM in a worktree without one gets a clone of the saved base.
-- **Playbooks for worktree VMs.** New macOS and Linux worktree VMs and project bases are provisioned with `.alas/vm/macos.yml` and `.alas/vm/linux.yml`, Ansible playbooks Alas runs inside the VM with a pinned Python and ansible-core. The VM tab shows the current task and log, and runs can last up to two hours. `.alas/vm-setup.sh` and the guest setup script in project settings are no longer run; project settings shows your old script so you can move it.
-- **Sign-in steps for worktree VMs.** `vmSignIn` in `.alas/config.json` lists what a person has to do in each new VM, such as `gh auth login`. Alas checks each step after the clean point and on every start, notifies you, and lists what's left in the VM tab. Agents see it in `vm_status`.
-- **Update a host from the web.** A headless host installed with Homebrew or the Linux tarball can now be updated from the web client and Alas Lite: open the server's **⋯** menu in Settings and choose **Update host**. The menu also shows the host's alas-host version.
+- **Artifacts across clients and Machines.** Artifact cards now open on iPhone, the web and paired Macs, while agents and terminals on Machines or SSH Workspace Checkouts can publish, browse, keep and delete artifacts too ([#2867](https://github.com/mrmans0n/alas/pull/2867), [#2872](https://github.com/mrmans0n/alas/pull/2872)).
+- **Claude's Artifact tool.** Claude sessions now enable Claude Code's shareable Artifact tools without opening the browser automatically, while keeping Alas artifacts as the default for local work ([#2868](https://github.com/mrmans0n/alas/pull/2868)).
+- **Project Linux VM bases and Ansible playbooks.** Projects can save reusable Linux VM bases, provision macOS and Linux worktree VMs with per-guest Ansible playbooks, and declare sign-in steps that Alas checks after setup and on every start ([#2877](https://github.com/mrmans0n/alas/pull/2877), [#2881](https://github.com/mrmans0n/alas/pull/2881)).
+- **Update a host from the web.** Remote Web and Alas Lite can show and update the connected `alas-host`; Linux updates reuse a process-wide network session so consecutive downloads do not crash the host, and restored sessions report missing adapters again after reconnecting ([#2882](https://github.com/mrmans0n/alas/pull/2882)).
+- **Peer workspace parity.** Peer workspaces open diffs, files, file history and reviews as persistent tabs, show behind and upstream counts, badge Agent activity, and expose failed-worktree errors ([#2860](https://github.com/mrmans0n/alas/pull/2860), [#2874](https://github.com/mrmans0n/alas/pull/2874), [#2878](https://github.com/mrmans0n/alas/pull/2878), [#2879](https://github.com/mrmans0n/alas/pull/2879), [#2880](https://github.com/mrmans0n/alas/pull/2880)).
+- **Curated agent models.** Pin, reorder and hide models per agent across composer, reviewer and schedule pickers, while preserving hidden models used by saved automation ([#2875](https://github.com/mrmans0n/alas/pull/2875)).
+- **Smoother remote setup.** The web client explains an empty host and can install a missing managed adapter, while the Mac pairing dialog fills a valid link from the clipboard ([#2865](https://github.com/mrmans0n/alas/pull/2865), [#2871](https://github.com/mrmans0n/alas/pull/2871)).
+- **Native Alas Lite window chrome.** Alas Lite places its window controls in the web client's top bar and keeps the application menu available from Alt ([#2870](https://github.com/mrmans0n/alas/pull/2870)).
 
 ### 🐛 Fixes
 
-- **Former Workspaces keep their identity.** Deleting a Workspace now records it on the surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts instead of being split per checkout.
-- **Readable artifacts on their own background.** A full HTML document that paints its own background but sets no text color now gets dark or light text that reads on it, instead of the theme's, on the Mac, iPhone and the web.
-- **Linux hosts update without crashing.** A Linux alas-host no longer aborts while downloading its update. Every HTTP fetch it made opened and tore down its own connection pool, and Linux's networking crashed when the next fetch started during that teardown.
-- **A missing adapter is reported after a restart.** A session whose agent adapter isn't installed now says so as soon as the phone or web client opens it, after a host restart or reconnect too, instead of only once a prompt fails.
-- **Folder projects stay out of git.** Starting a session or terminal in a folder project no longer adds `.alas/artifacts/` to the `info/exclude` of a repository at its root.
+- **Former Workspaces keep their identity.** Deleting a Workspace now records it on surviving checkouts, so their kept artifacts stay with the Workspace's other kept artifacts ([#2869](https://github.com/mrmans0n/alas/pull/2869)).
+- **Readable artifacts and clean folder projects.** Full HTML artifacts choose readable text on their own backgrounds, and starting a session or terminal in a folder project no longer changes a repository's `info/exclude` ([#2876](https://github.com/mrmans0n/alas/pull/2876)).
+
+### 🏗️ Internal
+
+- Socket test fixtures now report the failing operation and endpoint when a listener or client connection cannot be created ([#2873](https://github.com/mrmans0n/alas/pull/2873)).
+- Updated the Python `cryptography` dependency to v51 ([#2883](https://github.com/mrmans0n/alas/pull/2883)).
 
 ## [0.24.13] - 2026-12-01
 

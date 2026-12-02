@@ -1,0 +1,15 @@
+{
+  "version": "0.24.14",
+  "headline": {
+    "title": "Artifacts Everywhere",
+    "body": "Open artifacts on iPhone, the web, and paired Macs, and publish them from Machines and SSH Workspace Checkouts."
+  },
+  "also": [
+    {
+      "title": "Project Linux VM Bases"
+    },
+    {
+      "title": "Update a Host from the Web"
+    }
+  ]
+}
