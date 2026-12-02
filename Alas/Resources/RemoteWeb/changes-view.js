@@ -80,7 +80,14 @@ function formatSummary(state) {
   const ref = state && state.comparisonRef;
   const commitCount = ((state && state.commits) || []).length;
   const commits = commitCount ? " · " + commitCount + (state && state.commitsTruncated ? "+" : "") + (commitCount === 1 ? " commit" : " commits") : "";
-  return (ref ? "vs " + ref + " · " : "") + totals + commits;
+  return (ref ? "vs " + ref + " · " : "") + totals + commits + upstreamSummary(state && state.upstream);
+}
+
+// The branch against its remote-tracking ref as last fetched: " · ↑2 ↓1 origin/main", or nothing without one.
+function upstreamSummary(upstream) {
+  if (!upstream || typeof upstream.ref !== "string" || !upstream.ref) return "";
+  const counts = [upstream.ahead > 0 ? "↑" + upstream.ahead : "", upstream.behind > 0 ? "↓" + upstream.behind : ""].filter(Boolean);
+  return " · " + (counts.length ? counts.join(" ") + " " + upstream.ref : "up to date with " + upstream.ref);
 }
 
 function diffRows(hunks) {
