@@ -56,7 +56,9 @@ public struct ShepherdPresentation: Equatable, Sendable {
         record: ShepherdRecord?,
         request: ReviewRequest?,
         mergeGatePasses: Bool,
-        review: ShipReviewLine? = nil
+        review: ShipReviewLine? = nil,
+        heldSince: Date? = nil,
+        now: Date = Date()
     ) -> ShepherdPresentation {
         guard let record else {
             let line = "not shepherded"
@@ -67,7 +69,7 @@ public struct ShepherdPresentation: Equatable, Sendable {
             return ShepherdPresentation(badge: .unshepherded, number: number, tooltip: "\(number) · \(line)", phaseLine: line)
         }
         let (badge, line) = reviewState(record: record, review: review)
-            ?? state(record: record, request: request, mergeGatePasses: mergeGatePasses)
+            ?? state(record: record, request: request, mergeGatePasses: mergeGatePasses, heldSince: heldSince, now: now)
         let number = "\(record.id.providerKind.reviewRequestNumberPrefix)\(record.id.requestNumber)"
         return ShepherdPresentation(badge: badge, number: number, tooltip: "\(number) · \(line)", phaseLine: line)
     }
@@ -86,7 +88,9 @@ public struct ShepherdPresentation: Equatable, Sendable {
     private static func state(
         record: ShepherdRecord,
         request: ReviewRequest?,
-        mergeGatePasses: Bool
+        mergeGatePasses: Bool,
+        heldSince: Date?,
+        now: Date
     ) -> (ShepherdBadgeState, String) {
         if !record.phase.isTerminal, !record.phase.isResumable,
            let line = bindDeliveryLine(record.pendingBindDelivery) { return (.waiting, line) }
@@ -108,15 +112,70 @@ public struct ShepherdPresentation: Equatable, Sendable {
         }
         if mergeGatePasses { return (.ready, "ready to merge") }
         guard let request else { return (.waiting, "watching") }
-        if request.checks.contains(where: { $0.bucket == .pending }) { return (.waiting, "checks running") }
         let problems = ShepherdPolicy.problems(in: request, handled: record.handledThreadRevisions ?? [])
-        guard !problems.isEmpty else { return (.waiting, "watching") }
         let what = summary(
             hasConflict: problems.hasConflict,
             checkNames: problems.failingChecks.map(\.name),
             threadCount: problems.threads.count
         )
-        return record.autoFix ? (.waiting, "needs a fix: \(what)") : (.attention, "auto-fix off: \(what)")
+        // Held feedback outranks running checks: CI must not hide a thread
+        // the agent hasn't seen.
+        if record.autoFix, let heldSince, !problems.isEmpty {
+            let held = now.timeIntervalSince(heldSince)
+            let line = "held \(Int(held / 60)) min: session busy, \(what) not sent yet"
+            return (held >= ShepherdPolicy.heldNotifyAfter ? .attention : .waiting, line)
+        }
+        if request.checks.contains(where: { $0.bucket == .pending }) { return (.waiting, "checks running") }
+        guard !problems.isEmpty else { return (.waiting, "watching") }
+        guard record.autoFix else { return (.attention, "auto-fix off: \(what)") }
+        return (.waiting, "needs a fix: \(what)")
+    }
+
+    /// What one poll decided, for the popover's activity list; nil when the
+    /// poll has nothing to tell (watching a clean request, a fix turn still
+    /// running). The same state gives the same line, so the list can skip
+    /// repeats.
+    public static func activityLine(
+        before: ShepherdRecord,
+        decision: ShepherdDecision,
+        request: ReviewRequest?
+    ) -> String? {
+        let record = decision.record
+        func waiting() -> String {
+            guard let request else { return "feedback" }
+            let problems = ShepherdPolicy.problems(in: request, handled: record.handledThreadRevisions ?? [])
+            return summary(
+                hasConflict: problems.hasConflict,
+                checkNames: problems.failingChecks.map(\.name),
+                threadCount: problems.threads.count
+            )
+        }
+        switch decision.action {
+        case .dispatchFix(let fix):
+            let what = summary(
+                hasConflict: fix.hasConflict, checkNames: fix.failingChecks.map(\.name), threadCount: fix.threads.count
+            )
+            return "sent a fix turn (attempt \(record.fixAttempts) of \(record.fixAttemptBudget)): \(what)"
+        case .merge: return "merging"
+        case .notifyReady: return "ready to merge"
+        case .finish(let outcome): return outcome.rawValue
+        case .escalate(let reason): return "needs attention: \(text(for: reason))"
+        case .wait: break
+        }
+        switch decision.hold {
+        case .ownerBusy: return "held: the session is busy, \(waiting()) not sent yet"
+        case .deliveringContext: return "delivering Ship context"
+        case .deliveryRetry(let at): return "couldn't reach the session; retrying at \(retryTime(at))"
+        case .reviewBeforePush: return "fix turn ended; reviewing before the push"
+        case .checksRunning: return "fix turn ended; waiting for checks"
+        case .incompleteData: return "fix turn ended; the provider's answer is incomplete"
+        case .idleGrace(let until): return "fix turn ended with no push or reply; follow-up at \(retryTime(until))"
+        case nil: break
+        }
+        if case .escalated(let reason) = record.phase, before.phase == record.phase {
+            return "needs attention: \(text(for: reason))"
+        }
+        return nil
     }
 
     private static func fixingLine(record: ShepherdRecord, request: ReviewRequest?) -> String {
@@ -429,6 +488,10 @@ public enum ShepherdNotification {
             return (record, nil, "Added to merge queue", "\(reference(record)) \"\(title)\" is in the merge queue.")
         case .closed(let record, let title):
             return (record, nil, "Closed", "\(reference(record)) \"\(title)\" was closed without merging.")
+        case .held(let record, let since, let title):
+            let minutes = max(1, Int(Date().timeIntervalSince(since) / 60))
+            return (record, nil, "Feedback waiting",
+                    "\(reference(record)) \"\(title)\" has feedback the agent hasn't seen: its session has been busy for \(minutes) min.")
         case .escalated(let record, let reason, let title):
             let subject = title.map { "\(reference(record)) \"\($0)\"" } ?? reference(record)
             let cli = record.id.providerKind == .github ? "gh" : "glab"
@@ -497,7 +560,7 @@ public enum ShepherdNotification {
         case .merged(let r, let t): (record, title, origin) = (r, t, .merged)
         case .closed(let r, let t): (record, title, origin) = (r, t, .closed)
         case .queued(let r, let t): (record, title, origin) = (r, t, .queued)
-        case .ready, .escalated: return nil
+        case .ready, .escalated, .held: return nil
         }
         let card = ACPPromptCard(
             origin: origin,

@@ -103,6 +103,8 @@ struct ReviewShepherdTests {
         deliverPrompt: @escaping @MainActor (String, @escaping @MainActor () -> Bool) async -> ReviewShepherd.Delivery,
         rules: @escaping @MainActor () throws -> ShepherdRules = { .none },
         servesWorktree: @escaping @MainActor (String) -> Bool = { _ in true },
+        sessionState: @escaping @MainActor () -> ShepherdSessionState = { .idle },
+        notify: @escaping @MainActor (ReviewShepherd.Event) -> Void = { _ in },
         now: @escaping @MainActor () -> Date = { F.now }
     ) -> ReviewShepherd {
         let local = ReviewLoopLocalState(
@@ -127,15 +129,50 @@ struct ReviewShepherdTests {
                     path: URL(fileURLWithPath: "/tmp/\(worktreeID)"), baseBranch: "main", isEligible: true
                 )
             },
-            sessionState: { _, _ in .idle },
+            sessionState: { _, _ in sessionState() },
             deliverPrompt: { _, _, prompt, isStillWanted in await deliverPrompt(prompt.text, isStillWanted) },
             rules: { _ in try rules() },
-            notify: { _ in },
+            notify: notify,
             refreshPaneIfCached: { _ in },
             archiveWorktreeIfAllowed: { _, _, _ in .declined },
             servesWorktree: servesWorktree
         )
         return shepherd
+    }
+
+    @Test func feedbackHeldByABusySessionNotifiesOnceAfterTheThreshold() async {
+        let request = F.request(threads: [F.trustedThread])
+        var time = F.now
+        var busy = true
+        var held: [Date] = []
+        var fixes = 0
+        let shepherd = makeShepherd(
+            request: request,
+            deliverPrompt: { text, _ in
+                if text.contains("## Review threads") { fixes += 1 }
+                return .delivered
+            },
+            sessionState: { busy ? .busy : .idle },
+            notify: { if case .held(_, let since, _) = $0 { held.append(since) } },
+            now: { time }
+        )
+        let record = await shepherd.bind(
+            sessionID: "session-1", worktreeID: "wt-1", request: request, baseBranch: "main",
+            autoFix: true, autoMerge: false, contextRules: nil
+        )
+        let threshold = ShepherdPolicy.heldNotifyAfter
+        for elapsed in [0, threshold - 1, threshold, threshold + 60] {
+            time = F.now.addingTimeInterval(elapsed)
+            await shepherd.evaluateNow(record.id)
+        }
+        #expect(held == [F.now])
+        #expect(shepherd.heldSince[record.id] == F.now)
+        #expect(fixes == 0)
+
+        busy = false
+        await shepherd.evaluateNow(record.id)
+        #expect(fixes == 1)
+        #expect(shepherd.heldSince[record.id] == nil)
     }
 
     @Test func aRecordInAWorktreeNotServedHereIsLeftAlone() async {
@@ -335,6 +372,8 @@ struct ReviewShepherdTests {
             await shepherd.evaluateNow(record.id)
             #expect(deliveries == expectedDeliveries)
             #expect(shepherd.records[record.id]?.fixAttempts == (deliveries < 3 ? 0 : 1))
+            let sent = shepherd.activity[record.id]?.contains { $0.text.hasPrefix("sent a fix turn") } ?? false
+            #expect(sent == (deliveries == 3 && elapsed == 90))
             #expect(shepherd.records[record.id]?.phase.isResumable == false)
             // Simulate relaunch, including a reload during delivery backoff.
             shepherd = makeShepherd(request: request, store: store, deliverPrompt: deliver, now: { time })

@@ -86,6 +86,18 @@ private let presentationCases: [ShepherdPresentationCase] = [
         #expect(presentation.phaseLine == "checks running")
     }
 
+    @Test("held feedback shows over running checks and turns to attention at the threshold", arguments: [
+        (ShepherdPolicy.heldNotifyAfter - 60, ShepherdBadgeState.waiting, "held 14 min: session busy, 1 review thread not sent yet"),
+        (ShepherdPolicy.heldNotifyAfter, .attention, "held 15 min: session busy, 1 review thread not sent yet"),
+    ])
+    func heldFeedbackPresentation(held: TimeInterval, badge: ShepherdBadgeState, line: String) {
+        let presentation = ShepherdPresentation.make(
+            record: F.record(), request: F.request(checks: [F.pending], threads: [F.trustedThread]), mergeGatePasses: false,
+            heldSince: F.now.addingTimeInterval(-held), now: F.now)
+        #expect(presentation.badge == badge)
+        #expect(presentation.phaseLine == line)
+    }
+
     @Test("badge state, number and tooltip follow the record and request", arguments: presentationCases)
     func presentation(_ c: ShepherdPresentationCase) {
         let presentation = ShepherdPresentation.make(record: c.record, request: c.request, mergeGatePasses: c.gate)
