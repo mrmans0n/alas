@@ -20,6 +20,8 @@ function initialState() {
     recovery: { sessions: false, worktrees: false },
     createdWorktreeId: null,
     selectedWorktreeId: null,
+    // The repository's worktree-create hook the host wants approved, { event, text, hash }, until it's answered.
+    repoHook: null,
   };
 }
 
@@ -96,6 +98,7 @@ function snapshotOf(state) {
     error: state.error ? { ...state.error } : null,
     result: copyValue(state.result),
     recovery: { ...state.recovery },
+    repoHook: state.repoHook ? { ...state.repoHook } : null,
   };
 }
 
@@ -271,7 +274,8 @@ function createFlow(sendCommand) {
   function back() {
     if (state.submitting || state.outcomeUnknown) return false;
     if (state.step === "agent") {
-      update({ step: "worktree", error: null });
+      // A pending hook question was about the selection being left; the next create asks about the new one.
+      update({ step: "worktree", error: null, repoHook: null });
       return true;
     }
     if (state.mode === "new") {
@@ -281,7 +285,9 @@ function createFlow(sendCommand) {
     return false;
   }
 
-  function submit() {
+  // `repoHook` is what the user says about the repository's hook: { ask: {} } from a host that asks, then
+  // { approve: { hash } } or { skip: {} } once it has.
+  function submit(repoHook) {
     if (state.submitting) return false;
     if (state.outcomeUnknown && !canRetry(state)) return false;
 
@@ -298,8 +304,10 @@ function createFlow(sendCommand) {
       branch: state.branch,
       agentId: state.agentId,
     };
+    if (repoHook) command.repoHook = copyValue(repoHook);
     update({
       submitting: true,
+      repoHook: null,
       error: null,
       result: null,
       outcomeUnknown: false,
@@ -380,6 +388,13 @@ function createFlow(sendCommand) {
         if (!isUsableSession(message.session)) return false;
         update({ submitting: false, error: null, result: copyValue(message.session) });
         return true;
+      case "worktreeSessionNeedsRepoHookApproval": {
+        if (!state.submitting || state.outcomeUnknown) return false;
+        const hook = message.hook;
+        if (!hook || !hasText(hook.hash) || typeof hook.text !== "string") return false;
+        update({ submitting: false, repoHook: { event: stringValue(hook.event), text: hook.text, hash: hook.hash } });
+        return true;
+      }
       case "worktreeSessionCreationFailed":
         if (!state.submitting || state.outcomeUnknown) return false;
         if (!isCreationFailure(message)) return false;
@@ -401,6 +416,13 @@ function createFlow(sendCommand) {
       default:
         return false;
     }
+  }
+
+  // Creates again with the hook approved (this exact text only) or without running it.
+  function answerRepoHook(approve) {
+    const hook = state.repoHook;
+    if (!hook || state.submitting) return false;
+    return submit(approve ? { approve: { hash: hook.hash } } : { skip: {} });
   }
 
   function subscribe(subscriber) {
@@ -447,6 +469,7 @@ function createFlow(sendCommand) {
     canSubmit: () => canSubmit(state),
     canRetry: () => canRetry(state),
     submit,
+    answerRepoHook,
     disconnect,
     markRecoveryListLoaded,
     reset,

@@ -8,20 +8,44 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
-- **Edit a commit message on the web.** In Remote Web and Alas Lite, an expanded branch commit under Changes has Edit message: the host rewrites it and replays the commits above it, as the Mac's commit editor does.
-- **Edit files on the web.** In Remote Web and Alas Lite, a file of the session's worktree has Edit: save writes it only if nothing else changed it since it was opened, and keeps your text when something did. The Files list adds New file and New folder.
-- **gg mode on the web.** Settings › Projects in Remote Web and Alas Lite sets each project's gg stacks to Auto, On or Off, so a Linux host's worktrees can show their stacks under Changes.
-- **gg stacks on the web.** Remote Web and Alas Lite show a session worktree's gg stack under Changes, with each entry's pull request, CI and approval, and run Sync, Rebase, Continue and Abort, land the stack up to a ready entry, and reorder it.
-- **Commit files on the web.** In Remote Web and Alas Lite, tapping a commit under Changes lists its files, and each file opens the diff the commit made to it.
-- **Stashes on the web.** Remote Web and Alas Lite list the repository's stashes under Changes, stash the working tree with a message and untracked files, show a stash's files and diffs, and apply, pop or drop one.
-- **Checkpoints on the web.** Remote Web and Alas Lite list a session's worktree checkpoints under Changes, save one, preview and restore one file by file, delete one, and recover an interrupted restore.
-- **No project by default.** Start terminals and agent sessions in your home folder from the Mac sidebar. To hide the entry, turn off **Show “No project”** in **Settings → General → Sidebar**.
+- **Edit a commit message on the web.** In Remote Web and Alas Lite, an expanded branch commit under Changes has Edit message: the host rewrites it and replays the commits above it, as the Mac's commit editor does ([#2915](https://github.com/mrmans0n/alas/pull/2915)).
+
+## [0.24.15] - 2026-12-03
+
+### ✨ Features
+
+- **Edit files on the web.** In Remote Web and Alas Lite, a file of the session's worktree has Edit: Save writes it only if nothing else changed it since it was opened, and keeps your text when something did. The Files list adds New file and New folder, and the web asks before closing an editor with unsaved changes, including when you reopen the session that is already open ([#2910](https://github.com/mrmans0n/alas/pull/2910), [#2912](https://github.com/mrmans0n/alas/pull/2912)).
+- **gg stacks on the web.** Remote Web and Alas Lite show a session worktree's gg stack under Changes, with each entry's pull request, CI and approval, and run Sync, Rebase, Continue and Abort, land the stack up to a ready entry, and reorder it ([#2903](https://github.com/mrmans0n/alas/pull/2903)). Settings › Projects sets each project's gg mode to Auto, On or Off on hosts that support it, so a Linux host's worktrees can show their stacks ([#2907](https://github.com/mrmans0n/alas/pull/2907)).
+- **Checkpoints on the web.** Remote Web and Alas Lite list a session's worktree checkpoints under Changes, save one, preview a restore and pick which files it puts back, delete one, and recover an interrupted restore ([#2890](https://github.com/mrmans0n/alas/pull/2890)).
+- **Stashes on the web.** Remote Web and Alas Lite list the repository's stashes under Changes, stash the working tree with a message and untracked files, show a stash's files and diffs, and apply, pop or drop one ([#2894](https://github.com/mrmans0n/alas/pull/2894)).
+- **Commit files on the web.** In Remote Web and Alas Lite, tapping a commit under Changes lists its files, and each file opens the diff the commit made to it ([#2897](https://github.com/mrmans0n/alas/pull/2897)).
+- **Repository hooks from the web.** When a host asks for approval, creating a worktree in Remote Web or Alas Lite shows the repository's worktree-create hook with **Run it and create** and **Create without it**, instead of skipping the hook unasked. An approved script is not asked about again until it changes ([#2913](https://github.com/mrmans0n/alas/pull/2913)).
+- **Peer workspace parity.** For a paired Mac's worktrees, sidebar rows show detached HEADs, Workspace checkout chips and shepherd notes; the Commits header shows the branch's PR/MR chip and CI, and commit rows can copy their SHA and, where the host serves commit details, their message; the tab bar gets the Run Script menu, the run pill and Close Other/All/Left/Right; and the right pane can copy a working-tree file's diff and shows the same toolbar text as a local worktree ([#2896](https://github.com/mrmans0n/alas/pull/2896), [#2900](https://github.com/mrmans0n/alas/pull/2900), [#2905](https://github.com/mrmans0n/alas/pull/2905), [#2911](https://github.com/mrmans0n/alas/pull/2911)).
+- **Default model for new sessions.** Settings › Agents › Models has **New sessions start on**: a new session starts on that model, or on the first pinned one, unless a model was chosen for it explicitly. Forks and `/btw` side sessions keep their source's model, and a model the agent no longer lists is skipped ([#2904](https://github.com/mrmans0n/alas/pull/2904)).
+- **Why a PR shepherd waits.** The PR popover's **Recent activity** says why the shepherd is waiting, such as a busy session, running checks or a pending retry. Review feedback held by a busy session shows how long it has waited, and after 15 minutes the badge asks for attention and one **Feedback waiting** notification goes out. gg stack shepherds don't report this yet ([#2916](https://github.com/mrmans0n/alas/pull/2916)).
+- **No project by default.** The **No project** sidebar entry, for terminals and agent sessions in your home folder, is now on by default and its setting moved out of Debug. To hide it, turn off **Show “No project”** in **Settings → General → Sidebar** ([#2909](https://github.com/mrmans0n/alas/pull/2909)).
+- **Repository checklist for Workspaces.** The Workspace editor lists the repositories at its location as checkboxes, keeps the checked ones in order under Selected, reorders them by dragging, and adds a filter when there are more than five ([#2898](https://github.com/mrmans0n/alas/pull/2898)).
+- **Worktree VM cleanup.** Deleting a worktree removes its VMs from every path, including the CLI, remote clients, Workspace checkouts and worktree cleanup; the delete confirmation can keep them. Settings › Virtual Machines lists VMs left by deleted worktrees with Delete and Delete All…, and cleans up leftovers from interrupted resets separately ([#2891](https://github.com/mrmans0n/alas/pull/2891)).
+- **App permissions in macOS VMs.** A project with a `.alas/vm/macos.yml` playbook can list apps in `.alas/vm/macos.grants` to grant them Accessibility, Screen Recording, Full Disk Access or Input Monitoring in its macOS worktree VMs. The grants are kept in the clean point, the project template and saved bases ([#2895](https://github.com/mrmans0n/alas/pull/2895)).
 
 ### 🐛 Fixes
 
-- **gg Sync and Land on a Linux host.** They never ran and never finished: the host now starts gg's streamed commands so a Linux shell opens their launch gate, and with signals unblocked, so the wrapper sees its child exit and can be stopped.
-- Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications.
-- **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar.
+- **gg Sync and Land on a Linux host.** They never ran and never finished: the host now starts gg's streamed commands so a Linux shell opens their launch gate, and with signals unblocked, so the wrapper sees its child exit and can be stopped ([#2908](https://github.com/mrmans0n/alas/pull/2908)).
+- **Codex MCP tool cards.** With codex-acp 2.13, Codex `visual_show` calls are recognised as visual aids again instead of generic MCP cards, and Codex `session_new` cards link to the child session ([#2906](https://github.com/mrmans0n/alas/pull/2906)).
+- **Worktree create scripts get 10 minutes.** Create scripts for worktrees and Workspace checkout members, local or over SSH, were stopped after 30 seconds, failing Workspace setup or silently cutting regular worktree setup short ([#2901](https://github.com/mrmans0n/alas/pull/2901)).
+- **One row per new worktree behind a symlink.** A worktree created under a symlinked folder, such as the first one of a project whose worktree folder does not exist yet, no longer shows twice in the sidebar ([#2902](https://github.com/mrmans0n/alas/pull/2902)).
+- **Menu commands follow a peer worktree.** While a paired Mac's worktree covers the center pane, New File, Save, Revert, New Worktree, Launch Agent and Run Script act on the host, and commands it can't serve are disabled instead of acting on the hidden local worktree ([#2888](https://github.com/mrmans0n/alas/pull/2888)).
+- **Peer image prompts confirm.** A prompt with an image sent to a paired Mac's session no longer stays pending in the composer and transcript after the host has run it ([#2889](https://github.com/mrmans0n/alas/pull/2889)).
+- **Peer terminals start at the right size.** On a Retina host, terminals that a paired Mac opens in hidden host tabs start with their full grid instead of about half as many columns and rows ([#2893](https://github.com/mrmans0n/alas/pull/2893)).
+- Alas Lite on Linux and the web client now use the macOS Alas icon, including browser tabs, home screens and web notifications ([#2899](https://github.com/mrmans0n/alas/pull/2899)).
+- The Agent Details sheet in Settings is capped in height and scrolls, so its title and buttons stay visible in shorter windows ([#2892](https://github.com/mrmans0n/alas/pull/2892)).
+
+### 🏗️ Internal
+
+- Updated SwiftTerm to 1.99.5 in the iPhone app and pinned Swift Crypto 5.2.0 in AlasCore and the iPhone app ([#2884](https://github.com/mrmans0n/alas/pull/2884), [#2886](https://github.com/mrmans0n/alas/pull/2886)).
+- Updated MLX Swift to 0.33.0, MLX Swift LM to 3.33.0 and swift-transformers to 1.4.0 for on-device models ([#2885](https://github.com/mrmans0n/alas/pull/2885)).
+- Updated Electron to v45.6.0 ([#2887](https://github.com/mrmans0n/alas/pull/2887)).
+- Test source assertions now follow the gg launch-gate change and inspect the whole Files tab function ([#2917](https://github.com/mrmans0n/alas/pull/2917), [#2918](https://github.com/mrmans0n/alas/pull/2918)).
 
 ## [0.24.14] - 2026-12-02
 
