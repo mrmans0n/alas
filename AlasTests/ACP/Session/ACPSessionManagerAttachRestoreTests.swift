@@ -5056,6 +5056,43 @@ struct ACPSessionManagerAttachRestoreTests {
         #expect(try store.loadInitialConfigOptions(sessionId: "local") == params.configOptions)
     }
 
+    @Test("a new session starts on the first pin unless it asked for a model, even one session/new applied", arguments: [
+        (String?.none, "opus"),  // nothing asked: the pin replaces the agent's default
+        ("sonnet", "sonnet"),    // asked and applied at setup: the pin does not override it
+    ])
+    func newSessionStartsOnTheFirstPinUnlessAModelWasAskedFor(requested: String?, expected: String) async throws {
+        let store = try ACPSessionStore(path: tmpStorePath())
+        func setup(sessionId: String, model: String) throws -> Data {
+            try JSONEncoder().encode(ACPSessionNewResult(
+                sessionId: sessionId, availableModels: [], availableModes: [], currentModel: nil,
+                currentMode: nil, promptSuggestions: [], configOptions: [
+                    ACPConfigOption(id: "model", name: "Model", category: "model", currentValue: model,
+                                    options: [.init(id: "opus", name: "Opus"), .init(id: "sonnet", name: "Sonnet")]),
+                ]))
+        }
+        let client = ACPMockClient()
+        client.script(method: "initialize") { _ in
+            try JSONEncoder().encode(ACPInitializeResult(
+                protocolVersion: 1,
+                agentCapabilities: .init(sessionCapabilities: .init(options: .init())),
+                authMethods: []))
+        }
+        client.script(method: "session/options") { _ in try setup(sessionId: "", model: "sonnet") }
+        client.script(method: "session/new") { _ in try setup(sessionId: "remote-new", model: "sonnet") }
+        client.script(method: "session/set_config_option") { _ in Data("{}".utf8) }
+        let manager = manager(store: store, client: client)
+        manager.modelCurationProvider = { _ in AgentModelCuration(pinned: ["opus"]) }
+
+        let session = manager.createSession(agentId: "claude")
+        if let requested { manager.pendingModel[session.id] = requested }
+        await manager.attach(to: session.id, freshlyCreated: true)
+
+        try await waitUntil { session.currentModel == expected && session.agentState == .ready }
+        let switched = client.sent.compactMap { $0.params as? ACPSessionSetConfigOptionParams }
+            .filter { $0.configId == "model" }.map(\.value)
+        #expect(switched == (requested == nil ? [.string("opus")] : []))
+    }
+
     @Test("a delegated child's model and reasoning go with session/new where the agent lists them", arguments: [
         ("high", true),    // listed: sent at setup
         ("ultra", false),  // only another model's level: left for the live session to set

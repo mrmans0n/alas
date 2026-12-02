@@ -39,6 +39,17 @@ public enum ModelCuration: Sendable {
         return ids.map { key(agentID: agentID, modelID: $0) }.filter { seen.insert($0).inserted }
     }
 
+    /// The model a new session starts on: of `ids`, the agent's models now,
+    /// the one matching the default, else the first pin. A key the agent no
+    /// longer lists is skipped; nil, when none match, keeps the agent's own.
+    public static func preferredModelID(ids: [String], agentID: String, curation: AgentModelCuration?) -> String? {
+        guard let curation else { return nil }
+        for preferred in curation.preferredKeys {
+            if let id = ids.first(where: { key(agentID: agentID, modelID: $0) == preferred }) { return id }
+        }
+        return nil
+    }
+
     /// `ids` in the agent's order, arranged by `curation`. Ids that share a
     /// key collapse to the first.
     public static func arrange(

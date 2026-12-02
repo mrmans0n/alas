@@ -213,6 +213,12 @@ public final class ACPSessionManager: ChangeTracking {
     /// The Claude session hooks (normalized JSON) new sessions of an agent
     /// start with, or nil. Captured like `sessionInstructionsProvider`.
     public var sessionHooksProvider: (@MainActor (_ agentId: String) -> String?)?
+    /// An agent's Model Curation, whose default or first pin a new session
+    /// starts on when nothing asked for a model.
+    public var modelCurationProvider: (@MainActor (_ agentId: String) -> AgentModelCuration?)?
+    /// Sessions `createSession` made that have not attached yet: their first
+    /// attach applies the curated model. Forks and `/btw` sessions keep theirs.
+    private var startsOnCuratedModel: Set<ACPSession.ID> = []
     /// Asks the agent's own CLI whether a managed policy disables the
     /// built-in server entry this attach sends, and returns the policy's
     /// source. Nil when the agent allows it or cannot be asked.
@@ -842,7 +848,12 @@ public final class ACPSessionManager: ChangeTracking {
     /// over but `attach` is still in flight, or the session was created by a
     /// surface that chose a model before ever attaching (a schedule). Keyed
     /// by session id. Applied in `attach`, before any queued prompt goes out.
-    public var pendingModel: [ACPSession.ID: String] = [:]
+    /// Any model recorded here was asked for, so the session no longer starts
+    /// on the curated one, even after `session/new` applied it and the
+    /// entry is dropped.
+    public var pendingModel: [ACPSession.ID: String] = [:] {
+        didSet { startsOnCuratedModel.subtract(pendingModel.keys) }
+    }
     public var pendingMode: [ACPSession.ID: String] = [:]
     public private(set) var pendingConfigOptionValues: [ACPSession.ID: [String: ACPConfigValue]] = [:]
     /// The `configOptions` each session's `session/new` carries, once decided.
@@ -2249,6 +2260,7 @@ public final class ACPSessionManager: ChangeTracking {
         }
         unsavedCreations.insert(id)
         awaitingFirstAttach.insert(id)
+        if !isEphemeral { startsOnCuratedModel.insert(id) }
         markSaved(id, once: enqueuePersistenceResult { persistence -> Bool in
             try await persistence.upsertSession(row, preserveBrokerState: true)
             return true
@@ -8990,8 +9002,18 @@ extension ACPSessionManager {
             // with the agent's restored values. Reapply + persist the user's
             // choice before dispatching queued or transcript-recovery prompts.
             let loadedMode = session.currentMode
+            // A new session nobody picked a model for starts on the curated
+            // one, if the agent still lists it. A picked model, even one
+            // `session/new` already applied, removed the session from the set.
+            let curatedModel = startsOnCuratedModel.remove(sessionId).flatMap { _ in
+                ModelCuration.preferredModelID(
+                    ids: session.chipState.models?.options.map(\.id) ?? [],
+                    agentID: session.agentId,
+                    curation: modelCurationProvider?(session.agentId))
+            }
             let modelToRestore = pendingModel.removeValue(forKey: sessionId)
                 ?? (localModelAfterRemoteIdPersist != result.currentModel ? localModelAfterRemoteIdPersist : persistedModel)
+                ?? curatedModel
             if case .configOption(let id) = session.chipState.models?.source,
                let loadedValue = result.configOptions.first(where: { $0.id == id })?.currentStringValue {
                 let shouldPersistLoadedModel = modelToRestore == nil && session.currentModel != loadedValue
