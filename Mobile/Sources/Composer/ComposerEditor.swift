@@ -128,8 +128,12 @@ struct ComposerTextView: UIViewRepresentable {
             case .text(let text):
                 NSAttributedString(string: text, attributes: ComposerTextView.typingAttributes)
             case .chip(let chip):
+                // The text view types with the attributes of the character before
+                // the caret, or of one just deleted, so a chip carries the text's
+                // colour too; with only a font, text typed after it would be black.
                 ChipAttachment.string(parent.rules.model(chip, references: parent.references), draftChip: chip,
                                       references: parent.references, font: ComposerTextView.font)
+                    .withAttributes(ComposerTextView.typingAttributes)
             }
         }
 
@@ -248,6 +252,14 @@ struct ComposerTextView: UIViewRepresentable {
             }
             return found
         }
+    }
+}
+
+private extension NSAttributedString {
+    func withAttributes(_ attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
+        let copy = NSMutableAttributedString(attributedString: self)
+        copy.addAttributes(attributes, range: NSRange(location: 0, length: copy.length))
+        return copy
     }
 }
 
