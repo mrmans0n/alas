@@ -28,7 +28,16 @@ const theme = EditorView.theme({
   ".cm-searchMatch.cm-searchMatch-selected": { backgroundColor: "color-mix(in oklab, var(--mod) 55%, transparent)" },
   ".cm-panels": { backgroundColor: "var(--bg-2)", color: "var(--fg)" },
   ".cm-panels.cm-panels-top": { borderBottom: "0.5px solid var(--line)" },
-  ".cm-panel input, .cm-panel button": { font: "inherit", color: "inherit" },
+  ".cm-panels.cm-panels-bottom": { borderTop: "0.5px solid var(--line)" },
+  ".cm-panel.cm-search": { padding: "6px 8px", fontFamily: "var(--font-ui)", fontSize: "12px" },
+  ".cm-panel .cm-textfield, .cm-panel .cm-button": {
+    font: "inherit", color: "var(--fg)", backgroundColor: "var(--bg-3)", backgroundImage: "none",
+    border: "0.5px solid var(--line-strong)", borderRadius: "6px", padding: "3px 8px",
+  },
+  ".cm-panel .cm-textfield:focus": { outline: "1px solid var(--accent)" },
+  ".cm-panel .cm-button:active": { backgroundColor: "var(--bg-4)" },
+  ".cm-panel label": { color: "var(--fg-muted)" },
+  ".cm-panel button[name=close]": { color: "var(--fg-dim)" },
 });
 
 const highlight = HighlightStyle.define([
