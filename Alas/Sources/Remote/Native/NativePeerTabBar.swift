@@ -55,7 +55,7 @@ struct NativePeerTabBar: View {
             switch tab {
             case .host(.session): canCloseSessions
             case .host(.console): canCloseConsoles
-            case .document, .fileHistory, .review: true
+            case .document, .fileHistory, .review, .commit: true
             }
         }
         TabStrip(
@@ -136,6 +136,10 @@ struct NativePeerTabBar: View {
                             Button("Copy Path") { Self.copy(root.appendingPathComponent(path).path) }
                         }
                         Button("Copy Relative Path") { Self.copy(path) }
+                    }
+                    if case .commit(let sha) = tab {
+                        Divider()
+                        Button("Copy Commit SHA") { Self.copy(sha) }
                     }
                 }
                 .id(tab)
@@ -305,6 +309,8 @@ struct NativePeerTabBar: View {
             TabItem(title: "\((path as NSString).lastPathComponent) History", iconName: "clock.arrow.circlepath")
         case .review(let sessionID):
             TabItem(title: client.reviewTabTitle(sessionID), iconName: "text.badge.checkmark")
+        case .commit(let sha):
+            TabItem(title: client.commitTabTitle(sha), iconName: "commit")
         case .host:
             TabItem(title: "", iconName: "")
         }
@@ -314,7 +320,7 @@ struct NativePeerTabBar: View {
         switch tab {
         case .document(let document): document.path
         case .fileHistory(let path): path
-        case .host, .review: nil
+        case .host, .review, .commit: nil
         }
     }
 

@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Drop a file or a hunk from a commit on the web.** In Remote Web and Alas Lite, an expanded branch commit's files have Drop…, and its diff has Drop hunk… on each hunk: after you confirm, the host rewrites the commit and replays the ones above it, as the Mac's commit editor does.
 - **Open files follow the host on the web.** In Remote Web and Alas Lite, a file open from a Linux host's worktree shows its new text when it changes on the host. With unsaved edits, the editor keeps them and says the file changed.
 - **Upstream and file history on the web.** In Remote Web and Alas Lite, the Changes summary shows the branch against its upstream as last fetched (↑ ahead, ↓ behind), and an open file has History: the commits that touched it, each opening that commit's diff of the file ([#2914](https://github.com/mrmans0n/alas/pull/2914)).
 - **Edit a commit message on the web.** In Remote Web and Alas Lite, an expanded branch commit under Changes has Edit message: the host rewrites it and replays the commits above it, as the Mac's commit editor does ([#2915](https://github.com/mrmans0n/alas/pull/2915)).

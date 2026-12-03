@@ -45,6 +45,8 @@ struct NativePeerChangesView: View {
     let commitFiles: [String: NativePeerWorkspace.Load<NativePeerWorkspace.CommitFiles>]
     let onLoadCommitFiles: (String) -> Void
     let onOpen: (NativePeerWorkspace.Document) -> Void
+    /// Opens a commit as a center tab; nil leaves Open Commit out of a commit row.
+    var onOpenCommit: ((RemoteCommit) -> Void)? = nil
     /// Nil leaves File History out of, or disabled in, a file row's menu.
     var onFileHistory: ((ChangedFile) -> Void)? = nil
     /// Copies a working-tree file's diff from the host; nil hides Copy Diff.
@@ -314,6 +316,10 @@ struct NativePeerChangesView: View {
     @ViewBuilder
     private func commitMenu(_ commit: RemoteCommit) -> some View {
         if let sha = commit.sha {
+            if let onOpenCommit {
+                Button("Open Commit") { onOpenCommit(commit) }
+                Divider()
+            }
             if let git {
                 if let onEditCommit = git.onEditCommit {
                     Button("Edit Commit…") { onEditCommit(commit) }
