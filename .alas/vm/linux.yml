@@ -1,0 +1,341 @@
+# Provisions a Linux worktree VM for developing Alas Lite: the latest released alas-host
+# and Alas Lite, a Swift toolchain, and two scripts that run the worktree's code. See
+# README "Worktree VMs" and docs/headless-host.md "On a Linux desktop".
+#
+# In a worktree VM, as a person or an agent through vm_run:
+#   alas-lite-dev --pair   the first time: starts the host, pairs Alas Lite with it and lets
+#                          it open terminals
+#   alas-lite-dev          after editing desktop/ or Alas/Resources/RemoteWeb, which the host
+#                          serves from the worktree
+#   alas-host-dev          after editing Packages/AlasCore: builds alas-host and restarts the
+#                          host on it. A first build outlasts vm_run's 10 minutes; see the script.
+- hosts: localhost
+  vars:
+    release_repo: https://github.com/mrmans0n/alas
+    host_root: "{{ ansible_user_dir }}/.local/opt/alas-host"
+    deb_arch: "{{ {'aarch64': 'arm64', 'x86_64': 'amd64'}[ansible_architecture] }}"
+    # The golden image is arm64, so only the aarch64 toolchain is pinned.
+    swift_version: 6.4.3
+    swift_sha256: 5113532a8a9a915fb492c070270ae56eec9e2519f25f94e4742514320a8276b4
+    swift_root: /opt/swift-{{ swift_version }}
+  tasks:
+    # /releases/latest redirects to /releases/tag/v<version>, as install-alas-host.sh reads it.
+    - name: Find the latest Alas release
+      ansible.builtin.uri:
+        url: "{{ release_repo }}/releases/latest"
+        method: HEAD
+      register: latest_release
+
+    - name: Record the release version
+      ansible.builtin.set_fact:
+        alas_version: "{{ latest_release.url | regex_replace('^.*/tag/v', '') }}"
+
+    # The host links libcurl, SQLite and zlib; Node and npm run the ACP adapters and desktop/.
+    - name: Install alas-host's libraries, Node.js and npm
+      become: true
+      ansible.builtin.apt:
+        name: [libcurl4t64, libsqlite3-0, zlib1g, nodejs, npm, rsync]
+        update_cache: true
+        lock_timeout: 300
+
+    # apt pulls in the Electron libraries the package depends on, which desktop/ needs too.
+    - name: Install Alas Lite
+      become: true
+      ansible.builtin.apt:
+        deb: "{{ release_repo }}/releases/download/v{{ alas_version }}/alas-lite-{{ alas_version }}-{{ deb_arch }}.deb"
+        lock_timeout: 300
+
+    - name: Read the installed alas-host version
+      ansible.builtin.slurp:
+        src: "{{ host_root }}/VERSION"
+      register: installed_host
+      failed_when: false
+
+    # The layout install-alas-host.sh makes, which the host's own Update host relies on.
+    - name: Install alas-host
+      when: (installed_host.content | default('') | b64decode | trim) != alas_version
+      block:
+        - name: Remove the previous alas-host
+          ansible.builtin.file:
+            path: "{{ host_root }}"
+            state: absent
+
+        - name: Create the alas-host directories
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: "0755"
+          loop: ["{{ host_root }}", "{{ ansible_user_dir }}/.local/bin"]
+
+        - name: Unpack alas-host
+          ansible.builtin.unarchive:
+            src: "{{ release_repo }}/releases/download/v{{ alas_version }}/alas-host-{{ alas_version }}-linux-{{ ansible_architecture }}.tar.gz"
+            dest: "{{ host_root }}"
+            remote_src: true
+
+    # Ubuntu's ~/.profile puts ~/.local/bin on PATH once it exists.
+    - name: Link alas-host into ~/.local/bin
+      ansible.builtin.file:
+        src: "{{ host_root }}/alas-host/alas-host"
+        dest: "{{ ansible_user_dir }}/.local/bin/alas-host"
+        state: link
+
+    # Only writes the profile's app.json; the host isn't running.
+    - name: Read the host's reachability
+      ansible.builtin.command: "{{ host_root }}/alas-host/alas-host config get host.reachability"
+      register: reachability
+      changed_when: false
+
+    - name: Serve the host to this VM only
+      ansible.builtin.command: "{{ host_root }}/alas-host/alas-host config set host.reachability loopback"
+      when: reachability.stdout | trim != 'loopback'
+
+    # Ubuntu keeps unprivileged user namespaces from unconfined programs, and the Electron in
+    # desktop/node_modules has no AppArmor profile or setuid sandbox helper, unlike the
+    # installed Alas Lite. Without this it aborts on start.
+    - name: Let a development Electron start its sandbox
+      become: true
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-alas-lite-dev.conf
+        content: "kernel.apparmor_restrict_unprivileged_userns = 0\n"
+        mode: "0644"
+      notify: Apply the user namespace setting
+
+    - name: Install alas-lite-dev
+      become: true
+      ansible.builtin.copy:
+        dest: /usr/local/bin/alas-lite-dev
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Runs Alas Lite from this VM's worktree against this VM's alas-host, which serves the
+          # worktree's web client. It returns once Alas Lite is up, so vm_run can call it.
+          #
+          #   alas-lite-dev            restart Alas Lite from the worktree's desktop/
+          #   alas-lite-dev --pair     the same, with a pairing link from this VM's host
+          #   alas-lite-dev --prepare  copy desktop/ and install its packages only
+          #
+          # Alas Lite's output goes to ~/.cache/alas-lite-dev.log.
+          set -eu
+          mode="${1:-}"
+          case "$mode" in
+            "" | --pair | --prepare) ;;
+            *) echo "usage: alas-lite-dev [--pair | --prepare]" >&2; exit 2 ;;
+          esac
+          src=/mnt/alas/worktree/desktop
+          cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+          dst="$cache/alas-lite-dev"
+          log="$cache/alas-lite-dev.log"
+          electron="$dst/node_modules/electron/dist/electron"
+          profile="${XDG_CONFIG_HOME:-$HOME/.config}/alas-lite"
+          host="$HOME/.local/bin/alas-host"
+
+          # The worktree share is read-only, so desktop/ runs from a copy.
+          [ -d "$src" ] || { echo "error: $src is missing; only worktree VMs share the worktree" >&2; exit 1; }
+          mkdir -p "$dst"
+          rsync -a --delete --exclude node_modules --exclude dist "$src/" "$dst/"
+          cd "$dst"
+          if ! cmp -s package-lock.json node_modules/.alas-lite-dev-lock; then
+            npm ci --no-audit --no-fund
+            cp package-lock.json node_modules/.alas-lite-dev-lock
+          fi
+          [ "$mode" != --prepare ] || exit 0
+
+          # Started here, not in the playbook, so each VM's host makes its own server id.
+          systemctl --user is-active --quiet alas-host.service || "$host" install-agent >/dev/null
+          link=""
+          if [ "$mode" = --pair ]; then
+            i=0
+            while [ -z "$link" ] && [ "$i" -lt 30 ]; do
+              link=$("$host" pair 2>/dev/null | sed -n 2p) || link=""
+              [ -n "$link" ] || sleep 1
+              i=$((i + 1))
+            done
+            [ -n "$link" ] || { echo "error: alas-host pair gave no link; see ~/.local/share/Alas/alas-host.log" >&2; exit 1; }
+            paired=$("$host" browsers list | wc -l)
+          fi
+
+          # One Alas Lite at a time: the installed one and this share a profile and its lock.
+          pkill -x alas-lite 2>/dev/null || true
+          pkill -f "^$electron" 2>/dev/null || true
+          i=0
+          while { pgrep -x alas-lite || pgrep -f "^$electron"; } >/dev/null && [ "$i" -lt 50 ]; do
+            sleep 0.1
+            i=$((i + 1))
+          done
+          # The service worker serves cached files until their ?v= changes; start from the files.
+          rm -rf "$profile/Service Worker" "$profile/Cache" "$profile/Code Cache"
+
+          # vm_run's shell isn't in the desktop session.
+          export DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+          export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
+          # Exposes the page to AT-SPI, which computer_inspect reads.
+          export ACCESSIBILITY_ENABLED=1
+          setsid nohup "$electron" "$dst" --force-renderer-accessibility ${link:+"$link"} </dev/null >"$log" 2>&1 &
+          sleep 2
+          if ! kill -0 $! 2>/dev/null; then
+            tail -n 20 "$log" >&2
+            exit 1
+          fi
+
+          if [ "$mode" = --pair ]; then
+            # Alas Lite pairs as "Chrome on Linux", the web client's name for Electron. Wait for its
+            # entry (a re-pair replaces the old one and keeps its setting, so none may come), then
+            # let every browser here open terminals: this host serves only this VM.
+            i=0
+            while [ "$("$host" browsers list | wc -l)" -le "$paired" ] && [ "$i" -lt 30 ]; do
+              sleep 1
+              i=$((i + 1))
+            done
+            for id in $("$host" browsers list | awk '/terminals: off$/ { print $1 }'); do
+              "$host" browsers terminals "$id" on >/dev/null
+            done
+          fi
+          echo "Alas Lite is running from $dst; its log is $log"
+
+    # The host reads its web client from disk on every request, so edits on the Mac show on
+    # the next load. Without the worktree share (a project base) it serves its own.
+    - name: Serve the worktree's web client
+      block:
+        - name: Create the alas-host unit's drop-in directory
+          ansible.builtin.file:
+            path: "{{ ansible_user_dir }}/.config/systemd/user/alas-host.service.d"
+            state: directory
+            mode: "0755"
+
+        - name: Point alas-host at the worktree's web client
+          ansible.builtin.copy:
+            dest: "{{ ansible_user_dir }}/.config/systemd/user/alas-host.service.d/worktree-web.conf"
+            content: |
+              [Service]
+              Environment=ALAS_REMOTE_WEB_DIR=/mnt/alas/worktree/Alas/Resources/RemoteWeb
+            mode: "0644"
+
+    # Downloads Electron now, so the template carries it and the first alas-lite-dev is quick.
+    - name: Install desktop/'s packages
+      ansible.builtin.command: /usr/local/bin/alas-lite-dev --prepare
+      when: alas_worktree_dir is defined
+      changed_when: true
+
+    # A pinned release from swift.org, for alas-host-dev. CI builds the host with swift:6.4.
+    - name: Install the Swift toolchain's dependencies
+      become: true
+      ansible.builtin.apt:
+        name: [binutils, binutils-gold, gnupg2, libc6-dev, libcurl4-openssl-dev, libedit2, libgcc-15-dev,
+               libncurses-dev, libpython3-dev, libsqlite3-dev, libstdc++-15-dev, libxml2-dev, libz3-dev,
+               pkg-config, tzdata, unzip, zip, zlib1g-dev]
+        lock_timeout: 300
+
+    - name: Check for Swift {{ swift_version }}
+      ansible.builtin.stat:
+        path: "{{ swift_root }}/usr/bin/swift"
+      register: swift_installed
+
+    - name: Install Swift
+      become: true
+      block:
+        - name: Download Swift {{ swift_version }}
+          ansible.builtin.get_url:
+            url: "https://download.swift.org/swift-{{ swift_version }}-release/ubuntu2604-aarch64/swift-{{ swift_version }}-RELEASE/swift-{{ swift_version }}-RELEASE-ubuntu26.04-aarch64.tar.gz"
+            dest: /var/tmp/swift.tar.gz
+            checksum: "sha256:{{ swift_sha256 }}"
+            mode: "0644"
+          when: not swift_installed.stat.exists
+
+        - name: Create the Swift directory
+          ansible.builtin.file:
+            path: "{{ swift_root }}"
+            state: directory
+            mode: "0755"
+
+        - name: Unpack Swift
+          ansible.builtin.unarchive:
+            src: /var/tmp/swift.tar.gz
+            dest: "{{ swift_root }}"
+            remote_src: true
+            extra_opts: [--strip-components=1]
+          when: not swift_installed.stat.exists
+
+        # The tarball would otherwise end up in every clone.
+        - name: Remove the Swift download
+          ansible.builtin.file:
+            path: /var/tmp/swift.tar.gz
+            state: absent
+
+        - name: Link /opt/swift to Swift {{ swift_version }}
+          ansible.builtin.file:
+            src: "{{ swift_root }}"
+            dest: /opt/swift
+            state: link
+
+        - name: Put Swift on the login shell PATH
+          ansible.builtin.copy:
+            dest: /etc/profile.d/swift.sh
+            content: "PATH=/opt/swift/usr/bin:$PATH\n"
+            mode: "0644"
+
+    - name: Install alas-host-dev
+      become: true
+      ansible.builtin.copy:
+        dest: /usr/local/bin/alas-host-dev
+        mode: "0755"
+        content: |
+          #!/bin/sh
+          # Builds alas-host from this VM's worktree and restarts the host on it, in place of the
+          # release binary; the release's zmx and alas CLI stay beside it. A build from scratch
+          # outlasts vm_run's 10 minutes: start it as
+          #   nohup alas-host-dev >~/.cache/alas-host-dev.log 2>&1 &
+          # and wait for the log to end with "serving" or "error".
+          #
+          #   alas-host-dev            build Packages/AlasCore's alas-host and run the host on it
+          #   alas-host-dev --build    build only
+          #   alas-host-dev --release  run the host on the release binary again
+          set -eu
+          mode="${1:-}"
+          case "$mode" in
+            "" | --build | --release) ;;
+            *) echo "usage: alas-host-dev [--build | --release]" >&2; exit 2 ;;
+          esac
+          src=/mnt/alas/worktree/Packages/AlasCore
+          pkg="${XDG_CACHE_HOME:-$HOME/.cache}/alas-host-dev"
+          bin="$HOME/.local/opt/alas-host/alas-host/alas-host"
+          swift=/opt/swift/usr/bin/swift
+
+          if [ "$mode" = --release ]; then
+            [ -e "$bin.release" ] || { echo "The host already runs the release."; exit 0; }
+            mv "$bin.release" "$bin"
+          else
+            [ -d "$src" ] || { echo "error: $src is missing; only worktree VMs share the worktree" >&2; exit 1; }
+            # The share is read-only; build a copy, keeping its .build between runs.
+            mkdir -p "$pkg"
+            rsync -a --delete --exclude .build --exclude .swiftpm "$src/" "$pkg/"
+            # The largest sources take several GB each to compile.
+            jobs=2
+            [ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -ge 8000000 ] || jobs=1
+            "$swift" build --package-path "$pkg" --product alas-host -j "$jobs"
+            [ "$mode" != --build ] || exit 0
+            built="$("$swift" build --package-path "$pkg" --show-bin-path)/alas-host"
+            [ -e "$bin.release" ] || cp "$bin" "$bin.release"
+            install -m 0755 "$built" "$bin"
+          fi
+
+          systemctl --user restart alas-host.service 2>/dev/null || "$HOME/.local/bin/alas-host" install-agent >/dev/null
+          # Any HTTP answer on the default port (host.port) means it serves again.
+          i=0
+          until curl -sS -o /dev/null http://127.0.0.1:8765/ 2>/dev/null; do
+            [ "$i" -lt 60 ] || { echo "error: the host isn't serving; see ~/.local/share/Alas/alas-host.log" >&2; exit 1; }
+            sleep 1
+            i=$((i + 1))
+          done
+          echo "alas-host from $src is serving"
+
+    # Builds the dependencies now, so the template carries them and later builds are incremental.
+    - name: Build alas-host from the worktree
+      ansible.builtin.command: /usr/local/bin/alas-host-dev --build
+      when: alas_worktree_dir is defined
+      changed_when: true
+
+  handlers:
+    - name: Apply the user namespace setting
+      become: true
+      ansible.builtin.command: sysctl -p /etc/sysctl.d/60-alas-lite-dev.conf
