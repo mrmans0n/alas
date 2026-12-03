@@ -299,8 +299,8 @@ extension AlasCoreContext {
     }
 
     /// Files the round's findings in its review session, attributed to the
-    /// reviewer; resolves the earlier findings it reports fixed (all of this
-    /// push's, on a clean result); stores the verdict.
+    /// reviewer; resolves the earlier agent findings it reports fixed (all
+    /// of this push's, on a clean result); stores the verdict.
     private func fileShipReviewRound(_ filing: ShipReviewer.Filing) throws -> ReviewSessionID {
         let target = filing.target
         var saved: ReviewSessionRecord?
@@ -315,43 +315,14 @@ extension AlasCoreContext {
         guard let saved else {
             throw failure ?? PRShepherdCLIError(message: "could not open the review session")
         }
-        let now = Date()
-        let reviewer = ReviewDraftCommentAuthor.agent(name: filing.reviewerLabel)
-        for (commentID, finding) in zip(filing.findingIDs, filing.result.findings) {
-            let anchor: ReviewDraftCommentAnchor = switch finding.anchor {
-            case .line(let start, let end): .line(side: .new, startLine: start, endLine: end == start ? nil : end, selectedText: nil)
-            case .file: .file
-            }
-            try reviewDrafts.save(ReviewDraftComment(
-                id: commentID,
-                sessionID: target.draftSessionID,
-                fileID: DiffReviewFileID(namespace: "range", path: finding.path),
-                path: finding.path,
-                anchor: anchor,
-                bodyMarkdown: finding.body,
-                state: .active,
-                createdAt: now,
-                updatedAt: now,
-                author: reviewer
-            ))
-        }
-        let fixed = Set(filing.result.resolvedIDs)
-        for sessionID in filing.earlierRoundSessionIDs {
-            guard let comments = try? shipReviewComments(sessionID) else { continue }
-            for var comment in comments where comment.isActive && (filing.result.isClean || fixed.contains(comment.id)) {
-                comment.state = .resolved
-                comment.resolvedBy = reviewer
-                comment.updatedAt = now
-                try reviewDrafts.save(comment)
-            }
-        }
-        try reviewSessions.save(saved.markedReviewed(
-            verdict: filing.result.verdict,
-            summary: filing.result.summary,
-            now: now
-        ))
+        let earlier = filing.earlierRoundSessionIDs.compactMap { try? reviewSessions.load(id: $0) }
+        let filed = try CodeReviewFiling.file(
+            filing.result, findingIDs: filing.findingIDs, reviewerLabel: filing.reviewerLabel,
+            into: saved, namespace: .fixed("range"), earlierSessions: earlier, marksReviewed: true,
+            drafts: reviewDrafts, sessions: reviewSessions, now: Date()
+        )
         reviewCommentsDidChange()
-        return saved.id
+        return filed.id
     }
 
     /// Pushes a head that passed through `pr_create`'s publish path, which
