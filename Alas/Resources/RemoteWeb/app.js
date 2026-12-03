@@ -657,6 +657,8 @@ function handle(msg) {
         }
         // It no longer shows the text it read, so a file put back as it was is read again.
         if (fileEdit.path === msg.path) fileEdit.version = null;
+        // As for a read that worked: not into a closed view, nor over History (Back to file reads it again).
+        if ($("file-view").classList.contains("hidden") || fileHistoryOpen) break;
         $("file-view-body").innerHTML = "";
         $("file-view-body").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, msg.byteSize)));
       }
@@ -3804,7 +3806,13 @@ async function followOpenFile(path) {
   state.path = path;
   if (!(await subscribeToHostFileEvents()) || fileFollow !== state || state.key !== key) return;
   const result = await hostRequest({ followFile: { worktree: target.worktree, path } });
-  if (fileFollow !== state || state.key !== key) return;
+  if (fileFollow !== state) return;   // a connection since then: this one's follows went with the old one
+  if (state.key !== key) {
+    // Closed while the follow was on its way: an unfollow sent then could reach the host first and
+    // remove nothing, so take it back now. (The same file opened again since keeps `key` and lands below.)
+    if (!hostFailure(result)) hostRequest({ unfollowFile: { worktree: target.worktree, path } });
+    return;
+  }
   if (hostFailure(result)) { state.key = null; return; }
   // The watch starts from the file as it is now, so a change since the first read sends no event: read
   // it once more. An open editor keeps its text (`renderFileContents` skips it), and History reads it on Back.
