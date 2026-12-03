@@ -12,9 +12,24 @@
   <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <title>Alas</title>
-  <link rel="stylesheet" href="/style.css?v=101" />
+  <link rel="stylesheet" href="/style.css?v=102" />
 </head>
 <body>
+  <div id="side-head" class="desk-only">
+    <button id="side-search" class="pane-toggle" type="button" aria-label="Search repos and worktrees" title="Search repos and worktrees" aria-pressed="false">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4"/><path d="M10 10l3 3"/></svg>
+    </button>
+    <button id="side-new" class="pane-toggle" type="button" aria-label="New session" title="New session">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>
+    </button>
+    <button id="side-collapse" class="pane-toggle" type="button" aria-label="Hide sidebar" title="Hide sidebar (Ctrl+B)">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg>
+    </button>
+  </div>
+  <div id="panel-head" class="desk-only">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-6 2-6 4"/></svg>
+    <span id="panel-branch"></span>
+  </div>
   <header id="bar">
     <button id="toggle-side" class="pane-toggle desk-only" type="button" aria-label="Toggle sidebar" title="Toggle sidebar (Ctrl+B)">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M6 3v10"/></svg>
@@ -46,16 +61,16 @@
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7.5a5 5 0 0 1 5-5h1a5 5 0 0 1 0 10H5l-2.5 2z"/></svg>
       <span>Chat</span>
     </button>
-    <button id="tab-changes" class="tab" role="tab" type="button" aria-selected="false">
+    <button id="tab-changes" class="tab" role="tab" type="button" aria-selected="false" title="Changes">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13V5.5M4 5.5L2 7.5M4 5.5L6 7.5M12 3v7.5M12 10.5l2-2M12 10.5l-2-2"/></svg>
       <span>Changes</span>
       <span id="tab-changes-count" class="tab-count hidden"></span>
     </button>
-    <button id="tab-files" class="tab" role="tab" type="button" aria-selected="false">
+    <button id="tab-files" class="tab" role="tab" type="button" aria-selected="false" title="Files">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5a1 1 0 011-1h3.5l1.5 1.5h5a1 1 0 011 1V12a1 1 0 01-1 1H3a1 1 0 01-1-1z"/></svg>
       <span>Files</span>
     </button>
-    <button id="tab-terminal" class="tab hidden" role="tab" type="button" aria-selected="false">
+    <button id="tab-terminal" class="tab hidden" role="tab" type="button" aria-selected="false" title="Terminal">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM4.5 6.5l2 1.5-2 1.5M8 10h3"/></svg>
       <span>Terminal</span>
     </button>
@@ -404,7 +419,7 @@
   <script src="/artifacts.js?v=1"></script>
   <script src="/peer-console.js?v=1"></script>
   <script src="/terminals.js?v=10"></script>
-  <script src="/app.js?v=202"></script>
+  <script src="/app.js?v=203"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

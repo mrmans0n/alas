@@ -4339,6 +4339,21 @@ function togglePane(key) {
 applyPanes();
 $("toggle-side").addEventListener("click", () => togglePane("sideCollapsed"));
 $("toggle-panel").addEventListener("click", () => togglePane("panelCollapsed"));
+// The wide sidebar's own toolbar, as on the Mac: search, new session, hide.
+$("side-collapse").addEventListener("click", () => togglePane("sideCollapsed"));
+$("side-new").addEventListener("click", showCreateSheet);
+$("side-search").addEventListener("click", () => {
+  const open = !document.body.classList.contains("side-search");
+  document.body.classList.toggle("side-search", open);
+  $("side-search").setAttribute("aria-pressed", String(open));
+  if (open) { showRepos(); $("repo-search-input").focus(); return; }
+  // Closing drops the query and the filter, which a hidden field would otherwise keep applying.
+  $("repo-search-input").value = "";
+  repoSearchQuery = "";
+  $("repo-filters").querySelector('[data-filter="all"]').click();
+});
+// The panel's icon rail stays visible while the panel is folded; picking a tab unfolds it.
+$("detail-tabs").addEventListener("click", () => { if (wideLayout.matches && paneState.panelCollapsed) togglePane("panelCollapsed"); });
 document.addEventListener("keydown", event => {
   if (!wideLayout.matches || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.key.toLowerCase() !== "b") return;
   event.preventDefault();
@@ -4374,7 +4389,7 @@ function renderCenterTabs() {
   const strip = $("center-tabs");
   strip.innerHTML = "";
   const top = detailStack[detailStack.length - 1];
-  const tabs = [["chat", "Chat", null]];
+  const tabs = [["chat", (currentSession && sessionTitles.get(currentSession)) || "Chat", null]];
   if (top) tabs.push(["document", top.path.split("/").pop(), () => closeDetailLevel()]);
   if (terminalTitle) tabs.push(["terminal", terminalTitle, () => terminals.closeView()]);
   for (const [id, label, close] of tabs) {
@@ -4755,12 +4770,14 @@ $("gate-pair").onclick = () => {
 
 function setDetailTitle(sessionId) {
   $("detail-title").textContent = sessionTitles.get(sessionId) || "Session";
+  renderCenterTabs();
 }
 
 function setDetailSubtitle(sessionId) {
   const summary = listedSessions.get(sessionId);
   const branch = summary && summary.worktree ? summary.worktree.branch : null;
   const streamState = lastStreamingState === "idle" ? "idle" : "streaming";
+  $("panel-branch").textContent = branch || "";
   const el2 = $("detail-subtitle");
   el2.innerHTML = "";
   el2.classList.toggle("streaming", streamState === "streaming");
