@@ -1598,9 +1598,13 @@ final class AppState {
         isSearchOpen = false
     }
 
-    /// Opens a search result from a peer worktree's host.
-    func openPeerSearchResult(relativePath: String) {
-        _ = nativePeerSessions?.openDocumentTab(.file(path: relativePath))
+    /// Opens a search result from a peer worktree's host, at its match for a content hit.
+    func openPeerSearchResult(relativePath: String, revealLine: Int? = nil, revealCharacter: Int? = nil) {
+        if let revealLine {
+            nativePeerSessions?.openHostFile(relativePath, revealLine: revealLine, character: revealCharacter ?? 0)
+        } else {
+            _ = nativePeerSessions?.openDocumentTab(.file(path: relativePath))
+        }
     }
 
     func toggleRepoSelectorOverlay() {

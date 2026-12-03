@@ -131,7 +131,8 @@ struct FileSearchDialog: View {
 
     private func openContent(_ hit: ContentSearchHit) {
         if isPeerSearch {
-            appState.openPeerSearchResult(relativePath: hit.relativePath)
+            appState.openPeerSearchResult(
+                relativePath: hit.relativePath, revealLine: hit.revealLine, revealCharacter: hit.revealCharacter)
             close()
             return
         }

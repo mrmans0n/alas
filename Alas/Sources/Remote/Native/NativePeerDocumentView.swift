@@ -661,15 +661,16 @@ struct NativePeerHostFileView: View {
 
     private var editor: some View {
         let worktree = file.worktree.snapshot.worktree
+        let reveal = client.hostFileReveal.flatMap { $0.path == file.path ? $0 : nil }
         return EditorTabView(
             worktree: worktree,
             worktreePath: URL(fileURLWithPath: worktree.path.path),
             relativePath: file.path,
             worktreeId: file.editorWorktreeID,
             tabId: file.tabID,
-            revealLine: nil,
-            revealCharacter: nil,
-            revealRevision: nil,
+            revealLine: reveal?.line,
+            revealCharacter: reveal?.character,
+            revealRevision: reveal?.revision,
             appState: state,
             externalAbsolutePath: nil,
             peerHostFile: true,

@@ -56,6 +56,7 @@ extension AlasCoreContext {
         )
         var matches: [HostContentMatch] = []
         var files: Set<String> = []
+        var consumed = 0
         do {
             for try await hit in stream {
                 // A hit in a new file past the file cap is dropped but still
@@ -67,7 +68,8 @@ extension AlasCoreContext {
                         snippet: hit.snippet, matchStart: hit.matchCharRange?.lowerBound, matchEnd: hit.matchCharRange?.upperBound
                     ))
                 }
-                if matches.count >= Self.searchMaxContentHits { break }
+                consumed += 1
+                if consumed >= Self.searchMaxContentHits { break }
             }
             return (matches, nil)
         } catch ContentSearcher.SearchError.rgNotFound {
