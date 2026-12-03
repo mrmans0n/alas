@@ -655,6 +655,8 @@ function handle(msg) {
           renderFileEditor();
           break;
         }
+        // It no longer shows the text it read, so a file put back as it was is read again.
+        if (fileEdit.path === msg.path) fileEdit.version = null;
         $("file-view-body").innerHTML = "";
         $("file-view-body").append(el("p", "placeholder-card", fileAccessMessage(msg.reason, msg.byteSize)));
       }
