@@ -9,12 +9,24 @@ public struct CodeReviewSubject: Equatable, Sendable {
         case worktree(headSHA: String)
         /// The working tree, uncommitted and untracked files included.
         case workingTree
+        /// The index: staged content, which the working tree may have moved
+        /// past. Read from a checkout of an index snapshot.
+        case index
         /// A commit the worktree is not at.
         case commit(String)
+
+        /// The worktree's own files are not the reviewed revision.
+        public var isElsewhere: Bool {
+            switch self {
+            case .index, .commit: true
+            case .worktree, .workingTree: false
+            }
+        }
     }
 
-    /// The unified diff the prompt carries and findings are checked against.
-    public var rawDiff: String
+    /// The diff the prompt carries and findings are checked against; local
+    /// changes "all" keeps staged and unstaged as sections, as the tab does.
+    public var diff: CodeReviewDiff
     /// Compared with a later read to tell a stale result: a head SHA, a
     /// snapshot tree, or a hash of a working tree diff.
     public var revision: String
@@ -23,8 +35,8 @@ public struct CodeReviewSubject: Equatable, Sendable {
     public var code: Code
     public var namespace: CodeReviewFileNamespace
 
-    public init(rawDiff: String, revision: String, description: String, code: Code, namespace: CodeReviewFileNamespace) {
-        self.rawDiff = rawDiff
+    public init(diff: CodeReviewDiff, revision: String, description: String, code: Code, namespace: CodeReviewFileNamespace) {
+        self.diff = diff
         self.revision = revision
         self.description = description
         self.code = code

@@ -120,10 +120,21 @@ public enum CodeReviewPromptBuilder {
 
         let split = input.diff.included(cap: CodeReviewPromptInput.diffCap)
         var diffSection = ["## Diff"]
-        if !split.included.isEmpty {
-            let patches = split.included.map(\.patch).joined(separator: "\n")
+        // A diff with sections (staged and unstaged changes) keeps them apart:
+        // one path can change in both, and a finding names the one it means.
+        var groups: [(name: String?, files: [CodeReviewDiff.File])] = []
+        for file in split.included {
+            if let last = groups.indices.last, groups[last].name == file.section {
+                groups[last].files.append(file)
+            } else {
+                groups.append((file.section, [file]))
+            }
+        }
+        for group in groups {
+            let patches = group.files.map(\.patch).joined(separator: "\n")
             let fence = ShepherdPromptBuilder.fence(for: patches)
-            diffSection.append("\(fence)diff\n\(patches)\n\(fence)")
+            let block = "\(fence)diff\n\(patches)\n\(fence)"
+            diffSection.append(group.name.map { "Section `\($0)`:\n\n\(block)" } ?? block)
         }
         if !split.omitted.isEmpty {
             diffSection.append(
@@ -133,7 +144,7 @@ public enum CodeReviewPromptBuilder {
         }
         sections.append(diffSection.joined(separator: "\n\n"))
 
-        sections.append("## Output\n\n" + outputFormat(input.purpose))
+        sections.append("## Output\n\n" + outputFormat(input.purpose, sectioned: input.diff.hasSections))
         return sections.joined(separator: "\n\n")
     }
 
@@ -144,18 +155,21 @@ public enum CodeReviewPromptBuilder {
          "resolved": ["<earlier finding id>"]}
         """
 
-    private static func outputFormat(_ purpose: CodeReviewPromptInput.Purpose) -> String {
+    private static func outputFormat(_ purpose: CodeReviewPromptInput.Purpose, sectioned: Bool) -> String {
         let fence = ShepherdPromptBuilder.fence(for: outputSchema)
         let blocking = switch purpose {
         case .beforePush: "before pushing"
         case .review: "before this change merges"
         }
+        let sectionRule = sectioned
+            ? "\nGive each finding a \"section\" naming the diff section its line is in."
+            : ""
         return """
             End your reply with exactly one JSON block in this shape and nothing after it:
             \(fence)json
             \(outputSchema)
             \(fence)
-            Use "approve" when nothing needs fixing, "request_changes" when any finding must be fixed \(blocking), and "comment" for optional suggestions only.
+            Use "approve" when nothing needs fixing, "request_changes" when any finding must be fixed \(blocking), and "comment" for optional suggestions only.\(sectionRule)
             """
     }
 

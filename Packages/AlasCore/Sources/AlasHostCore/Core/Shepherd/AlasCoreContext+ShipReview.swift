@@ -274,7 +274,7 @@ extension AlasCoreContext {
         let earlier = filing.earlierRoundSessionIDs.compactMap { try? reviewSessions.load(id: $0) }
         let filed = try CodeReviewFiling.file(
             filing.result, findingIDs: filing.findingIDs, reviewerLabel: filing.reviewerLabel,
-            into: saved, namespace: .fixed("range"), earlierSessions: earlier, marksReviewed: true,
+            into: saved, namespace: .fixed("range"), earlierSessions: earlier, mode: .shipRound,
             drafts: reviewDrafts, sessions: reviewSessions, now: Date()
         )
         reviewCommentsDidChange()

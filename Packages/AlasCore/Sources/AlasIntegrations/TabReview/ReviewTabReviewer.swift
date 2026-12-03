@@ -330,8 +330,8 @@ public final class ReviewTabReviewer {
         }
         let agentComments = effects.comments(record.sessionID).filter(\.effectiveAuthor.isAgent)
         let round = (record.rounds.last?.number ?? 0) + 1
-        let diff = CodeReviewDiff(rawDiff: subject.rawDiff)
-        let readsElsewhere: Bool = if case .commit = subject.code { context.isRemote } else { false }
+        let diff = subject.diff
+        let readsElsewhere = context.isRemote && subject.code.isElsewhere
         let prompt = CodeReviewPromptBuilder.build(CodeReviewPromptInput(
             globalPrompt: effects.settings().prompt,
             instructions: instructions,

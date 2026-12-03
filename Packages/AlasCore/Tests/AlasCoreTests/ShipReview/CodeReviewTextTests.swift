@@ -168,6 +168,34 @@ import AlasModel
         #expect(!result.isClean)
     }
 
+    /// One path changed in both sections, at different lines.
+    private static let sectionedDiff = CodeReviewDiff(sections: [
+        ("staged", "diff --git a/A.swift b/A.swift\n--- a/A.swift\n+++ b/A.swift\n@@ -1,1 +1,2 @@\n a\n+staged\n"),
+        ("unstaged", "diff --git a/A.swift b/A.swift\n--- a/A.swift\n+++ b/A.swift\n@@ -8,1 +8,2 @@\n h\n+unstaged\n"),
+    ])
+
+    @Test(arguments: [
+        (#"{"path":"A.swift","line":2,"body":"b","section":"staged"}"#, "staged"),
+        (#"{"path":"A.swift","line":9,"body":"b","section":"unstaged"}"#, "unstaged"),
+        // No section named: the section whose hunk covers the line.
+        (#"{"path":"A.swift","line":9,"body":"b"}"#, "unstaged"),
+    ])
+    func parserKeepsTheSectionAFindingIsIn(finding: String, section: String) throws {
+        let message = #"{"verdict":"comment","summary":"S","findings":["# + finding + "]}"
+        let result = try CodeReviewResultParser.parse(message, diff: Self.sectionedDiff).get()
+        #expect(result.findings.map(\.section) == [section])
+    }
+
+    @Test func sectionedDiffsKeepTheirSectionsInThePrompt() {
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: .review, subject: "Uncommitted changes (all). Round 1.",
+            diff: Self.sectionedDiff, earlierFindings: []
+        ))
+        #expect(prompt.contains("Section `staged`:"))
+        #expect(prompt.contains("Section `unstaged`:"))
+        #expect(prompt.contains(#"Give each finding a "section""#))
+    }
+
     @Test("parser failures", arguments: [("no json here", CodeReviewResultParser.Failure.noResult)])
     func parserFailures(_ message: String, expected: CodeReviewResultParser.Failure) {
         #expect(CodeReviewResultParser.parse(message, diff: CodeReviewDiff(rawDiff: "")) == .failure(expected))

@@ -8,6 +8,8 @@ public enum CodeReviewPlacement: Equatable, Sendable {
     case checkout(sha: String)
     /// A checkout of a commit made from the working tree's snapshot.
     case checkoutOfWorkingTree
+    /// A checkout of a commit made from the index.
+    case checkoutOfIndex
     case refused
 
     public static func decide(_ code: CodeReviewSubject.Code, enforcesReadOnly: Bool, isRemote: Bool) -> CodeReviewPlacement {
@@ -22,6 +24,10 @@ public enum CodeReviewPlacement: Equatable, Sendable {
             // The worktree isn't at `sha`: every agent needs a checkout, except
             // on SSH, where an enforced agent judges the diff from the worktree.
             if !isRemote { return .checkout(sha: sha) }
+            return enforcesReadOnly ? .worktree : .refused
+        case .index:
+            // Staged content: the working tree may have moved past it.
+            if !isRemote { return .checkoutOfIndex }
             return enforcesReadOnly ? .worktree : .refused
         }
     }

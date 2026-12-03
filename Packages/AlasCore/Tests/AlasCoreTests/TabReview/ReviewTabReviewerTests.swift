@@ -47,7 +47,7 @@ private final class FakeEffects {
             comments: { _ in self.comments },
             subject: { _, _ in
                 CodeReviewSubject(
-                    rawDiff: diff, revision: self.revision, description: "Uncommitted changes (all).",
+                    diff: CodeReviewDiff(rawDiff: diff), revision: self.revision, description: "Uncommitted changes (all).",
                     code: .workingTree, namespace: .fixed("unstaged")
                 )
             },

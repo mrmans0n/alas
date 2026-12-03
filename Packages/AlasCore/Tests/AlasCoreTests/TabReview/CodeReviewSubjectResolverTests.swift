@@ -40,19 +40,37 @@ struct CodeReviewSubjectResolverTests {
     }
 
     @Test(arguments: [
-        (ReviewDraftLocalChangesScope.all, [".alas/scripts/hello.sh": "unstaged", "staged.txt": "staged", "untracked.txt": "unstaged"]),
-        (.unstaged, [".alas/scripts/hello.sh": "unstaged", "untracked.txt": "unstaged"]),
-        (.staged, ["staged.txt": "staged"]),
+        (ReviewDraftLocalChangesScope.all, ["staged:staged.txt", "unstaged:.alas/scripts/hello.sh", "unstaged:untracked.txt"]),
+        (.unstaged, ["unstaged:.alas/scripts/hello.sh", "unstaged:untracked.txt"]),
+        (.staged, ["staged:staged.txt"]),
     ])
-    func localChangesMatchTheTabsFiles(scope: ReviewDraftLocalChangesScope, expected: [String: String]) async throws {
+    func localChangesMatchTheTabsFiles(scope: ReviewDraftLocalChangesScope, expected: [String]) async throws {
         let repo = try await localChangesRepo()
         let target = ReviewSessionTarget.localChanges(worktreeID: "wt", repositoryPath: repo, scope: scope)
 
         let subject = try await resolver.resolve(target, worktreePath: repo)
 
-        let paths = CodeReviewDiff(rawDiff: subject.rawDiff).files.map(\.path)
-        #expect(Dictionary(uniqueKeysWithValues: paths.map { ($0, subject.namespace.namespace(for: $0)) }) == expected)
-        #expect(subject.code == .workingTree)
+        // "<namespace>:<path>", the draft comment file id a finding on each file gets.
+        let filed = subject.diff.files.map { file in
+            let finding = CodeReviewFinding(path: file.path, anchor: .file, body: "", section: file.section)
+            return "\(subject.namespace.namespace(for: finding)):\(file.path)"
+        }
+        #expect(filed == expected)
+        #expect(subject.code == (scope == .staged ? .index : .workingTree))
+    }
+
+    @Test func allKeepsAStagedChangeTheWorkingTreeUndid() async throws {
+        // The tab shows it in both sections; one HEAD-to-working-tree diff would be empty.
+        let repo = try await repo()
+        let original = try String(contentsOf: repo.appendingPathComponent(".alas/scripts/hello.sh"), encoding: .utf8)
+        try write("#!/bin/sh\necho staged\n", to: ".alas/scripts/hello.sh", in: repo)
+        try await git(["add", "."], in: repo)
+        try write(original, to: ".alas/scripts/hello.sh", in: repo)
+        let target = ReviewSessionTarget.localChanges(worktreeID: "wt", repositoryPath: repo, scope: .all)
+
+        let subject = try await resolver.resolve(target, worktreePath: repo)
+
+        #expect(subject.diff.files.map { "\($0.section ?? ""):\($0.path)" } == ["staged:.alas/scripts/hello.sh", "unstaged:.alas/scripts/hello.sh"])
     }
 
     @Test func workingTreeRevisionMovesWithAnEdit() async throws {
@@ -87,7 +105,7 @@ struct CodeReviewSubjectResolverTests {
         for (target, loaderBase, loaderHead, threeDot, namespace, code) in cases {
             let subject = try await resolver.resolve(target, worktreePath: repo)
             let loaderFiles = try await GitService().rangeChangedFiles(at: repo, base: loaderBase, head: loaderHead, threeDot: threeDot)
-            #expect(CodeReviewDiff(rawDiff: subject.rawDiff).files.map(\.path).sorted() == loaderFiles.map(\.path).sorted())
+            #expect(subject.diff.files.map(\.path).sorted() == loaderFiles.map(\.path).sorted())
             #expect(subject.namespace == .fixed(namespace))
             #expect(subject.code == code)
         }

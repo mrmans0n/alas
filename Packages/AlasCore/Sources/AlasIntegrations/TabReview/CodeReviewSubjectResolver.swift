@@ -30,7 +30,7 @@ public struct CodeReviewSubjectResolver: Sendable {
         case let .commitRange(base, head):
             let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: false)
             return CodeReviewSubject(
-                rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                diff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
                 description: "Commits \(base)..\(head), head \(Self.short(trees.after)).",
                 code: .commit(trees.after), namespace: .fixed("range")
             )
@@ -38,7 +38,7 @@ public struct CodeReviewSubjectResolver: Sendable {
             let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: true)
             let worktreeHead = try? await ShipReviewGit.live.headSHA(path)
             return CodeReviewSubject(
-                rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                diff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
                 description: "Branch \(head) → \(base), head \(Self.short(trees.after)).",
                 code: worktreeHead == trees.after ? .worktree(headSHA: trees.after) : .commit(trees.after),
                 namespace: .fixed("range")
@@ -47,14 +47,14 @@ public struct CodeReviewSubjectResolver: Sendable {
             let current = try await git.workingTreeSnapshot(worktreePath: path)
             let left = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: "HEAD", threeDot: true).before
             return CodeReviewSubject(
-                rawDiff: try await treeDiff(left, current, in: path), revision: current,
+                diff: try await treeDiff(left, current, in: path), revision: current,
                 description: "The branch → \(base), uncommitted changes included.",
                 code: .workingTree, namespace: .fixed("range")
             )
         case let .sinceSnapshot(tree):
             let current = try await git.workingTreeSnapshot(worktreePath: path)
             return CodeReviewSubject(
-                rawDiff: try await treeDiff(tree, current, in: path), revision: current,
+                diff: try await treeDiff(tree, current, in: path), revision: current,
                 description: "Changes to the working tree since an earlier snapshot.",
                 code: .workingTree, namespace: .fixed("range")
             )
@@ -71,7 +71,7 @@ public struct CodeReviewSubjectResolver: Sendable {
                 headSHA = try await ShipReviewGit.live.headSHA(path)
             }
             return CodeReviewSubject(
-                rawDiff: context.diff, revision: headSHA,
+                diff: CodeReviewDiff(rawDiff: context.diff), revision: headSHA,
                 description: "Branch \(head) → \(base), a pull request not opened yet, head \(Self.short(headSHA)).",
                 code: .worktree(headSHA: headSHA), namespace: .fixed("draft-review-request")
             )
@@ -93,7 +93,7 @@ public struct CodeReviewSubjectResolver: Sendable {
                 throw CodeReviewSubjectError("couldn't fetch \(request.displayIdentity): \(detail)")
             }
             return CodeReviewSubject(
-                rawDiff: diff, revision: head,
+                diff: CodeReviewDiff(rawDiff: diff), revision: head,
                 description: "\(request.displayIdentity): \(request.title), head \(Self.short(head)).",
                 code: .commit(head), namespace: .fixed(kind == .github ? "github-pr" : "gitlab-mr")
             )
@@ -119,43 +119,51 @@ public struct CodeReviewSubjectResolver: Sendable {
         // `sha^` on a root commit resolves to the empty tree.
         let trees = try await git.resolvedRangeTrees(worktreePath: path, base: "\(sha)^", head: sha, threeDot: false)
         return CodeReviewSubject(
-            rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+            diff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
             description: "Commit \(Self.short(trees.after)).", code: .commit(trees.after), namespace: .fixed("commit")
         )
     }
 
+    /// The tab shows staged and unstaged changes as separate sections, so
+    /// "all" keeps them apart too: a path can change in both, and a change
+    /// the working tree undid is still staged.
     private func localChanges(
         _ scope: ReviewDraftLocalChangesScope,
         in path: URL,
         description: String
     ) async throws -> CodeReviewSubject {
         let head = try await git.hasHead(worktreePath: path) ? "HEAD" : Self.emptyTree
-        var diff: String
-        var namespace: CodeReviewFileNamespace
-        switch scope {
-        case .staged:
-            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", "--cached", head], in: path)
-            namespace = .fixed("staged")
-        case .unstaged:
-            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C"], in: path)
-            namespace = .fixed("unstaged")
-        case .all:
-            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", head], in: path)
-            let unstaged = try await output(["-c", "core.quotePath=false", "diff", "--name-only", "-z"], in: path)
-            namespace = .localChanges(unstagedPaths: Set(unstaged.split(separator: "\0").map(String.init)))
-        }
+        let staged = scope == .unstaged ? "" : try await output(
+            ["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", "--cached", head], in: path
+        )
+        var unstaged = ""
         if scope != .staged {
+            unstaged = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C"], in: path)
             let untracked = try await output(
                 ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"], in: path
             ).split(separator: "\0").map(String.init)
             for file in untracked.prefix(Self.untrackedFileLimit) {
-                diff += try await untrackedDiff(file, in: path)
-            }
-            if case let .localChanges(paths) = namespace {
-                namespace = .localChanges(unstagedPaths: paths.union(untracked))
+                unstaged += try await untrackedDiff(file, in: path)
             }
         }
-        return CodeReviewSubject(rawDiff: diff, revision: Self.hash(diff), description: description, code: .workingTree, namespace: namespace)
+        let revision = Self.hash("\(staged)\u{0}\(unstaged)")
+        switch scope {
+        case .staged:
+            return CodeReviewSubject(
+                diff: CodeReviewDiff(rawDiff: staged), revision: revision, description: description,
+                code: .index, namespace: .fixed("staged")
+            )
+        case .unstaged:
+            return CodeReviewSubject(
+                diff: CodeReviewDiff(rawDiff: unstaged), revision: revision, description: description,
+                code: .workingTree, namespace: .fixed("unstaged")
+            )
+        case .all:
+            return CodeReviewSubject(
+                diff: CodeReviewDiff(sections: [("staged", staged), ("unstaged", unstaged)]), revision: revision,
+                description: description, code: .workingTree, namespace: .bySection(fallback: "unstaged")
+            )
+        }
     }
 
     // MARK: - Git
@@ -168,8 +176,8 @@ public struct CodeReviewSubjectResolver: Sendable {
     }
 
     /// `git diff -M -C <before> <after>`, as `treeDiffsByFile` runs it.
-    private func treeDiff(_ before: String, _ after: String, in path: URL) async throws -> String {
-        try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", before, after], in: path)
+    private func treeDiff(_ before: String, _ after: String, in path: URL) async throws -> CodeReviewDiff {
+        CodeReviewDiff(rawDiff: try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", before, after], in: path))
     }
 
     /// An untracked file as an added file, as the tab's single-file fallback shows it.

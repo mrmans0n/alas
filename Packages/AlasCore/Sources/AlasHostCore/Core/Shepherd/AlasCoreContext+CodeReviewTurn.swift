@@ -51,8 +51,11 @@ extension AlasCoreContext {
                 // A round stopped while it waited must not touch the checkout a newer round may use.
                 guard !Task.isCancelled else { return .failed(sessionID: nil, reason: "the review was cancelled") }
                 workingDirectory = try await reviewCheckouts.prepare(request.checkoutKey, repository: repository, sha: sha).path
-            case .checkoutOfWorkingTree:
-                let sha = try await Self.workingTreeCommit(in: repository)
+            case .checkoutOfWorkingTree, .checkoutOfIndex:
+                let tree = placement == .checkoutOfIndex
+                    ? try await Self.indexTree(in: repository)
+                    : try await GitService().workingTreeSnapshot(worktreePath: repository)
+                let sha = try await Self.snapshotCommit(of: tree, in: repository)
                 guard !Task.isCancelled else { return .failed(sessionID: nil, reason: "the review was cancelled") }
                 workingDirectory = try await reviewCheckouts.prepare(request.checkoutKey, repository: repository, sha: sha).path
             }
@@ -79,12 +82,17 @@ extension AlasCoreContext {
         }
     }
 
-    /// A dangling commit of the working tree, untracked files included, for
-    /// a scratch checkout. Nothing in the worktree or its refs changes.
-    private static func workingTreeCommit(in repository: URL) async throws -> String {
-        let git = GitService()
-        let tree = try await git.workingTreeSnapshot(worktreePath: repository)
-        let parents = try await git.hasHead(worktreePath: repository) ? ["-p", "HEAD"] : []
+    /// The index as a tree: staged content, whatever the working tree holds.
+    private static func indexTree(in repository: URL) async throws -> String {
+        let result = try await Process.git(["write-tree"], cwd: repository)
+        try GitService.assertSuccess(result, op: "write-tree")
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// A dangling commit of `tree`, for a scratch checkout. Nothing in the
+    /// worktree or its refs changes.
+    private static func snapshotCommit(of tree: String, in repository: URL) async throws -> String {
+        let parents = try await GitService().hasHead(worktreePath: repository) ? ["-p", "HEAD"] : []
         let result = try await Process.git(
             ["-c", "user.name=Alas", "-c", "user.email=alas@localhost", "commit-tree", tree] + parents + ["-m", "Alas review snapshot"],
             cwd: repository

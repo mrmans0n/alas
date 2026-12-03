@@ -45,6 +45,10 @@ struct ReviewTabReviewPresentationTests {
         (.commit("c"), true, false, .checkout(sha: "c")),
         (.commit("c"), true, true, .worktree),
         (.commit("c"), false, true, .refused),
+        // Staged content: even an enforced agent must not read the working tree locally.
+        (.index, true, false, .checkoutOfIndex),
+        (.index, true, true, .worktree),
+        (.index, false, true, .refused),
     ])
     func placement(code: CodeReviewSubject.Code, enforced: Bool, remote: Bool, expected: CodeReviewPlacement) {
         #expect(CodeReviewPlacement.decide(code, enforcesReadOnly: enforced, isRemote: remote) == expected)

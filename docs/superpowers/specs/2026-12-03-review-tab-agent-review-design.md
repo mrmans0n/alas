@@ -206,14 +206,21 @@ primitives, so a run survives the tab closing.
 | draft pull request | `reviewRequestDraftContext(baseRef:).diff`, the text the tab splits | its `headSHA` | `draft-review-request` | the worktree |
 | pull or merge request | the provider's `reviewDiff`, the text the tab shows | `ReviewRequest.headSHA` | `github-pr` / `gitlab-mr` | scratch checkout at the head, fetched as below |
 | local changes: unstaged | `git diff -M -C`, plus `diff --no-index /dev/null <f>` per untracked file (first 200) | hash of the diff text | `unstaged` | working tree |
-| local changes: staged, draft commit | `git diff -M -C --cached <HEAD or empty tree>` | hash of the diff text | `staged` | working tree |
-| local changes: all | `git diff -M -C <HEAD or empty tree>` plus untracked files | hash of the diff text | `unstaged` for paths with unstaged or untracked changes, else `staged` | working tree |
+| local changes: staged, draft commit | `git diff -M -C --cached <HEAD or empty tree>` | hash of the diff text | `staged` | the index (below) |
+| local changes: all | two sections: the staged diff, and the unstaged diff plus untracked files | hash of both diff texts | the section the finding is in | working tree |
 
 Draft comments land inline only when their `fileID` namespace and path match
-a loaded file exactly; otherwise the rail lists them without an anchor. For
-local changes "all", the new side of `HEAD`-vs-working-tree is the
-working tree, which is the new side of the unstaged section, and equals the
-staged section's new side for paths with no unstaged change.
+a loaded file exactly; otherwise the rail lists them without an anchor. Local
+changes "all" keeps staged and unstaged apart, as the tab does: a path can
+change in both, and a staged change the working tree undid still needs
+review. The prompt shows each section under its name, the reviewer names a
+finding's section, and the finding files under that section's namespace.
+
+"The index" means a scratch checkout of `git commit-tree $(git write-tree)`
+for every agent on a local worktree, so a reviewer reads staged content even
+when the working tree has moved past it; on SSH an enforced agent reads the
+worktree with the prompt's note that files may differ, and any other agent
+is refused.
 
 "Working tree" means: an agent whose read-only mode Alas enforces runs in the
 worktree; on a local worktree any other agent runs in a scratch checkout of
@@ -273,10 +280,12 @@ The per-session half of `fileShipReviewRound` becomes a shared helper:
 
 - save each finding as an active draft comment authored by the reviewer,
   with the file namespace of the target;
-- resolve the earlier agent findings named in `resolved`, and on a clean
-  result every earlier agent finding still active. The user's own comments
-  are never resolved by a reviewer. Ship's round sessions hold only the
-  reviewer's comments and replies, so its behavior is unchanged;
+- resolve the earlier agent findings named in `resolved`. Ship also resolves
+  every earlier agent finding on a clean result; a tab does not, because it
+  asks the reviewer to leave still-open findings out, so a clean result says
+  nothing about them. The user's own comments are never resolved by a
+  reviewer. Ship's round sessions hold only the reviewer's comments and
+  replies, so its behavior is unchanged;
 - store the verdict.
 
 Ship marks its round session reviewed, as today. A tab review only sets the

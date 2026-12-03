@@ -63,7 +63,7 @@ extension AlasCoreContext {
                 }
                 try CodeReviewFiling.file(
                     filing.result, findingIDs: filing.findingIDs, reviewerLabel: filing.reviewerLabel,
-                    into: session, namespace: filing.namespace, earlierSessions: [session], marksReviewed: false,
+                    into: session, namespace: filing.namespace, earlierSessions: [session], mode: .reviewTab,
                     drafts: reviewDrafts, sessions: reviewSessions, now: Date()
                 )
                 reviewCommentsDidChange()
