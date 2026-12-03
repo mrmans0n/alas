@@ -3607,8 +3607,11 @@ function renderFileContents(path, text, truncated, version) {
   // A read that lands after its view closed, or while History shows (Back to file reads it again).
   if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden") || fileHistoryOpen) return;
   followOpenFile(path);
-  // A re-read (a reconnect replays it) never takes the text being edited.
-  if (fileEdit.path === path && fileEdit.draft !== null) return;
+  // A re-read (a reconnect replays it) never takes the text being edited, but says when it's no longer its base.
+  if (fileEdit.path === path && fileEdit.draft !== null) {
+    if (version && fileEdit.version && version.contentHash !== fileEdit.version.contentHash) warnDraftOfHostChange();
+    return;
+  }
   const body = $("file-view-body");
   body.innerHTML = "";
   const lines = text.split("\n");
@@ -3856,6 +3859,12 @@ function unfollowOpenFile() {
   fileFollow.key = null;
 }
 
+function warnDraftOfHostChange() {
+  if (fileEdit.error) return;
+  fileEdit.error = "The file changed on the host. Saving now would be refused: copy your changes, then Cancel to see its current text.";
+  $("file-view-body").querySelector(".file-edit-bar")?.after(el("p", "sheet-error", fileEdit.error));
+}
+
 function followedFileChanged(change) {
   const target = fileEditTarget();
   if (!change || !target || target.worktreeId !== change.worktreeID || fileFollow.key !== fileFollowKey(change.worktreeID, change.path)) return;
@@ -3872,10 +3881,7 @@ function followedFileChanged(change) {
   const hash = change.version && change.version.contentHash;
   const unchanged = shown && hash && fileEdit.version && hash === fileEdit.version.contentHash;
   if (shown && fileEdit.draft !== null) {
-    if (!unchanged && !fileEdit.error) {
-      fileEdit.error = "The file changed on the host. Saving now would be refused: copy your changes, then Cancel to see its current text.";
-      $("file-view-body").querySelector(".file-edit-bar")?.after(el("p", "sheet-error", fileEdit.error));
-    }
+    if (!unchanged) warnDraftOfHostChange();
     return;
   }
   if (pending || unchanged || fileHistoryOpen) return;   // History: Back to file reads it again
