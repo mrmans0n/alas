@@ -4434,8 +4434,10 @@ $("panel-resize").addEventListener("pointerdown", event => {
   document.body.classList.add("resizing");
   const move = e => {
     // Keep the chat at least 420px wide and the panel at least 300px.
+    // The icon rail sits between the panel and the window's edge.
     const side = paneState.sideCollapsed ? 0 : $("sessions").offsetWidth || 280;
-    paneState.panelWidth = Math.round(Math.max(300, Math.min(window.innerWidth - side - 420, window.innerWidth - e.clientX)));
+    const rail = $("detail-tabs").offsetWidth;
+    paneState.panelWidth = Math.round(Math.max(300, Math.min(window.innerWidth - side - rail - 420, window.innerWidth - rail - e.clientX)));
     applyPanes();
   };
   const up = () => {
