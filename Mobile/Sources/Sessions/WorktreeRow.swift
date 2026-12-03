@@ -132,7 +132,6 @@ struct WorktreeRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(alignment: .firstTextBaseline) {
                         branchName
-                        machineCapsule
                         Spacer(minLength: 6)
                         if let lead {
                             Text(RepoDisplay.relativeTime(lead.updatedAt))
@@ -143,6 +142,7 @@ struct WorktreeRow: View {
                     if let caption = lead.flatMap(caption) {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    machineLine
                 }
             }
             .padding(.vertical, 2)
@@ -168,7 +168,6 @@ struct WorktreeRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline) {
                     branchName
-                    machineCapsule
                     Spacer(minLength: 6)
                     if let s = entry.summary, s.conflictCount > 0 {
                         Text("\(s.conflictCount) conflict\(s.conflictCount == 1 ? "" : "s")")
@@ -177,6 +176,7 @@ struct WorktreeRow: View {
                     }
                     lineCounts.font(.footnote.monospacedDigit())
                 }
+                machineLine
                 ForEach(shown) { row in sessionRow(row) }
                 if !all, rows.count > Self.collapsedRowLimit {
                     Button(rows.count - Self.collapsedRowLimit == 1 ? "1 more session" : "\(rows.count - Self.collapsedRowLimit) more sessions") { expanded = true }
@@ -239,20 +239,16 @@ struct WorktreeRow: View {
         }
     }
 
-    @ViewBuilder private var machineCapsule: some View {
+    /// Its own quiet line, so the full name fits and the branch keeps the first line.
+    @ViewBuilder private var machineLine: some View {
         if let machine {
-            HStack(spacing: 3) {
-                PeerIconView(icon: machineIcon)
-                Text(machine)
-            }
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(.quaternary, in: Capsule())
-            .layoutPriority(-1)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("on \(machine)")
+            Label { Text(machine) } icon: { PeerIconView(icon: machineIcon) }
+                .labelStyle(.titleAndIcon)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("on \(machine)")
         }
     }
 
