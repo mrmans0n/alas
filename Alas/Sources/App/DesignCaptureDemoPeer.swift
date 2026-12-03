@@ -191,11 +191,11 @@ final class DesignCaptureDemoPeer: FederatedPeerLinks {
                 preferredBase: "main"), from: serverId)
         case .subscribe(let sessionId):
             subscribe(sessionId: sessionId, serverId: serverId)
-        case .listChanges(let sessionId, _):
+        case .listChanges(let sessionId, _, _):
             deliver(changeList(id: sessionId), from: serverId)
-        case .fileDiff(let sessionId, let path, let stage, _):
+        case .fileDiff(let sessionId, let path, let stage, _, _):
             deliver(fileDiff(id: sessionId, path: path, stage: stage), from: serverId)
-        case .listFiles(let sessionId, let path, _, _):
+        case .listFiles(let sessionId, let path, _, _, _):
             deliver(fileTree(id: sessionId, path: path), from: serverId)
         case .readFile(let sessionId, let path):
             deliver(.fileContents(sessionId: sessionId, path: path, text: Self.fileText(path), truncated: false), from: serverId)
@@ -476,8 +476,8 @@ final class DesignCaptureDemoPeer: FederatedPeerLinks {
     private func workspaceReply(id: String, read: HostWorktreeRead) -> RemoteServerMessage {
         switch read {
         case .changes: changeList(id: id)
-        case .fileDiff(let path, let stage, _): fileDiff(id: id, path: path, stage: stage)
-        case .files(let path, _, _): fileTree(id: id, path: path)
+        case .fileDiff(let path, let stage, _, _): fileDiff(id: id, path: path, stage: stage)
+        case .files(let path, _, _, _): fileTree(id: id, path: path)
         case .file(let path): .fileContents(sessionId: id, path: path, text: Self.fileText(path), truncated: false)
         default: .fileUnavailable(sessionId: id, path: "", reason: .unknown, byteSize: nil, message: nil)
         }

@@ -275,7 +275,8 @@ final class FakeRemoteApp: RemoteSessionPresenter, RemoteWorktreeInspecting {
 
     func remoteChangeList(
         sessionId: String,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        base: String?
     ) async -> RemoteChangeListResult {
         changeListRequests.append((sessionId, comparisonMode))
         return changeListResult
@@ -285,7 +286,8 @@ final class FakeRemoteApp: RemoteSessionPresenter, RemoteWorktreeInspecting {
         sessionId: String,
         path: String,
         stage: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        base: String?
     ) async -> RemoteFileDiffResult {
         fileDiffRequests.append((sessionId, path, stage, comparisonMode))
         resumeWaiters(&fileDiffCallWaiters, through: fileDiffRequests.count)
@@ -301,7 +303,8 @@ final class FakeRemoteApp: RemoteSessionPresenter, RemoteWorktreeInspecting {
         sessionId: String,
         path: String?,
         comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
-        includeIgnored: Bool
+        includeIgnored: Bool,
+        base: String?
     ) async -> RemoteFileTreeResult {
         fileTreeRequests.append((sessionId, path, comparisonMode))
         return fileTreeResult

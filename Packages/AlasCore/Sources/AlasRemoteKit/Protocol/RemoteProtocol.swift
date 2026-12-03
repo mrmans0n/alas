@@ -416,15 +416,19 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
     case queueMove(sessionId: String, itemId: String, targetItemId: String)
     /// Moves `itemId` to the front without interrupting a running turn.
     case queuePromote(sessionId: String, itemId: String)
+    /// `base`, on these three reads, compares against that branch in place
+    /// of the host's base branch; see `HostProtocolCapability.changesBaseV1`.
     case listChanges(
         sessionId: String,
-        comparisonMode: ChangesComparisonMode? = nil
+        comparisonMode: ChangesComparisonMode? = nil,
+        base: String? = nil
     )
     case fileDiff(
         sessionId: String,
         path: String,
         stage: String?,
-        comparisonMode: ChangesComparisonMode? = nil
+        comparisonMode: ChangesComparisonMode? = nil,
+        base: String? = nil
     )
     /// `includeIgnored` also lists the nodes git ignores or excludes; see
     /// `HostProtocolCapability.filesIgnoredV1`.
@@ -432,7 +436,8 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
         sessionId: String,
         path: String?,
         comparisonMode: ChangesComparisonMode? = nil,
-        includeIgnored: Bool = false
+        includeIgnored: Bool = false,
+        base: String? = nil
     )
     case listCommitFiles(sessionId: String, sha: String)
     case commitFileDiff(sessionId: String, sha: String, path: String)
@@ -639,7 +644,8 @@ extension RemoteClientMessageOf: Codable {
                 comparisonMode: try c.decodeIfPresent(
                     ChangesComparisonMode.self,
                     forKey: .comparisonMode
-                )
+                ),
+                base: try c.decodeIfPresent(String.self, forKey: .base)
             )
         case "fileDiff":
             self = .fileDiff(
@@ -649,7 +655,8 @@ extension RemoteClientMessageOf: Codable {
                 comparisonMode: try c.decodeIfPresent(
                     ChangesComparisonMode.self,
                     forKey: .comparisonMode
-                )
+                ),
+                base: try c.decodeIfPresent(String.self, forKey: .base)
             )
         case "listFiles":
             self = .listFiles(
@@ -659,7 +666,8 @@ extension RemoteClientMessageOf: Codable {
                     ChangesComparisonMode.self,
                     forKey: .comparisonMode
                 ),
-                includeIgnored: try c.decodeIfPresent(Bool.self, forKey: .includeIgnored) ?? false
+                includeIgnored: try c.decodeIfPresent(Bool.self, forKey: .includeIgnored) ?? false,
+                base: try c.decodeIfPresent(String.self, forKey: .base)
             )
         case "listCommitFiles":
             self = .listCommitFiles(sessionId: try c.decode(String.self, forKey: .sessionId),
@@ -876,23 +884,26 @@ extension RemoteClientMessageOf: Codable {
             try c.encode("queuePromote", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encode(itemId, forKey: .itemId)
-        case .listChanges(let s, let comparisonMode):
+        case .listChanges(let s, let comparisonMode, let base):
             try c.encode("listChanges", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encodeIfPresent(comparisonMode, forKey: .comparisonMode)
-        case .fileDiff(let s, let path, let stage, let comparisonMode):
+            try c.encodeIfPresent(base, forKey: .base)
+        case .fileDiff(let s, let path, let stage, let comparisonMode, let base):
             try c.encode("fileDiff", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encode(path, forKey: .path)
             try c.encodeIfPresent(stage, forKey: .stage)
             try c.encodeIfPresent(comparisonMode, forKey: .comparisonMode)
-        case .listFiles(let s, let path, let comparisonMode, let includeIgnored):
+            try c.encodeIfPresent(base, forKey: .base)
+        case .listFiles(let s, let path, let comparisonMode, let includeIgnored, let base):
             try c.encode("listFiles", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encodeIfPresent(path, forKey: .path)
             try c.encodeIfPresent(comparisonMode, forKey: .comparisonMode)
             // Omitted unless set, so older hosts read the same request.
             if includeIgnored { try c.encode(true, forKey: .includeIgnored) }
+            try c.encodeIfPresent(base, forKey: .base)
         case .listCommitFiles(let s, let sha):
             try c.encode("listCommitFiles", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -977,6 +988,11 @@ extension RemoteClientMessageOf {
         return false
     }
 
+    /// A read against another base answers differently, so it is its own request.
+    private static func dedupKey(_ key: String, base: String?) -> String {
+        base.map { key + "\u{0}base\u{0}" + $0 } ?? key
+    }
+
     /// Dedup key for the read-only file-request verbs, matching
     /// `RemoteSessionGateway`'s own per-verb key shape (kept identical so
     /// the two dedup layers agree on identity). `nil` for every other
@@ -995,23 +1011,27 @@ extension RemoteClientMessageOf {
     /// results to the one already running.
     public var fileRequestDedupKey: String? {
         switch self {
-        case .listChanges(let sessionId, let comparisonMode):
-            if let comparisonMode {
-                return "listChanges\u{0}\(sessionId)\u{0}\(comparisonMode.rawValue)"
+        case .listChanges(let sessionId, let comparisonMode, let base):
+            let key = if let comparisonMode {
+                "listChanges\u{0}\(sessionId)\u{0}\(comparisonMode.rawValue)"
+            } else {
+                "listChanges\u{0}\(sessionId)"
             }
-            return "listChanges\u{0}\(sessionId)"
-        case .fileDiff(let sessionId, let path, let stage, let comparisonMode):
-            if let comparisonMode {
-                return "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")\u{0}\(comparisonMode.rawValue)"
+            return Self.dedupKey(key, base: base)
+        case .fileDiff(let sessionId, let path, let stage, let comparisonMode, let base):
+            let key = if let comparisonMode {
+                "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")\u{0}\(comparisonMode.rawValue)"
+            } else {
+                "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")"
             }
-            return "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")"
-        case .listFiles(let sessionId, let path, let comparisonMode, let includeIgnored):
+            return Self.dedupKey(key, base: base)
+        case .listFiles(let sessionId, let path, let comparisonMode, let includeIgnored, let base):
             let key = if let comparisonMode {
                 "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")\u{0}\(comparisonMode.rawValue)"
             } else {
                 "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")"
             }
-            return includeIgnored ? key + "\u{0}ignored" : key
+            return Self.dedupKey(includeIgnored ? key + "\u{0}ignored" : key, base: base)
         case .listCommitFiles(let sessionId, let sha):
             return "listCommitFiles\u{0}\(sessionId)\u{0}\(sha)"
         case .commitFileDiff(let sessionId, let sha, let path):
@@ -2067,6 +2087,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `searchFiles` and `searchContent`, which a peer's
     /// search dialog asks of the worktree it shows.
     public static let worktreesSearchV1 = "host.worktrees.search.v1"
+    /// Changes, diffs and files compared against a base branch the client
+    /// names (`base`), as the local Changes tab's base picker does.
+    public static let changesBaseV1 = "host.changes.base.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

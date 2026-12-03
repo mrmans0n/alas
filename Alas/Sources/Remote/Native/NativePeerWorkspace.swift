@@ -227,7 +227,7 @@ struct NativePeerWorkspace: Equatable {
     /// The sides an image path's diff `document` compares, from its row in the loaded lists or the
     /// stash file it names; nil for any other document.
     func imageDiffPlan(
-        for document: Document, comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        for document: Document, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String? = nil
     ) -> ImageDiffPlan? {
         var rows: [ChangedFile] = []
         switch (document, changes) {
@@ -237,12 +237,13 @@ struct NativePeerWorkspace: Equatable {
         case (.commitDiff(_, let sha), _):
             if case .loaded(let loaded)? = commitFiles[sha] { rows = loaded.files }
         case (.stashDiff(let file, _), _):
-            return Self.imageDiffPlan(for: document, status: file.status, renameFrom: file.oldPath, comparisonMode: comparisonMode)
+            return Self.imageDiffPlan(
+                for: document, status: file.status, renameFrom: file.oldPath, comparisonMode: comparisonMode, base: base)
         default: break
         }
         let row = rows.first { $0.path == document.path }
         return Self.imageDiffPlan(
-            for: document, status: row?.status ?? "M", renameFrom: row?.renameFrom, comparisonMode: comparisonMode)
+            for: document, status: row?.status ?? "M", renameFrom: row?.renameFrom, comparisonMode: comparisonMode, base: base)
     }
 
     /// The sides an image diff reads, as local's image diffs pick them: unstaged compares the index with
@@ -252,7 +253,7 @@ struct NativePeerWorkspace: Equatable {
     /// its old path.
     static func imageDiffPlan(
         for document: Document, status: String, renameFrom: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String? = nil
     ) -> ImageDiffPlan? {
         guard ImageFileType.isSupported(currentPath: document.path, originalPath: renameFrom) else { return nil }
         let path = document.path
@@ -267,7 +268,7 @@ struct NativePeerWorkspace: Equatable {
             revisions = switch stage {
             case .staged?: (.head, .index)
             case .unstaged?: (.index, nil)
-            case nil: (.base(comparisonMode: comparisonMode), nil)
+            case nil: (.base(comparisonMode: comparisonMode, base: base), nil)
             }
         case .commitDiff(_, let sha):
             resolution = ImageDiffPairResolver.resolveCommit(

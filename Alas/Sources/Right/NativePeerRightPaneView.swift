@@ -71,6 +71,8 @@ struct NativePeerRightPaneView: View {
     @State private var integrateBranch = ""
     /// The git target's project branches for the picker; nil while the host has not answered.
     @State private var integrateBranches: NativePeerNewSession.Branches?
+    /// The host's branches for the Commits header's base selector, read when it opens.
+    @State private var baseBranches: NativePeerNewSession.Branches?
 
     var body: some View {
         // Split so each part type-checks in reasonable time.
@@ -379,6 +381,9 @@ struct NativePeerRightPaneView: View {
                     ref: local.upstreamRemoteName.map { "\($0)/\(local.upstreamBranchName ?? local.branchName)" }
                 )
             }
+            if let gitTarget, client.canPickComparisonBase {
+                baseBranchSelector(gitTarget)
+            }
             if let gitTarget {
                 Menu {
                     // Here as well as in the Working tree header, so a message-only amend
@@ -664,6 +669,36 @@ struct NativePeerRightPaneView: View {
             }
         }
         .padding(scale.space[3])
+    }
+
+    /// Picks the branch the worktree's changes compare against, as the
+    /// local Commits header does; the host reads them again against it.
+    private func baseBranchSelector(_ target: (serverId: String, worktree: PeerHostWorktree)) -> some View {
+        var comparisonRef: String?
+        if case .loaded(let changes) = client.workspace.changes { comparisonRef = changes.comparisonRef }
+        var names: [String] = []
+        var preferredBase: String?
+        if case .loaded(let all, let preferred)? = baseBranches {
+            names = all
+            preferredBase = preferred
+        }
+        return BaseBranchSelector(
+            baseBranch: .constant(client.comparisonBase ?? preferredBase ?? ""),
+            branches: BaseBranchSelector.smartList(branches: names, currentRef: comparisonRef, upstream: nil, recent: []),
+            isLoadingBranches: baseBranches == nil,
+            hasLoadedBranches: baseBranches != nil,
+            currentRef: comparisonRef,
+            onSelect: { client.selectComparisonBase($0) },
+            onOpen: {
+                baseBranches = nil
+                let key = gitTargetKey
+                client.requestBranches(projectId: target.worktree.snapshot.worktree.projectId, serverId: target.serverId) {
+                    // Another worktree owns the selector now.
+                    guard gitTargetKey == key else { return }
+                    baseBranches = $0
+                }
+            }
+        )
     }
 
     private func openIntegratePicker(_ kind: IntegrateKind, on target: (serverId: String, worktree: PeerHostWorktree)) {
@@ -1457,7 +1492,8 @@ struct NativePeerRightPaneView: View {
     private func copyDiff(_ file: ChangedFile, on target: (serverId: String, worktree: PeerHostWorktree)) {
         guard let hosts = client.hosts else { return }
         Task { @MainActor in
-            let read = HostWorktreeRead.fileDiff(path: file.path, stage: file.stage.rawValue, comparisonMode: nil)
+            let read = HostWorktreeRead.fileDiff(
+                path: file.path, stage: file.stage.rawValue, comparisonMode: nil, base: client.comparisonBase)
             switch await hosts.read(read, in: target.worktree, serverId: target.serverId) {
             case .fileDiffResult(_, _, _, let hunks, let truncated, _)?:
                 if truncated {

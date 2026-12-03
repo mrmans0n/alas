@@ -158,12 +158,16 @@ import AlasSessions
 /// them; tests substitute reads they can hold back.
 @_spi(Testing) @MainActor
 public protocol RemoteWorktreeInspecting: AnyObject {
-    func remoteChangeList(sessionId: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteChangeListResult
+    /// `base`, on these three, is the branch to compare against in place of the configured one.
+    func remoteChangeList(
+        sessionId: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
+    ) async -> RemoteChangeListResult
     func remoteFileDiff(
-        sessionId: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        sessionId: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
     ) async -> RemoteFileDiffResult
     func remoteFileTree(
-        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool,
+        base: String?
     ) async -> RemoteFileTreeResult
     func remoteCommitFiles(sessionId: String, sha: String) async -> RemoteCommitFilesResult
     func remoteCommitDiff(sessionId: String, sha: String, path: String) async -> RemoteFileDiffResult
@@ -205,8 +209,8 @@ extension RemoteWorktreeInspecting {
     /// place a read's result becomes its reply, for sessions and worktrees.
     func remoteRead(_ read: HostWorktreeRead, sessionId id: String) async -> RemoteServerMessage {
         switch read {
-        case .changes(let comparisonMode):
-            switch await remoteChangeList(sessionId: id, comparisonMode: comparisonMode) {
+        case .changes(let comparisonMode, let base):
+            switch await remoteChangeList(sessionId: id, comparisonMode: comparisonMode, base: base) {
             case .success(
                 let ref, let available, let files, let staged, let unstaged, let commits, let truncated, let commitsTruncated,
                 let workingTreeTruncated, let operation
@@ -219,8 +223,8 @@ extension RemoteWorktreeInspecting {
             case .failure(let reason, let message):
                 return .changeListFailed(sessionId: id, reason: reason, message: message)
             }
-        case .fileDiff(let path, let stage, let comparisonMode):
-            switch await remoteFileDiff(sessionId: id, path: path, stage: stage, comparisonMode: comparisonMode) {
+        case .fileDiff(let path, let stage, let comparisonMode, let base):
+            switch await remoteFileDiff(sessionId: id, path: path, stage: stage, comparisonMode: comparisonMode, base: base) {
             case .success(let hunks, let truncated, let metadataNote):
                 return .fileDiffResult(
                     sessionId: id, path: path, stage: stage, hunks: hunks, truncated: truncated,
@@ -262,9 +266,9 @@ extension RemoteWorktreeInspecting {
             case .failure(let reason, let message):
                 return .commitDiffFailed(sessionId: id, sha: spec, path: path, reason: reason, message: message)
             }
-        case .files(let path, let comparisonMode, let includeIgnored):
+        case .files(let path, let comparisonMode, let includeIgnored, let base):
             switch await remoteFileTree(
-                sessionId: id, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored ?? false
+                sessionId: id, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored ?? false, base: base
             ) {
             case .success(let nodes, let truncated):
                 return .fileTree(sessionId: id, path: path, nodes: nodes, truncated: truncated)
@@ -308,16 +312,19 @@ extension RemoteWorktreeInspecting {
 public final class NoRemoteWorktreeInspection: RemoteWorktreeInspecting {
     public init() {}
 
-    public func remoteChangeList(sessionId: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteChangeListResult {
+    public func remoteChangeList(
+        sessionId: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
+    ) async -> RemoteChangeListResult {
         .failure(reason: .sessionUnknown, message: nil)
     }
     public func remoteFileDiff(
-        sessionId: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        sessionId: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
     ) async -> RemoteFileDiffResult {
         .failure(reason: .sessionUnknown, message: nil)
     }
     public func remoteFileTree(
-        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool,
+        base: String?
     ) async -> RemoteFileTreeResult {
         .failure(reason: .sessionUnknown, message: nil)
     }

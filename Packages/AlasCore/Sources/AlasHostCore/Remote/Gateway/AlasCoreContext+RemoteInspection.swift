@@ -299,14 +299,30 @@ extension AlasCoreContext {
 
     @_spi(Testing) public func remoteChangeList(
         sessionId: String,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil,
+        base: String? = nil
     ) async -> RemoteChangeListResult {
-        await remoteChangeList(in: remoteWorktreeContext(sessionId: sessionId), comparisonMode: comparisonMode)
+        await remoteChangeList(in: remoteWorktreeContext(sessionId: sessionId), comparisonMode: comparisonMode, base: base)
+    }
+
+    /// The commits ahead of the comparison base: `base` when the client names
+    /// one, as the Changes tab's base picker overrides it, else the configured one.
+    private func comparisonCommits(
+        _ git: GitService, at path: URL, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
+    ) async throws -> (commits: [CommitInfo], comparisonRef: String?) {
+        try await git.commitsAhead(
+            at: path,
+            baseBranch: base ?? environment.configuration().worktrees.baseBranch,
+            resolution: GitService.BaseResolution.forCommits(
+                mode: comparisonMode ?? environment.configuration().changes.comparisonMode,
+                userOverrodeBaseBranch: base != nil
+            ))
     }
 
     private func remoteChangeList(
         in context: RemoteWorktreeContextResult,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        base: String?
     ) async -> RemoteChangeListResult {
         let worktree: Worktree
         switch context {
@@ -325,13 +341,7 @@ extension AlasCoreContext {
         }
         let git = GitService()
         do {
-            let commits = try await git.commitsAhead(
-                at: worktree.path,
-                baseBranch: environment.configuration().worktrees.baseBranch,
-                resolution: GitService.BaseResolution.forCommits(
-                    mode: comparisonMode ?? environment.configuration().changes.comparisonMode,
-                    userOverrodeBaseBranch: false
-                ))
+            let commits = try await comparisonCommits(git, at: worktree.path, comparisonMode: comparisonMode, base: base)
             let statusEntries = try await git.status(worktreePath: worktree.path)
             let changed = try await git.changedFilesAgainstRef(
                 worktreePath: worktree.path, ref: commits.comparisonRef,
@@ -361,17 +371,19 @@ extension AlasCoreContext {
         sessionId: String,
         path: String,
         stage: String? = nil,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil,
+        base: String? = nil
     ) async -> RemoteFileDiffResult {
         await remoteFileDiff(
-            in: remoteWorktreeContext(sessionId: sessionId), path: path, stage: stage, comparisonMode: comparisonMode)
+            in: remoteWorktreeContext(sessionId: sessionId), path: path, stage: stage, comparisonMode: comparisonMode, base: base)
     }
 
     private func remoteFileDiff(
         in context: RemoteWorktreeContextResult,
         path: String,
         stage: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        base: String?
     ) async -> RemoteFileDiffResult {
         let worktree: Worktree
         switch context {
@@ -400,13 +412,7 @@ extension AlasCoreContext {
         // casing a symlink path before ever following it.
         let git = GitService()
         do {
-            let commits = try await git.commitsAhead(
-                at: worktree.path,
-                baseBranch: environment.configuration().worktrees.baseBranch,
-                resolution: GitService.BaseResolution.forCommits(
-                    mode: comparisonMode ?? environment.configuration().changes.comparisonMode,
-                    userOverrodeBaseBranch: false
-                ))
+            let commits = try await comparisonCommits(git, at: worktree.path, comparisonMode: comparisonMode, base: base)
             // Threading `comparisonRef` through lets `isPathIgnored` exempt a
             // path that existed there even though it's since been deleted —
             // otherwise a deleted, gitignore-pattern-matching file's
@@ -632,18 +638,20 @@ extension AlasCoreContext {
         sessionId: String,
         path: String?,
         comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil,
-        includeIgnored: Bool = false
+        includeIgnored: Bool = false,
+        base: String? = nil
     ) async -> RemoteFileTreeResult {
         await remoteFileTree(
             in: remoteWorktreeContext(sessionId: sessionId), path: path, comparisonMode: comparisonMode,
-            includeIgnored: includeIgnored)
+            includeIgnored: includeIgnored, base: base)
     }
 
     private func remoteFileTree(
         in context: RemoteWorktreeContextResult,
         path: String?,
         comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
-        includeIgnored: Bool
+        includeIgnored: Bool,
+        base: String?
     ) async -> RemoteFileTreeResult {
         let worktree: Worktree
         switch context {
@@ -676,13 +684,7 @@ extension AlasCoreContext {
             if isFolder {
                 changedEntries = []
             } else {
-                let commits = try await git.commitsAhead(
-                    at: worktree.path,
-                    baseBranch: environment.configuration().worktrees.baseBranch,
-                    resolution: GitService.BaseResolution.forCommits(
-                        mode: comparisonMode ?? environment.configuration().changes.comparisonMode,
-                        userOverrodeBaseBranch: false
-                    ))
+                let commits = try await comparisonCommits(git, at: worktree.path, comparisonMode: comparisonMode, base: base)
                 changedEntries = try await git.changedFileBadges(
                     worktreePath: worktree.path, ref: commits.comparisonRef)
             }
@@ -911,14 +913,8 @@ extension AlasCoreContext {
                 rev = ""
             case .head:
                 rev = "HEAD"
-            case .base(let comparisonMode):
-                let commits = try await git.commitsAhead(
-                    at: worktree.path,
-                    baseBranch: environment.configuration().worktrees.baseBranch,
-                    resolution: GitService.BaseResolution.forCommits(
-                        mode: comparisonMode ?? environment.configuration().changes.comparisonMode,
-                        userOverrodeBaseBranch: false
-                    ))
+            case .base(let comparisonMode, let base):
+                let commits = try await comparisonCommits(git, at: worktree.path, comparisonMode: comparisonMode, base: base)
                 rev = commits.comparisonRef ?? "HEAD"
             case .commit(let sha), .parent(let sha):
                 guard RemoteWorktreeFileAccess.isCommitSHA(sha) else {
@@ -1135,19 +1131,22 @@ extension AlasCoreContext {
             self.worktree = worktree
         }
 
-        func remoteChangeList(sessionId _: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteChangeListResult {
-            await core.remoteChangeList(in: .found(worktree), comparisonMode: comparisonMode)
+        func remoteChangeList(
+            sessionId _: String, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
+        ) async -> RemoteChangeListResult {
+            await core.remoteChangeList(in: .found(worktree), comparisonMode: comparisonMode, base: base)
         }
         func remoteFileDiff(
-            sessionId _: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+            sessionId _: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String?
         ) async -> RemoteFileDiffResult {
-            await core.remoteFileDiff(in: .found(worktree), path: path, stage: stage, comparisonMode: comparisonMode)
+            await core.remoteFileDiff(in: .found(worktree), path: path, stage: stage, comparisonMode: comparisonMode, base: base)
         }
         func remoteFileTree(
-            sessionId _: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+            sessionId _: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool,
+            base: String?
         ) async -> RemoteFileTreeResult {
             await core.remoteFileTree(
-                in: .found(worktree), path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored)
+                in: .found(worktree), path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored, base: base)
         }
         func remoteCommitFiles(sessionId _: String, sha: String) async -> RemoteCommitFilesResult {
             await core.remoteCommitFiles(in: .found(worktree), sha: sha)

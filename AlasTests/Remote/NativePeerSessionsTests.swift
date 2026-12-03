@@ -1023,6 +1023,35 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
+    /// A picked base branch is read against, for that worktree only: another worktree reads against the
+    /// host's base, and the first one's pick holds when it is selected again.
+    @Test func aPickedBaseBranchIsReadAgainstForItsWorktreeOnly() async throws {
+        let host = try await historyHost()
+        let client = host.client
+        defer { client.stop() }
+        func changesReads() -> [String?] {
+            host.sent.all.compactMap { message in
+                guard case .readWorktree(_, .changes(_, let base)) = message.request else { return nil }
+                return base
+            }
+        }
+        try await eventually("first changes read") { changesReads().count == 1 }
+        // Answered, so the next read is sent rather than queued behind it.
+        let first = try #require(host.sent.all.last { if case .readWorktree(_, .changes) = $0.request { true } else { false } })
+        host.answer(first.id, .changeListFailed(sessionId: host.idle.id, reason: .gitFailed, message: nil))
+        try await eventually("first answer applied") { client.workspace.changes != .loading }
+
+        client.selectComparisonBase("release")
+        try await eventually("read against the pick") { changesReads().last == "release" }
+        #expect(client.comparisonBase == "release")
+        client.selectWorktree(host.otherSelection)
+        try await eventually("other worktree read") { changesReads().count == 3 }
+        #expect(changesReads().last == .some(nil))
+        client.selectWorktree(host.idleSelection)
+        try await eventually("idle read again") { changesReads().count == 4 }
+        #expect(changesReads().last == "release")
+    }
+
     /// Picking the same search hit again reveals it again, though opening its tab clears the last reveal.
     @Test func aHostFileRevealedAgainAtTheSamePositionGetsANewRevision() async throws {
         let host = try await historyHost()
@@ -1332,7 +1361,7 @@ struct NativePeerSessionsTests {
         links.receive(.sessionList(sessions: [row("s")]), from: "B")
         client.select("B:s")
         let rootListings = { links.sent(to: "B").filter {
-            if case .listFiles(_, nil, _, _) = $0 { true } else { false }
+            if case .listFiles(_, nil, _, _, _) = $0 { true } else { false }
         } }
         #expect(rootListings() == [.listFiles(sessionId: "s", path: nil, includeIgnored: serves && shown)])
         #expect(client.canShowIgnoredFiles == serves)
