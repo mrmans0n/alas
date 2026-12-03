@@ -4,10 +4,10 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const local = file => () => ({ path: path.join(here, file) });
 
-export function bundleOptions({ outdir, write = true }) {
+export function bundleOptions({ outdir, write = true, entryPoints = { diffs: "entry.js" } }) {
   return {
     absWorkingDir: here,
-    entryPoints: { diffs: "entry.js" },
+    entryPoints,
     bundle: true,
     format: "esm",
     splitting: true,
