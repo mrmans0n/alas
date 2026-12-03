@@ -375,6 +375,7 @@ private struct ShepherdPopover: View {
     @Environment(\.theme) private var theme
     @State private var fetchedSnapshot: ReviewLoopSnapshot?
     @State private var isLoading = true
+    @State private var activityExpanded = false
     @State private var rules: ShepherdRules = .none
     /// The rules files could not be read: the popover keeps the shepherd's
     /// own merge gate rather than judge it without them.
@@ -564,7 +565,23 @@ private struct ShepherdPopover: View {
 
     /// The shepherd's recent decisions, newest last, so a stall shows why.
     private func activityList(_ entries: [ShepherdActivityEntry]) -> some View {
-        DisclosureGroup("Recent activity") {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) { activityExpanded.toggle() }
+            } label: {
+                HStack(spacing: scale.space[2]) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .rotationEffect(.degrees(activityExpanded ? 90 : 0))
+                        .frame(width: 10)
+                    Text("Recent activity")
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(activityExpanded ? "Expanded" : "Collapsed")
+            if activityExpanded {
             VStack(alignment: .leading, spacing: scale.space[1]) {
                 ForEach(Array(entries.suffix(6).enumerated()), id: \.offset) { _, entry in
                     HStack(alignment: .firstTextBaseline, spacing: scale.space[2]) {
@@ -578,6 +595,8 @@ private struct ShepherdPopover: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, scale.space[1])
+            .padding(.leading, scale.space[3])
+            }
         }
         .font(scale.caption.font(weight: .regular))
         .foregroundStyle(theme.color("fg-dim"))
