@@ -140,6 +140,9 @@ struct NativePeerRightPaneView: View {
         .onChange(of: state.config.changes.comparisonMode) { _, _ in
             client.reloadWorkspace()
         }
+        .onChange(of: state.config.files.showIgnored) { _, _ in
+            client.showIgnoredFilesChanged()
+        }
         .onChange(of: gitTargetKey, initial: true) { _, _ in
             // The previous worktree's pill and reviews must not stand in until the new read.
             reviewLoop.showHostSnapshot(nil)
@@ -327,6 +330,14 @@ struct NativePeerRightPaneView: View {
                 .layoutPriority(1)
             WindowDragHandle()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Only hosts that list ignored files when asked get the toggle.
+            if RightPaneToolbarModel.showsOverflowMenu(for: tab), client.canShowIgnoredFiles {
+                RightPaneOverflowMenu(showIgnored: state.config.files.showIgnored) {
+                    state.config.files.showIgnored.toggle()
+                    state.saveConfig()
+                }
+                .layoutPriority(2)
+            }
         }
         .padding(.leading, scale.space[2])
         .padding(.trailing, scale.space[1])
@@ -1387,7 +1398,8 @@ struct NativePeerRightPaneView: View {
                     onCreateFolder: { createHostFolder(in: $0) },
                     shouldAutoLoadChildren: { client.workspace.shouldLoadChildren(path: $0, childrenState: $1) },
                     onLoadChildren: { client.loadFileTreeChildren(path: $0) },
-                    showIgnored: false,
+                    // A host only sends ignored files when asked, so they show as the setting says.
+                    showIgnored: state.config.files.showIgnored,
                     revealPath: nil,
                     revealTick: 0,
                     onClearReveal: {},

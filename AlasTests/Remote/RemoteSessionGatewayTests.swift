@@ -300,7 +300,8 @@ final class FakeRemoteApp: RemoteSessionPresenter, RemoteWorktreeInspecting {
     func remoteFileTree(
         sessionId: String,
         path: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        includeIgnored: Bool
     ) async -> RemoteFileTreeResult {
         fileTreeRequests.append((sessionId, path, comparisonMode))
         return fileTreeResult

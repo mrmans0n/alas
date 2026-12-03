@@ -426,10 +426,13 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
         stage: String?,
         comparisonMode: ChangesComparisonMode? = nil
     )
+    /// `includeIgnored` also lists the nodes git ignores or excludes; see
+    /// `HostProtocolCapability.filesIgnoredV1`.
     case listFiles(
         sessionId: String,
         path: String?,
-        comparisonMode: ChangesComparisonMode? = nil
+        comparisonMode: ChangesComparisonMode? = nil,
+        includeIgnored: Bool = false
     )
     case listCommitFiles(sessionId: String, sha: String)
     case commitFileDiff(sessionId: String, sha: String, path: String)
@@ -484,7 +487,7 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
 }
 
 extension RemoteClientMessageOf: Codable {
-    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId, version }
+    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, includeIgnored, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId, version }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -655,7 +658,8 @@ extension RemoteClientMessageOf: Codable {
                 comparisonMode: try c.decodeIfPresent(
                     ChangesComparisonMode.self,
                     forKey: .comparisonMode
-                )
+                ),
+                includeIgnored: try c.decodeIfPresent(Bool.self, forKey: .includeIgnored) ?? false
             )
         case "listCommitFiles":
             self = .listCommitFiles(sessionId: try c.decode(String.self, forKey: .sessionId),
@@ -882,11 +886,13 @@ extension RemoteClientMessageOf: Codable {
             try c.encode(path, forKey: .path)
             try c.encodeIfPresent(stage, forKey: .stage)
             try c.encodeIfPresent(comparisonMode, forKey: .comparisonMode)
-        case .listFiles(let s, let path, let comparisonMode):
+        case .listFiles(let s, let path, let comparisonMode, let includeIgnored):
             try c.encode("listFiles", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encodeIfPresent(path, forKey: .path)
             try c.encodeIfPresent(comparisonMode, forKey: .comparisonMode)
+            // Omitted unless set, so older hosts read the same request.
+            if includeIgnored { try c.encode(true, forKey: .includeIgnored) }
         case .listCommitFiles(let s, let sha):
             try c.encode("listCommitFiles", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -999,11 +1005,13 @@ extension RemoteClientMessageOf {
                 return "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")\u{0}\(comparisonMode.rawValue)"
             }
             return "fileDiff\u{0}\(sessionId)\u{0}\(path)\u{0}\(stage ?? "")"
-        case .listFiles(let sessionId, let path, let comparisonMode):
-            if let comparisonMode {
-                return "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")\u{0}\(comparisonMode.rawValue)"
+        case .listFiles(let sessionId, let path, let comparisonMode, let includeIgnored):
+            let key = if let comparisonMode {
+                "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")\u{0}\(comparisonMode.rawValue)"
+            } else {
+                "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")"
             }
-            return "listFiles\u{0}\(sessionId)\u{0}\(path ?? "")"
+            return includeIgnored ? key + "\u{0}ignored" : key
         case .listCommitFiles(let sessionId, let sha):
             return "listCommitFiles\u{0}\(sessionId)\u{0}\(sha)"
         case .commitFileDiff(let sessionId, let sha, let path):
@@ -2052,6 +2060,10 @@ public enum HostProtocolCapability: Sendable {
     /// taken a prompt rather than when its turn ends: a peer's Agents tab
     /// sends follow-ups with it.
     public static let sessionsSubmitV1 = "host.sessions.submit.v1"
+    /// Hosts that list the files git ignores or excludes when a file listing
+    /// asks for them (`includeIgnored`), marking each with its visibility, as
+    /// the local Files tab shows them with "Show ignored or excluded files".
+    public static let filesIgnoredV1 = "host.files.ignored.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

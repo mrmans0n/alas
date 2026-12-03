@@ -574,7 +574,7 @@ public final class FederatedSessionsProvider {
             .commitFiles(sessionId: namespacedSessionId, sha: sha)
         case .commitFileDiff(_, let sha, let path):
             .commitDiff(sessionId: namespacedSessionId, sha: sha, path: path)
-        case .listFiles(_, let path, _):
+        case .listFiles(_, let path, _, _):
             .files(sessionId: namespacedSessionId, path: path)
         default:
             nil

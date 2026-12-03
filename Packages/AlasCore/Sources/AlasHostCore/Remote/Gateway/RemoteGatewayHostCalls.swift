@@ -162,7 +162,9 @@ public protocol RemoteWorktreeInspecting: AnyObject {
     func remoteFileDiff(
         sessionId: String, path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?
     ) async -> RemoteFileDiffResult
-    func remoteFileTree(sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteFileTreeResult
+    func remoteFileTree(
+        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+    ) async -> RemoteFileTreeResult
     func remoteCommitFiles(sessionId: String, sha: String) async -> RemoteCommitFilesResult
     func remoteCommitDiff(sessionId: String, sha: String, path: String) async -> RemoteFileDiffResult
     func remoteFileContents(sessionId: String, path: String) async -> RemoteFileContentsResult
@@ -260,8 +262,10 @@ extension RemoteWorktreeInspecting {
             case .failure(let reason, let message):
                 return .commitDiffFailed(sessionId: id, sha: spec, path: path, reason: reason, message: message)
             }
-        case .files(let path, let comparisonMode):
-            switch await remoteFileTree(sessionId: id, path: path, comparisonMode: comparisonMode) {
+        case .files(let path, let comparisonMode, let includeIgnored):
+            switch await remoteFileTree(
+                sessionId: id, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored ?? false
+            ) {
             case .success(let nodes, let truncated):
                 return .fileTree(sessionId: id, path: path, nodes: nodes, truncated: truncated)
             case .failure(let reason, let message):
@@ -312,7 +316,9 @@ public final class NoRemoteWorktreeInspection: RemoteWorktreeInspecting {
     ) async -> RemoteFileDiffResult {
         .failure(reason: .sessionUnknown, message: nil)
     }
-    public func remoteFileTree(sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteFileTreeResult {
+    public func remoteFileTree(
+        sessionId: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+    ) async -> RemoteFileTreeResult {
         .failure(reason: .sessionUnknown, message: nil)
     }
     public func remoteCommitFiles(sessionId: String, sha: String) async -> RemoteCommitFilesResult {

@@ -1454,6 +1454,7 @@ final class AppState {
                     federation: remoteFederation,
                     peers: { [weak self] in self?.remotePeers.helloPeers ?? [] },
                     comparisonMode: { [weak self] in self?.config.changes.comparisonMode },
+                    showsIgnoredFiles: { [weak self] in self?.config.files.showIgnored ?? false },
                     consoles: makeNativePeerConsoles(),
                     hosts: makeNativePeerHosts(),
                     supportsRepoHookApproval: { [weak self] serverId in

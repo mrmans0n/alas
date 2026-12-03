@@ -447,7 +447,9 @@ public enum HostOperationKind: String, Codable, Sendable {
 public enum HostWorktreeRead: Codable, Equatable, Sendable {
     case changes(comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
     case fileDiff(path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
-    case files(path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
+    /// `includeIgnored` also lists the nodes git ignores or excludes; see
+    /// `HostProtocolCapability.filesIgnoredV1`. Nil reads as false.
+    case files(path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool? = nil)
     case commitFiles(sha: String)
     case commitDiff(sha: String, path: String)
     /// A range's files, answered as `.commitFiles` / `.commitFilesFailed`

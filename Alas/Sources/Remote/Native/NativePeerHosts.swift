@@ -329,6 +329,11 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` lists the files git ignores or excludes when a file listing asks for them.
+    func servesIgnoredFiles(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.filesIgnoredV1)
+    }
+
     /// Whether `serverId` answers a prompt once it has taken it, so a
     /// follow-up's delivery shows before the agent's turn ends.
     func canSubmitPrompts(serverId: String) -> Bool {

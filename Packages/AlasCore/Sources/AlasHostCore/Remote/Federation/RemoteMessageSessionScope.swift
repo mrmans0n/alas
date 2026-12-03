@@ -29,7 +29,7 @@ extension RemoteClientMessage {
              .setMode(let id, _), .setAutoRun(let id, _), .setConfigOption(let id, _, _), .renameSession(let id, _), .fetchOlder(let id, _, _),
              .queueForceSend(let id, _), .queueRemove(let id, _), .queueRetry(let id, _), .queueEdit(let id, _),
              .queueMove(let id, _, _), .queuePromote(let id, _),
-             .listCommitFiles(let id, _), .commitFileDiff(let id, _, _), .listChanges(let id, _), .fileDiff(let id, _, _, _), .listFiles(let id, _, _), .readFile(let id, _), .readTranscriptImage(let id, _),
+             .listCommitFiles(let id, _), .commitFileDiff(let id, _, _), .listChanges(let id, _), .fileDiff(let id, _, _, _), .listFiles(let id, _, _, _), .readFile(let id, _), .readTranscriptImage(let id, _),
              .readArtifact(let id, _, _),
              .readSkill(let id, _), .resolveReferences(let id, _),
              .readToolTerminal(let id, _), .readSubagent(let id, _), .suggestNextPrompt(let id),
@@ -88,8 +88,8 @@ extension RemoteClientMessage {
                 stage: stage,
                 comparisonMode: comparisonMode
             )
-        case .listFiles(_, let path, let comparisonMode):
-            return .listFiles(sessionId: new, path: path, comparisonMode: comparisonMode)
+        case .listFiles(_, let path, let comparisonMode, let includeIgnored):
+            return .listFiles(sessionId: new, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored)
         case .listCommitFiles(_, let sha): return .listCommitFiles(sessionId: new, sha: sha)
         case .commitFileDiff(_, let sha, let path): return .commitFileDiff(sessionId: new, sha: sha, path: path)
         case .readTranscriptImage(_, let path): return .readTranscriptImage(sessionId: new, path: path)

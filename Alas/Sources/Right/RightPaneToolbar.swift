@@ -68,7 +68,7 @@ struct RightPaneToolbar: View {
                     .layoutPriority(2)
                 }
                 if RightPaneToolbarModel.showsOverflowMenu(for: tab) {
-                    overflowMenu
+                    RightPaneOverflowMenu(showIgnored: showIgnored, onToggleShowIgnored: onToggleShowIgnored)
                         .layoutPriority(2)
                 }
             }
@@ -154,8 +154,16 @@ struct RightPaneToolbar: View {
         }
         .fixedSize()
     }
+}
 
-    private var overflowMenu: some View {
+/// The Files tab's More options menu, shared by the local and peer right panes.
+struct RightPaneOverflowMenu: View {
+    let showIgnored: Bool
+    let onToggleShowIgnored: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
         Menu {
             Toggle("Show ignored or excluded files", isOn: Binding(
                 get: { showIgnored },

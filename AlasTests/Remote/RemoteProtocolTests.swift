@@ -218,7 +218,8 @@ struct RemoteProtocolTests {
         let listFiles = RemoteClientMessage.listFiles(
             sessionId: "s1",
             path: nil,
-            comparisonMode: .branchUpstream
+            comparisonMode: .branchUpstream,
+            includeIgnored: true
         )
 
         #expect(try roundTrip(listChanges) == listChanges)

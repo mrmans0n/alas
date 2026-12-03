@@ -1303,6 +1303,34 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == nil)
     }
 
+    /// The Files tab lists ignored files only from a host that serves them, while the setting shows them,
+    /// and lists again when the setting changes.
+    @Test(arguments: [(serves: true, shown: true), (serves: true, shown: false), (serves: false, shown: true)])
+    func aPeerListsIgnoredFilesWhileTheSettingShowsThem(serves: Bool, shown: Bool) {
+        let links = FakeLinks()
+        links.online("B", name: "Mac B")
+        var showIgnored = shown
+        let client = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: links),
+            peers: { [.init(serverId: "B", name: "Mac B", state: "online")] },
+            showsIgnoredFiles: { showIgnored },
+            hosts: NativePeerHosts(supports: { _, capability in serves && capability == HostProtocolCapability.filesIgnoredV1 })
+        )
+        client.start()
+        links.receive(.sessionList(sessions: [row("s")]), from: "B")
+        client.select("B:s")
+        let rootListings = { links.sent(to: "B").filter {
+            if case .listFiles(_, nil, _, _) = $0 { true } else { false }
+        } }
+        #expect(rootListings() == [.listFiles(sessionId: "s", path: nil, includeIgnored: serves && shown)])
+        #expect(client.canShowIgnoredFiles == serves)
+
+        links.receive(.fileTree(sessionId: "s", path: nil, nodes: [], truncated: false), from: "B")
+        showIgnored.toggle()
+        client.showIgnoredFilesChanged()
+        #expect(rootListings().dropFirst() == (serves ? [.listFiles(sessionId: "s", path: nil, includeIgnored: !shown)] : []))
+    }
+
     /// A folder project has no git, so a peer never asks it for changes.
     @Test func folderWorktreeSessionPollsItsFilesInsteadOfChanges() {
         let links = FakeLinks()
