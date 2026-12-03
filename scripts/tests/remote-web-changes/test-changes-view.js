@@ -83,6 +83,16 @@ const view = globalThis.RemoteChangesView;
 }
 
 {
+  // The branch against its upstream: only the counts that aren't zero, or that it's in step.
+  const base = { comparisonRef: null, files: [{ path: "a.txt", add: 1, del: 0 }] };
+  const upstream = (ahead, behind) => view.formatSummary({ ...base, upstream: { ref: "origin/main", ahead, behind } });
+  assert.equal(upstream(2, 1), "1 file · +1 −0 · ↑2 ↓1 origin/main");
+  assert.equal(upstream(0, 3), "1 file · +1 −0 · ↓3 origin/main");
+  assert.equal(upstream(0, 0), "1 file · +1 −0 · up to date with origin/main");
+  assert.equal(view.formatSummary({ ...base, upstream: null }), "1 file · +1 −0");
+}
+
+{
   assert.equal(view.formatFileCounts({ add: 12, del: 3 }), "+12 −3");
 }
 

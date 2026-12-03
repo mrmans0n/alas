@@ -535,6 +535,7 @@ function handle(msg) {
       loadCheckpoints();   // a prompt saves one, and a change can make one unavailable
       loadStashes();
       loadGGStack(false);
+      loadUpstream();   // a push, pull or fetch moves it
       // A rewritten history drops the open commit; a reconnect drops its files read.
       if (commitView.sha && !changesState.commits.some(commit => commit.sha === commitView.sha)) commitView = { sha: null, files: null };
       else if (commitView.sha && !commitView.files) send({ type: "listCommitFiles", sessionId: currentSession, sha: commitView.sha });
@@ -1195,7 +1196,7 @@ function renderChanges() {
   keptFocus = document.activeElement && document.activeElement.closest && document.activeElement.closest(".kept-form") ? document.activeElement : null;
   list.innerHTML = "";
   $("changes-summary").textContent = changesState.loaded
-    ? RemoteChangesView.formatSummary(changesState)
+    ? RemoteChangesView.formatSummary({ ...changesState, upstream: upstreamState.key === upstreamKey() ? upstreamState.status : null })
     : "Loading changes…";
 
   if (changesState.loaded && !changesState.metricsAvailable) {
@@ -1270,6 +1271,21 @@ function renderChanges() {
 }
 
 let keptFocus = null;
+
+// The session worktree's branch against its upstream, as last fetched; the host never fetches for it.
+let upstreamState = { key: null, status: null };
+function upstreamKey() {
+  const target = sessionWorktree();
+  return target && activeCapabilities().includes("host.worktrees.upstream.v1") ? currentSession + "|" + target.worktree.path : null;
+}
+async function loadUpstream() {
+  const key = upstreamKey();
+  if (!key) return;
+  const result = await hostRequest({ upstreamStatus: { worktree: sessionWorktree().worktree } });
+  if (upstreamKey() !== key || !result || !result.upstreamStatus) return;   // a failed read keeps the last one
+  upstreamState = { key, status: result.upstreamStatus.status || null };
+  renderChanges();
+}
 
 // The commit whose files show under its row, and those files once read: an array, or { error }.
 let commitView = { sha: null, files: null };
@@ -3575,7 +3591,9 @@ function renderFileContents(path, text, truncated, version) {
   const lines = text.split("\n");
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
   fileEdit = { path, text, version, draft: null, saving: false, error: "" };
-  if (version && !truncated && !linesTruncated && fileEditTarget()) body.append(fileEditBar());
+  fileHistoryRead++;   // the file's text replaces any history still loading
+  const editable = version && !truncated && !linesTruncated && fileEditTarget();
+  if (editable || fileHistoryTarget()) body.append(fileEditBar(!!editable));
   const shown = linesTruncated ? lines.slice(0, MAX_RENDERED_FILE_LINES) : lines;
   shown.forEach((line, index) => {
     const row = el("div", "diff-line");
@@ -3607,12 +3625,79 @@ function fileEditTarget() {
   return activeCapabilities().includes("host.worktrees.files.v1") ? sessionWorktree() : null;
 }
 
-function fileEditBar() {
+function fileEditBar(editable) {
   const bar = el("div", "file-edit-bar");
-  const edit = el("button", "review-btn", "Edit");
-  edit.type = "button";
-  edit.onclick = () => { fileEdit.draft = fileEdit.text; renderFileEditor(); };
-  bar.append(edit);
+  if (editable) {
+    const edit = el("button", "review-btn", "Edit");
+    edit.type = "button";
+    edit.onclick = () => { fileEdit.draft = fileEdit.text; renderFileEditor(); };
+    bar.append(edit);
+  }
+  if (fileHistoryTarget()) {
+    const history = el("button", "review-btn", "History");
+    history.type = "button";
+    history.onclick = () => showFileHistory(fileEdit.path);
+    bar.append(history);
+  }
+  return bar;
+}
+
+// ---- A file's history: the commits that touched it, newest first and following renames. Each opens the
+// diff that commit made to the file.
+function fileHistoryTarget() {
+  return activeCapabilities().includes("host.worktrees.fileHistory.v1") ? sessionWorktree() : null;
+}
+
+let fileHistoryRead = 0;   // only the latest history read lands, and none once the file shows again
+
+async function showFileHistory(path) {
+  const target = fileHistoryTarget(), sessionId = currentSession, read = ++fileHistoryRead;
+  if (!target) return;
+  const body = $("file-view-body");
+  body.innerHTML = "";
+  body.append(fileHistoryBar(path), el("p", "perm-meta checkpoint-note", "Loading history…"));
+  const result = await hostRequest({ readWorktree: { worktree: target.worktree, read: { fileHistory: { path } } } });
+  if (read !== fileHistoryRead || currentSession !== sessionId || $("file-view-path").textContent !== path || fileEdit.draft !== null) return;
+  const reply = result && result.worktreeRead && result.worktreeRead.reply;
+  body.innerHTML = "";
+  body.append(fileHistoryBar(path));
+  if (!reply || reply.type !== "fileHistory") {
+    const failure = reply && reply.type === "fileHistoryFailed" ? fileAccessMessage(reply.reason, null) : hostFailure(result) || "Could not read this file's history.";
+    return body.append(el("p", "sheet-error checkpoint-note", failure));
+  }
+  const entries = reply.entries || [];
+  if (!entries.length) body.append(el("p", "perm-meta checkpoint-note", "No commits have touched this file yet."));
+  for (const entry of entries) {
+    const commit = entry.commit || {};
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "commit-row";
+    // Dates are seconds since 2001, as Foundation encodes them.
+    const when = typeof commit.date === "number" ? RemoteRepoFilter.relativeTimeShort((commit.date + 978307200) * 1000, Date.now()) : "";
+    row.append(el("code", "commit-sha", commit.shortSha || ""), el("span", "commit-subject", commit.rawSubject || commit.subject || ""),
+      el("span", "commit-author", [commit.author, when].filter(Boolean).join(" · ")));
+    if (entry.pathAtCommit && entry.pathAtCommit !== path) row.title = "Then " + entry.pathAtCommit;
+    row.onclick = () => {
+      // The diff takes the file's place: one document at a time, whatever the window's width later.
+      closeDocument();
+      if (!wideLayout.matches) showTab("changes", true);   // a diff shows in Changes on a phone
+      openDiff(entry.pathAtCommit || path, "commit:" + commit.sha);
+    };
+    body.append(row);
+  }
+  if (reply.truncated) body.append(el("p", "perm-meta checkpoint-note", "Showing the most recent commits only."));
+}
+
+function fileHistoryBar(path) {
+  const bar = el("div", "file-edit-bar");
+  const back = el("button", "review-btn", "Back to file");
+  back.type = "button";
+  back.onclick = () => {
+    fileHistoryRead++;
+    $("file-view-body").textContent = "Loading…";
+    send({ type: "readFile", sessionId: currentSession, path });
+  };
+  bar.append(back);
   return bar;
 }
 
