@@ -700,6 +700,8 @@ final class NativePeerSessions {
     @discardableResult
     func openDocumentTab(_ document: NativePeerWorkspace.Document) -> Bool {
         guard makeWorkspaceReadable() else { return false }
+        // Opened without a position: the editor keeps its own.
+        hostFileReveal = nil
         // Choosing a tab outranks a history or commit over it, even one on this document.
         openedFileHistory = nil
         openedCommit = nil
@@ -971,6 +973,28 @@ final class NativePeerSessions {
     var hostFileTarget: (serverId: String, worktree: PeerHostWorktree)? {
         guard let selectedWorktree, let host = selectedWorktreeGroup?.host, !host.snapshot.isArchived,
               hosts?.servesFiles(serverId: selectedWorktree.serverId) == true
+        else { return nil }
+        return (selectedWorktree.serverId, host)
+    }
+
+    /// Where the open host file's editor scrolls to, as a search result asks;
+    /// each request gets a new revision, so the same spot is revealed again.
+    private(set) var hostFileReveal: NativePeerFileReveal?
+    /// Never reset, as opening a tab clears `hostFileReveal` and the editor
+    /// drops a reveal whose revision it has already applied.
+    private var hostFileRevealCount = 0
+
+    /// Opens host file `path` as a tab, its editor at `line` and `character` (0-based).
+    func openHostFile(_ path: String, revealLine line: Int, character: Int) {
+        guard openDocumentTab(.file(path: path)) else { return }
+        hostFileRevealCount += 1
+        hostFileReveal = NativePeerFileReveal(path: path, line: line, character: character, revision: hostFileRevealCount)
+    }
+
+    /// The selected worktree's host listing, when the host searches it for the search dialog.
+    var hostSearchTarget: (serverId: String, worktree: PeerHostWorktree)? {
+        guard let selectedWorktree, let host = selectedWorktreeGroup?.host,
+              hosts?.servesSearch(serverId: selectedWorktree.serverId) == true
         else { return nil }
         return (selectedWorktree.serverId, host)
     }
@@ -2996,4 +3020,12 @@ struct NativePeerWebPreview {
     let runID: String
     let url: URL
     let browser: WebPreviewBrowser
+}
+
+/// A position a host file's editor scrolls to; see `NativePeerSessions.hostFileReveal`.
+struct NativePeerFileReveal: Equatable {
+    let path: String
+    let line: Int
+    let character: Int
+    let revision: Int
 }

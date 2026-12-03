@@ -1571,7 +1571,14 @@ final class AppState {
     }
 
     func openSearchOverlay() {
-        guard !peerCoversCenterPane else { return }
+        if peerCoversCenterPane {
+            // A covering peer worktree is searched on its host, when it serves that.
+            guard let client = nativePeerSessions, let hosts = client.hosts, let target = client.hostSearchTarget else { return }
+            peerSearch = SearchModel(environment: NativePeerSearch.environment(
+                hosts: hosts, serverId: target.serverId, worktree: target.worktree))
+        } else {
+            peerSearch = nil
+        }
         reviewPalette.close()
         isReviewPaletteOpen = false
         repoSelector.close()
@@ -1580,8 +1587,24 @@ final class AppState {
         isAgentLauncherOpen = false
         runScriptPalette.reset()
         isRunScriptPaletteOpen = false
-        search.open()
+        activeSearch.open()
         isSearchOpen = true
+    }
+
+    /// Closes the search dialog, cancelling a search still running.
+    func closeSearchOverlay() {
+        activeSearch.close()
+        peerSearch = nil
+        isSearchOpen = false
+    }
+
+    /// Opens a search result from a peer worktree's host, at its match for a content hit.
+    func openPeerSearchResult(relativePath: String, revealLine: Int? = nil, revealCharacter: Int? = nil) {
+        if let revealLine {
+            nativePeerSessions?.openHostFile(relativePath, revealLine: revealLine, character: revealCharacter ?? 0)
+        } else {
+            _ = nativePeerSessions?.openDocumentTab(.file(path: relativePath))
+        }
     }
 
     func toggleRepoSelectorOverlay() {
@@ -1596,8 +1619,7 @@ final class AppState {
             repoSelector.close()
             isRepoSelectorOpen = false
         } else {
-            search.close()
-            isSearchOpen = false
+            closeSearchOverlay()
             isRepoSelectorOpen = true
         }
     }
@@ -1610,8 +1632,7 @@ final class AppState {
         guard !peerCoversCenterPane else { return }
         reviewPalette.close()
         isReviewPaletteOpen = false
-        search.close()
-        isSearchOpen = false
+        closeSearchOverlay()
         repoSelector.close()
         isRepoSelectorOpen = false
         runScriptPalette.reset()
@@ -1627,8 +1648,7 @@ final class AppState {
         guard !isRunScriptPaletteOpen, !peerCoversCenterPane else { return }
         reviewPalette.close()
         isReviewPaletteOpen = false
-        search.close()
-        isSearchOpen = false
+        closeSearchOverlay()
         repoSelector.close()
         isRepoSelectorOpen = false
         agentLauncher.reset()
@@ -1992,6 +2012,11 @@ final class AppState {
 
     @ObservationIgnored
     lazy var search: SearchModel = SearchModel(environment: makeSearchEnvironment())
+    /// The search dialog's model while it searches a covering peer
+    /// worktree on its host; nil while it searches this Mac.
+    private(set) var peerSearch: SearchModel?
+    /// The model the search dialog shows.
+    var activeSearch: SearchModel { peerSearch ?? search }
     @ObservationIgnored
     let fileIndex = FileIndex()
     @ObservationIgnored

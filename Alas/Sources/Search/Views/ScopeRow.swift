@@ -4,6 +4,7 @@ struct ScopeRow: View {
     @Bindable var model: SearchModel
     let isThisWorktreeAvailable: Bool
     var isWorkspaceCheckoutAvailable: Bool = false
+    var isAllReposAvailable: Bool = true
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
@@ -16,7 +17,7 @@ struct ScopeRow: View {
             HStack(spacing: 3) {
                 pill(.thisWorktree, enabled: isThisWorktreeAvailable)
                 pill(.workspaceCheckout, enabled: isWorkspaceCheckoutAvailable)
-                pill(.allRepos,     enabled: true)
+                pill(.allRepos,     enabled: isAllReposAvailable)
             }
             Spacer(minLength: 0)
             if model.kind == .content {

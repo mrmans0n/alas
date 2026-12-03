@@ -106,6 +106,10 @@ public final class HostProtocolConnection {
     /// an event batch whose subscription was replaced or ended by then is
     /// dropped rather than sent after that.
     private var sendTail: Task<Void, Never>?
+    /// The content search this connection is running. A client's search
+    /// dialog shows only its latest query, so a newer search stops it,
+    /// with its ripgrep, rather than leave it scanning the worktree.
+    private var contentSearch: Task<HostResponse, Never>?
 
     init(
         host: AlasHost,
@@ -544,6 +548,23 @@ public final class HostProtocolConnection {
             return .commitDetails(details: try await host.core.commitDetails(
                 sha, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesCommitEditV1)
             ))
+        case .searchFiles(let ref, let query):
+            // Reads, outside the gate as `readWorktree` is.
+            return .fileMatches(matches: try await host.core.searchFiles(
+                query, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesSearchV1)
+            ))
+        case .searchContent(let ref, let query, let options):
+            let worktree = try servedWorktree(ref, capability: HostProtocolCapability.worktreesSearchV1)
+            contentSearch?.cancel()
+            let core = host.core
+            let search = Task { @MainActor in
+                let (matches, failure) = await core.searchContent(query, options: options, in: worktree)
+                return HostResponse.contentMatches(matches: matches, failure: failure)
+            }
+            contentSearch = search
+            let result = await search.value
+            if contentSearch == search { contentSearch = nil }
+            return result
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):

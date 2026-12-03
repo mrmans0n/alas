@@ -2064,6 +2064,9 @@ public enum HostProtocolCapability: Sendable {
     /// asks for them (`includeIgnored`), marking each with its visibility, as
     /// the local Files tab shows them with "Show ignored or excluded files".
     public static let filesIgnoredV1 = "host.files.ignored.v1"
+    /// Hosts that serve `searchFiles` and `searchContent`, which a peer's
+    /// search dialog asks of the worktree it shows.
+    public static let worktreesSearchV1 = "host.worktrees.search.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.
