@@ -843,7 +843,7 @@ public final class ShipReviewer {
         do {
             instructions = try await effects.instructions(context.worktreePath, context.projectSettings?.instructions)
         } catch {
-            return .failure(.instructions(Self.unreadableInstructions(error)))
+            return .failure(.instructions(CodeReviewInstructionsResolver.unreadableDescription(error)))
         }
         let base = record.pending?.reviewBase ?? context.baseBranch
         var forkPoint = try? await effects.git.mergeBase(context.worktreePath, "origin/\(base)", headSHA)
@@ -868,11 +868,8 @@ public final class ShipReviewer {
         let prompt = CodeReviewPromptBuilder.build(CodeReviewPromptInput(
             globalPrompt: effects.settings().review.prompt,
             instructions: instructions,
-            branch: context.branch,
-            base: base,
-            headSHA: headSHA,
-            round: round,
-            maxRounds: record.maxRounds,
+            purpose: .beforePush,
+            subject: "Branch \(context.branch) → \(base), head \(String(headSHA.prefix(7))), round \(round) of \(record.maxRounds).",
             diff: diff,
             earlierFindings: earlierFindings
         ))
@@ -880,17 +877,6 @@ public final class ShipReviewer {
             context: context, reviewer: reviewer, label: label, base: base, forkPointSHA: forkPoint,
             diff: diff, prompt: prompt, round: round, earlierRoundSessionIDs: earlierSessionIDs
         ))
-    }
-
-    /// "<file>: <detail>" for a rules-style read error, so the stop reads
-    /// "Couldn't read .alas/code-review.md: <detail>".
-    private static func unreadableInstructions(_ error: Error) -> String {
-        guard let readError = error as? ShepherdRulesReadError else {
-            return "the review instructions: \(error.localizedDescription)"
-        }
-        let file = readError.file.contains("/") ? readError.file : ".alas/\(readError.file)"
-        let detail = readError.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        return detail.isEmpty ? file : "\(file): \(detail)"
     }
 
     // MARK: - Helpers
