@@ -672,21 +672,42 @@ public enum ACPMCPPromptPreamble: Sendable {
             + "side explanations in a <details> section with a <summary> line, which Alas shows collapsed."
     }
 
-    /// When to reach for an artifact instead of a visual. Mirrors the
-    /// artifact_publish description in AlasCLI/crates/alas/src/mcp.rs.
+    /// When to reach for an artifact instead of a visual, and how an HTML one
+    /// should look. Mirrors the artifact_publish description in
+    /// AlasCLI/crates/alas/src/mcp.rs.
     private static func artifactPolicy(tool: String, claudeArtifactTool: Bool) -> String {
         var text = "A visual is a shape inside an answer. An artifact is something the user comes back to or that "
             + "changes while work goes on: a report, a status page, a prototype. Write it as one "
             + "self-contained file in this session's artifacts folder, $ALAS_ARTIFACTS_DIR (the .alas/artifacts "
             + "folder of the worktree or Workspace Checkout; create it with mkdir -p), then call \(tool) "
             + "with its path. Edit the file and publish again to add a version instead of rewriting it in "
-            + "a message; unchanged content keeps the current version."
+            + "a message; unchanged content keeps the current version. " + artifactDesignBrief
         if claudeArtifactTool {
             text += " Alas artifacts stay on this machine and show in Alas. Your own Artifact tool publishes "
                 + "to claude.ai instead, so use it only when the user asks for a link they can share."
         }
         return text
     }
+
+    /// How an HTML artifact should look. Without it agents carry the visual
+    /// rules (theme variables only, no background) over to artifacts and ship
+    /// bare, system-font pages. Follows Anthropic's frontend-design guidance:
+    /// a design drawn from each artifact's subject, kept across its versions.
+    private static let artifactDesignBrief =
+        "An HTML artifact is a standalone page, not a visual: the --alas-* variables and the visual "
+            + "classes do not apply. Write a full document (<!DOCTYPE html>) that paints its own background, "
+            + "and design it for its subject as a studio designer would for a client. Before writing code, "
+            + "choose 4-6 named colours, one or two clearly distinct typefaces from an https font CDN such "
+            + "as Google Fonts, and a layout, all drawn from the subject's own world: a flaky-test report "
+            + "and a launch plan should not look alike. Check that plan against the page you would make for "
+            + "any similar request and change what matches the generic defaults: cream background with a "
+            + "serif and terracotta accent, near-black with one acid-green accent, identical rounded cards "
+            + "with soft grey shadows, decorative gradients, all-caps labels over every heading, system-ui, "
+            + "Inter or Arial. Put the boldness in one memorable element and keep the rest quiet; use motion "
+            + "once at most. Keep readable contrast, lines under 80 characters, a layout that works when "
+            + "narrow, and reduced motion respected. A new version keeps the artifact's design unless the "
+            + "user asks to change it. Scripts and https CDN libraries load, but fetch, XHR and WebSockets "
+            + "are blocked, so inline the data the page shows."
 
     private static func ggStackLine(_ context: GGPreambleStackContext, cliMode: Bool, shipsWithAlas: Bool) -> String {
         var line: String
