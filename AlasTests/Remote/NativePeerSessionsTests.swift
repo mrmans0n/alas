@@ -2247,6 +2247,31 @@ struct NativePeerSessionsTests {
         #expect(readFileCount() == before + 1)
     }
 
+    @Test func anOpenCommitTabReadsItsFilesAgainAfterAReconnect() {
+        let links = FakeLinks()
+        links.online("B", name: "Mac B")
+        let federation = FederatedSessionsProvider(links: links)
+        var peers = [RemoteHelloPeer(serverId: "B", name: "Mac B", state: "online")]
+        let client = NativePeerSessions(federation: federation, peers: { peers })
+        client.start()
+        links.receive(.sessionList(sessions: [row("s")]), from: "B")
+        client.select("B:s")
+        client.openCommitTab(sha: "c1")
+        let commitFilesCount: () -> Int = {
+            links.sent(to: "B").filter { $0 == .listCommitFiles(sessionId: "s", sha: "c1") }.count
+        }
+        #expect(commitFilesCount() == 1)
+
+        links.offline("B")
+        peers = [.init(serverId: "B", name: "Mac B", state: "offline")]
+        client.refresh()
+        peers = [.init(serverId: "B", name: "Mac B", state: "online")]
+        links.online("B", name: "Mac B")
+        links.receive(.sessionList(sessions: [row("s")]), from: "B")
+        #expect(client.openedCommit?.sha == "c1")
+        #expect(commitFilesCount() == 2)
+    }
+
     @Test func reloadWorkspaceQueuesRetriesWhenRequestsAreAlreadyInFlight() {
         let links = FakeLinks()
         links.online("B", name: "Mac B")

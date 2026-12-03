@@ -1521,6 +1521,9 @@ final class NativePeerSessions {
             documentRequestsInFlight = []
             documentRequestOutdated = false
             reloadWorkspace()
+            // The reset dropped the open commit tab's file list; nothing else
+            // reads it again unless its row is expanded in the rail.
+            if let commit = openedCommit { loadCommitFiles(sha: commit.sha) }
             if let openDocument { open(openDocument) }
         } else if selectedRow?.worktree != workspaceSummary {
             // The summary only signals that the peer's worktree changed, not
