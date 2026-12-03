@@ -1,0 +1,201 @@
+import Crypto
+import Foundation
+import AlasFoundation
+import AlasModel
+import AlasPlatform
+import AlasFeatures
+
+/// Reads a review tab's target the way the tab's loader does, from the same
+/// git primitives (and the provider for a pull or merge request), so the
+/// reviewer reviews what the tab shows.
+public struct CodeReviewSubjectResolver: Sendable {
+    /// Untracked files beyond this many are left out of the diff.
+    public static let untrackedFileLimit = 200
+    static let emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+    public var git: GitService
+    public var providers: CodeHostProviderRegistry
+
+    public init(git: GitService = GitService(), providers: CodeHostProviderRegistry = .live()) {
+        self.git = git
+        self.providers = providers
+    }
+
+    public func resolve(_ target: ReviewSessionTarget, worktreePath path: URL) async throws -> CodeReviewSubject {
+        switch target.payload {
+        case let .commit(sha):
+            return try await commit(sha, in: path)
+        case let .trackedCommit(revision):
+            return try await commit(revision.resolvedSHA, in: path)
+        case let .commitRange(base, head):
+            let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: false)
+            return CodeReviewSubject(
+                rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                description: "Commits \(base)..\(head), head \(Self.short(trees.after)).",
+                code: .commit(trees.after), namespace: .fixed("range")
+            )
+        case let .branch(base, head):
+            let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: true)
+            let worktreeHead = try? await ShipReviewGit.live.headSHA(path)
+            return CodeReviewSubject(
+                rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                description: "Branch \(head) → \(base), head \(Self.short(trees.after)).",
+                code: worktreeHead == trees.after ? .worktree(headSHA: trees.after) : .commit(trees.after),
+                namespace: .fixed("range")
+            )
+        case let .branchWithLocalChanges(base):
+            let current = try await git.workingTreeSnapshot(worktreePath: path)
+            let left = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: "HEAD", threeDot: true).before
+            return CodeReviewSubject(
+                rawDiff: try await treeDiff(left, current, in: path), revision: current,
+                description: "The branch → \(base), uncommitted changes included.",
+                code: .workingTree, namespace: .fixed("range")
+            )
+        case let .sinceSnapshot(tree):
+            let current = try await git.workingTreeSnapshot(worktreePath: path)
+            return CodeReviewSubject(
+                rawDiff: try await treeDiff(tree, current, in: path), revision: current,
+                description: "Changes to the working tree since an earlier snapshot.",
+                code: .workingTree, namespace: .fixed("range")
+            )
+        case let .localChanges(scope):
+            return try await localChanges(scope, in: path, description: "Uncommitted changes (\(scope.rawValue)).")
+        case .draftCommit:
+            return try await localChanges(.staged, in: path, description: "Staged changes for the next commit.")
+        case let .draftReviewRequest(_, _, base, head, _):
+            let context = try await git.reviewRequestDraftContext(worktreePath: path, baseRef: base)
+            let headSHA: String
+            if let sha = context.headSHA {
+                headSHA = sha
+            } else {
+                headSHA = try await ShipReviewGit.live.headSHA(path)
+            }
+            return CodeReviewSubject(
+                rawDiff: context.diff, revision: headSHA,
+                description: "Branch \(head) → \(base), a pull request not opened yet, head \(Self.short(headSHA)).",
+                code: .worktree(headSHA: headSHA), namespace: .fixed("draft-review-request")
+            )
+        case let .reviewRequest(kind, _, _, number, _):
+            let (remote, provider) = try source(target, kind: kind)
+            let request = try await provider.reviewRequest(remote: remote, number: number, cwd: path)
+            guard let head = request.headSHA, !head.isEmpty else {
+                throw CodeReviewSubjectError("the provider didn't report the head commit")
+            }
+            let diff = try await provider.reviewDiff(remote: remote, request: request, cwd: path)
+            let ref = kind == .github ? "refs/pull/\(number)/head" : "refs/merge-requests/\(number)/head"
+            // No destination ref: the object only has to outlive the scratch checkout that uses it.
+            let fetch = try await Process.git(
+                ["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", "--", remote.remoteName, ref],
+                cwd: path, timeout: 120
+            )
+            guard fetch.exitCode == 0 else {
+                let detail = fetch.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                throw CodeReviewSubjectError("couldn't fetch \(request.displayIdentity): \(detail)")
+            }
+            return CodeReviewSubject(
+                rawDiff: diff, revision: head,
+                description: "\(request.displayIdentity): \(request.title), head \(Self.short(head)).",
+                code: .commit(head), namespace: .fixed(kind == .github ? "github-pr" : "gitlab-mr")
+            )
+        }
+    }
+
+    /// The revision alone: no provider diff and no fetch for a request.
+    public func revision(of target: ReviewSessionTarget, worktreePath path: URL) async throws -> String {
+        guard case let .reviewRequest(kind, _, _, number, _) = target.payload else {
+            return try await resolve(target, worktreePath: path).revision
+        }
+        let (remote, provider) = try source(target, kind: kind)
+        let request = try await provider.reviewRequest(remote: remote, number: number, cwd: path)
+        guard let head = request.headSHA, !head.isEmpty else {
+            throw CodeReviewSubjectError("the provider didn't report the head commit")
+        }
+        return head
+    }
+
+    // MARK: - Targets
+
+    private func commit(_ sha: String, in path: URL) async throws -> CodeReviewSubject {
+        // `sha^` on a root commit resolves to the empty tree.
+        let trees = try await git.resolvedRangeTrees(worktreePath: path, base: "\(sha)^", head: sha, threeDot: false)
+        return CodeReviewSubject(
+            rawDiff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+            description: "Commit \(Self.short(trees.after)).", code: .commit(trees.after), namespace: .fixed("commit")
+        )
+    }
+
+    private func localChanges(
+        _ scope: ReviewDraftLocalChangesScope,
+        in path: URL,
+        description: String
+    ) async throws -> CodeReviewSubject {
+        let head = try await git.hasHead(worktreePath: path) ? "HEAD" : Self.emptyTree
+        var diff: String
+        var namespace: CodeReviewFileNamespace
+        switch scope {
+        case .staged:
+            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", "--cached", head], in: path)
+            namespace = .fixed("staged")
+        case .unstaged:
+            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C"], in: path)
+            namespace = .fixed("unstaged")
+        case .all:
+            diff = try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", head], in: path)
+            let unstaged = try await output(["-c", "core.quotePath=false", "diff", "--name-only", "-z"], in: path)
+            namespace = .localChanges(unstagedPaths: Set(unstaged.split(separator: "\0").map(String.init)))
+        }
+        if scope != .staged {
+            let untracked = try await output(
+                ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard", "-z"], in: path
+            ).split(separator: "\0").map(String.init)
+            for file in untracked.prefix(Self.untrackedFileLimit) {
+                diff += try await untrackedDiff(file, in: path)
+            }
+            if case let .localChanges(paths) = namespace {
+                namespace = .localChanges(unstagedPaths: paths.union(untracked))
+            }
+        }
+        return CodeReviewSubject(rawDiff: diff, revision: Self.hash(diff), description: description, code: .workingTree, namespace: namespace)
+    }
+
+    // MARK: - Git
+
+    private func source(_ target: ReviewSessionTarget, kind: CodeHostKind) throws -> (CodeHostRemote, any CodeHostProvider) {
+        guard let remote = target.providerRemote, let provider = providers.provider(for: kind) else {
+            throw CodeReviewSubjectError("this review's \(kind.displayName) remote is unknown")
+        }
+        return (remote, provider)
+    }
+
+    /// `git diff -M -C <before> <after>`, as `treeDiffsByFile` runs it.
+    private func treeDiff(_ before: String, _ after: String, in path: URL) async throws -> String {
+        try await output(["-c", "core.quotePath=false", "diff", "--no-color", "-M", "-C", before, after], in: path)
+    }
+
+    /// An untracked file as an added file, as the tab's single-file fallback shows it.
+    private func untrackedDiff(_ file: String, in path: URL) async throws -> String {
+        let result = try await Process.git(
+            ["-c", "core.quotePath=false", "diff", "--no-color", "--no-index", "--", "/dev/null", file], cwd: path, timeout: 120
+        )
+        // `--no-index` exits 1 when the files differ, which they always do here.
+        guard result.exitCode == 0 || result.exitCode == 1 else {
+            try GitService.assertSuccess(result, op: "diff")
+            return ""
+        }
+        return result.stdout
+    }
+
+    private func output(_ args: [String], in path: URL) async throws -> String {
+        let result = try await Process.git(args, cwd: path, timeout: 120)
+        try GitService.assertSuccess(result, op: "diff")
+        return result.stdout
+    }
+
+    static func short(_ sha: String) -> String {
+        String(sha.prefix(7))
+    }
+
+    static func hash(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).prefix(20).map { String(format: "%02x", $0) }.joined()
+    }
+}
