@@ -41,8 +41,19 @@ struct DiffReviewRailThreadCounts: Equatable {
     }
 }
 
+/// Hides both side panes while the active center tab stays selected, like the VM tab's button.
+struct TabMaximize {
+    let isMaximized: Bool
+    let toggle: () -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var tabMaximize: TabMaximize? = nil
+}
+
 struct DiffReviewRail: View {
     @Environment(\.designScale) private var scale
+    @Environment(\.tabMaximize) private var tabMaximize
     let session: DiffReviewSessionModel
     @Binding var selectedFileID: DiffReviewFileID
     @Binding var collapsed: Bool
@@ -164,6 +175,7 @@ struct DiffReviewRail: View {
         return VStack(spacing: scale.space[2]) {
             collapseButton
                 .padding(.top, scale.space[2])
+            maximizeButton
             Divider()
                 .overlay(theme.color("line"))
                 .padding(.horizontal, scale.space[2])
@@ -214,6 +226,7 @@ struct DiffReviewRail: View {
                     .font(scale.meta.font(weight: .medium, design: .monospaced))
                 }
                 Spacer(minLength: 8)
+                maximizeButton
                 collapseButton
             }
 
@@ -227,6 +240,24 @@ struct DiffReviewRail: View {
         .padding(.vertical, scale.space[3])
         .background(theme.color("bg-2"))
         .overlay(Rectangle().fill(theme.color("line")).frame(height: 0.5), alignment: .bottom)
+    }
+
+    @ViewBuilder
+    private var maximizeButton: some View {
+        if let tabMaximize {
+            let maximized = tabMaximize.isMaximized
+            Button(action: tabMaximize.toggle) {
+                Image(systemName: maximized ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    .font(scale.meta.font(weight: .medium))
+                    .foregroundColor(theme.color("fg-muted"))
+                    .frame(width: 26, height: 24)
+                    .background(theme.color("bg-3"))
+                    .clipShape(RoundedRectangle(cornerRadius: scale.radius.medium))
+            }
+            .buttonStyle(.plain)
+            .help(maximized ? "Show sidebars" : "Hide sidebars")
+            .accessibilityIdentifier("diff-review-rail-maximize-toggle")
+        }
     }
 
     private var collapseButton: some View {

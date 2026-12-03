@@ -2768,7 +2768,12 @@ final class AppState {
     /// Whether the side panes are hidden for the maximized tab; leaves the saved visibility alone.
     var hidesSidePanes: Bool {
         guard let maximizedTabID else { return false }
-        return activeTab?.id == maximizedTabID
+        guard let checkout = selectedWorkspaceCheckout else { return activeTab?.id == maximizedTabID }
+        // A checkout's shared tabs (turn diffs, sessions) can be the active center tab.
+        return centerTabComposition(
+            focusedWorktreeID: selectedWorktreeId ?? "",
+            sharedSessionOwner: .workspaceCheckout(checkout.id, checkout.executionLocation)
+        ).activeId == maximizedTabID
     }
 
     /// Tear down tabs, terminals, harness state, and editor buffers for any
