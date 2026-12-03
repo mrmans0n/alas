@@ -3859,18 +3859,19 @@ function followedFileChanged(change) {
   // Its own save, or a change after the host took it: read once the save is answered.
   if (shown && fileEdit.saving) { fileFollow.changedWhileSaving = path; return; }
   // A read on its way may hold an older text than this change, even one back to what the view shows.
-  if (fileFollow.reading === path) return refreshOpenFile(path);
+  const pending = fileFollow.reading === path;
+  if (pending) refreshOpenFile(path);
   // The host's version of what this view already shows, such as its own save.
   const hash = change.version && change.version.contentHash;
-  if (shown && hash && fileEdit.version && hash === fileEdit.version.contentHash) return;
+  const unchanged = shown && hash && fileEdit.version && hash === fileEdit.version.contentHash;
   if (shown && fileEdit.draft !== null) {
-    if (!fileEdit.error) {
+    if (!unchanged && !fileEdit.error) {
       fileEdit.error = "The file changed on the host. Saving now would be refused: copy your changes, then Cancel to see its current text.";
       $("file-view-body").querySelector(".file-edit-bar")?.after(el("p", "sheet-error", fileEdit.error));
     }
     return;
   }
-  if (fileHistoryOpen) return;   // Back to file reads it again
+  if (pending || unchanged || fileHistoryOpen) return;   // History: Back to file reads it again
   refreshOpenFile(path);
 }
 
