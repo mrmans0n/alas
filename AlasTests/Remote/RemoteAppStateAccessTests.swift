@@ -2088,6 +2088,8 @@ struct RemoteAppStateAccessTests {
         }
         let generated = try #require(nodes.first { $0.path == "generated" })
         #expect(generated.kind == "dir")
+        // Unmarked, so a viewer hiding ignored nodes still shows the way to `keep.txt`.
+        #expect(generated.visibility == nil)
     }
 
     /// An ignored file stays off the wire unless the listing asks for it, and

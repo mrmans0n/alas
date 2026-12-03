@@ -279,7 +279,10 @@ extension AlasCoreContext {
     /// than the one this fixes.
     ///
     /// `includeIgnored` keeps them instead, each marked with its visibility,
-    /// for a viewer that shows them as the local Files tab can.
+    /// for a viewer that shows them as the local Files tab can. Without it no
+    /// node is marked: an ignored directory kept for a tracked descendant
+    /// must stay listed, and a viewer filtering marked nodes cannot see that
+    /// descendant through the flat wire listing.
     static func remoteFileNodes(_ nodes: [FileTreeNode], includeIgnored: Bool) -> [RemoteFileNode] {
         (includeIgnored ? nodes : FileTreeNode.filteredKeepingVisibleDescendants(nodes)).map { node in
             RemoteFileNode(
@@ -289,7 +292,8 @@ extension AlasCoreContext {
                 badge: node.badge,
                 childrenState: node.childrenState.rawValue,
                 isSubmodule: node.isSubmodule,
-                visibility: node.visibility == .ignored || node.visibility == .excluded ? node.visibility.rawValue : nil)
+                visibility: includeIgnored && (node.visibility == .ignored || node.visibility == .excluded)
+                    ? node.visibility.rawValue : nil)
         }
     }
 
