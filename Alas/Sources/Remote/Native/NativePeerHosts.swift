@@ -329,6 +329,20 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` answers a prompt once it has taken it, so a
+    /// follow-up's delivery shows before the agent's turn ends.
+    func canSubmitPrompts(serverId: String) -> Bool {
+        channels.channel(for: serverId) != nil && supports(serverId, HostProtocolCapability.sessionsSubmitV1)
+    }
+
+    /// Sends `prompt` to host session `sessionID` as its next turn, or queues
+    /// it behind the running one. True once the host has taken it.
+    func submitPrompt(_ prompt: String, to sessionID: String, serverId: String) async -> Bool {
+        guard canSubmitPrompts(serverId: serverId), let channel = channels.channel(for: serverId) else { return false }
+        if case .done = await channel.request(.submitPrompt(sessionID: sessionID, prompt: prompt)) { return true }
+        return false
+    }
+
     func canShepherd(serverId: String) -> Bool {
         channels.channel(for: serverId) != nil && supports(serverId, HostProtocolCapability.shepherdsV1)
     }

@@ -584,6 +584,30 @@ struct HostSessionsTests {
         Issue.record("Missing prompt rejection")
     }
 
+    /// A submitted prompt is answered once the host has taken it, while its
+    /// turn still runs: a peer's follow-up then shows as sent, not timed out.
+    @Test(.timeLimit(.minutes(5))) func aSubmittedPromptIsAnsweredWhileItsTurnRuns() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        var attaching: Task<Void, Never>?
+        fixture.core.sessionAttachScheduler = { manager, id in attaching = Task { await manager.attach(to: id, freshlyCreated: true) } }
+        defer { attaching?.cancel() }
+        let id = try await fixture.host.sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
+        await (try #require(attaching)).value
+        let turnEnd = AsyncStream<Void>.makeStream()
+        defer { turnEnd.continuation.finish() }
+        fixture.agent.scriptAsync(method: "session/prompt") { _ in
+            for await _ in turnEnd.stream {}
+            return Data("null".utf8)
+        }
+        var responses: [HostServerMessage] = []
+        let connection = HostProtocolServer(host: fixture.host).connect(caller: .localUser(uid: 501)) { responses.append($0) }
+
+        await connection.receive(HostClientMessage(id: 1, request: .submitPrompt(sessionID: id, prompt: "hello")))
+
+        #expect(responses == [.response(id: 1, result: .done)])
+    }
+
     /// A peer reads a tool terminal's ANSI-stripped tail and exit status, and
     /// hears that a terminal the host no longer has is not retained.
     @Test(.timeLimit(.minutes(5))) func aPeerReadsAToolTerminalsTail() async throws {

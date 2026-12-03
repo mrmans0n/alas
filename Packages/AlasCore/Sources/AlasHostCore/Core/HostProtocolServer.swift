@@ -330,6 +330,8 @@ public final class HostProtocolConnection {
             return .session(session: try await sessions.create(target, agentID: agentID, modelID: modelID, autoRun: autoRun, caller: caller))
         case .sendPrompt(let id, let prompt):
             try await sessions.send(id, prompt: prompt, caller: caller)
+        case .submitPrompt(let id, let prompt):
+            _ = try await sessions.submit(id, prompt: prompt, caller: caller)
         case .stopSession(let id):
             try await sessions.stop(id, caller: caller)
         case .shepherdSession(let id, let action):
