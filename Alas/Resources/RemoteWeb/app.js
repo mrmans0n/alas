@@ -644,11 +644,15 @@ function handle(msg) {
       break;
     case "fileContents":
       if (msg.sessionId !== currentSession) break;
+      fileRefreshLanded(msg.path);
       renderFileContents(msg.path, msg.text || "", !!msg.truncated, msg.version || null);
       break;
     case "fileUnavailable":
       if (msg.sessionId !== currentSession) break;
+      fileRefreshLanded(msg.path);
       if ($("file-view-path").textContent === msg.path) {
+        // Followed even while it can't be read, so it shows once it's back (a reconnect's read can fail).
+        if (!$("file-view").classList.contains("hidden")) followOpenFile(msg.path);
         // A replayed read failing keeps an open editor, so its text can still be copied.
         if (fileEdit.path === msg.path && fileEdit.draft !== null) {
           fileEdit.error = fileAccessMessage(msg.reason, msg.byteSize);
@@ -3816,7 +3820,22 @@ async function followOpenFile(path) {
   if (hostFailure(result)) { state.key = null; return; }
   // The watch starts from the file as it is now, so a change since the first read sends no event: read
   // it once more. An open editor keeps its text (`renderFileContents` skips it), and History reads it on Back.
-  if ($("file-view-path").textContent === path && !fileHistoryOpen) send({ type: "readFile", sessionId: currentSession, path });
+  if ($("file-view-path").textContent === path && !fileHistoryOpen) refreshOpenFile(path);
+}
+
+// One refresh read at a time: the host drops a read identical to one still running, which could be holding
+// the text from before a newer change. A change meanwhile reads once more after it lands.
+function refreshOpenFile(path) {
+  if (fileFollow.reading === path) { fileFollow.again = true; return; }
+  fileFollow.reading = path;
+  fileFollow.again = false;
+  send({ type: "readFile", sessionId: currentSession, path });
+}
+
+function fileRefreshLanded(path) {
+  if (fileFollow.reading !== path) return;
+  fileFollow.reading = null;
+  if (fileFollow.again && fileFollow.key && fileFollow.path === path) refreshOpenFile(path);
 }
 
 function unfollowOpenFile() {
@@ -3841,7 +3860,7 @@ function followedFileChanged(change) {
     return;
   }
   if (fileHistoryOpen) return;   // Back to file reads it again
-  send({ type: "readFile", sessionId: currentSession, path });
+  refreshOpenFile(path);
 }
 
 // New file or folder at a path in the worktree, from the Files list.
