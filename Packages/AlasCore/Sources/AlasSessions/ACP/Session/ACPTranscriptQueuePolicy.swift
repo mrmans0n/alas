@@ -43,7 +43,7 @@ public enum ACPTranscriptQueuePolicy: Sendable {
         queue[..<idx].filter { shouldRenderQueueBubble($0) }.count + 1
     }
 
-    /// The item ⌃⏎ in an empty composer sends now: the first "Up next" row
+    /// The item the steer key in an empty composer sends now: the first "Up next" row
     /// that dispatches in FIFO order. Scheduled items wait for their own
     /// clock, so they are never picked.
     public nonisolated static func nextItemToSendNow(queue: [QueuedPrompt]) -> QueuedPrompt? {
