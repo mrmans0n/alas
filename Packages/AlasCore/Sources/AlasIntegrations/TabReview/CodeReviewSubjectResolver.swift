@@ -62,7 +62,9 @@ public struct CodeReviewSubjectResolver: Sendable {
             return try await localChanges(scope, in: path, description: "Uncommitted changes (\(scope.rawValue)).")
         case .draftCommit:
             return try await localChanges(.staged, in: path, description: "Staged changes for the next commit.")
-        case let .draftReviewRequest(_, _, base, head, _):
+        case let .draftReviewRequest(_, _, base, head, expectedHeadSHA):
+            // The draft reads HEAD, so HEAD must still be what the tab shows, as its loader checks.
+            try await validateDraftHead(branch: head, sha: expectedHeadSHA, in: path)
             let context = try await git.reviewRequestDraftContext(worktreePath: path, baseRef: base)
             let headSHA: String
             if let sha = context.headSHA {
@@ -118,6 +120,21 @@ public struct CodeReviewSubjectResolver: Sendable {
     static func revision(_ head: String, from base: String?) -> String {
         guard let base, !base.isEmpty else { return head }
         return "\(head)@\(base)"
+    }
+
+    /// The worktree is still on `branch` at `sha`, as `ReviewSessionLoader`
+    /// requires before it shows a draft pull request.
+    private func validateDraftHead(branch: String, sha: String?, in path: URL) async throws {
+        let current = try await output(["rev-parse", "--abbrev-ref", "HEAD"], in: path)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current == branch || branch == "HEAD" else {
+            throw CodeReviewSubjectError("the worktree is on \(current), not \(branch); reopen the draft")
+        }
+        guard let sha, !sha.isEmpty else { return }
+        let currentSHA = try await output(["rev-parse", "HEAD"], in: path).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard currentSHA == sha || currentSHA.hasPrefix(sha) else {
+            throw CodeReviewSubjectError("\(branch) moved since the draft opened; reopen the draft")
+        }
     }
 
     // MARK: - Targets

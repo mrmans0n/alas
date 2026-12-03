@@ -129,4 +129,22 @@ struct CodeReviewSubjectResolverTests {
 
         #expect(try await resolver.revision(of: target, worktreePath: repo) != before)
     }
+
+    @Test func aDraftPullRequestRefusesAHeadItDoesNotShow() async throws {
+        // The draft reads HEAD; reviewing another branch would file findings on the wrong change.
+        let repo = try await repo()
+        try await git(["switch", "-q", "-c", "feature"], in: repo)
+        try write("one\n", to: "one.txt", in: repo)
+        try await git(["add", "."], in: repo)
+        try await git(["commit", "-q", "-m", "one"], in: repo)
+        let sha = try await git(["rev-parse", "HEAD"], in: repo)
+        let target = ReviewSessionTarget.draftReviewRequest(
+            worktreeID: "wt", repositoryPath: repo, provider: .github, repositorySlug: "o/r", base: "main", head: "feature", headSHA: sha
+        )
+        _ = try await resolver.resolve(target, worktreePath: repo)
+
+        try await git(["switch", "-q", "main"], in: repo)
+
+        await #expect(throws: CodeReviewSubjectError.self) { try await resolver.resolve(target, worktreePath: repo) }
+    }
 }
