@@ -980,12 +980,15 @@ final class NativePeerSessions {
     /// Where the open host file's editor scrolls to, as a search result asks;
     /// each request gets a new revision, so the same spot is revealed again.
     private(set) var hostFileReveal: NativePeerFileReveal?
+    /// Never reset, as opening a tab clears `hostFileReveal` and the editor
+    /// drops a reveal whose revision it has already applied.
+    private var hostFileRevealCount = 0
 
     /// Opens host file `path` as a tab, its editor at `line` and `character` (0-based).
     func openHostFile(_ path: String, revealLine line: Int, character: Int) {
         guard openDocumentTab(.file(path: path)) else { return }
-        hostFileReveal = NativePeerFileReveal(
-            path: path, line: line, character: character, revision: (hostFileReveal?.revision ?? 0) + 1)
+        hostFileRevealCount += 1
+        hostFileReveal = NativePeerFileReveal(path: path, line: line, character: character, revision: hostFileRevealCount)
     }
 
     /// The selected worktree's host listing, when the host searches it for the search dialog.

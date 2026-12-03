@@ -1023,6 +1023,18 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
+    /// Picking the same search hit again reveals it again, though opening its tab clears the last reveal.
+    @Test func aHostFileRevealedAgainAtTheSamePositionGetsANewRevision() async throws {
+        let host = try await historyHost()
+        let client = host.client
+        defer { client.stop() }
+        client.openHostFile("b.txt", revealLine: 3, character: 1)
+        let first = try #require(client.hostFileReveal)
+        client.openHostFile("b.txt", revealLine: 3, character: 1)
+        let second = try #require(client.hostFileReveal)
+        #expect(second.revision > first.revision)
+    }
+
     /// A commit tab shows its first file's diff once the host lists its files and stays the active tab as
     /// files are picked. Another document closes it; selecting its tab again shows the files it read, and
     /// closing the tab leaves nothing behind.
