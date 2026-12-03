@@ -1,0 +1,16 @@
+{
+  "version": "0.24.16",
+  "headline": {
+    "title": "Agent Review in Review Tabs",
+    "body": "Review with <agent> in a review tab's header asks an agent to review whatever the tab shows: a commit, a branch, local changes or a pull request. Its findings land as draft comments in the tab, and the chevron picks the reviewer.",
+    "media": "media/0.24.16-review-tab-agent-review.png"
+  },
+  "also": [
+    {
+      "title": "Mac Layout for Alas Lite and Wide Remote Web Windows"
+    },
+    {
+      "title": "Code Editor for Files on the Web"
+    }
+  ]
+}
