@@ -827,12 +827,15 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
      middle column here. */
   #detail-tabs { grid-area: rail; flex-direction: column; align-items: center; margin: 0; padding: 8px 0; gap: 4px; border-radius: 0; background: var(--bg-2); box-shadow: inset 1px 0 0 var(--line); }
   #tab-chat { display: none; }
-  .tab { position: relative; flex: 0 0 auto; width: 30px; height: 30px; padding: 0; border-radius: 7px; }
-  .tab svg { width: 16px; height: 16px; }
-  .tab > span:not(.tab-count) { display: none; }
-  .tab .tab-count { position: absolute; top: -3px; right: -5px; padding: 1px 4px; font-size: 9px; }
-  .tab.is-active { color: var(--accent); background: var(--fill); box-shadow: none; }
-  .tab:hover { color: var(--fg); background: var(--fill); }
+  .tab { flex: 0 0 auto; height: 34px; padding: 0 10px; border-radius: 0; font-size: 12.5px; }
+  .tab.is-active { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
+  .tab:hover { color: var(--fg); }
+  #detail-tabs .tab { position: relative; width: 30px; height: 30px; padding: 0; border-radius: 7px; }
+  #detail-tabs .tab svg { width: 16px; height: 16px; }
+  #detail-tabs .tab > span:not(.tab-count) { display: none; }
+  #detail-tabs .tab .tab-count { position: absolute; top: -3px; right: -5px; padding: 1px 4px; font-size: 9px; }
+  #detail-tabs .tab.is-active { color: var(--accent); background: var(--fill); box-shadow: none; }
+  #detail-tabs .tab:hover { background: var(--fill); }
   #changes, #files, #terminal { grid-area: panel; padding: 0 10px 10px; box-shadow: inset 1px 0 0 var(--line); }
   #panel-resize { grid-area: panel; grid-row: 2 / 5; justify-self: start; width: 6px; margin-left: -3px; z-index: 6; cursor: col-resize; }
   #panel-resize:hover, body.resizing #panel-resize { background: color-mix(in oklab, var(--accent) 45%, transparent); }
