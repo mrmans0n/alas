@@ -1,4 +1,4 @@
-const CACHE_NAME = "alas-remote-shell-v195";
+const CACHE_NAME = "alas-remote-shell-v196";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
@@ -21,7 +21,7 @@ const SHELL_ASSETS = [
   "/xterm.min.js?v=1",
   "/xterm-addon-fit.min.js?v=1",
   "/xterm.css?v=1",
-  "/app.js?v=201",
+  "/app.js?v=202",
   "/marked.min.js?v=28",
   "/purify.min.js?v=28",
   "/manifest.webmanifest",
@@ -82,9 +82,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // The diff bundle loads on demand: diffs.js and the grammars and themes it imports. Each is
-  // cached the first time it loads, so a cached shell keeps showing diffs it already could.
-  if (url.pathname.startsWith("/diffs/")) {
+  // The diff and editor bundles load on demand: diffs.js and editor.js and the grammars and themes
+  // they import. Each is cached the first time it loads, so a cached shell keeps showing diffs and
+  // editing files it already could.
+  if (url.pathname.startsWith("/diffs/") || url.pathname.startsWith("/editor/")) {
     event.respondWith(
       caches.open(CACHE_NAME).then((cache) => cache.match(request).then((cached) => cached || fetch(request).then((response) => {
         if (response.ok) cache.put(request, response.clone());
