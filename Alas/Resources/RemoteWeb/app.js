@@ -1327,6 +1327,17 @@ async function saveCommitMessage() {
   renderChanges();
 }
 
+// Drops a file or one hunk from branch commit `sha`, as the Mac's commit editor does: the host rewrites it
+// and replays the commits above it, and what was dropped is gone. Returns whether the host did it, or
+// null when its user said no.
+async function dropFromCommit(sha, edit, what) {
+  if (!confirm(`Drop ${what} from commit ${sha.slice(0, 7)}? This rewrites the commit now, and the change is gone.`)) return null;
+  const done = await runGit({ editCommit: { sha, edit, comparisonMode: null } });
+  if (done && commitView.sha === sha) commitView = { sha: null, files: null };   // its new SHA is a new row
+  if (done) renderChanges();
+  return done;
+}
+
 function appendCommitMessageEditor(list, sha) {
   if (!commitEditable()) return;
   const draft = commitMessage && commitMessage.sha === sha ? commitMessage : null;
@@ -1398,7 +1409,16 @@ function appendCommitFiles(list, sha) {
       if (file.del) counts.append(el("span", "count-del", "−" + file.del));
       row.append(counts);
     }
-    list.append(row);
+    if (!commitEditable()) { list.append(row); continue; }
+    const item = el("div", "change-item");
+    const actions = el("span", "change-actions");
+    const drop = el("button", "change-action is-danger", "Drop…");
+    drop.type = "button";
+    drop.disabled = !!gitState.running;
+    drop.onclick = (event) => { event.stopPropagation(); dropFromCommit(sha, { dropFile: { path: file.path } }, file.path); };
+    actions.append(drop);
+    item.append(row, actions);
+    list.append(item);
   }
   if (commitView.truncated) list.append(el("p", "perm-meta checkpoint-note", "Showing the first files only."));
 }
@@ -1464,6 +1484,7 @@ function changeActions(stage, paths, all) {
 // Working-tree hunks, one at a time, as the phone changes them.
 function canChangeHunks(stage) {
   const caps = activeCapabilities();
+  if (isCommitStage(stage)) return commitEditable();   // a branch commit's hunks can be dropped from it
   return (stage === "staged" || stage === "unstaged") && !!gitTarget()
     && (caps.includes("host.worktrees.git.browser.v1") || caps.includes("host.worktrees.hunks.v1"));
 }
@@ -1480,7 +1501,9 @@ function renderHunkActions(index) {
     const change = { hunk: { path, stage, index, header: hunk.header, linesHash: RemoteChangesView.hunkLinesHash(hunk), action } };
     const done = runGit(change);
     refreshDiffAnnotations();   // shows the buttons disabled while it runs
-    const ok = await done;
+    finish(await done);
+  };
+  const finish = (ok) => {
     if (!ok && gitState.error) hunkFailure = { path, stage, index, text: gitState.error };
     if (!isActiveDiff(path, stage)) return;
     // Its only hunk gone, the diff has nothing left to show.
@@ -1496,7 +1519,23 @@ function renderHunkActions(index) {
     if (danger) button.onclick = () => { if (confirm("Discard this hunk? Its changes are lost.")) run(action); };
     box.append(button);
   };
-  if (stage === "staged") add("Unstage hunk", "unstage");
+  if (isCommitStage(stage)) {
+    const sha = stage.slice("commit:".length);
+    const drop = el("button", "change-action is-danger", "Drop hunk…");
+    drop.type = "button";
+    drop.disabled = !!gitState.running;
+    drop.onclick = async () => {
+      hunkFailure = null;
+      const done = dropFromCommit(sha, { dropHunk: { path, index, header: hunk.header } }, "this hunk");
+      refreshDiffAnnotations();
+      const ok = await done;
+      if (ok === null) return;
+      // The commit it showed is gone: the rewritten one is a new row under Changes.
+      if (ok && isActiveDiff(path, stage)) return closeDetailLevel();
+      finish(ok);
+    };
+    box.append(drop);
+  } else if (stage === "staged") add("Unstage hunk", "unstage");
   else {
     add("Stage hunk", "stage");
     add("Discard hunk", "discard", true);
