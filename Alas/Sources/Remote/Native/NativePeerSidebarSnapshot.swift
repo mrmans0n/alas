@@ -259,6 +259,12 @@ enum NativePeerCenterTab: Hashable {
     case document(NativePeerWorkspace.Document)
     case fileHistory(path: String)
     case review(sessionID: String)
+    case commit(sha: String)
+
+    /// A commit tab's title, as the local commit tab names its own.
+    static func commitTitle(_ commit: RemoteCommit) -> String {
+        "\(commit.shortSha) \(commit.subject)"
+    }
 
     /// `tabs` with `tab` appended, unless it is already one of them.
     static func opening(_ tab: Self, in tabs: [Self]) -> [Self] {
@@ -386,6 +392,23 @@ struct NativePeerFileHistory: Equatable {
         guard case .loaded(let loaded) = listing,
               let entry = loaded.entries.first(where: { $0.commit.sha == selectedSha }) else { return nil }
         return .commitDiff(path: entry.pathAtCommit, sha: entry.commit.sha)
+    }
+}
+
+/// A host commit opened as a center tab: its files, read as the Changes rail
+/// reads them, beside the selected file's diff, which is the open document.
+struct NativePeerCommit: Equatable {
+    let sha: String
+    var selectedPath: String?
+
+    var selectedDocument: NativePeerWorkspace.Document? {
+        selectedPath.map { .commitDiff(path: $0, sha: sha) }
+    }
+
+    /// The file to show once `files` are listed: the selected one while it is
+    /// still listed, else the first.
+    func fileToShow(in files: [ChangedFile]) -> String? {
+        files.first { $0.path == selectedPath }?.path ?? files.first?.path
     }
 }
 

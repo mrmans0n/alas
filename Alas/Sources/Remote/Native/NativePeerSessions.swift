@@ -333,6 +333,13 @@ final class NativePeerSessions {
     /// What each review tab shows, so its view stays alive while another tab
     /// is selected.
     private var reviewTabSelections: [ReviewTabKey: NativePeerReviewSelection] = [:]
+    /// A commit tab, by the worktree whose strip holds it.
+    private struct CommitTabKey: Hashable {
+        let worktree: NativePeerWorktreeSelection
+        let sha: String
+    }
+    /// A commit tab's title, as its opener named it.
+    private var commitTabTitles: [CommitTabKey: String] = [:]
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
@@ -419,6 +426,8 @@ final class NativePeerSessions {
     private(set) var openedCommitEditor: NativePeerCommitEditorSelection?
     /// A host file's history opened over the center pane, its selected row's diff the open document.
     private(set) var openedFileHistory: NativePeerFileHistory?
+    /// A host commit opened as a tab, its selected file's diff the open document.
+    private(set) var openedCommit: NativePeerCommit?
     /// A host run's forwarded endpoint opened in the web preview over the
     /// center pane. Its browser closes when it stops showing.
     private(set) var openedWebPreview: NativePeerWebPreview? {
@@ -599,6 +608,7 @@ final class NativePeerSessions {
         openedReview = nil
         openedCommitEditor = nil
         openedFileHistory = nil
+        openedCommit = nil
         openedWebPreview = nil
         let tabs = worktree.tabs
         if let tab = lastTabs[selection].flatMap({ tabs.contains($0) ? $0 : nil }) ?? tabs.first {
@@ -661,6 +671,8 @@ final class NativePeerSessions {
             .review(sessionID: review.sessionID)
         } else if let history = openedFileHistory {
             .fileHistory(path: history.path)
+        } else if let commit = openedCommit {
+            .commit(sha: commit.sha)
         } else {
             workspace.document.map(NativePeerCenterTab.document)
         }
@@ -683,28 +695,73 @@ final class NativePeerSessions {
     /// Opens `document` as a tab of the selected worktree, or returns to its tab.
     @discardableResult
     func openDocumentTab(_ document: NativePeerWorkspace.Document) -> Bool {
-        guard let selection = selectedWorktree else { return false }
-        if !canReadWorkspace {
-            // A console tab reads nothing: read through the worktree's
-            // session, else leave the console for the host's own channel.
-            if let session = selectedWorktreeGroup?.tabs.first(where: {
-                if case .session = $0 { true } else { false }
-            }) {
-                selectTab(session, in: selection)
-            } else if selectedWorktreeGroup?.host != nil, hosts?.canRead(serverId: selection.serverId) == true {
-                clearSelection()
-                selectedWorktree = selection
-                reloadWorkspace()
-            } else {
-                return false
-            }
-        }
-        // Choosing a tab outranks a history over it, even one on this document.
+        guard makeWorkspaceReadable() else { return false }
+        // Choosing a tab outranks a history or commit over it, even one on this document.
         openedFileHistory = nil
+        openedCommit = nil
         // An open already in flight for it still leaves it the open document.
         guard open(document) || workspace.document == document else { return false }
         noteLocalTab(.document(document))
         return true
+    }
+
+    /// Whether the selected worktree's changes and files can be read, after
+    /// leaving a console tab, which reads nothing, for the worktree's session,
+    /// else for the host's own channel.
+    private func makeWorkspaceReadable() -> Bool {
+        guard let selection = selectedWorktree else { return false }
+        guard !canReadWorkspace else { return true }
+        if let session = selectedWorktreeGroup?.tabs.first(where: {
+            if case .session = $0 { true } else { false }
+        }) {
+            selectTab(session, in: selection)
+        } else if selectedWorktreeGroup?.host != nil, hosts?.canRead(serverId: selection.serverId) == true {
+            clearSelection()
+            selectedWorktree = selection
+            reloadWorkspace()
+        } else {
+            return false
+        }
+        return true
+    }
+
+    func commitTabTitle(_ sha: String) -> String {
+        selectedWorktree.flatMap { commitTabTitles[CommitTabKey(worktree: $0, sha: sha)] } ?? String(sha.prefix(7))
+    }
+
+    /// Opens host commit `sha` as a tab, or returns to its tab: its files
+    /// beside the selected one's diff, the first file's until one is picked.
+    func openCommitTab(sha: String, title: String? = nil) {
+        guard makeWorkspaceReadable(), let selection = selectedWorktree else { return }
+        openedReview = nil
+        openedCommitEditor = nil
+        openedFileHistory = nil
+        openedWebPreview = nil
+        if let title { commitTabTitles[CommitTabKey(worktree: selection, sha: sha)] = title }
+        noteLocalTab(.commit(sha: sha))
+        if openedCommit?.sha != sha {
+            openedCommit = NativePeerCommit(sha: sha)
+            closeDocument()
+        }
+        loadCommitFiles(sha: sha)
+        showCommitFile(sha: sha)
+    }
+
+    /// Shows `path`'s diff in the open commit tab.
+    func selectCommitFile(_ path: String) {
+        guard let commit = openedCommit else { return }
+        openedCommit?.selectedPath = path
+        open(.commitDiff(path: path, sha: commit.sha))
+    }
+
+    /// Opens the open commit tab's file once its files are listed, unless it already shows.
+    private func showCommitFile(sha: String) {
+        guard let commit = openedCommit, commit.sha == sha,
+              case .loaded(let loaded)? = workspace.commitFiles[sha],
+              let path = commit.fileToShow(in: loaded.files),
+              workspace.document != .commitDiff(path: path, sha: sha)
+        else { return }
+        selectCommitFile(path)
     }
 
     /// Opens `path`'s history as a tab, read again from the host.
@@ -736,9 +793,13 @@ final class NativePeerSessions {
             reviewTabSelections[key] = nil
             reviewTabTitles[key] = nil
         }
+        if case .commit(let sha) = tab {
+            commitTabTitles[CommitTabKey(worktree: selection, sha: sha)] = nil
+        }
         guard wasActive else { return }
         openedReview = nil
         openedFileHistory = nil
+        openedCommit = nil
         if let next {
             selectCenterTab(next)
         } else {
@@ -809,6 +870,8 @@ final class NativePeerSessions {
         case .review(let sessionID):
             guard let host = selectedWorktreeGroup?.host else { return }
             openReviewTab(sessionID, serverId: selection.serverId, worktree: host)
+        case .commit(let sha):
+            openCommitTab(sha: sha)
         }
     }
 
@@ -1358,6 +1421,7 @@ final class NativePeerSessions {
         openedReview = nil
         openedCommitEditor = nil
         openedFileHistory = nil
+        openedCommit = nil
         openedWebPreview = nil
         selectedSessionId = nil
         failArtifactReads()
@@ -1457,6 +1521,9 @@ final class NativePeerSessions {
             documentRequestsInFlight = []
             documentRequestOutdated = false
             reloadWorkspace()
+            // The reset dropped the open commit tab's file list; nothing else
+            // reads it again unless its row is expanded in the rail.
+            if let commit = openedCommit { loadCommitFiles(sha: commit.sha) }
             if let openDocument { open(openDocument) }
         } else if selectedRow?.worktree != workspaceSummary {
             // The summary only signals that the peer's worktree changed, not
@@ -1485,6 +1552,7 @@ final class NativePeerSessions {
             openedReview = nil
             openedCommitEditor = nil
             openedFileHistory = nil
+            openedCommit = nil
             openedWebPreview = nil
             refresh()
             return
@@ -1528,6 +1596,7 @@ final class NativePeerSessions {
         openedReview = nil
         openedCommitEditor = nil
         openedFileHistory = nil
+        openedCommit = nil
         openedWebPreview = nil
         pendingCheckpointRestore = nil
         selectedWorktreeTabs = []
@@ -2151,6 +2220,10 @@ final class NativePeerSessions {
         if let history = openedFileHistory, document != workspace.document, document != history.selectedDocument {
             openedFileHistory = nil
         }
+        // Likewise the commit's own file keeps its tab open.
+        if let commit = openedCommit, document != workspace.document, document != commit.selectedDocument {
+            openedCommit = nil
+        }
         if document != workspace.document {
             documentRequestOutdated = false
             hostFileRefusals = [:]
@@ -2280,6 +2353,7 @@ final class NativePeerSessions {
         workspace.closeDocument()
         openedCommitEditor = nil
         openedFileHistory = nil
+        openedCommit = nil
         openedWebPreview = nil
         openedReview = NativePeerReviewSelection(serverId: serverId, worktree: worktree, sessionID: sessionID)
         reviewOpenings += 1
@@ -2301,6 +2375,7 @@ final class NativePeerSessions {
         workspace.closeDocument()
         openedReview = nil
         openedFileHistory = nil
+        openedCommit = nil
         openedWebPreview = nil
         openedCommitEditor = selection
     }
@@ -2314,6 +2389,7 @@ final class NativePeerSessions {
         guard let target = hostHistoryTarget else { return }
         openedReview = nil
         openedCommitEditor = nil
+        openedCommit = nil
         openedWebPreview = nil
         openedFileHistory = NativePeerFileHistory(
             worktreeId: target.worktree.snapshot.worktree.id, path: path,
@@ -2373,6 +2449,7 @@ final class NativePeerSessions {
         openedReview = nil
         openedCommitEditor = nil
         openedFileHistory = nil
+        openedCommit = nil
         let pin = WebPreviewLoopbackPin(url)
         if let reused = openedWebPreview.flatMap({
             $0.serverId == serverId && $0.runID == runID && $0.browser.allowedLoopback == pin ? $0.browser : nil
@@ -2815,6 +2892,7 @@ final class NativePeerSessions {
         default: false
         }
         if isChangesReply || isCommitFilesReply { replanImageDiff() }
+        if case .commitFiles(_, let sha, _, _) = message { showCommitFile(sha: sha) }
         if isChangesReply, changesRequestOutdated {
             changesRequestOutdated = false
             requestChanges()

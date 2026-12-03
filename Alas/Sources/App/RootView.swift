@@ -470,6 +470,22 @@ struct RootView: View {
         return actions
     }
 
+    /// A peer commit's row in the Changes rail, which heads its tab.
+    private static func peerListedCommit(
+        _ sha: String, in changes: NativePeerWorkspace.Load<NativePeerWorkspace.Changes>
+    ) -> RemoteCommit? {
+        guard case .loaded(let loaded) = changes else { return nil }
+        return loaded.commits.first { $0.sha == sha }
+    }
+
+    /// Reads a peer commit's details for its tab's header, where the host serves them.
+    private func peerCommitDetailsLoader(_ sha: String, client: NativePeerSessions) -> (() async -> CommitDetails?)? {
+        guard let hosts = client.hosts, let serverId = client.selectedWorktree?.serverId,
+              let worktree = client.selectedWorktreeGroup?.host, hosts.servesCommitEdit(serverId: serverId)
+        else { return nil }
+        return { try? await hosts.commitDetails(sha, in: worktree, serverId: serverId).get() }
+    }
+
     /// The working-tree file behind a peer diff, which "Open File" opens.
     private static func peerOpensFile(from document: NativePeerWorkspace.Document) -> String? {
         if case .diff(let path, .some) = document { return path }
@@ -553,6 +569,20 @@ struct RootView: View {
                 onRetry: { client.loadFileHistory() },
                 onClose: { client.closeFileHistoryTab() }
             )
+        } else if let commit = client.openedCommit {
+            NativePeerCommitView(
+                commit: commit,
+                listed: Self.peerListedCommit(commit.sha, in: client.workspace.changes),
+                files: client.workspace.commitFiles[commit.sha] ?? .loading,
+                document: client.workspace.document,
+                content: client.workspace.documentContent,
+                codeFontFamily: state.config.code.fontFamily,
+                codeFontSize: CGFloat(state.config.code.fontSize),
+                loadDetails: peerCommitDetailsLoader(commit.sha, client: client),
+                onSelectFile: { client.selectCommitFile($0) },
+                onRetry: { client.loadCommitFiles(sha: commit.sha) }
+            )
+            .id(commit.sha)
         } else if let preview = client.openedWebPreview {
             WebPreviewTabView(
                 state: state,

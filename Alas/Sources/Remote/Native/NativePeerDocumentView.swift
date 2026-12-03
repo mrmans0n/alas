@@ -457,6 +457,155 @@ struct NativePeerFileHistoryView: View {
     }
 }
 
+/// A host commit's tab, in the local commit tab's layout: its header over its
+/// changed files, the selected one's diff beside them.
+struct NativePeerCommitView: View {
+    let commit: NativePeerCommit
+    /// The commit's row in the Changes rail, which heads the tab until (or
+    /// unless) the host sends the commit's details.
+    let listed: RemoteCommit?
+    let files: NativePeerWorkspace.Load<NativePeerWorkspace.CommitFiles>
+    let document: NativePeerWorkspace.Document?
+    let content: NativePeerWorkspace.Load<NativePeerWorkspace.DocumentContent>
+    var codeFontFamily: String = ""
+    var codeFontSize: CGFloat = 13
+    /// Reads the commit's message, author and parents; nil where the host serves none.
+    let loadDetails: (() async -> CommitDetails?)?
+    let onSelectFile: (String) -> Void
+    let onRetry: () -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+    @State private var details: CommitDetails?
+    @State private var headerExpanded = false
+    @State private var shaHovering = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let details, details.info.sha == commit.sha {
+                CommitHeaderView(details: details, expanded: $headerExpanded)
+            } else {
+                listedHeader
+            }
+            HStack(spacing: 0) {
+                fileList
+                    .frame(width: 320)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                Divider()
+                selectedDiff
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(theme.color("bg-1"))
+        .task(id: commit.sha) {
+            guard let loadDetails else { return }
+            let loaded = await loadDetails()
+            guard !Task.isCancelled else { return }
+            details = loaded
+        }
+    }
+
+    /// The rail row's subject, author and totals, as the local header's compact row.
+    private var listedHeader: some View {
+        HStack(spacing: scale.space[2]) {
+            Text(listed?.subject ?? "Commit")
+                .font(scale.titleFont)
+                .foregroundColor(theme.color("fg"))
+                .lineLimit(1)
+            Text(String(commit.sha.prefix(7)))
+                .font(scale.meta.font(design: .monospaced))
+                .foregroundColor(shaHovering ? theme.color("accent") : theme.color("fg-faint"))
+                .onTapGesture { Clipboard.copy(commit.sha) }
+                .onHover { shaHovering = $0 }
+                .pointingHandCursor()
+                .help("Click to copy SHA")
+            if let listed {
+                Text("·").foregroundColor(theme.color("fg-faint"))
+                Text(listed.author)
+                    .font(scale.metaFont)
+                    .foregroundColor(theme.color("fg-dim"))
+            }
+            Spacer()
+            if let listed, shouldShowChangeSummary(additions: listed.add, deletions: listed.del) {
+                Group {
+                    Text("+\(listed.add)").foregroundColor(theme.color("add"))
+                    Text("−\(listed.del)").foregroundColor(theme.color("del"))
+                }
+                .font(scale.caption.font(weight: .regular, design: .monospaced))
+            }
+        }
+        .padding(.horizontal, scale.space[4]).padding(.vertical, scale.space[3])
+        .background(theme.color("bg-2"))
+        .overlay(Divider().opacity(0.5), alignment: .bottom)
+    }
+
+    @ViewBuilder
+    private var fileList: some View {
+        switch files {
+        case .idle, .loading:
+            Spinner()
+                .frame(width: 20, height: 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .failed(let message):
+            VStack(spacing: 8) {
+                Text("Could not load commit \(String(commit.sha.prefix(7)))")
+                    .font(scale.titleFont)
+                    .foregroundColor(theme.color("del"))
+                Text(message)
+                    .font(scale.metaFont)
+                    .foregroundColor(theme.color("fg-dim"))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                AlasButton(title: "Retry", style: .subtle, action: onRetry)
+            }
+            .padding(scale.space[5])
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loaded(let loaded) where loaded.files.isEmpty:
+            Text("No files changed in this commit")
+                .font(scale.bodyFont)
+                .foregroundColor(theme.color("fg-dim"))
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        case .loaded(let loaded):
+            VStack(spacing: 0) {
+                CommitFilesListView(
+                    files: loaded.files.map {
+                        CommitChangedFile(path: $0.path, originalPath: $0.renameFrom, status: $0.status, add: $0.add, del: $0.del)
+                    },
+                    selectedPath: Binding(get: { commit.selectedPath }, set: { $0.map(onSelectFile) })
+                )
+                if loaded.truncated {
+                    Text("The peer shortened this commit's file list.")
+                        .font(scale.metaFont)
+                        .foregroundColor(theme.color("fg-dim"))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, scale.space[3])
+                        .padding(.vertical, scale.space[2])
+                        .background(theme.color("bg-1"))
+                }
+            }
+        }
+    }
+
+    /// The selected file's diff, once it is the open document.
+    @ViewBuilder
+    private var selectedDiff: some View {
+        if let selected = commit.selectedDocument, selected == document {
+            NativePeerDocumentView(
+                document: selected,
+                content: content,
+                codeFontFamily: codeFontFamily,
+                codeFontSize: codeFontSize,
+                onClose: nil
+            )
+            .id(selected)
+        } else {
+            Color.clear
+        }
+    }
+}
+
 /// A host worktree's text file, edited in the editor and saved to the host. It
 /// covers the peer center pane until closed.
 struct NativePeerHostFileView: View {
