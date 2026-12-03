@@ -111,8 +111,12 @@ writes, so `ReviewVerdictBanner` shows it. The banner reads:
 
 When the tab's current revision differs from the one the latest round
 reviewed, the meta line reads "reviewed a1b2c3d · now e4f5a6b" and Review
-again becomes the banner's primary button. Local changes compare working tree
-snapshot hashes; every other target compares head SHAs.
+again becomes the banner's primary button. Working tree targets compare a
+hash of their diff text (it works over SSH, where `workingTreeSnapshot`
+doesn't); every other target compares head SHAs. The tab checks when it
+loads and, for working tree targets, when the worktree's
+`RightPaneState.changesGeneration` moves: a review tab does not reload its
+own diff on edits.
 
 ### Review again
 
@@ -162,10 +166,14 @@ record like `ShipReviewsFile`, so one record a newer build wrote does not
 discard the rest. A record whose review session no longer exists is dropped
 on load.
 
-Operations are `start(sessionID)`, `stop(sessionID)`,
-`setReviewer(_:for:)` and `isStale(sessionID, currentRevision:)`. Each start
-and stop bumps a generation; a round's result counts only while its record
+Operations are `review(_:worktreeID:fallbackAgentID:)`, `cancel(_:)`,
+`setReviewer(_:for:worktreeID:)` and `currentRevision(of:)`. Each run and
+cancel bumps a generation; a round's result counts only while its record
 keeps the generation it started with, as in `ShipReviewer`.
+
+Only the app calls the lifecycle `start()`, which marks interrupted runs
+stopped and drops records whose review session is gone. A headless host
+shares the profile but never starts it, so it never rewrites the file.
 
 `effects` are installed by `AlasCoreContext`, as for `ShipReviewer`. The
 reviewer override lives in this record so `ReviewSessionRecord` does not
@@ -181,30 +189,43 @@ What the reviewer reads for a target: the unified diff, the revision used
 for staleness, the description line in the prompt, and where the code lives.
 Resolution is pure logic over the target payload plus git reads.
 
-| Target | Diff | Revision | Where the reviewer runs |
-|---|---|---|---|
-| commit, tracked commit | `sha^..sha` (root commit: against the empty tree) | sha | scratch checkout at sha |
-| commit range | `base..head` | head | scratch checkout at head |
-| branch, draft pull request | `merge-base(base, head)..head` | head | the worktree when head is its HEAD, else a scratch checkout at head |
-| pull or merge request | fetch the request's head ref, then `merge-base(base, head)..head` | request head SHA | always a scratch checkout at head |
-| local changes: unstaged | `git diff` | working tree snapshot hash | see below |
-| local changes: staged, draft commit | `git diff --cached` | index tree hash | see below |
-| local changes: all | `HEAD` vs `workingTreeSnapshot` tree | snapshot hash | see below |
-| branch with local changes | branch base tree vs snapshot tree | snapshot hash | see below |
-| since snapshot | snapshot tree vs current snapshot tree | current snapshot hash | see below |
+Each row reproduces what the tab's loader shows, from the same git
+primitives, so a run survives the tab closing.
 
-For working tree targets, an agent whose read-only mode Alas enforces runs
-in the worktree. Any other agent runs in a scratch checkout of a commit made
-with `git commit-tree` from the snapshot tree, so it sees uncommitted and
-untracked files without touching the worktree.
+| Target | Diff | Revision | Comment file namespace | Code the reviewer reads |
+|---|---|---|---|---|
+| commit, tracked commit | `resolvedRangeTrees(base: "<sha>^", head: sha)`, then `diff -M -C` (a root commit diffs against the empty tree) | sha | `commit` | scratch checkout at sha |
+| commit range | `resolvedRangeTrees(base, head)`, two-dot | head | `range` | scratch checkout at head |
+| branch | `resolvedRangeTrees(base, head, threeDot: true)` | head | `range` | the worktree when head is its HEAD, else a scratch checkout at head |
+| branch with local changes, since snapshot | left tree vs `workingTreeSnapshot`, as the loader does | snapshot tree | `range` | working tree (below) |
+| draft pull request | `reviewRequestDraftContext(baseRef:).diff`, the text the tab splits | its `headSHA` | `draft-review-request` | the worktree |
+| pull or merge request | the provider's `reviewDiff`, the text the tab shows | `ReviewRequest.headSHA` | `github-pr` / `gitlab-mr` | scratch checkout at the head, fetched as below |
+| local changes: unstaged | `git diff -M -C`, plus `diff --no-index /dev/null <f>` per untracked file (first 200) | hash of the diff text | `unstaged` | working tree |
+| local changes: staged, draft commit | `git diff -M -C --cached <HEAD or empty tree>` | hash of the diff text | `staged` | working tree |
+| local changes: all | `git diff -M -C <HEAD or empty tree>` plus untracked files | hash of the diff text | `unstaged` for paths with unstaged or untracked changes, else `staged` | working tree |
 
-The diff comes from git, not from the tab, so a run survives the tab
-closing. Each row must match what `ReviewSessionLoader.production` shows for
-that target. Tests pin that for every target kind.
+Draft comments land inline only when their `fileID` namespace and path match
+a loaded file exactly; otherwise the rail lists them without an anchor. For
+local changes "all", the new side of `HEAD`-vs-working-tree is the
+working tree, which is the new side of the unstaged section, and equals the
+staged section's new side for paths with no unstaged change.
 
-Fetching a request's head uses the provider's ref: `refs/pull/<n>/head` on
-GitHub, `refs/merge-requests/<n>/head` on GitLab. A failed fetch stops the
-run with "couldn't fetch <request>: <detail>".
+"Working tree" means: an agent whose read-only mode Alas enforces runs in the
+worktree; on a local worktree any other agent runs in a scratch checkout of
+`git commit-tree $(workingTreeSnapshot) -p HEAD`, so it sees uncommitted and
+untracked files without touching the worktree; on SSH any other agent is
+refused, as in Ship.
+
+A request head is fetched without a ref:
+`git fetch --no-tags --no-write-fetch-head --no-recurse-submodules --refmap= -- origin refs/pull/<n>/head`
+(`refs/merge-requests/<n>/head` on GitLab). The object stays until the
+scratch checkout uses it. A failed fetch stops the run with "couldn't fetch
+<request>: <detail>"; a request whose head SHA the provider doesn't report
+stops with "the provider didn't report the head commit".
+
+On SSH, a scratch checkout isn't possible. A target whose code is a commit
+the worktree isn't at runs enforced agents in the worktree, and the prompt
+says the files there may differ from the reviewed revision.
 
 ### Prompt
 
@@ -231,25 +252,32 @@ helper both reviewers call. `ReviewScratchCheckouts` is keyed by a
 cases instead of `ShipReviewID`. Pruning keeps the live keys of both
 reviewers.
 
-### Parentless reviewer sessions
+### Reviewer session parent
 
-`ACPReviewTurnRequest.parentSessionID` becomes optional. A tab review passes
-nil and its reviewer is a top-level unattended session titled "Review".
-
-`discardReviewSession` today recognizes a reviewer after a restart only by
-the persisted row's `ephemeralParentId`. A parentless reviewer would never
-match and would outlive every cleanup. The session row therefore persists an
-`unattendedReview` flag, and `discardReviewSession` checks it. Open reviewer
-session opens the session like any other.
+A tab review passes `review-tab:<reviewSessionID>` as
+`ACPReviewTurnRequest.parentSessionID`. No ACP session has that id. The
+reviewer is still an ephemeral session, so everything that already holds for
+Ship's reviewers holds for it: read-only restriction, hidden from history and
+mentions, a manual title, deletion by `discardReviewSession`, and the
+startup purge of leftover ephemeral rows. No schema change is needed. Open
+reviewer session opens it like any other session.
 
 ### Filing
 
 The per-session half of `fileShipReviewRound` becomes a shared helper:
 
-- save each finding as an active draft comment authored by the reviewer;
-- resolve the earlier findings named in `resolved`, and on a clean result
-  every earlier finding still active;
-- store the verdict and mark the session reviewed.
+- save each finding as an active draft comment authored by the reviewer,
+  with the file namespace of the target;
+- resolve the earlier agent findings named in `resolved`, and on a clean
+  result every earlier agent finding still active. The user's own comments
+  are never resolved by a reviewer. Ship's round sessions hold only the
+  reviewer's comments and replies, so its behavior is unchanged;
+- store the verdict.
+
+Ship marks its round session reviewed, as today. A tab review only sets the
+verdict and leaves the session's status alone: `findActive` skips reviewed
+sessions, so marking it would make reopening "Review local changes" start a
+new session instead of returning to this one.
 
 Ship keeps opening a new review session per round on its pinned
 `base...head` target. A tab review always files into its own session. Its
@@ -266,8 +294,10 @@ findings are that session's agent comments in the dismissed state.
   anyway and its round cap.
 - `ProviderReviewPublishConfirmationView` pre-selects the decision from the
   verdict and shows counts by author.
-- An `ownerAgentID` for `.sameAsSession` resolution in tabs: the agent of
-  the worktree's newest ACP session, else the default agent.
+- `.sameAsSession` in a tab resolves to a fallback agent the app passes when
+  a run starts: the agent of the worktree's newest non-archived ACP session,
+  else `defaultAgentID(projectId:worktreeRoot:)`. The record keeps it so
+  Retry resolves the same way.
 
 ## Error handling
 
@@ -289,17 +319,23 @@ still filed, and the banner shows it as stale.
 
 Following the repository's testing policy:
 
-- `CodeReviewSubject` resolution for each target kind, including that its
-  git range matches the loader's (`@Test(arguments:)` over the kinds).
-- `CodeReviewPromptBuilder`: the subject line and the dismissed findings
-  section. Ship's existing prompt tests stay as they are.
+- `CodeReviewSubject` resolution against a real repository, for the git
+  kinds: the diff's files equal what the loader's git primitive lists
+  (`rangeChangedFiles`, or the status for local changes, untracked files
+  included), and the namespace per path.
+- `CodeReviewPromptBuilder`: the subject line, the review-purpose verdict
+  wording, the dismissed findings section and the SSH note. Ship's existing
+  prompt tests keep their expected text.
 - `ReviewTabReviewer`: a result from a superseded generation is ignored;
-  stop cancels; a run interrupted by quitting loads as stopped; a second
-  round carries active and dismissed findings; a record whose session is
-  gone is dropped on load.
-- A parentless reviewer session is discarded after a restart.
-- Filing into an existing session resolves the named findings and leaves the
-  user's comments alone.
+  cancel discards the reviewer; a run interrupted by quitting starts as
+  stopped; a second round carries active and dismissed agent findings; a
+  record whose session is gone is dropped at start.
+- Filing into an existing session resolves the named agent findings, leaves
+  the user's comments alone, and keeps the session's status.
+- Scratch checkouts: a ship key and a tab key get different directories, and
+  pruning with both kept keeps both.
+- The banner meta line, the status line and the publish decision default as
+  plain functions.
 
 No view tests.
 
