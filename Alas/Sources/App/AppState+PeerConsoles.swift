@@ -15,6 +15,9 @@ extension AppState {
             open: { [weak self] in
                 guard let self else { throw PeerConsoleOpenError.unsupported }
                 return try await self.openPeerConsole(worktreeId: $0, repoHook: $1)
+            },
+            resizeToViewport: { [weak self] consoleId, rows, columns in
+                self?.terminal.registry.session(for: consoleId)?.surface.pinPeerGrid(.init(rows: rows, columns: columns))
             }
         ))
         _peerConsoleHost = host
@@ -32,10 +35,8 @@ extension AppState {
         )
     }
 
-    /// Opens a terminal for a peer as a hidden, non-activating tab, so the
-    /// host user's selection and focus never move. The hidden flag isn't
-    /// persisted, so the tab shows once this Mac relaunches. No `resize`:
-    /// the app keeps sizing consoles from its own grid. The session-open
+    /// Opens a visible, non-activating tab so the host can select it and
+    /// manage its size without losing their current selection. The session-open
     /// hook is gated by `repoHook`, never on this Mac's sheet; throws
     /// `RepoHookApprovalRequired` when the peer must approve it first.
     func openPeerConsole(worktreeId: String, repoHook: RepoHookConsent?) async throws -> String {
@@ -56,7 +57,7 @@ extension AppState {
             // Reads the hook again and runs it only if approved; one changed
             // since the gate is skipped, not asked about here.
             let tab = try await openTerminalTabPreparingRemoteZmxIfNeeded(
-                for: worktree, isHidden: true, activates: false, promptsForRepoHooks: false
+                for: worktree, activates: false, activatesWhenEmpty: false, promptsForRepoHooks: false
             )
             if case .terminal(let state) = tab, let id = state.root.leaves().first?.id { return id }
         } catch let required as RepoHookApprovalRequired {
@@ -155,6 +156,9 @@ extension AppState {
             },
             supportsResize: { [weak self] serverId in
                 self?.remotePeers.capabilities[serverId]?.contains(PeerConsoleCapability.resizeV1) == true
+            },
+            supportsResizeToViewport: { [weak self] serverId in
+                self?.remotePeers.capabilities[serverId]?.contains(PeerConsoleCapability.resizeToViewportV1) == true
             },
             makeSurface: { [weak self] executable, args, onExit in
                 guard let self else { throw CancellationError() }

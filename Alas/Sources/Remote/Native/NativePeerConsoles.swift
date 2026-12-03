@@ -60,6 +60,7 @@ final class NativePeerConsoles {
     @ObservationIgnored private let supportsTerminate: @MainActor (_ serverId: String) -> Bool
     @ObservationIgnored private let supportsOpen: @MainActor (_ serverId: String) -> Bool
     @ObservationIgnored private let supportsResize: @MainActor (_ serverId: String) -> Bool
+    @ObservationIgnored private let supportsResizeToViewport: @MainActor (_ serverId: String) -> Bool
     @ObservationIgnored private let makeSurface: PeerConsoleViewer.MakeSurface
     @ObservationIgnored private let showError: @MainActor (_ title: String, _ message: String) -> Void
     @ObservationIgnored private let supportsRepoHookApproval: @MainActor (_ serverId: String) -> Bool
@@ -79,6 +80,7 @@ final class NativePeerConsoles {
         supportsTerminate: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
         supportsOpen: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
         supportsResize: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
+        supportsResizeToViewport: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
         makeSurface: @escaping PeerConsoleViewer.MakeSurface,
         showError: @escaping @MainActor (_ title: String, _ message: String) -> Void = { _, _ in },
         supportsRepoHookApproval: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
@@ -90,6 +92,7 @@ final class NativePeerConsoles {
         self.supportsTerminate = supportsTerminate
         self.supportsOpen = supportsOpen
         self.supportsResize = supportsResize
+        self.supportsResizeToViewport = supportsResizeToViewport
         self.makeSurface = makeSurface
         self.showError = showError
         self.supportsRepoHookApproval = supportsRepoHookApproval
@@ -242,7 +245,8 @@ final class NativePeerConsoles {
             send: { send(serverId, .console($0)) },
             makeSurface: makeSurface,
             takesControlWhenLive: takesControl,
-            supportsResize: supportsResize(serverId)
+            supportsResize: supportsResize(serverId),
+            supportsResizeToViewport: supportsResizeToViewport(serverId)
         )
     }
 

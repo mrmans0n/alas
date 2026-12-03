@@ -114,15 +114,17 @@ private struct PaneLeafView: View {
     let showFocusBorder: Bool
 
     @Environment(\.theme) var theme
+    @State private var paneSize = CGSize.zero
 
     var body: some View {
+        let session = state.terminal.registry.session(for: leaf.id)
         Group {
             // Look up by leaf.id (the stable identity used as the registry
             // key and zmx session name). leaf.sessionId is mirrored to id
             // for new state and normalized on decode for legacy state, so
             // both happen to be equal — but `id` is the canonical identity.
-            if let session = state.terminal.registry.session(for: leaf.id) {
-                GhosttyHost(session: session, isFocused: isFocused)
+            if let session {
+                terminalPane(session.surface)
                     .onAppear {
                         wireCwdHandler(session: session)
                         wireOpenURLHandler(session: session)
@@ -132,6 +134,7 @@ private struct PaneLeafView: View {
                 Color.clear
             }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { paneSize = $0 }
         .overlay(
             Rectangle()
                 .strokeBorder(
@@ -140,9 +143,19 @@ private struct PaneLeafView: View {
                 )
         )
         .overlay(alignment: .top) {
+            let restoreSize = resizeAction(for: session?.surface)
             if let host = state._peerConsoleHost, let peer = host.controllers[leaf.id] {
                 // The console host only knows the controller's name.
-                PeerConsoleControlBanner(peerName: peer, peerIcon: state.peerIcon(named: peer)) { host.reclaim(leaf.id) }
+                PeerConsoleControlBanner(
+                    peerName: peer, peerIcon: state.peerIcon(named: peer), onResize: restoreSize
+                ) { host.reclaim(leaf.id) }
+            } else if let restoreSize {
+                Button("Resize to Pane", action: restoreSize)
+                    .controlSize(.small)
+                    .padding(6)
+                    .background(theme.color("bg-3"), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
         .contentShape(Rectangle())
@@ -163,6 +176,32 @@ private struct PaneLeafView: View {
                 )
             }
         )
+    }
+
+    private func terminalPane(_ surface: AlasGhostty.SurfaceView) -> some View {
+        let extent = surface.peerViewport.extent
+        let overflow = CGSize(
+            width: max(0, (extent?.width ?? 0) - paneSize.width),
+            height: max(0, (extent?.height ?? 0) - paneSize.height)
+        )
+        return Group {
+            if let extent {
+                ScrollView([.horizontal, .vertical]) {
+                    GhosttyHost(surface: surface, isFocused: isFocused)
+                        .frame(width: extent.width, height: extent.height)
+                }
+            } else {
+                GhosttyHost(surface: surface, isFocused: isFocused)
+            }
+        }
+        .onChange(of: overflow, initial: true) {
+            surface.enclosingScrollAxes = (overflow.width > 0, overflow.height > 0)
+        }
+    }
+
+    private func resizeAction(for surface: AlasGhostty.SurfaceView?) -> (() -> Void)? {
+        guard let surface, surface.hasDifferentPeerGrid(in: paneSize) else { return nil }
+        return { surface.restoreHostGrid(in: paneSize) }
     }
 
     private func wireCwdHandler(session: TerminalSession) {
@@ -376,6 +415,7 @@ private struct PeerConsoleControlBanner: View {
     @Environment(\.designScale) private var scale
     let peerName: String
     let peerIcon: PeerIcon
+    let onResize: (() -> Void)?
     let onReclaim: () -> Void
     @Environment(\.theme) private var theme
 
@@ -391,6 +431,10 @@ private struct PeerConsoleControlBanner: View {
             }
             .foregroundColor(theme.color("fg"))
             Spacer(minLength: 0)
+            if let onResize {
+                Button("Resize to Pane", action: onResize)
+                    .controlSize(.small)
+            }
             Button("Reclaim", action: onReclaim)
                 .controlSize(.small)
         }

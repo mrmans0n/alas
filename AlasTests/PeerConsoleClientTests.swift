@@ -323,6 +323,40 @@ import Testing
         )
         #expect(request == expected)
     }
+
+    @MainActor
+    @Test func explicitResizeSendsTheViewportAndLeaseOnlyWhenClicked() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("alas-peer-console-\(UUID().uuidString).config")
+        try "font-size = 13".write(to: url, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let app = try AlasGhostty.App(configPath: url.path)
+        let surface = AlasGhostty.SurfaceView(app: app, configuration: .init(command: "/bin/cat"))
+        var sent: [PeerConsoleRequest] = []
+        let viewer = PeerConsoleViewer(
+            serverId: "host", consoleId: "c", title: "Console", scrollbackRows: 0,
+            send: { sent.append($0) }, makeSurface: { _, _, _ in surface }, supportsResizeToViewport: true
+        )
+        defer { viewer.close() }
+        let id = viewer.attachmentId
+        viewer.receive(.attached(
+            attachmentId: id, rows: 36, columns: 120, control: .init(owner: .host, generation: 0, change: .current)
+        ))
+        viewer.receive(.snapshot(attachmentId: id, sequence: 0, reason: .initial, data: Data()))
+        let metrics = try #require(surface.gridMetrics)
+        viewer.layout(pane: metrics.extent(for: Grid(rows: 30, columns: 88)))
+        #expect(!viewer.canResizeToPane)
+        viewer.receive(.control(attachmentId: id, control: .init(owner: .you, generation: 3, change: .granted)))
+        viewer.setFitsToPane(true)
+        #expect(viewer.canResizeToPane)
+        #expect(sent == [.attach(consoleId: "c", attachmentId: id, scrollbackRows: 0)])
+
+        viewer.resizeToPane()
+        #expect(sent.last == .resizeToViewport(attachmentId: id, generation: 3, rows: 30, columns: 88))
+        viewer.receive(.geometry(attachmentId: id, rows: 30, columns: 88))
+        #expect(!viewer.canResizeToPane)
+    }
 }
 
 @Suite struct PeerConsoleInputRelayTests {

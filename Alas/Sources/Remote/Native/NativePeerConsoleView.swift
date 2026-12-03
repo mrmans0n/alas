@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// A paired Mac's console. The host owns the terminal's rows and columns, so
-/// the surface is sized to that grid and scrolls inside the pane instead of
-/// asking the host to resize, unless Fit shrinks the local font to fit.
+/// A paired Mac's console, displayed at the host's grid with local font
+/// fitting and an explicit resize for supported hosts.
 struct NativePeerConsoleView: View {
     let viewer: PeerConsoleViewer
     /// The terminal font size from settings, which Fit scales down from.
@@ -46,16 +45,22 @@ struct NativePeerConsoleView: View {
     private var header: some View {
         HStack(spacing: 10) {
             if let rows = viewer.rows, let columns = viewer.columns {
-                Text("\(columns)×\(rows), size set by the host")
+                Text("\(columns)×\(rows)")
                     .font(scale.captionFont)
                     .foregroundColor(theme.color("fg-dim"))
                     .lineLimit(1)
+                    .accessibilityLabel("Terminal size, \(columns) columns by \(rows) rows")
             }
             Spacer(minLength: 0)
             Toggle("Fit", isOn: Binding(get: { viewer.fitsToPane }, set: { viewer.setFitsToPane($0) }))
                 .toggleStyle(.button)
                 .controlSize(.small)
                 .help("Shrink the font so the host's terminal fits this pane")
+            if viewer.canResizeToPane {
+                Button("Resize to Pane") { viewer.resizeToPane() }
+                    .controlSize(.small)
+                    .help("Resize the shared terminal to this pane")
+            }
             Text(controlLabel)
                 .font(scale.metaFont)
                 .foregroundColor(theme.color(viewer.isControlling ? "accent" : "fg-muted"))
