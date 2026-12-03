@@ -847,6 +847,12 @@ struct CenterPaneView: View {
                     )
                 }
             }
+            .environment(\.tabMaximize, composition.activeId.map { activeId in
+                let maximized = state.maximizedTabID == activeId
+                return TabMaximize(isMaximized: maximized) {
+                    state.maximizedTabID = maximized ? nil : activeId
+                }
+            })
             .animation(.takeOff, value: tabs.isEmpty)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottomTrailing) {
