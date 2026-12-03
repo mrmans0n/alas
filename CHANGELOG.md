@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Alas Lite and wide Remote Web windows take the Mac app's shape.** The session opens as a tab over its toolbar, the panel sits beside the chat under the branch name with Changes, Files and Terminal in an icon rail at the window's edge (it stays when the panel is folded), the sidebar has its own toolbar for search, new session and hiding it, and the composer is one card with its controls under the prompt. Phones keep their layout.
 - **A code editor for files on the web.** In Remote Web and Alas Lite, Edit opens the file in CodeMirror: syntax highlighting in the page's colours, line numbers, undo and redo, search and replace (Cmd/Ctrl+F), and Cmd/Ctrl+S to save. It loads the first time a file is edited; where it can't, the plain text box is still there.
 - **Drop a file or a hunk from a commit on the web.** In Remote Web and Alas Lite, an expanded branch commit's files have Drop…, and its diff has Drop hunk… on each hunk: after you confirm, the host rewrites the commit and replays the ones above it, as the Mac's commit editor does.
 - **Open files follow the host on the web.** In Remote Web and Alas Lite, a file open from a Linux host's worktree shows its new text when it changes on the host. With unsaved edits, the editor keeps them and says the file changed.

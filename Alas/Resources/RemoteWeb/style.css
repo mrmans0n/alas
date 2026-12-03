@@ -687,12 +687,14 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
 #empty-detail { display: none; }
 .session-card.sel { background: color-mix(in oklab, var(--accent) 15%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 42%, transparent); }
 .desk-only { display: none; }
-/* Desktop: sidebar | chat | panel. The sidebar lists repos, worktrees and sessions; the chat stays
-   in the middle while the panel beside it shows Changes, Files or a terminal. Either side folds away
-   (body.side-collapsed, body.panel-collapsed) and the panel's width is dragged from its edge. */
+/* Desktop, in the Mac app's shape: sidebar | tabs over a toolbar over the chat | panel | icon rail.
+   The sidebar lists repos, worktrees and sessions under its own toolbar; the panel beside the chat
+   shows Changes, Files or a terminal, picked from the rail at the window's edge. Either side folds
+   away (body.side-collapsed, body.panel-collapsed; the rail stays) and the panel's width is dragged
+   from its edge. */
 @media (min-width: 900px) {
   /* The desktop app's Cool Slate surfaces: a darker sidebar, the page, then raised sheets. */
-  :root { --side-w: 280px; --panel-w: 440px;
+  :root { --side-w: 280px; --panel-w: 440px; --rail-w: 44px;
     --bg: oklch(0.245 0.018 220); --bg-2: oklch(0.22 0.018 220); --bg-3: oklch(0.305 0.022 220); --bg-4: oklch(0.345 0.024 220);
     --bg-bar: oklch(0.22 0.018 220 / 0.94); --term-bg: #172326; }
   .changes-section-title { margin: 12px 4px 2px; font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--fg-muted); }
@@ -701,18 +703,34 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
   .md pre::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 0.16); border-radius: 4px; }
   /* The panel keeps its dragged width only while the chat still gets 420px; below that it gives
      way, down to 300px, and the chat takes what is left. */
-  body { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) clamp(300px, var(--panel-w), calc(100vw - var(--side-w) - 420px)); grid-template-rows: auto auto minmax(0, 1fr) auto;
-    grid-template-areas: "side bar bar" "side ctabs tabs" "side chat panel" "nav chat panel"; font-size: 13px; }
+  body { display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr) clamp(300px, var(--panel-w), calc(100vw - var(--side-w) - var(--rail-w) - 420px)) var(--rail-w);
+    grid-template-rows: 44px auto minmax(0, 1fr) auto;
+    grid-template-areas: "shead ctabs phead phead" "side bar panel rail" "side chat panel rail" "nav chat panel rail"; font-size: 13px; }
   body.side-collapsed { --side-w: 0px; }
-  body.panel-collapsed, body:not(:has(#bar.is-detail)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px; }
-  body.side-collapsed #sessions, body.side-collapsed main:has(#settings.hidden) #sessions.hidden, body.side-collapsed #settings, body.side-collapsed #bottom-tabbar { display: none !important; }
-  body.panel-collapsed #detail-tabs, body.panel-collapsed #changes, body.panel-collapsed #files, body.panel-collapsed #terminal, body.panel-collapsed #panel-resize { display: none !important; }
+  body.panel-collapsed { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px var(--rail-w); }
+  body:not(:has(#bar.is-detail)) { grid-template-columns: var(--side-w) minmax(0, 1fr) 0px 0px; }
+  body.side-collapsed #side-head, body.side-collapsed #sessions, body.side-collapsed main:has(#settings.hidden) #sessions.hidden, body.side-collapsed #settings, body.side-collapsed #bottom-tabbar { display: none !important; }
+  body.panel-collapsed #changes, body.panel-collapsed #files, body.panel-collapsed #terminal, body.panel-collapsed #panel-resize, body.panel-collapsed #panel-head > * { display: none !important; }
+  body:not(:has(#bar.is-detail)) #panel-head, body:not(:has(#bar.is-detail)) #detail-tabs { display: none !important; }
+
+  /* The top row is the window's title bar: it drags the window, and its controls stay clickable. */
+  #side-head, #center-tabs, #panel-head { -webkit-app-region: drag; app-region: drag; }
+  #side-head button, #center-tabs button { -webkit-app-region: no-drag; app-region: no-drag; }
+  #side-head { grid-area: shead; display: flex; align-items: center; justify-content: flex-end; gap: 2px; padding: 0 8px 0 calc(8px + var(--wco-left)); background: var(--bg-2); box-shadow: inset -1px 0 0 var(--line); }
+  #panel-head { grid-area: phead; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; padding: 0 calc(12px + var(--wco-right)) 0 12px; color: var(--fg-muted); font-size: 12.5px; font-weight: 600; white-space: nowrap; box-shadow: inset 1px 0 0 var(--line), inset 0 -1px 0 var(--line); }
+  #panel-head svg { flex: 0 0 auto; width: 14px; height: 14px; color: var(--fg-faint); }
+  #panel-branch { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   main { display: contents; }
   .desk-only { display: grid; }
 
   /* Top bar: what is open, and the two pane toggles. */
-  #bar, #bar.is-detail { grid-area: bar; padding: 6px calc(10px + var(--wco-right)) 6px 10px; min-height: 44px; gap: 8px; box-shadow: inset 0 -1px 0 var(--line); }
-  body.side-collapsed #bar { padding-left: calc(10px + var(--wco-left)); }
+  /* Under a session's tabs, the bar is its toolbar; with no session open it takes the tabs' row. */
+  #bar, #bar.is-detail { grid-area: bar; padding: 4px 10px; min-height: 40px; gap: 8px; box-shadow: inset 0 -1px 0 var(--line); }
+  body:not(:has(#bar.is-detail)) #bar { grid-row: 1; grid-column: 2 / 5; min-height: 44px; padding-right: calc(10px + var(--wco-right)); }
+  body.side-collapsed:not(:has(#bar.is-detail)) #bar { padding-left: calc(10px + var(--wco-left)); }
+  #bar.is-detail { -webkit-app-region: no-drag; app-region: no-drag; }
+  body:not(.side-collapsed) #toggle-side { display: none; }
+  #detail-title { display: none; }   /* the session's tab names it */
   #back { display: none !important; }
   #nav-title { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--fg-muted); }
   #detail-title-block { flex-direction: row; align-items: baseline; gap: 10px; }
@@ -726,7 +744,10 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
   body:not(:has(#bar.is-detail)) #toggle-panel { display: none; }
 
   /* Sidebar */
-  #sessions, #settings { grid-area: side; grid-row: 1 / 4; padding: calc(10px + var(--wco-left-height)) 8px 10px; box-shadow: inset -1px 0 0 var(--line); background: var(--bg-2); }
+  #sessions, #settings { grid-area: side; padding: 4px 8px 10px; box-shadow: inset -1px 0 0 var(--line); background: var(--bg-2); }
+  /* Search and filters open from the sidebar's toolbar, as on the Mac. */
+  body:not(.side-search) #repo-search, body:not(.side-search) #repo-filters { display: none; }
+  #side-search[aria-pressed="true"] { background: var(--fill-strong); color: var(--fg); }
   main:has(#settings.hidden) #sessions.hidden { display: block !important; }
   #repo-search { height: 30px; border-radius: 7px; margin: 0 2px 8px; }
   #repo-search-input { font-size: 13px; }
@@ -762,7 +783,7 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
   .bt-tab { flex: 0 0 auto; height: 30px; flex-direction: row; gap: 6px; padding: 0 9px; border-radius: 7px; font-size: 12px; }
   .bt-tab:hover { background: var(--fill); }
   .bt-tab svg { width: 15px; height: 15px; }
-  .bt-fabwrap { order: -1; flex: 1; display: flex; }
+  .bt-fabwrap { display: none; }   /* new session is in the sidebar's toolbar */
   #fab-new-session { width: auto; height: 30px; padding: 0 10px; border-radius: 7px; box-shadow: none; display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12.5px; font-weight: 600; }
   #fab-new-session svg { width: 14px; height: 14px; }
   #fab-new-session::after { content: "New session"; }
@@ -787,23 +808,34 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
   .tool-cmd { font-size: 12px; letter-spacing: 0; }
   .tool-status svg { width: 12px; height: 12px; }
   .m-thought .thought-body, .thought-toggle { font-size: 12.5px; }
-  #field { min-height: 40px; border-radius: 10px; }
-  #prompt { margin: 9px 0; font-size: 14px; }
-  #attach, #config, #usage { height: 40px; }
-  .action-btn { width: 40px; height: 40px; border-radius: 10px; }
-  #send svg { width: 17px; height: 17px; }
+  /* The composer is one card, as on the Mac: the prompt over a row of its controls. */
+  #composer-row { flex-wrap: wrap; align-items: center; gap: 4px 6px; padding: 6px 8px; border-radius: 12px; background: var(--well-deep); box-shadow: inset 0 0 0 0.5px var(--line-strong); }
+  #composer-row:focus-within { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 45%, transparent); }
+  #field { display: contents; }
+  #prompt { order: -1; flex: 1 0 100%; margin: 4px 6px 2px; font-size: 14px; }
+  #attach, #config, #usage { height: 30px; }
+  #usage, #usage.hidden + #config { margin-left: auto; }
+  .action-btn { width: 30px; height: 30px; border-radius: 8px; }
+  #send svg { width: 15px; height: 15px; }
   #takeover { padding: 5px 14px; font-size: 12px; }
   /* Sheet buttons sized for a pointer, not a thumb. */
   .sheet-card button { padding: 8px 12px; margin: 6px 0; border-radius: 8px; font-size: 13px; font-weight: 600; }
   .sheet-title { font-size: 14px; }
-  #bar:not(.is-detail) ~ main #empty-detail { grid-column: 2 / 4; display: flex; align-items: center; justify-content: center; color: var(--fg-faint); font-size: 14px; }
+  #bar:not(.is-detail) ~ main #empty-detail { grid-column: 2 / 5; display: flex; align-items: center; justify-content: center; color: var(--fg-faint); font-size: 14px; }
 
-  /* Panel: flat tabs over Changes, Files or a terminal. Chat is the middle column here. */
-  #detail-tabs { grid-area: tabs; margin: 0; padding: 0 8px; gap: 2px; border-radius: 0; background: none; box-shadow: inset 1px 0 0 var(--line), inset 0 -1px 0 var(--line); }
+  /* Panel: Changes, Files or a terminal, picked from the icon rail at the window's edge. Chat is the
+     middle column here. */
+  #detail-tabs { grid-area: rail; flex-direction: column; align-items: center; margin: 0; padding: 8px 0; gap: 4px; border-radius: 0; background: var(--bg-2); box-shadow: inset 1px 0 0 var(--line); }
   #tab-chat { display: none; }
   .tab { flex: 0 0 auto; height: 34px; padding: 0 10px; border-radius: 0; font-size: 12.5px; }
   .tab.is-active { background: none; box-shadow: inset 0 -2px 0 var(--accent); }
   .tab:hover { color: var(--fg); }
+  #detail-tabs .tab { position: relative; width: 30px; height: 30px; padding: 0; border-radius: 7px; }
+  #detail-tabs .tab svg { width: 16px; height: 16px; }
+  #detail-tabs .tab > span:not(.tab-count) { display: none; }
+  #detail-tabs .tab .tab-count { position: absolute; top: -3px; right: -5px; padding: 1px 4px; font-size: 9px; }
+  #detail-tabs .tab.is-active { color: var(--accent); background: var(--fill); box-shadow: none; }
+  #detail-tabs .tab:hover { background: var(--fill); }
   #changes, #files, #terminal { grid-area: panel; padding: 0 10px 10px; box-shadow: inset 1px 0 0 var(--line); }
   #panel-resize { grid-area: panel; grid-row: 2 / 5; justify-self: start; width: 6px; margin-left: -3px; z-index: 6; cursor: col-resize; }
   #panel-resize:hover, body.resizing #panel-resize { background: color-mix(in oklab, var(--accent) 45%, transparent); }
@@ -813,6 +845,8 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
      #center-detail here, and the panel keeps showing its lists. */
   #center-tabs { grid-area: ctabs; display: flex; align-items: stretch; gap: 2px; padding: 0 8px; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--line); }
   body:not(:has(#bar.is-detail)) #center-tabs { display: none; }
+  body.side-collapsed #center-tabs { padding-left: calc(8px + var(--wco-left)); }
+  body.panel-collapsed #center-tabs { padding-right: max(8px, calc(var(--wco-right) - var(--rail-w) + 8px)); }
   .ctab { display: flex; align-items: center; max-width: 240px; min-width: 0; box-shadow: none; }
   .ctab.is-active { box-shadow: inset 0 -2px 0 var(--accent); }
   .ctab-name { min-width: 0; height: 34px; padding: 0 10px; border: none; background: none; color: var(--fg-dim); font: inherit; font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
