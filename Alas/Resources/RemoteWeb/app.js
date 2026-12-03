@@ -3765,10 +3765,13 @@ async function saveFileEdit() {
   if (fileEdit !== edit) return;
   edit.saving = false;
   const written = result && result.fileWritten;
+  const changedWhileSaving = fileFollow.changedWhileSaving === edit.path;
+  fileFollow.changedWhileSaving = null;
   if (written) {
     Object.assign(edit, { text, version: written.version, draft: null });
     renderFileContents(edit.path, text, false, written.version);
     requestChanges();
+    if (changedWhileSaving && fileFollow.key) refreshOpenFile(edit.path);   // the host may hold newer text than this save
     return;
   }
   const error = result && result.failure && result.failure.error;
@@ -3808,7 +3811,9 @@ async function followOpenFile(path) {
   state.key = key;
   state.worktree = target.worktree;
   state.path = path;
-  if (!(await subscribeToHostFileEvents()) || fileFollow !== state || state.key !== key) return;
+  const subscribed = await subscribeToHostFileEvents();
+  if (fileFollow !== state || state.key !== key) return;
+  if (!subscribed) { state.key = null; return; }   // the next read of the file tries again
   const result = await hostRequest({ followFile: { worktree: target.worktree, path } });
   if (fileFollow !== state) return;   // a connection since then: this one's follows went with the old one
   if (state.key !== key) {
@@ -3851,7 +3856,8 @@ function followedFileChanged(change) {
   // The open, followed file, even one whose first read failed (`fileEdit` then still names another).
   if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden")) return;
   const shown = fileEdit.path === path;
-  if (shown && fileEdit.saving) return;
+  // Its own save, or a change after the host took it: read once the save is answered.
+  if (shown && fileEdit.saving) { fileFollow.changedWhileSaving = path; return; }
   // A read on its way may hold an older text than this change, even one back to what the view shows.
   if (fileFollow.reading === path) return refreshOpenFile(path);
   // The host's version of what this view already shows, such as its own save.
