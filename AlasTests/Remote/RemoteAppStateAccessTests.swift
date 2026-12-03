@@ -2090,6 +2090,39 @@ struct RemoteAppStateAccessTests {
         #expect(generated.kind == "dir")
     }
 
+    /// An ignored file stays off the wire unless the listing asks for it, and
+    /// then carries its visibility so the viewer can dim it.
+    @Test func remoteFileTreeListsIgnoredFilesOnlyWhenAsked() async throws {
+        let repository = try await makeRemoteBranchesRepository()
+        defer { try? FileManager.default.removeItem(at: repository) }
+        try "*.log\n".write(
+            to: repository.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "noise\n".write(
+            to: repository.appendingPathComponent("debug.log"), atomically: true, encoding: .utf8)
+
+        var cleanupWorktreeId: String?
+        defer {
+            if let cleanupWorktreeId {
+                cleanupRemoteRenameFiles(worktreeId: cleanupWorktreeId)
+            }
+        }
+        let state = makeRemoteGitBackedState(repositoryPath: repository)
+        cleanupWorktreeId = try #require(state.selectedWorktreeId)
+        state.openNewACPSession(agentID: "test-agent")
+        let tab = try #require(acpTabs(in: state).first)
+
+        guard case let .success(hidden, _) = await state.core.remoteFileTree(sessionId: tab.sessionId, path: nil),
+              case let .success(shown, _) = await state.core.remoteFileTree(
+                  sessionId: tab.sessionId, path: nil, includeIgnored: true)
+        else {
+            Issue.record("expected both root listings to succeed")
+            return
+        }
+        #expect(!hidden.contains { $0.path == "debug.log" })
+        #expect(shown.first { $0.path == "debug.log" }?.visibility == "ignored")
+        #expect(shown.first { $0.path == ".gitignore" }?.visibility == nil)
+    }
+
     /// Regression for the Files-tab badge source: `remoteFileTree` used to
     /// badge nodes from `GitService.status(worktreePath:)`, which is
     /// working-tree/index-relative and so has nothing to say about a file

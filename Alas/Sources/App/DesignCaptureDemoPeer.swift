@@ -195,7 +195,7 @@ final class DesignCaptureDemoPeer: FederatedPeerLinks {
             deliver(changeList(id: sessionId), from: serverId)
         case .fileDiff(let sessionId, let path, let stage, _):
             deliver(fileDiff(id: sessionId, path: path, stage: stage), from: serverId)
-        case .listFiles(let sessionId, let path, _):
+        case .listFiles(let sessionId, let path, _, _):
             deliver(fileTree(id: sessionId, path: path), from: serverId)
         case .readFile(let sessionId, let path):
             deliver(.fileContents(sessionId: sessionId, path: path, text: Self.fileText(path), truncated: false), from: serverId)
@@ -477,7 +477,7 @@ final class DesignCaptureDemoPeer: FederatedPeerLinks {
         switch read {
         case .changes: changeList(id: id)
         case .fileDiff(let path, let stage, _): fileDiff(id: id, path: path, stage: stage)
-        case .files(let path, _): fileTree(id: id, path: path)
+        case .files(let path, _, _): fileTree(id: id, path: path)
         case .file(let path): .fileContents(sessionId: id, path: path, text: Self.fileText(path), truncated: false)
         default: .fileUnavailable(sessionId: id, path: "", reason: .unknown, byteSize: nil, message: nil)
         }

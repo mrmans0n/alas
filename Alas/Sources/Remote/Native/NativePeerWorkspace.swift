@@ -613,6 +613,7 @@ struct NativePeerWorkspace: Equatable {
             kind: node.kind == "dir" ? .dir : .file,
             children: nil,
             badge: node.badge,
+            visibility: node.visibility.flatMap(FileVisibility.init(rawValue:)) ?? .tracked,
             childrenState: DirectoryChildrenState(rawValue: node.childrenState) ?? .notLoaded,
             isSubmodule: node.isSubmodule
         )

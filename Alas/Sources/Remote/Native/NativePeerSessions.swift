@@ -186,6 +186,8 @@ final class NativePeerSessions {
     private let federation: FederatedSessionsProvider
     private let peers: @MainActor () -> [RemoteHelloPeer]
     private let comparisonMode: @MainActor () -> AppConfig.Changes.ChangesComparisonMode?
+    /// The local "Show ignored or excluded files" setting, which the Files tab follows on a peer too.
+    private let showsIgnoredFiles: @MainActor () -> Bool
     /// Whether a peer holds a worktree create for its repo hook instead of
     /// deciding it there.
     private let supportsRepoHookApproval: @MainActor (_ serverId: String) -> Bool
@@ -487,6 +489,7 @@ final class NativePeerSessions {
         peers: @escaping @MainActor () -> [RemoteHelloPeer],
         decodeVisualRow: @escaping (RemoteWireMessage) -> NativePeerRow = NativePeerRow.init(message:),
         comparisonMode: @escaping @MainActor () -> AppConfig.Changes.ChangesComparisonMode? = { nil },
+        showsIgnoredFiles: @escaping @MainActor () -> Bool = { false },
         consoles: NativePeerConsoles? = nil,
         hosts: NativePeerHosts? = nil,
         supportsRepoHookApproval: @escaping @MainActor (_ serverId: String) -> Bool = { _ in false },
@@ -497,6 +500,7 @@ final class NativePeerSessions {
         self.peers = peers
         self.visualRows = NativePeerRowCache(decodeRow: decodeVisualRow)
         self.comparisonMode = comparisonMode
+        self.showsIgnoredFiles = showsIgnoredFiles
         self.supportsRepoHookApproval = supportsRepoHookApproval
         self.decideRepoHook = decideRepoHook
         self.consoles = consoles
@@ -2165,14 +2169,30 @@ final class NativePeerSessions {
         return true
     }
 
+    /// Whether the selected worktree's host lists the files git ignores or excludes.
+    var canShowIgnoredFiles: Bool {
+        guard let serverId = selectedPeer?.serverId ?? selectedWorktree?.serverId else { return false }
+        return hosts?.servesIgnoredFiles(serverId: serverId) == true
+    }
+
+    /// Whether file listings ask the host for ignored and excluded files too.
+    private var includesIgnoredFiles: Bool { showsIgnoredFiles() && canShowIgnoredFiles }
+
+    /// Lists the files again after "Show ignored or excluded files" changed.
+    func showIgnoredFilesChanged() {
+        guard canShowIgnoredFiles else { return }
+        if !loadFileTree() { fileTreeRequestOutdated = true }
+    }
+
     @discardableResult
     func loadFileTree() -> Bool {
         guard canReadWorkspace, workspace.beginRootLoad() else { return false }
         guard !fileTreeRequestInFlight else { return false }
         fileTreeRequestInFlight = true
         let mode = comparisonMode()
-        if !routeWorkspaceRead(.files(path: nil, comparisonMode: mode), session: {
-            .listFiles(sessionId: $0, path: nil, comparisonMode: mode)
+        let ignored = includesIgnoredFiles
+        if !routeWorkspaceRead(.files(path: nil, comparisonMode: mode, includeIgnored: ignored ? true : nil), session: {
+            .listFiles(sessionId: $0, path: nil, comparisonMode: mode, includeIgnored: ignored)
         }) {
             fileTreeRequestInFlight = false
             workspace.markUnavailable()
@@ -2184,8 +2204,9 @@ final class NativePeerSessions {
     func loadFileTreeChildren(path: String) {
         guard canReadWorkspace, workspace.beginChildrenLoad(path: path) else { return }
         let mode = comparisonMode()
-        if !routeWorkspaceRead(.files(path: path, comparisonMode: mode), session: {
-            .listFiles(sessionId: $0, path: path, comparisonMode: mode)
+        let ignored = includesIgnoredFiles
+        if !routeWorkspaceRead(.files(path: path, comparisonMode: mode, includeIgnored: ignored ? true : nil), session: {
+            .listFiles(sessionId: $0, path: path, comparisonMode: mode, includeIgnored: ignored)
         }) {
             workspace.markUnavailable()
         }
@@ -2621,7 +2642,7 @@ final class NativePeerSessions {
         case .changes: .changeListFailed(sessionId: id, reason: .unknown, message: nil)
         case .fileDiff(let path, let stage, _):
             .fileDiffFailed(sessionId: id, path: path, stage: stage, reason: .unknown, message: nil)
-        case .files(let path, _): .fileTreeFailed(sessionId: id, path: path, reason: .unknown, message: nil)
+        case .files(let path, _, _): .fileTreeFailed(sessionId: id, path: path, reason: .unknown, message: nil)
         case .commitFiles(let sha): .commitFilesFailed(sessionId: id, sha: sha, reason: .unknown, message: nil)
         case .commitDiff(let sha, let path):
             .commitDiffFailed(sessionId: id, sha: sha, path: path, reason: .unknown, message: nil)

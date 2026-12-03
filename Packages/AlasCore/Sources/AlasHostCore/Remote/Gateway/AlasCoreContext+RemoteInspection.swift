@@ -277,15 +277,19 @@ extension AlasCoreContext {
     /// descendant one or more levels below an on-demand `fileTreeChildren`
     /// expansion can therefore remain unreachable — a known, narrower gap
     /// than the one this fixes.
-    private static func remoteFileNodes(_ nodes: [FileTreeNode]) -> [RemoteFileNode] {
-        FileTreeNode.filteredKeepingVisibleDescendants(nodes).map { node in
+    ///
+    /// `includeIgnored` keeps them instead, each marked with its visibility,
+    /// for a viewer that shows them as the local Files tab can.
+    static func remoteFileNodes(_ nodes: [FileTreeNode], includeIgnored: Bool) -> [RemoteFileNode] {
+        (includeIgnored ? nodes : FileTreeNode.filteredKeepingVisibleDescendants(nodes)).map { node in
             RemoteFileNode(
                 name: node.name,
                 path: node.path,
                 kind: node.kind.rawValue,
                 badge: node.badge,
                 childrenState: node.childrenState.rawValue,
-                isSubmodule: node.isSubmodule)
+                isSubmodule: node.isSubmodule,
+                visibility: node.visibility == .ignored || node.visibility == .excluded ? node.visibility.rawValue : nil)
         }
     }
 
@@ -623,15 +627,19 @@ extension AlasCoreContext {
     @_spi(Testing) public func remoteFileTree(
         sessionId: String,
         path: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode? = nil,
+        includeIgnored: Bool = false
     ) async -> RemoteFileTreeResult {
-        await remoteFileTree(in: remoteWorktreeContext(sessionId: sessionId), path: path, comparisonMode: comparisonMode)
+        await remoteFileTree(
+            in: remoteWorktreeContext(sessionId: sessionId), path: path, comparisonMode: comparisonMode,
+            includeIgnored: includeIgnored)
     }
 
     private func remoteFileTree(
         in context: RemoteWorktreeContextResult,
         path: String?,
-        comparisonMode: AppConfig.Changes.ChangesComparisonMode?
+        comparisonMode: AppConfig.Changes.ChangesComparisonMode?,
+        includeIgnored: Bool
     ) async -> RemoteFileTreeResult {
         let worktree: Worktree
         switch context {
@@ -679,7 +687,7 @@ extension AlasCoreContext {
                 let nodes = isFolder
                     ? try await git.plainDirectoryChildren(worktreePath: worktree.path, path: "")
                     : try await git.fileTree(worktreePath: worktree.path, statusEntries: changedEntries)
-                let capped = RemoteWorktreeFileAccess.truncateFileNodes(Self.remoteFileNodes(nodes))
+                let capped = RemoteWorktreeFileAccess.truncateFileNodes(Self.remoteFileNodes(nodes, includeIgnored: includeIgnored))
                 return .success(nodes: capped.nodes, truncated: capped.truncated)
             }
             guard let normalizedPath = RemoteWorktreeFileAccess.normalizedRelativePath(path),
@@ -719,7 +727,7 @@ extension AlasCoreContext {
             let nodes = isFolder
                 ? try await git.plainDirectoryChildren(worktreePath: worktree.path, path: path)
                 : try await git.fileTreeChildren(worktreePath: worktree.path, path: path, badges: badges)
-            let capped = RemoteWorktreeFileAccess.truncateFileNodes(Self.remoteFileNodes(nodes))
+            let capped = RemoteWorktreeFileAccess.truncateFileNodes(Self.remoteFileNodes(nodes, includeIgnored: includeIgnored))
             return .success(nodes: capped.nodes, truncated: capped.truncated)
         } catch {
             return .failure(reason: .gitFailed, message: error.localizedDescription)
@@ -1131,8 +1139,11 @@ extension AlasCoreContext {
         ) async -> RemoteFileDiffResult {
             await core.remoteFileDiff(in: .found(worktree), path: path, stage: stage, comparisonMode: comparisonMode)
         }
-        func remoteFileTree(sessionId _: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?) async -> RemoteFileTreeResult {
-            await core.remoteFileTree(in: .found(worktree), path: path, comparisonMode: comparisonMode)
+        func remoteFileTree(
+            sessionId _: String, path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool
+        ) async -> RemoteFileTreeResult {
+            await core.remoteFileTree(
+                in: .found(worktree), path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored)
         }
         func remoteCommitFiles(sessionId _: String, sha: String) async -> RemoteCommitFilesResult {
             await core.remoteCommitFiles(in: .found(worktree), sha: sha)
