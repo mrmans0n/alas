@@ -1039,6 +1039,7 @@ function openSession(id) {
   prReview = emptyPullRequestReview();
   gitState = { running: null, error: "" };
   commitView = { sha: null, files: null };
+  commitMessage = null; commitMessageForm = null;
   closeCommitForm();
   renderPullRequestCard();
   renderPullRequestReview();
@@ -1290,14 +1291,97 @@ async function loadUpstream() {
 let commitView = { sha: null, files: null };
 function isCommitStage(stage) { return typeof stage === "string" && stage.startsWith("commit:"); }
 
+// ---- Editing a branch commit's message, as the Mac's commit editor does: the host rewrites it and replays
+// the commits above it. message: null, or { sha, subject, body, loading, error } while its form is open.
+let commitMessage = null;
+let commitMessageForm = null;   // kept across the list's redraws, so typing keeps its place
+
+function commitEditable() {
+  return activeCapabilities().includes("host.worktrees.commitEdit.v1") && !!gitTarget();
+}
+
+async function openCommitMessage(sha) {
+  const target = gitTarget();
+  if (!target) return;
+  const draft = commitMessage = { sha, subject: "", body: "", loading: true, error: "" };
+  commitMessageForm = null;
+  renderChanges();
+  const result = await hostRequest({ commitDetails: { worktree: target.worktree, sha } });
+  if (commitMessage !== draft) return;   // closed or reopened since: a later read owns the form
+  const details = result && result.commitDetails && result.commitDetails.details;
+  const info = details && details.info;
+  if (!info) Object.assign(commitMessage, { loading: false, error: hostFailure(result) || "Could not read this commit." });
+  // The subject as written, with its conventional prefix.
+  else Object.assign(commitMessage, { loading: false, subject: info.rawSubject || info.subject || "", body: details.body || "" });
+  commitMessageForm = null;
+  renderChanges();
+  commitMessageForm?.querySelector("input")?.focus();
+}
+
+async function saveCommitMessage() {
+  const draft = commitMessage;
+  if (!draft || draft.loading || gitState.running || !draft.subject.trim()) return;
+  const done = await runGit({ editCommit: { sha: draft.sha, edit: { message: { subject: draft.subject.trim(), body: draft.body.trim() } }, comparisonMode: null } });
+  if (commitMessage !== draft) return;
+  if (done) { commitMessage = null; commitMessageForm = null; }   // its new SHA closes the old row
+  renderChanges();
+}
+
+function appendCommitMessageEditor(list, sha) {
+  if (!commitEditable()) return;
+  const draft = commitMessage && commitMessage.sha === sha ? commitMessage : null;
+  if (!draft) {
+    const box = el("div", "file-edit-bar");
+    const edit = el("button", "change-action", "Edit message…");
+    edit.type = "button";
+    edit.disabled = !!gitState.running;
+    edit.onclick = () => openCommitMessage(sha);
+    box.append(edit);
+    return list.append(box);
+  }
+  if (draft.loading) return list.append(el("p", "perm-meta checkpoint-note", "Loading message…"));
+  if (draft.error && !commitMessageForm) return list.append(el("p", "sheet-error checkpoint-note", draft.error));
+  if (!commitMessageForm) {
+    const form = el("div", "git-integrate checkpoint-form kept-form commit-message-form");
+    const subject = document.createElement("input");
+    subject.type = "text";
+    subject.setAttribute("aria-label", "Commit subject");
+    subject.value = draft.subject;
+    subject.oninput = () => {
+      draft.subject = subject.value;
+      form.querySelector(".is-primary").disabled = !!gitState.running || !draft.subject.trim();
+    };
+    const body = document.createElement("textarea");
+    body.setAttribute("aria-label", "Commit body");
+    body.rows = 4;
+    body.value = draft.body;
+    body.oninput = () => { draft.body = body.value; };
+    const save = el("button", "review-btn is-primary", "Save");
+    save.type = "button";
+    save.onclick = saveCommitMessage;
+    const cancel = el("button", "review-btn", "Cancel");
+    cancel.type = "button";
+    cancel.onclick = () => { commitMessage = null; commitMessageForm = null; renderChanges(); };
+    const note = el("p", "perm-meta", "Rewrites this commit and replays the ones above it. A pushed branch needs a force push afterwards.");
+    form.append(subject, body, note, save, cancel);
+    commitMessageForm = form;
+  }
+  const save = commitMessageForm.querySelector(".is-primary");
+  save.textContent = gitState.running === "editCommit" ? "Saving…" : "Save";
+  save.disabled = !!gitState.running || !draft.subject.trim();
+  list.append(commitMessageForm);
+}
+
 function toggleCommit(sha) {
   const open = commitView.sha !== sha;
   commitView = { sha: open ? sha : null, files: null };
+  commitMessage = null; commitMessageForm = null;
   if (open) send({ type: "listCommitFiles", sessionId: currentSession, sha });
   renderChanges();
 }
 
 function appendCommitFiles(list, sha) {
+  appendCommitMessageEditor(list, sha);
   const files = commitView.files;
   if (!files) list.append(el("p", "perm-meta checkpoint-note", "Loading files…"));
   else if (files.error) list.append(el("p", "sheet-error checkpoint-note", files.error));
