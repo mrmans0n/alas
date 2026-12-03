@@ -40,6 +40,17 @@ public enum CodeReviewInstructionsResolver {
         )
     }
 
+    /// "<file>: <detail>" for a rules-style read error, so a stop reads
+    /// "Couldn't read .alas/code-review.md: <detail>".
+    public static func unreadableDescription(_ error: Error) -> String {
+        guard let readError = error as? ShepherdRulesReadError else {
+            return "the review instructions: \(error.localizedDescription)"
+        }
+        let file = readError.file.contains("/") ? readError.file : ".alas/\(readError.file)"
+        let detail = readError.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        return detail.isEmpty ? file : "\(file): \(detail)"
+    }
+
     private static func nonBlank(_ text: String?) -> String? {
         guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return text

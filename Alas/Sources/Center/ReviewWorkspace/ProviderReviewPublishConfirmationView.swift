@@ -5,6 +5,8 @@ struct ProviderReviewPublishConfirmationView: View {
     let providerName: String
     let reviewIdentity: String
     let commentCount: Int
+    /// "3 from Codex · 1 from you", next to the comment count.
+    var authorBreakdown: String? = nil
     let unpublishableMessages: [String]
     let allowedDecisions: [ProviderReviewDecision]
     @Binding var selectedDecision: ProviderReviewDecision
@@ -49,7 +51,7 @@ struct ProviderReviewPublishConfirmationView: View {
                 )
             )
 
-            Text(commentCountText)
+            Text(authorBreakdown.map { "\(commentCountText): \($0)" } ?? commentCountText)
                 .font(scale.metaFont)
                 .foregroundColor(theme.color("fg"))
 

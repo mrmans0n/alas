@@ -12,11 +12,14 @@ public struct CodeReviewFinding: Equatable, Sendable {
     public let path: String
     public let anchor: Anchor
     public let body: String
+    /// The diff section the finding is in, for a diff with sections.
+    public let section: String?
 
-    public init(path: String, anchor: Anchor, body: String) {
+    public init(path: String, anchor: Anchor, body: String, section: String? = nil) {
         self.path = path
         self.anchor = anchor
         self.body = body
+        self.section = section
     }
 }
 
@@ -139,17 +142,18 @@ public enum CodeReviewResultParser {
                   let body = (entry["body"] as? String).flatMap(nonBlank)
             else { continue }
             let line = integer(entry["line"])
-            guard let file = diff.file(at: path) else {
+            let named = (entry["section"] as? String).flatMap(nonBlank)
+            guard let file = diff.file(at: path, section: named, line: line) else {
                 let location = line.map { "\(path):\($0)" } ?? path
                 outsideDiff.append("- \(location): \(body)")
                 continue
             }
             guard let line, file.contains(line: line) else {
-                findings.append(CodeReviewFinding(path: path, anchor: .file, body: body))
+                findings.append(CodeReviewFinding(path: path, anchor: .file, body: body, section: file.section))
                 continue
             }
             let end = max(integer(entry["end_line"]) ?? line, line)
-            findings.append(CodeReviewFinding(path: path, anchor: .line(start: line, end: end), body: body))
+            findings.append(CodeReviewFinding(path: path, anchor: .line(start: line, end: end), body: body, section: file.section))
         }
 
         var summary = (object["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""

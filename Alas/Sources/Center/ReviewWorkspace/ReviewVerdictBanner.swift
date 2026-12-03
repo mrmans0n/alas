@@ -1,15 +1,27 @@
 import SwiftUI
 
-/// The ship review a review session's round belongs to, as the banner shows it.
-struct ReviewVerdictShipContext {
-    let round: ShipReviewRound
-    let maxRounds: Int
-    /// "Sent to <owner> session", when this round's findings went to the owner.
-    let sentToOwner: String?
-    /// The record stopped on this round, its latest, so a retry applies.
-    let canReviewAgain: Bool
-    let canShipAnyway: Bool
-    let reviewerSessionLive: Bool
+/// What the banner says about the review a verdict came from: a ship round
+/// or a review tab's agent review.
+struct ReviewVerdictContext {
+    let reviewerLabel: String
+    /// "reviewed a1b2c3d · round 2 of 3"; the banner adds the time.
+    let metaPrefix: String
+    /// "Sent to <owner> session", when a ship round's findings went to the owner.
+    var note: String? = nil
+    /// Nil hides Review again.
+    var reviewAgain: ReviewAgainEmphasis? = nil
+    var canShipAnyway = false
+    var reviewerSessionLive = false
+
+    var hasActions: Bool {
+        note != nil || reviewAgain != nil || canShipAnyway || reviewerSessionLive
+    }
+}
+
+enum ReviewAgainEmphasis {
+    case normal
+    /// The reviewed revision is no longer what the tab shows.
+    case primary
 }
 
 struct ReviewVerdictBannerActions {
@@ -21,7 +33,7 @@ struct ReviewVerdictBannerActions {
 /// Sits under the review pane header for any session with a verdict.
 struct ReviewVerdictBanner: View {
     let verdict: ReviewSessionVerdict
-    let ship: ReviewVerdictShipContext?
+    let context: ReviewVerdictContext?
     var actions = ReviewVerdictBannerActions()
     var now: () -> Date = Date.init
 
@@ -32,8 +44,8 @@ struct ReviewVerdictBanner: View {
         VStack(alignment: .leading, spacing: scale.space[2]) {
             HStack(spacing: scale.space[2]) {
                 chip
-                if let ship, !ship.round.reviewerLabel.isEmpty {
-                    Text(ship.round.reviewerLabel)
+                if let context, !context.reviewerLabel.isEmpty {
+                    Text(context.reviewerLabel)
                         .font(scale.meta.font(weight: .medium))
                         .foregroundColor(theme.color("fg"))
                         .lineLimit(1)
@@ -50,8 +62,8 @@ struct ReviewVerdictBanner: View {
                     .foregroundColor(theme.color("fg"))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let ship {
-                actionRow(ship)
+            if let context, context.hasActions {
+                actionRow(context)
             }
         }
         .padding(.horizontal, scale.space[4])
@@ -80,28 +92,30 @@ struct ReviewVerdictBanner: View {
 
     private var metaLine: String {
         let time = relativeTime(verdict.reviewedAt, now: now())
-        guard let ship else { return time }
-        let sha = String(ship.round.headSHA.prefix(7))
-        return "reviewed \(sha) · round \(ship.round.number) of \(ship.maxRounds) · \(time)"
+        guard let context else { return time }
+        return "\(context.metaPrefix) · \(time)"
     }
 
     @ViewBuilder
-    private func actionRow(_ ship: ReviewVerdictShipContext) -> some View {
+    private func actionRow(_ context: ReviewVerdictContext) -> some View {
         HStack(spacing: scale.space[2]) {
-            if let sentToOwner = ship.sentToOwner {
-                Text(sentToOwner)
+            if let note = context.note {
+                Text(note)
                     .font(scale.metaFont)
                     .foregroundColor(theme.color("fg-muted"))
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
-            if ship.canReviewAgain {
-                AlasButton(title: "Review again", style: .normal, compact: true, action: actions.reviewAgain)
+            if let reviewAgain = context.reviewAgain {
+                AlasButton(
+                    title: "Review again", style: reviewAgain == .primary ? .primary : .normal,
+                    compact: true, action: actions.reviewAgain
+                )
             }
-            if ship.canShipAnyway {
+            if context.canShipAnyway {
                 AlasButton(title: "Ship anyway", style: .normal, compact: true, action: actions.shipAnyway)
             }
-            if ship.reviewerSessionLive {
+            if context.reviewerSessionLive {
                 AlasButton(title: "Open reviewer session", style: .subtle, compact: true, action: actions.openReviewerSession)
             }
         }

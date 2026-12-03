@@ -63,8 +63,8 @@ import AlasModel
     ])
     func promptLayerOrder(_ instructions: CodeReviewInstructions, expectedInOrder: [String]) {
         let prompt = CodeReviewPromptBuilder.build(.init(
-            globalPrompt: "GLOBAL", instructions: instructions, branch: "feat", base: "main",
-            headSHA: "abc1234def", round: 1, maxRounds: 3,
+            globalPrompt: "GLOBAL", instructions: instructions, purpose: .beforePush,
+            subject: "Branch feat → main, head abc1234, round 1 of 3.",
             diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: []
         ))
         var cursor = prompt.startIndex
@@ -78,8 +78,8 @@ import AlasModel
 
     @Test func promptListsOmittedFilesAndEarlierFindings() {
         var input = CodeReviewPromptInput(
-            globalPrompt: "G", instructions: .init(), branch: "feat", base: "main", headSHA: "abc1234def",
-            round: 2, maxRounds: 3, diff: CodeReviewDiff(rawDiff: Self.twoFileDiff),
+            globalPrompt: "G", instructions: .init(), purpose: .beforePush,
+            subject: "Branch feat → main, head abc1234, round 2 of 3.", diff: CodeReviewDiff(rawDiff: Self.twoFileDiff),
             earlierFindings: [.init(id: "f1", path: "Sources/A.swift", line: 11, body: "Leftover marker", replies: ["Claude Code: fixed"])]
         )
         let small = CodeReviewPromptBuilder.build(input)
@@ -88,6 +88,52 @@ import AlasModel
         input.diff = CodeReviewDiff(rawDiff: Self.twoFileDiff.replacingOccurrences(of: "let x = 1", with: String(repeating: "x", count: CodeReviewPromptInput.diffCap)))
         let capped = CodeReviewPromptBuilder.build(input)
         #expect(capped.contains("Sources/A.swift") && capped.contains("Read these files from the worktree"))
+    }
+
+    @Test func reviewPurposeAsksForFixesBeforeMergingNotPushing() {
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: .review,
+            subject: "Commit abc1234. Round 1.", diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: []
+        ))
+        #expect(prompt.contains("## What to review\n\nCommit abc1234. Round 1."))
+        #expect(prompt.contains("must be fixed before this change merges"))
+        #expect(!prompt.contains("before pushing"))
+    }
+
+    @Test func dismissedFindingsAreListedApartFromEarlierOnes() throws {
+        let dismissed = CodeReviewEarlierFinding(id: "d1", path: "Sources/A.swift", line: 4, body: "Rename this.", replies: [])
+        let open = CodeReviewEarlierFinding(id: "o1", path: "Sources/B.swift", line: nil, body: "Missing test.", replies: [])
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: .review, subject: "Commit abc1234. Round 2.",
+            diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: [open], dismissedFindings: [dismissed]
+        ))
+        let dismissedSection = try #require(prompt.range(of: "## Dismissed findings"))
+        #expect(prompt[dismissedSection.lowerBound...].contains("The author dismissed these. Don't report them again.\n- Sources/A.swift:4 Rename this."))
+        #expect(!prompt.contains("[d1]"))
+        #expect(prompt.contains("- [o1] Sources/B.swift Missing test."))
+    }
+
+    @Test(arguments: [
+        (CodeReviewPromptInput.Purpose.beforePush, "Report any that still apply again as new findings."),
+        (.review, "Leave the ones that still apply out of `findings`: they stay open."),
+    ])
+    func stillOpenFindingsFollowWhereTheRoundFiles(purpose: CodeReviewPromptInput.Purpose, instruction: String) {
+        // Ship files each round in a new session; a tab files into the same one, so a re-report would duplicate.
+        let open = CodeReviewEarlierFinding(id: "o1", path: "Sources/B.swift", line: nil, body: "Missing test.", replies: [])
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: purpose, subject: "Round 2.",
+            diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: [open]
+        ))
+        #expect(prompt.contains(instruction))
+    }
+
+    @Test(arguments: [true, false])
+    func workingDirectoryNoteOnlyWhenItDiffers(differs: Bool) {
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: .review, subject: "Commit abc1234. Round 1.",
+            diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: [], workingDirectoryDiffers: differs
+        ))
+        #expect(prompt.contains("The files in your working directory are not at the reviewed revision") == differs)
     }
 
     @Test("parser: last JSON block wins, fenced or bare", arguments: [
@@ -120,6 +166,34 @@ import AlasModel
         #expect(result.resolvedIDs == ["f1"])
         #expect(result.unfiledCount == 1)
         #expect(!result.isClean)
+    }
+
+    /// One path changed in both sections, at different lines.
+    private static let sectionedDiff = CodeReviewDiff(sections: [
+        ("staged", "diff --git a/A.swift b/A.swift\n--- a/A.swift\n+++ b/A.swift\n@@ -1,1 +1,2 @@\n a\n+staged\n"),
+        ("unstaged", "diff --git a/A.swift b/A.swift\n--- a/A.swift\n+++ b/A.swift\n@@ -8,1 +8,2 @@\n h\n+unstaged\n"),
+    ])
+
+    @Test(arguments: [
+        (#"{"path":"A.swift","line":2,"body":"b","section":"staged"}"#, "staged"),
+        (#"{"path":"A.swift","line":9,"body":"b","section":"unstaged"}"#, "unstaged"),
+        // No section named: the section whose hunk covers the line.
+        (#"{"path":"A.swift","line":9,"body":"b"}"#, "unstaged"),
+    ])
+    func parserKeepsTheSectionAFindingIsIn(finding: String, section: String) throws {
+        let message = #"{"verdict":"comment","summary":"S","findings":["# + finding + "]}"
+        let result = try CodeReviewResultParser.parse(message, diff: Self.sectionedDiff).get()
+        #expect(result.findings.map(\.section) == [section])
+    }
+
+    @Test func sectionedDiffsKeepTheirSectionsInThePrompt() {
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: .review, subject: "Uncommitted changes (all). Round 1.",
+            diff: Self.sectionedDiff, earlierFindings: []
+        ))
+        #expect(prompt.contains("Section `staged`:"))
+        #expect(prompt.contains("Section `unstaged`:"))
+        #expect(prompt.contains(#"Give each finding a "section""#))
     }
 
     @Test("parser failures", arguments: [("no json here", CodeReviewResultParser.Failure.noResult)])

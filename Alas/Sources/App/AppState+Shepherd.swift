@@ -49,6 +49,7 @@ extension AppState {
         reviewShepherd.start()
         stackShepherd.start()
         core.shipReviewer.start()
+        core.tabReviewer.start()
     }
 
     // MARK: - Eligibility, rules and base

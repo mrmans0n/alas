@@ -2445,6 +2445,7 @@ final class AppState {
             self?.reviewShepherd.stop()
             self?.stackShepherd.stop()
             self?.core.shipReviewer.stop()
+            self?.core.tabReviewer.stop()
             await GGLandingStore.shared.cancelAllAndWait()
             self?.cancelPendingRunScriptLaunches()
             self?.cancelAllRunScriptCompletionTasks()

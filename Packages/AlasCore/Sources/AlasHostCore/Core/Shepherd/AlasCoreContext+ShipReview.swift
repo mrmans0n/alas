@@ -23,9 +23,6 @@ struct ShipReviewPending: Error {
 /// reviewer, the review stores for findings, and `pr_create`'s publish path
 /// for the push.
 extension AlasCoreContext {
-    /// How long one reviewer turn may run.
-    static let shipReviewTimeoutMinutes = 20
-
     func installShipReviewerEffects() {
         shipReviewer.effects = ShipReviewer.Effects(
             context: { [weak self] worktreeID in
@@ -44,7 +41,7 @@ extension AlasCoreContext {
                     ?? manager?.cachedPersistedSessionRow(id: id.sessionID)?.agentId
             },
             agentLabel: { [weak self] reviewer in
-                self?.shipReviewerLabel(reviewer)
+                self?.codeReviewerLabel(reviewer)
             },
             git: .live,
             instructions: { path, project in
@@ -61,7 +58,7 @@ extension AlasCoreContext {
                 self?.shipReviewEarlierFindings(reviewSessionIDs) ?? []
             },
             openFindingCount: { [weak self] reviewSessionID in
-                guard let comments = try? self?.shipReviewComments(reviewSessionID) else { return nil }
+                guard let comments = try? self?.reviewComments(reviewSessionID) else { return nil }
                 return comments.filter(\.isActive).count
             },
             fileRound: { [weak self] filing in
@@ -93,10 +90,12 @@ extension AlasCoreContext {
                 return try await shipReviewHead(id, target: target)
             },
             removeReviewCheckout: { [weak self] id in
-                await self?.shipReviewCheckouts.remove(id)
+                await self?.reviewCheckouts.remove(.ship(id))
             },
             pruneReviewCheckouts: { [weak self] live in
-                await self?.shipReviewCheckouts.pruneLeftovers(keeping: live)
+                guard let self else { return }
+                // Tab reviews share the checkouts root; their live checkouts stay.
+                await reviewCheckouts.pruneLeftovers(keeping: Set(live.map(ReviewCheckoutKey.ship)).union(tabReviewer.liveCheckoutKeys))
             }
         )
     }
@@ -213,7 +212,7 @@ extension AlasCoreContext {
 
     /// "Codex · gpt-5.2", or "Codex" for the agent's default model; nil
     /// unless the agent is enabled and can run over ACP.
-    private func shipReviewerLabel(_ reviewer: ResolvedReviewer) -> String? {
+    func codeReviewerLabel(_ reviewer: ResolvedReviewer) -> String? {
         guard ACPLaunchCatalog.spec(for: reviewer.agentID) != nil,
               let agent = environment.enabledAgents().first(where: { $0.id == reviewer.agentID })
         else { return nil }
@@ -222,61 +221,18 @@ extension AlasCoreContext {
         return "\(agent.displayName) · \(model)"
     }
 
-    /// Runs the round's reviewer. One whose read-only mode Alas can't enforce
-    /// reviews in a throwaway checkout of the round's head instead of the
-    /// worktree; that needs a local worktree.
-    private func runShipReviewer(_ run: ShipReviewer.ReviewerRun) async -> ShipReviewer.ReviewerOutcome {
-        guard let worktree = worktree(withId: run.id.worktreeID), let manager = orchestrationManager(for: worktree) else {
-            return .failed(sessionID: nil, reason: "the worktree is gone")
-        }
-        var workingDirectory: String?
-        if !ACPSideQuestionSupportPolicy.enforcesReadOnly(agentId: run.reviewer.agentID) {
-            guard manager.executionRemoteHost == nil else {
-                let agent = environment.agent(id: run.reviewer.agentID)?.displayName ?? run.reviewer.agentID
-                return .failed(sessionID: nil, reason: "\(agent) can't review an SSH worktree; pick Claude Code or Codex")
-            }
-            do {
-                workingDirectory = try await shipReviewCheckouts.prepare(
-                    run.id, repository: URL(fileURLWithPath: manager.worktreePath), sha: run.headSHA
-                ).path
-            } catch {
-                return .failed(sessionID: nil, reason: "couldn't prepare a review checkout: \(error.localizedDescription)")
-            }
-            guard !Task.isCancelled else { return .failed(sessionID: nil, reason: "the review was cancelled") }
-        }
-        let outcome = await manager.runReviewTurn(ACPReviewTurnRequest(
-            parentSessionID: run.id.sessionID,
-            reuseSessionID: run.reuseSessionID,
-            agentID: run.reviewer.agentID,
-            modelID: run.reviewer.modelID,
-            title: "Review before push",
-            prompt: run.prompt,
-            timeout: .seconds(Self.shipReviewTimeoutMinutes * 60),
-            workingDirectory: workingDirectory,
-            onSessionReady: run.sessionStarted
+    /// Runs the round's reviewer: an agent whose read-only mode Alas can't
+    /// enforce reviews in a throwaway checkout of the round's head.
+    private func runShipReviewer(_ run: ShipReviewer.ReviewerRun) async -> CodeReviewTurnOutcome {
+        await runCodeReviewTurn(CodeReviewTurnRequest(
+            worktreeID: run.id.worktreeID, checkoutKey: .ship(run.id), parentSessionID: run.id.sessionID,
+            title: "Review before push", reviewer: run.reviewer, reuseSessionID: run.reuseSessionID,
+            code: .worktree(headSHA: run.headSHA), prompt: run.prompt, sessionStarted: run.sessionStarted
         ))
-        switch outcome {
-        case .finished(let sessionID, let finalText):
-            return .finished(sessionID: sessionID, finalText: finalText)
-        case .failed(let sessionID, let failure):
-            return .failed(sessionID: sessionID, reason: shipReviewFailureReason(failure, agentID: run.reviewer.agentID))
-        }
-    }
-
-    /// Reads after "Review didn't finish: ".
-    private func shipReviewFailureReason(_ failure: ACPReviewTurnFailure, agentID: String) -> String {
-        let agent = environment.agent(id: agentID)?.displayName ?? agentID
-        switch failure {
-        case .attachFailed(let reason): return "\(agent) couldn't start: \(reason)"
-        case .cannotRunReadOnly: return "\(agent) can't run read-only"
-        case .notAccepted: return "\(agent) didn't take the review prompt"
-        case .timedOut: return "the review ran past \(Self.shipReviewTimeoutMinutes) minutes"
-        case .turnFailed(let reason): return reason
-        }
     }
 
     /// The comments filed in review session `id`.
-    private func shipReviewComments(_ id: ReviewSessionID) throws -> [ReviewDraftComment] {
+    func reviewComments(_ id: ReviewSessionID) throws -> [ReviewDraftComment] {
         guard let record = try reviewSessions.load(id: id) else {
             throw PRShepherdCLIError(message: "unknown review session \(id.rawValue)")
         }
@@ -285,7 +241,7 @@ extension AlasCoreContext {
 
     /// Findings of earlier rounds still open, with the replies to each.
     private func shipReviewEarlierFindings(_ ids: [ReviewSessionID]) -> [CodeReviewEarlierFinding] {
-        ids.flatMap { (try? shipReviewComments($0)) ?? [] }
+        ids.flatMap { (try? reviewComments($0)) ?? [] }
             .filter(\.isActive)
             .map { comment in
                 CodeReviewEarlierFinding(
@@ -299,8 +255,8 @@ extension AlasCoreContext {
     }
 
     /// Files the round's findings in its review session, attributed to the
-    /// reviewer; resolves the earlier findings it reports fixed (all of this
-    /// push's, on a clean result); stores the verdict.
+    /// reviewer; resolves the earlier agent findings it reports fixed (all
+    /// of this push's, on a clean result); stores the verdict.
     private func fileShipReviewRound(_ filing: ShipReviewer.Filing) throws -> ReviewSessionID {
         let target = filing.target
         var saved: ReviewSessionRecord?
@@ -315,43 +271,14 @@ extension AlasCoreContext {
         guard let saved else {
             throw failure ?? PRShepherdCLIError(message: "could not open the review session")
         }
-        let now = Date()
-        let reviewer = ReviewDraftCommentAuthor.agent(name: filing.reviewerLabel)
-        for (commentID, finding) in zip(filing.findingIDs, filing.result.findings) {
-            let anchor: ReviewDraftCommentAnchor = switch finding.anchor {
-            case .line(let start, let end): .line(side: .new, startLine: start, endLine: end == start ? nil : end, selectedText: nil)
-            case .file: .file
-            }
-            try reviewDrafts.save(ReviewDraftComment(
-                id: commentID,
-                sessionID: target.draftSessionID,
-                fileID: DiffReviewFileID(namespace: "range", path: finding.path),
-                path: finding.path,
-                anchor: anchor,
-                bodyMarkdown: finding.body,
-                state: .active,
-                createdAt: now,
-                updatedAt: now,
-                author: reviewer
-            ))
-        }
-        let fixed = Set(filing.result.resolvedIDs)
-        for sessionID in filing.earlierRoundSessionIDs {
-            guard let comments = try? shipReviewComments(sessionID) else { continue }
-            for var comment in comments where comment.isActive && (filing.result.isClean || fixed.contains(comment.id)) {
-                comment.state = .resolved
-                comment.resolvedBy = reviewer
-                comment.updatedAt = now
-                try reviewDrafts.save(comment)
-            }
-        }
-        try reviewSessions.save(saved.markedReviewed(
-            verdict: filing.result.verdict,
-            summary: filing.result.summary,
-            now: now
-        ))
+        let earlier = filing.earlierRoundSessionIDs.compactMap { try? reviewSessions.load(id: $0) }
+        let filed = try CodeReviewFiling.file(
+            filing.result, findingIDs: filing.findingIDs, reviewerLabel: filing.reviewerLabel,
+            into: saved, namespace: .fixed("range"), earlierSessions: earlier, mode: .shipRound,
+            drafts: reviewDrafts, sessions: reviewSessions, now: Date()
+        )
         reviewCommentsDidChange()
-        return saved.id
+        return filed.id
     }
 
     /// Pushes a head that passed through `pr_create`'s publish path, which

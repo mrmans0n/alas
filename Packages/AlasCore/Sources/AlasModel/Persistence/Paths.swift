@@ -307,6 +307,11 @@ extension Paths {
         appSupportRoot.appendingPathComponent("ship-reviews.json")
     }
 
+    /// Agent reviews started from review tabs (`ReviewTabReviewer`).
+    public static var tabReviewsFile: URL {
+        appSupportRoot.appendingPathComponent("tab-reviews.json")
+    }
+
     /// Throwaway checkouts that reviewers Alas can't hold read-only review
     /// in (`ReviewScratchCheckouts`), one per ship review.
     public static var reviewCheckoutsDir: URL {

@@ -237,19 +237,15 @@ struct ShipReviewContext {
     let modelCatalog: ACPAgentModelCatalog
     /// Pin and hide for the reviewer's models.
     let modelCuration: @MainActor (String) -> ModelCurationControls
-    private let project: ProjectCodeReviewSettings?
-    private let global: CodeReviewSettings
-    /// Empty when the owning session's agent is unknown.
-    private let ownerAgentID: String
-    private let knownAgents: [AgentDefinition]
+    /// Names the reviewer as review before push resolves it.
+    private let labeler: ReviewerLabeler
 
     init(sessionID: String, worktree: Worktree, state: AppState, ownerAgentID: String? = nil) {
         id = ShipReviewID(worktreeID: worktree.id, sessionID: sessionID)
         record = state.core.shipReviewer.record(for: id)
         defaults = state.config.changes.shepherd
-        global = state.config.changes.codeReview
-        project = state.projectsManager.projects.first(where: { $0.id == worktree.projectId })?.codeReview
-        self.ownerAgentID = ownerAgentID ?? {
+        let project = state.projectsManager.projects.first(where: { $0.id == worktree.projectId })?.codeReview
+        let ownerAgentID = ownerAgentID ?? {
             let manager = state.acpManager(for: worktree)
             return manager?.liveSession(for: sessionID)?.agentId
                 ?? manager?.sessionRows.first(where: { $0.id == sessionID })?.agentId
@@ -257,7 +253,10 @@ struct ShipReviewContext {
         }()
         agents = RepositoryAgentMenuPolicy.acpAgents(from: state.enabledAgents(forProjectId: worktree.projectId))
         modelCatalog = state.acpModelCatalog
-        knownAgents = state.agentRegistry.agents
+        labeler = ReviewerLabeler(
+            project: project, global: state.config.changes.codeReview, ownerAgentID: ownerAgentID,
+            modelCatalog: state.acpModelCatalog, knownAgents: state.agentRegistry.agents
+        )
         modelCuration = { [state] in state.modelCurationControls(agentID: $0) }
     }
 
@@ -274,18 +273,12 @@ struct ShipReviewContext {
 
     /// "Codex"; "The reviewer" while the session's own agent is unknown.
     func reviewerName(_ choice: ReviewerChoice?) -> String {
-        let agentID = resolved(choice).agentID
-        guard !agentID.isEmpty else { return "The reviewer" }
-        return knownAgents.first(where: { $0.id == agentID })?.displayName ?? agentID
+        labeler.name(choice)
     }
 
     /// "Codex · gpt-5.2", or "Codex" for the agent's default model.
     func reviewerLabel(_ choice: ReviewerChoice?) -> String {
-        let reviewer = resolved(choice)
-        let name = reviewerName(choice)
-        guard let modelID = reviewer.modelID else { return name }
-        let model = modelCatalog.models(for: reviewer.agentID).first(where: { $0.id == modelID })?.name ?? modelID
-        return "\(name) · \(model)"
+        labeler.label(choice)
     }
 
     /// `providerName` is the code host's, "GitHub".
@@ -323,16 +316,13 @@ struct ShipReviewContext {
         case .openSession: state.openReviewerSession(id)
         case .openReview: state.openShipReview(id)
         case .retry, .reviewNow: state.retryShipReview(id)
+        case .stop: state.stopShipReview(id)
         case .shipAnyway: state.shipWithoutReview(id)
         case .sendToSession: state.sendShipReviewFindings(id)
         case .allow:
             guard let head = state.core.shipReviewer.record(for: id)?.unreviewedRemoteHead else { return }
             state.core.shipReviewer.allow(id, headSHA: head)
         }
-    }
-
-    private func resolved(_ choice: ReviewerChoice?) -> ResolvedReviewer {
-        ReviewerResolver.resolve(ship: choice, project: project, global: global, ownerAgentID: ownerAgentID)
     }
 }
 
