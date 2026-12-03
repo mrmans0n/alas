@@ -2386,6 +2386,7 @@ function openDiff(path, stage = null) {
 
 function closeDetailLevel() {
   if (!leaveFileEdit()) return;
+  unfollowOpenFile();   // the file view closes with this level
   detailStack.pop();
   clearDiff();
   $("diff-view").classList.add("hidden");
@@ -3581,6 +3582,7 @@ function openFileView(path) {
   if (!leaveFileEdit()) return;
   if (wideLayout.matches) closeDocument();   // one document tab: this file replaces what it showed
   detailStack.push({ tab: "files", path });
+  fileHistoryOpen = false;
   $("file-list").classList.add("hidden");
   $("file-view").classList.remove("hidden");
   setDetailPath("file-view-path", path);
@@ -3590,7 +3592,8 @@ function openFileView(path) {
 }
 
 function renderFileContents(path, text, truncated, version) {
-  if ($("file-view-path").textContent !== path) return;
+  // A read that lands after its view closed, or while History shows (Back to file reads it again).
+  if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden") || fileHistoryOpen) return;
   followOpenFile(path);
   // A re-read (a reconnect replays it) never takes the text being edited.
   if (fileEdit.path === path && fileEdit.draft !== null) return;
@@ -3600,7 +3603,6 @@ function renderFileContents(path, text, truncated, version) {
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
   fileEdit = { path, text, version, draft: null, saving: false, error: "" };
   fileHistoryRead++;   // the file's text replaces any history still loading
-  fileHistoryOpen = false;
   const editable = version && !truncated && !linesTruncated && fileEditTarget();
   if (editable || fileHistoryTarget()) body.append(fileEditBar(!!editable));
   const shown = linesTruncated ? lines.slice(0, MAX_RENDERED_FILE_LINES) : lines;
@@ -3705,6 +3707,7 @@ function fileHistoryBar(path) {
   back.type = "button";
   back.onclick = () => {
     fileHistoryRead++;
+    fileHistoryOpen = false;
     $("file-view-body").textContent = "Loading…";
     send({ type: "readFile", sessionId: currentSession, path });
   };
@@ -3816,7 +3819,7 @@ function followedFileChanged(change) {
   const target = fileEditTarget();
   if (!change || !target || target.worktreeId !== change.worktreeID || fileFollow.key !== fileFollowKey(change.worktreeID, change.path)) return;
   const path = change.path;
-  if ($("file-view-path").textContent !== path || fileEdit.path !== path || fileEdit.saving) return;
+  if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden") || fileEdit.path !== path || fileEdit.saving) return;
   // The host's version of what this view already shows, such as its own save.
   const hash = change.version && change.version.contentHash;
   if (hash && fileEdit.version && hash === fileEdit.version.contentHash) return;
