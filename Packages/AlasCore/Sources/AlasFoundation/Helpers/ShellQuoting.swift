@@ -18,6 +18,9 @@ public enum ShellQuoting: Sendable {
 /// zsh, which they're written for on macOS, else bash or sh on a host
 /// without it (a stock Linux install).
 public enum ScriptShell {
-    public static let path: String = ["/bin/zsh", "/bin/bash"]
-        .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/bin/sh"
+    public static let path = resolve(isExecutable: FileManager.default.isExecutableFile(atPath:))
+
+    static func resolve(isExecutable: (String) -> Bool) -> String {
+        ["/bin/zsh", "/bin/bash"].first(where: isExecutable) ?? "/bin/sh"
+    }
 }
