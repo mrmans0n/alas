@@ -250,6 +250,7 @@ function onActiveOpen() {
   applyActiveCapabilities();
   terminals.reconnected();
   resubscribe();   // re-sync images and transcript after reconnect
+  fileFollow = { key: null, subscribed: null };   // a new socket is a new host connection: the replayed read follows again
   if (sideQuestion && sideQuestion.sideSessionId) send({ type: "subscribe", sessionId: sideQuestion.sideSessionId });
   replayActiveDetailRequest();   // the file/diff request itself doesn't survive a dropped socket
   replayActiveListRequest();     // ...and neither does a listChanges/root listFiles request
@@ -399,6 +400,7 @@ function resetServerScopedState() {
   showRepos();
   notifiedOpen = null;
   failHostRequests();
+  fileFollow = { key: null, subscribed: null };   // the host being left kept both
   closeSideQuestion();   // while messages still reach the host that owns it
   artifactReader.reset();   // the open artifact's host is the one being left
 }
@@ -990,6 +992,7 @@ function plural(count, singular) {
 }
 
 function resetChangesAndFilesDOM() {
+  unfollowOpenFile();   // its file view goes with it
   $("changes-list").innerHTML = "";
   $("changes-summary").textContent = "";
   $("changes-error").textContent = ""; $("changes-error").classList.add("hidden");
@@ -1110,6 +1113,7 @@ function showTab(name, keepDocument = false) {
 // Drops the open diff or file. A phone does so whenever it switches tab; a wide window when another
 // document replaces it, or its tab closes.
 function closeDocument() {
+  unfollowOpenFile();
   detailStack = [];
   clearDiff();
   $("diff-view").classList.add("hidden");
@@ -2562,6 +2566,7 @@ function renderPlainDiff(container, hunks) {
 const HOST_PROTOCOL_VERSION = 1;
 let hostRequestSeq = 0;
 const hostRequests = new Map();   // id → resolve
+let fileFollow = { key: null, subscribed: null };   // the open file the host reports changes to
 
 // Resolves with the request's result: { failure: { error } } when the host refused it or never answered.
 function hostRequest(request, timeoutMs = 30000) {
@@ -2583,6 +2588,8 @@ function finishHostRequest(id, result) {
 function receiveHostReply(message) {
   const response = message && message.response;
   if (response) finishHostRequest(response.id, response.result);
+  const events = message && message.events && message.events.events;
+  if (Array.isArray(events)) for (const event of events) if (event && event.fileChanged) followedFileChanged(event.fileChanged);
 }
 
 function failHostRequests() {
@@ -3584,6 +3591,7 @@ function openFileView(path) {
 
 function renderFileContents(path, text, truncated, version) {
   if ($("file-view-path").textContent !== path) return;
+  followOpenFile(path);
   // A re-read (a reconnect replays it) never takes the text being edited.
   if (fileEdit.path === path && fileEdit.draft !== null) return;
   const body = $("file-view-body");
@@ -3592,6 +3600,7 @@ function renderFileContents(path, text, truncated, version) {
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
   fileEdit = { path, text, version, draft: null, saving: false, error: "" };
   fileHistoryRead++;   // the file's text replaces any history still loading
+  fileHistoryOpen = false;
   const editable = version && !truncated && !linesTruncated && fileEditTarget();
   if (editable || fileHistoryTarget()) body.append(fileEditBar(!!editable));
   const shown = linesTruncated ? lines.slice(0, MAX_RENDERED_FILE_LINES) : lines;
@@ -3649,11 +3658,13 @@ function fileHistoryTarget() {
 }
 
 let fileHistoryRead = 0;   // only the latest history read lands, and none once the file shows again
+let fileHistoryOpen = false;   // the history list shows in place of the file's text
 
 async function showFileHistory(path) {
   const target = fileHistoryTarget(), sessionId = currentSession, read = ++fileHistoryRead;
   if (!target) return;
   const body = $("file-view-body");
+  fileHistoryOpen = true;
   body.innerHTML = "";
   body.append(fileHistoryBar(path), el("p", "perm-meta checkpoint-note", "Loading history…"));
   const result = await hostRequest({ readWorktree: { worktree: target.worktree, read: { fileHistory: { path } } } });
@@ -3754,6 +3765,66 @@ async function saveFileEdit() {
     ? "The file changed on the host since you opened it, so it wasn't saved. Copy your changes, then Cancel to see its current text."
     : hostFailure(result) || "The host's answer couldn't be read, so this may not have been saved.";
   renderFileEditor();
+}
+
+// ---- Following the open file: the host sends `fileChanged` when it changes on disk, and the viewer
+// reads it again. An open editor keeps its text and says so; its save would be refused anyway.
+function fileFollowKey(worktreeId, path) { return worktreeId + "\n" + path; }
+
+// Events reach a connection only once it subscribes; this one asks for no kind but `fileChanged`.
+function subscribeToHostFileEvents() {
+  if (!fileFollow.subscribed) {
+    const state = fileFollow;
+    state.subscribed = (async () => {
+      const snapshot = await hostRequest({ snapshot: {} });
+      const cursor = snapshot && snapshot.snapshot && snapshot.snapshot.snapshot && snapshot.snapshot.snapshot.cursor;
+      const result = cursor ? await hostRequest({ subscribeAccepting: { after: cursor, events: ["fileChanged"] } }) : null;
+      const ok = Boolean(result && result.subscribed);
+      if (!ok && fileFollow === state) state.subscribed = null;   // try again with the next file
+      return ok;
+    })();
+  }
+  return fileFollow.subscribed;
+}
+
+async function followOpenFile(path) {
+  const target = fileEditTarget();
+  if (!target) return;
+  const key = fileFollowKey(target.worktreeId, path);
+  if (fileFollow.key === key) return;
+  unfollowOpenFile();
+  const state = fileFollow;
+  state.key = key;
+  state.worktree = target.worktree;
+  state.path = path;
+  if (!(await subscribeToHostFileEvents()) || fileFollow !== state || state.key !== key) return;
+  const result = await hostRequest({ followFile: { worktree: target.worktree, path } });
+  if (hostFailure(result) && fileFollow === state && state.key === key) state.key = null;
+}
+
+function unfollowOpenFile() {
+  if (!fileFollow.key) return;
+  hostRequest({ unfollowFile: { worktree: fileFollow.worktree, path: fileFollow.path } });
+  fileFollow.key = null;
+}
+
+function followedFileChanged(change) {
+  const target = fileEditTarget();
+  if (!change || !target || target.worktreeId !== change.worktreeID || fileFollow.key !== fileFollowKey(change.worktreeID, change.path)) return;
+  const path = change.path;
+  if ($("file-view-path").textContent !== path || fileEdit.path !== path || fileEdit.saving) return;
+  // The host's version of what this view already shows, such as its own save.
+  const hash = change.version && change.version.contentHash;
+  if (hash && fileEdit.version && hash === fileEdit.version.contentHash) return;
+  if (fileEdit.draft !== null) {
+    if (!fileEdit.error) {
+      fileEdit.error = "The file changed on the host. Saving now would be refused: copy your changes, then Cancel to see its current text.";
+      $("file-view-body").querySelector(".file-edit-bar")?.after(el("p", "sheet-error", fileEdit.error));
+    }
+    return;
+  }
+  if (fileHistoryOpen) return;   // Back to file reads it again
+  send({ type: "readFile", sessionId: currentSession, path });
 }
 
 // New file or folder at a path in the worktree, from the Files list.
