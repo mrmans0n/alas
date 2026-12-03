@@ -225,6 +225,12 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case stashDiff(worktree: WorktreeRef, stash: HostStashRef, path: String)
     /// A commit as its editor shows it, named by its SHA (`host.worktrees.commitEdit.v1`).
     case commitDetails(worktree: WorktreeRef, sha: String)
+    /// The worktree's files whose paths best match `query`, ranked as the
+    /// search dialog ranks them (`host.worktrees.search.v1`).
+    case searchFiles(worktree: WorktreeRef, query: String)
+    /// The worktree's lines matching `query`, as the search dialog's content
+    /// search finds them (`host.worktrees.search.v1`).
+    case searchContent(worktree: WorktreeRef, query: String, options: HostContentSearchOptions)
     /// The worktree's checkpoints, newest first (`host.worktrees.checkpoints.v1`).
     case listCheckpoints(worktree: WorktreeRef)
     /// One of them, as listed (`host.worktrees.checkpoints.v1`).
@@ -867,6 +873,11 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case diff(diff: HostDiff)
     /// The answer to `commitDetails`, its files capped as a commit's files read is.
     case commitDetails(details: CommitDetails)
+    /// The answer to `searchFiles`: at most the dialog's 50 rows, best first.
+    case fileMatches(matches: [HostFileMatch])
+    /// The answer to `searchContent`: the hits found before the dialog's
+    /// caps, and why the search stopped short, if it did.
+    case contentMatches(matches: [HostContentMatch], failure: HostContentSearchFailure?)
     /// The answer to an `editCommit` change.
     case commitEdited(result: CommitEditResult)
     /// The answer to `listCheckpoints`. `interruptedRestore` is nil from a
@@ -938,4 +949,65 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+}
+
+/// How `searchContent` matches, as the search dialog's toggles set it.
+public struct HostContentSearchOptions: Codable, Equatable, Sendable {
+    public var caseSensitive: Bool
+    public var wholeWord: Bool
+    public var regex: Bool
+
+    public init(caseSensitive: Bool, wholeWord: Bool, regex: Bool) {
+        self.caseSensitive = caseSensitive
+        self.wholeWord = wholeWord
+        self.regex = regex
+    }
+}
+
+/// One `searchFiles` row: a worktree-relative path, the indices of its
+/// matched characters, and its git status letter, if any.
+public struct HostFileMatch: Codable, Equatable, Sendable {
+    public let path: String
+    public let matchIndices: [Int]
+    public let status: String?
+    public let score: Double
+
+    public init(path: String, matchIndices: [Int], status: String?, score: Double) {
+        self.path = path
+        self.matchIndices = matchIndices
+        self.status = status
+        self.score = score
+    }
+}
+
+/// One `searchContent` hit. `line` and `column` are 1-based; the match
+/// runs over `matchStart..<matchEnd` characters of `snippet`, when known.
+public struct HostContentMatch: Codable, Equatable, Sendable {
+    public let path: String
+    public let line: Int
+    public let column: Int
+    public let revealColumn: Int?
+    public let snippet: String
+    public let matchStart: Int?
+    public let matchEnd: Int?
+
+    public init(path: String, line: Int, column: Int, revealColumn: Int?, snippet: String, matchStart: Int?, matchEnd: Int?) {
+        self.path = path
+        self.line = line
+        self.column = column
+        self.revealColumn = revealColumn
+        self.snippet = snippet
+        self.matchStart = matchStart
+        self.matchEnd = matchEnd
+    }
+}
+
+/// Why a content search on the host stopped short.
+public enum HostContentSearchFailure: String, Codable, Equatable, Sendable {
+    /// The host has no ripgrep.
+    case searchToolMissing
+    /// The search tool rejected the pattern.
+    case invalidPattern
+    /// Some files could not be searched.
+    case failed
 }

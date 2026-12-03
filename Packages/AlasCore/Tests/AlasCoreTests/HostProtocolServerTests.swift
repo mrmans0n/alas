@@ -612,6 +612,40 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "worktree \(ref.path) in project \(fixture.projectID)")))
     }
 
+    /// A peer's search dialog finds a worktree's files by name and its lines
+    /// by content, as the local dialog would.
+    @Test func aWorktreeIsSearchedByFileNameAndContent() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        try FileManager.default.createDirectory(
+            at: worktree.path.appendingPathComponent("src"), withIntermediateDirectories: true)
+        try "let needle = 1\n".write(
+            to: worktree.path.appendingPathComponent("src/haystack.swift"), atomically: true, encoding: .utf8)
+        let ref = WorktreeRef(projectID: fixture.projectID, path: worktree.path.path)
+
+        guard case .fileMatches(let files) = try await fixture.request(.searchFiles(worktree: ref, query: "haystack")) else {
+            Issue.record("expected file matches")
+            return
+        }
+        #expect(files.first?.path == "src/haystack.swift")
+        #expect(files.first?.matchIndices.isEmpty == false)
+
+        let options = HostContentSearchOptions(caseSensitive: false, wholeWord: false, regex: false)
+        guard case .contentMatches(let hits, let failure) =
+            try await fixture.request(.searchContent(worktree: ref, query: "needle", options: options))
+        else {
+            Issue.record("expected content matches")
+            return
+        }
+        // Content search needs ripgrep, which a CI host may lack; it says so then.
+        if failure != .searchToolMissing {
+            #expect(failure == nil)
+            #expect(hits.map(\.path) == ["src/haystack.swift"])
+            #expect(hits.first?.line == 1)
+        }
+    }
+
     @Test(arguments: ["png", ""]) func transcriptImagesOutsideWorktreeTravelOverHostChannel(_ suffix: String) async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }

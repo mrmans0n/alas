@@ -330,6 +330,11 @@ struct NativePeerRightPaneView: View {
                 .layoutPriority(1)
             WindowDragHandle()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // As the local toolbar, for a host that searches its worktrees.
+            if RightPaneToolbarModel.trailing(for: tab) == .search, client.hostSearchTarget != nil {
+                ToolbarBtn(icon: "search", tooltip: "Search files", action: { state.openSearchOverlay() })
+                    .layoutPriority(2)
+            }
             // Only hosts that list ignored files when asked get the toggle.
             if RightPaneToolbarModel.showsOverflowMenu(for: tab), client.canShowIgnoredFiles {
                 RightPaneOverflowMenu(showIgnored: state.config.files.showIgnored) {

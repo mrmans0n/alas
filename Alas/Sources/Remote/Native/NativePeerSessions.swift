@@ -975,6 +975,14 @@ final class NativePeerSessions {
         return (selectedWorktree.serverId, host)
     }
 
+    /// The selected worktree's host listing, when the host searches it for the search dialog.
+    var hostSearchTarget: (serverId: String, worktree: PeerHostWorktree)? {
+        guard let selectedWorktree, let host = selectedWorktreeGroup?.host,
+              hosts?.servesSearch(serverId: selectedWorktree.serverId) == true
+        else { return nil }
+        return (selectedWorktree.serverId, host)
+    }
+
     /// The open `.file` document on `hostFileTarget`, while documents show and no review or commit covers them.
     private var hostFileDocument: NativePeerHostFile? {
         guard canReadWorkspace, openedReview == nil, openedCommitEditor == nil, openedFileHistory == nil, openedWebPreview == nil,

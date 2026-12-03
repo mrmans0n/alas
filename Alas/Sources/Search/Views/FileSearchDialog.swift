@@ -17,17 +17,19 @@ struct FileSearchDialog: View {
                     .onTapGesture { close() }
 
                 VStack(spacing: 0) {
-                    SearchInputRow(model: appState.search, inputFocused: $inputFocused)
+                    SearchInputRow(model: appState.activeSearch, inputFocused: $inputFocused)
                     ScopeRow(
-                        model: appState.search,
-                        isThisWorktreeAvailable: appState.selectedWorktreeId != nil,
-                        isWorkspaceCheckoutAvailable: appState.selectedWorkspaceCheckout != nil
+                        model: appState.activeSearch,
+                        // A peer's search covers only the worktree it shows.
+                        isThisWorktreeAvailable: isPeerSearch || appState.selectedWorktreeId != nil,
+                        isWorkspaceCheckoutAvailable: !isPeerSearch && appState.selectedWorkspaceCheckout != nil,
+                        isAllReposAvailable: !isPeerSearch
                     )
-                    if let banner = appState.search.results.partialFailureMessage {
+                    if let banner = appState.activeSearch.results.partialFailureMessage {
                         BannerRow(text: banner)
                     }
                     resultList
-                    SearchFooter(model: appState.search, showsKindToggle: true)
+                    SearchFooter(model: appState.activeSearch, showsKindToggle: true)
                 }
                 .frame(width: 720)
                 .frame(maxHeight: 520)
@@ -53,7 +55,7 @@ struct FileSearchDialog: View {
 
     @ViewBuilder
     private var resultList: some View {
-        let model = appState.search
+        let model = appState.activeSearch
         if model.totalResultRows == 0 {
             SearchEmptyState(model: model)
                 .frame(minHeight: 240, maxHeight: 460)
@@ -125,7 +127,14 @@ struct FileSearchDialog: View {
         }
     }
 
+    private var isPeerSearch: Bool { appState.peerSearch != nil }
+
     private func openContent(_ hit: ContentSearchHit) {
+        if isPeerSearch {
+            appState.openPeerSearchResult(relativePath: hit.relativePath)
+            close()
+            return
+        }
         if let checkoutID = hit.workspaceCheckoutID,
            let memberID = hit.workspaceCheckoutMemberID {
             guard appState.openWorkspaceCheckoutSearchResult(
@@ -165,7 +174,7 @@ struct FileSearchDialog: View {
     }
 
     private func handleKey(_ press: KeyPress) -> KeyPress.Result {
-        let model = appState.search
+        let model = appState.activeSearch
         switch press.key {
         case .escape:
             close()
@@ -200,6 +209,11 @@ struct FileSearchDialog: View {
     }
 
     private func open(_ r: FileSearchResult) {
+        if isPeerSearch {
+            appState.openPeerSearchResult(relativePath: r.relativePath)
+            close()
+            return
+        }
         if let checkoutID = r.workspaceCheckoutID,
            let memberID = r.workspaceCheckoutMemberID {
             guard appState.openWorkspaceCheckoutSearchResult(
@@ -216,8 +230,7 @@ struct FileSearchDialog: View {
     }
 
     private func close() {
-        appState.search.close()
-        appState.isSearchOpen = false
+        appState.closeSearchOverlay()
     }
 
     private func requestInputFocus() {

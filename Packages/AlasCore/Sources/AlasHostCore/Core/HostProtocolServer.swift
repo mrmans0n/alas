@@ -544,6 +544,16 @@ public final class HostProtocolConnection {
             return .commitDetails(details: try await host.core.commitDetails(
                 sha, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesCommitEditV1)
             ))
+        case .searchFiles(let ref, let query):
+            // Reads, outside the gate as `readWorktree` is.
+            return .fileMatches(matches: try await host.core.searchFiles(
+                query, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesSearchV1)
+            ))
+        case .searchContent(let ref, let query, let options):
+            let (matches, failure) = await host.core.searchContent(
+                query, options: options, in: try servedWorktree(ref, capability: HostProtocolCapability.worktreesSearchV1)
+            )
+            return .contentMatches(matches: matches, failure: failure)
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):

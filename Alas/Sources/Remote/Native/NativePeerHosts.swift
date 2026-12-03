@@ -562,6 +562,30 @@ final class NativePeerHosts {
         return .some(status.map { WorktreeUpstreamStatus(ahead: $0.ahead, behind: $0.behind, upstreamRef: $0.ref) })
     }
 
+    /// Whether `serverId` searches its worktrees' files for the search dialog.
+    func servesSearch(serverId: String) -> Bool {
+        canRead(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesSearchV1)
+    }
+
+    /// `worktree`'s files best matching `query`, ranked by the host. Nil for a refusal or no answer.
+    func searchFiles(_ query: String, in worktree: PeerHostWorktree, serverId: String) async -> [HostFileMatch]? {
+        guard servesSearch(serverId: serverId), let channel = channels.channel(for: serverId),
+              case .fileMatches(let matches) = await channel.request(.searchFiles(worktree: Self.ref(worktree), query: query))
+        else { return nil }
+        return matches
+    }
+
+    /// `worktree`'s lines matching `query`, and why the search stopped short. Nil for a refusal or no answer.
+    func searchContent(
+        _ query: String, options: HostContentSearchOptions, in worktree: PeerHostWorktree, serverId: String
+    ) async -> (matches: [HostContentMatch], failure: HostContentSearchFailure?)? {
+        guard servesSearch(serverId: serverId), let channel = channels.channel(for: serverId),
+              case .contentMatches(let matches, let failure) = await channel.request(
+                  .searchContent(worktree: Self.ref(worktree), query: query, options: options))
+        else { return nil }
+        return (matches, failure)
+    }
+
     /// The repository's stashes as `worktree` lists them. Nil for a refusal or no answer.
     func stashes(in worktree: PeerHostWorktree, serverId: String) async -> [GitStash]? {
         guard servesStash(serverId: serverId), let channel = channels.channel(for: serverId),
