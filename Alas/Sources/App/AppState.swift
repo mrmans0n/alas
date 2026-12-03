@@ -8353,6 +8353,7 @@ final class AppState {
         runScriptKey: String? = nil,
         isHidden: Bool = false,
         activates: Bool = true,
+        activatesWhenEmpty: Bool = true,
         promptsForRepoHooks: Bool = true
     ) async throws -> Tab {
         guard await !checkpointTerminalAdmissionDisabledAfterDiscovery(worktreeId: worktree.id) else {
@@ -8390,7 +8391,8 @@ final class AppState {
             titleOverride: titleOverride,
             runScriptKey: runScriptKey,
             isHidden: isHidden,
-            activates: activates
+            activates: activates,
+            activatesWhenEmpty: activatesWhenEmpty
         )
     }
 
@@ -8449,7 +8451,8 @@ final class AppState {
         titleOverride: String? = nil,
         runScriptKey: String? = nil,
         isHidden: Bool = false,
-        activates: Bool = true
+        activates: Bool = true,
+        activatesWhenEmpty: Bool = true
     ) throws -> Tab {
         guard !checkpointTerminalAdmissionDisabled(worktreeId: worktree.id) else {
             throw TerminalLaunchError.checkpointRecoveryRequired
@@ -8510,7 +8513,7 @@ final class AppState {
         // honor it for backward-compat with existing tests.
         let tab = tabs.appendTerminal(
             worktreeId: worktree.id, title: title, sessionId: opened.id,
-            runScriptKey: runScriptKey, isHidden: isHidden, activates: activates
+            runScriptKey: runScriptKey, isHidden: isHidden, activates: activates, activatesWhenEmpty: activatesWhenEmpty
         )
         return tab
     }

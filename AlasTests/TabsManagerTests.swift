@@ -466,6 +466,16 @@ struct TabsManagerTests {
         #expect(mgr.tabs(forWorktree: "wt").first { $0.id == hidden.id }?.isHiddenRunTab == false)
     }
 
+    @Test func peerOpenedTerminalIsVisibleWithoutSelectingItInAnEmptyWorktree() {
+        let mgr = TabsManager(store: TestPersistenceStore())
+        let tab = mgr.appendTerminal(
+            worktreeId: "wt", title: "Console", sessionId: "peer",
+            activates: false, activatesWhenEmpty: false
+        )
+        #expect(mgr.tabs(forWorktree: "wt").filter { !$0.isHiddenRunTab }.map(\.id) == [tab.id])
+        #expect(mgr.activeTabId(forWorktree: "wt") == nil)
+    }
+
     @Test func closingTheActiveTabNeverSelectsAHiddenTab() {
         let mgr = TabsManager(store: TestPersistenceStore())
         let left = mgr.appendTerminal(worktreeId: "wt", title: "a", sessionId: "a")

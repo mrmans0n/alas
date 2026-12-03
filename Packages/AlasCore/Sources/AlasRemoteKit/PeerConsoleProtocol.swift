@@ -13,9 +13,10 @@ public enum PeerConsoleCapability: Sendable {
     public static let terminateV1 = "peerConsoleTerminate.v1"
     /// Advertised by hosts that serve `PeerConsoleRequest.open`.
     public static let openV1 = "peerConsoleOpen.v1"
-    /// Advertised by hosts that apply `PeerConsoleRequest.resize`. A Mac
-    /// running the app sizes its consoles from its own grid and omits it.
+    /// Advertised by headless hosts that allow automatic viewport resizing.
     public static let resizeV1 = "peerConsoleResize.v1"
+    /// Advertised by app hosts that accept an explicit viewport resize.
+    public static let resizeToViewportV1 = "peerConsoleResizeToViewport.v1"
     /// Advertised by hosts that honor `open`'s `repoHook` and may answer
     /// `openNeedsRepoHookApproval`. Clients send `.ask` only to these.
     public static let repoHookApprovalV1 = "peerConsoleRepoHookApproval.v1"
@@ -25,7 +26,7 @@ public enum PeerConsoleCapability: Sendable {
     public static let phoneV1 = "peerConsolePhone.v1"
 
     /// What a Mac running the app serves.
-    public static let appHost = [v1, terminateV1, openV1, repoHookApprovalV1, phoneV1]
+    public static let appHost = [v1, terminateV1, openV1, resizeToViewportV1, repoHookApprovalV1, phoneV1]
     /// What a headless host with zmx serves.
     public static let headlessHost = [v1, terminateV1, openV1, resizeV1, repoHookApprovalV1, phoneV1]
 }
@@ -165,6 +166,9 @@ public enum PeerConsoleRequest: Codable, Equatable, Sendable {
     /// only from the current lease holder; viewers learn the result through
     /// `geometry`. Gated on `PeerConsoleCapability.resizeV1`.
     case resize(attachmentId: String, rows: Int, columns: Int)
+    /// Explicitly sizes an app-hosted console under this control lease.
+    /// The new shared grid is reported through `geometry`.
+    case resizeToViewport(attachmentId: String, generation: Int, rows: Int, columns: Int)
 }
 
 /// Host → peer.

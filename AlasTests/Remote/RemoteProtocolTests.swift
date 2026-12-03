@@ -19,6 +19,7 @@ struct RemoteProtocolTests {
             .resync(attachmentId: "a"),
             .detach(attachmentId: "a"),
             .terminate(consoleId: "c"),
+            .resizeToViewport(attachmentId: "a", generation: 3, rows: 30, columns: 88),
         ]
         let control = PeerConsoleControl(owner: .you, generation: 3, change: .granted)
         let events: [PeerConsoleEvent] = [

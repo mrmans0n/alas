@@ -334,10 +334,11 @@ final class PeerConsoleViewer {
     private(set) var control = PeerConsoleControl(owner: .host, generation: 0, change: .current)
     /// The local surface's cell size in points, refreshed whenever its grid
     /// changes (window placement, font zoom) so the view re-fits the grid.
-    private(set) var cellSize: CGSize?
+    private var displayedMetrics: AlasGhostty.SurfaceView.GridMetrics?
     /// Shrinks the local font so the host grid fits the pane.
     private(set) var fitsToPane = false
-    @ObservationIgnored private var pane: CGSize?
+    private var pane: CGSize?
+    private var unfittedMetrics: AlasGhostty.SurfaceView.GridMetrics?
     @ObservationIgnored private var baseFontSize: Float = 13
 
     @ObservationIgnored private(set) var surface: AlasGhostty.SurfaceView?
@@ -355,6 +356,7 @@ final class PeerConsoleViewer {
     @ObservationIgnored private var takesControlWhenLive: Bool
     /// The host resizes its console to this Mac's pane while it holds control.
     @ObservationIgnored private let supportsResize: Bool
+    @ObservationIgnored private let supportsResizeToViewport: Bool
     @ObservationIgnored private var requestedGrid: AlasGhostty.SurfaceView.GridSize?
     /// How long held bytes wait for the surface to reach the host grid.
     static let gridFallback: Duration = .seconds(2)
@@ -369,7 +371,8 @@ final class PeerConsoleViewer {
         send: @escaping @MainActor (PeerConsoleRequest) -> Void,
         makeSurface: MakeSurface,
         takesControlWhenLive: Bool = false,
-        supportsResize: Bool = false
+        supportsResize: Bool = false,
+        supportsResizeToViewport: Bool = false
     ) {
         self.serverId = serverId
         self.consoleId = consoleId
@@ -377,6 +380,7 @@ final class PeerConsoleViewer {
         self.send = send
         self.takesControlWhenLive = takesControlWhenLive
         self.supportsResize = supportsResize
+        self.supportsResizeToViewport = supportsResizeToViewport
         do {
             let bridge = try PeerConsoleBridge { [weak self] data in
                 Task { @MainActor in self?.surfaceWrote(data) }
@@ -455,6 +459,23 @@ final class PeerConsoleViewer {
         send(.releaseControl(attachmentId: attachmentId))
     }
 
+    var canResizeToPane: Bool { viewportResizeTarget != nil }
+
+    private var viewportResizeTarget: AlasGhostty.SurfaceView.GridSize? {
+        guard supportsResizeToViewport, isControlling,
+              let pane, let grid = unfittedMetrics?.grid(fitting: pane),
+              PeerConsoleHost.gridLimits.contains(grid.rows), PeerConsoleHost.gridLimits.contains(grid.columns),
+              grid.rows != rows || grid.columns != columns
+        else { return nil }
+        return grid
+    }
+
+    func resizeToPane() {
+        guard let grid = viewportResizeTarget else { return }
+        setFitsToPane(false)
+        send(.resizeToViewport(attachmentId: attachmentId, generation: control.generation, rows: grid.rows, columns: grid.columns))
+    }
+
     /// The peer went offline or revoked this Mac; the host already dropped
     /// the attachment with the connection.
     func connectionLost() {
@@ -492,8 +513,8 @@ final class PeerConsoleViewer {
 
     /// The host grid in points at the local font, once the surface has metrics.
     var gridExtent: CGSize? {
-        guard let rows, let columns, let cellSize else { return nil }
-        return PeerConsoleLayout.extent(rows: rows, columns: columns, cell: cellSize)
+        guard let rows, let columns else { return nil }
+        return displayedMetrics?.extent(for: .init(rows: rows, columns: columns))
     }
 
     /// The pane showing the console changed size.
@@ -525,15 +546,19 @@ final class PeerConsoleViewer {
     private func refit() {
         guard fitsToPane, let surface, let rows, let columns, let pane else { return }
         surface.setFontSize(baseFontSize)
-        guard let baseCell = surface.cellSize else { return }
+        guard let metrics = surface.gridMetrics else { return }
+        if metrics != unfittedMetrics { unfittedMetrics = metrics }
         surface.setFontSize(PeerConsoleLayout.fitFontSize(
-            base: baseFontSize, baseCell: baseCell, rows: rows, columns: columns, pane: pane
+            base: baseFontSize, baseCell: metrics.cellSize, rows: rows, columns: columns, pane: pane
         ))
     }
 
     private func gridChanged() {
         defer { requestHostGrid() }
-        if let size = surface?.cellSize, size != cellSize { cellSize = size }
+        if let metrics = surface?.gridMetrics {
+            if !fitsToPane, metrics != unfittedMetrics { unfittedMetrics = metrics }
+            if metrics != displayedMetrics { displayedMetrics = metrics }
+        }
         // Pan the pane, not the scrollback, along an axis the grid overflows.
         if let surface, let extent = gridExtent, let pane {
             surface.enclosingScrollAxes = (extent.width > pane.width, extent.height > pane.height)
@@ -550,7 +575,7 @@ final class PeerConsoleViewer {
     private func requestHostGrid() {
         guard supportsResize, isControlling, !fitsToPane,
               let grid = PeerConsoleLayout.hostGridRequest(
-                  pane: pane, cell: cellSize, hostRows: rows, hostColumns: columns, lastRequested: requestedGrid
+                  pane: pane, cell: displayedMetrics?.cellSize, hostRows: rows, hostColumns: columns, lastRequested: requestedGrid
               )
         else { return }
         requestedGrid = grid

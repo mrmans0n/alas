@@ -96,6 +96,7 @@ import Testing
         var openResult: Result<String, PeerConsoleOpenError> = .success("c")
         /// Applied resizes, formatted `"c 40x100"`.
         var resized: [String] = []
+        var viewportResizes: [String] = []
         /// Read when `host` is first built, so set it before touching it.
         var readyTimeout: Duration = .seconds(5)
         private let daemon: ZmxDaemonStatus
@@ -113,6 +114,9 @@ import Testing
             resize: { @MainActor [unowned self] id, rows, columns in
                 resized.append("\(id) \(rows)x\(columns)")
                 return (rows: rows, columns: columns)
+            },
+            resizeToViewport: { [unowned self] id, rows, columns in
+                viewportResizes.append("\(id) \(rows)x\(columns)")
             },
             openReadyTimeout: readyTimeout,
             // The host connects on the main actor.
@@ -315,5 +319,24 @@ import Testing
         try await eventually("geometry") { viewer.events.all.contains(.geometry(attachmentId: "b", rows: 40, columns: 100)) }
         #expect(fixture.resized == ["c 40x100"])
         #expect(holder.events.all.contains(.geometry(attachmentId: "a", rows: 40, columns: 100)))
+    }
+
+    @Test func explicitResizeRequiresTheLinkAndCurrentControlGeneration() throws {
+        let fixture = Fixture()
+        let holder = FakePeer()
+        let otherLink = FakePeer()
+        fixture.host.handle(.attach(consoleId: "c", attachmentId: "a", scrollbackRows: 0), from: holder.link)
+        fixture.host.handle(.takeControl(attachmentId: "a"), from: holder.link)
+        let old = try #require(holder.control("a").last?.generation)
+        fixture.host.reclaim("c")
+        fixture.host.handle(.takeControl(attachmentId: "a"), from: holder.link)
+        let current = try #require(holder.control("a").last?.generation)
+
+        fixture.host.handle(.resizeToViewport(attachmentId: "a", generation: old, rows: 30, columns: 88), from: holder.link)
+        fixture.host.handle(.resizeToViewport(attachmentId: "a", generation: current, rows: 30, columns: 88), from: otherLink.link)
+        fixture.host.handle(.resizeToViewport(attachmentId: "a", generation: current, rows: 30, columns: 1001), from: holder.link)
+        fixture.host.handle(.resizeToViewport(attachmentId: "a", generation: current, rows: 30, columns: 88), from: holder.link)
+
+        #expect(fixture.viewportResizes == ["c 30x88"])
     }
 }

@@ -64,8 +64,11 @@ public final class PeerConsoleHost {
         public var open: (@MainActor (_ worktreeId: String, _ repoHook: RepoHookConsent?) async throws -> String)?
         /// Resizes a console and returns the size it ended on (a newer request
         /// may win), or nil when none applied. A nil closure means the host
-        /// sizes its consoles itself and ignores peer resizes.
+        /// handles explicit resize requests through `resizeToViewport`.
         public var resize: (@MainActor (_ consoleId: String, _ rows: Int, _ columns: Int) async -> (rows: Int, columns: Int)?)?
+        /// Applies a one-shot resize to an app surface, which reports its
+        /// resulting grid through `geometryChanged`.
+        public var resizeToViewport: (@MainActor (_ consoleId: String, _ rows: Int, _ columns: Int) -> Void)?
         /// How long a newly opened console has to become reachable before it
         /// is closed and the open fails.
         public var openReadyTimeout: Duration
@@ -82,6 +85,7 @@ public final class PeerConsoleHost {
             terminate: @escaping @MainActor (String) -> Void,
             open: (@MainActor (_ worktreeId: String, _ repoHook: RepoHookConsent?) async throws -> String)? = nil,
             resize: (@MainActor (_ consoleId: String, _ rows: Int, _ columns: Int) async -> (rows: Int, columns: Int)?)? = nil,
+            resizeToViewport: (@MainActor (_ consoleId: String, _ rows: Int, _ columns: Int) -> Void)? = nil,
             openReadyTimeout: Duration = .seconds(5),
             connect: @escaping @Sendable (String) throws -> ZmxIPCSocket = { try ZmxIPCSocket.connect(path: $0) },
             probe: @escaping @Sendable (String) -> ZmxDaemonStatus = { ZmxIPCSocket.probe(path: $0) },
@@ -94,6 +98,7 @@ public final class PeerConsoleHost {
             self.terminate = terminate
             self.open = open
             self.resize = resize
+            self.resizeToViewport = resizeToViewport
             self.openReadyTimeout = openReadyTimeout
             self.connect = connect
             self.probe = probe
@@ -160,6 +165,13 @@ public final class PeerConsoleHost {
             open(requestId: requestId, worktreeId: worktreeId, repoHook: repoHook, link: link)
         case .resize(let attachmentId, let rows, let columns):
             resize(attachmentId: attachmentId, rows: rows, columns: columns, link: link)
+        case .resizeToViewport(let attachmentId, let generation, let rows, let columns):
+            guard let resizeToViewport = environment.resizeToViewport,
+                  let attachment = attachment(attachmentId, of: link),
+                  leases.accepts(attachment.consoleId, from: attachmentId, generation: generation),
+                  Self.gridLimits.contains(rows), Self.gridLimits.contains(columns)
+            else { return }
+            resizeToViewport(attachment.consoleId, rows, columns)
         }
     }
 

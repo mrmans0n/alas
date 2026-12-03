@@ -17,6 +17,7 @@
 import AppKit
 import Metal
 import ObjectiveC
+import Observation
 import QuartzCore
 import GhosttyKit
 
@@ -125,6 +126,7 @@ extension AlasGhostty {
 
         /// Whether the surface currently has keyboard focus.
         private var isFocused: Bool = false
+        private var backingScale: CGFloat = 2
 
         /// Temporarily non-nil while inside keyDown so insertText can accumulate
         /// text without double-delivering it via both insertText and raw key events.
@@ -155,7 +157,7 @@ extension AlasGhostty {
             // The surface config passes `self` as userdata so C callbacks can recover us.
             let selfPtr = Unmanaged.passUnretained(self).toOpaque()
 
-            let (surface, backingScale) = configuration.withCValue(nsView: self, userdata: selfPtr) { cfg in
+            let (surface, initialScale) = configuration.withCValue(nsView: self, userdata: selfPtr) { cfg in
                 (ghostty_surface_new(app.cValue, &cfg), CGFloat(cfg.scale_factor))
             }
 
@@ -165,6 +167,7 @@ extension AlasGhostty {
             }
             self.cSurface = surface
             self.surfaceIO = LiveGhosttySurfaceIO(surface)
+            backingScale = initialScale
 
             // Ghostty starts at 800×600 pixels with scaled font cells. A hidden
             // peer console stays at that smaller grid unless we size it here.
@@ -234,38 +237,26 @@ extension AlasGhostty {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window else { return }
-
-            // Update layer scale factor.
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer?.contentsScale = window.backingScaleFactor
-            CATransaction.commit()
-
-            // Notify Ghostty of the content scale.
-            if let surface = cSurface {
-                let scale = window.backingScaleFactor
-                ghostty_surface_set_content_scale(surface, scale, scale)
-            }
-
-            // Send initial size.
-            sendCurrentSize()
+            updateBackingScale()
         }
 
         override func viewDidChangeBackingProperties() {
             super.viewDidChangeBackingProperties()
+            updateBackingScale()
+        }
+
+        private func updateBackingScale() {
             guard let window else { return }
+            backingScale = window.backingScaleFactor
 
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            layer?.contentsScale = window.backingScaleFactor
+            layer?.contentsScale = backingScale
             CATransaction.commit()
 
-            guard let surface = cSurface else { return }
-            let fbFrame = convertToBacking(frame)
-            let xScale = fbFrame.size.width / frame.size.width
-            let yScale = fbFrame.size.height / frame.size.height
-            ghostty_surface_set_content_scale(surface, xScale, yScale)
+            if let surface = cSurface {
+                ghostty_surface_set_content_scale(surface, backingScale, backingScale)
+            }
             sendCurrentSize()
         }
 
@@ -324,17 +315,25 @@ extension AlasGhostty {
 
         private func sendCurrentSize() {
             guard window != nil else { return }
+            if peerViewport.grid != nil {
+                reportGridSizeIfChanged()
+                return
+            }
             sendSizeInBackingPixels(convertToBacking(bounds).size)
         }
 
         private func sendSizeInBackingPixels(_ size: CGSize) {
+            applyBackingSize(size)
+            reportGridSizeIfChanged()
+        }
+
+        private func applyBackingSize(_ size: CGSize) {
             guard let surface = cSurface else { return }
             ghostty_surface_set_size(
                 surface,
                 UInt32(max(1, size.width)),
                 UInt32(max(1, size.height))
             )
-            reportGridSizeIfChanged()
         }
 
         // MARK: - Public API
@@ -346,6 +345,11 @@ extension AlasGhostty {
 
         /// Called after a resize and when Ghostty reports a new cell size.
         func reportGridSizeIfChanged() {
+            if let peerGrid = peerViewport.grid, let metrics = gridMetrics {
+                applyBackingSize(metrics.backingSize(for: peerGrid))
+                let extent = metrics.extent(for: peerGrid)
+                if extent != peerViewport.extent { peerViewport.extent = extent }
+            }
             guard let size = gridSize, size != lastReportedGridSize else { return }
             lastReportedGridSize = size
             onGridSizeChange?(size.rows, size.columns)
@@ -356,13 +360,83 @@ extension AlasGhostty {
             let columns: Int
         }
 
+        struct GridMetrics: Equatable {
+            let cellPixels: CGSize
+            let scale: CGFloat
+
+            private var padding: CGFloat {
+                // Ghostty rounds each edge down separately in backing pixels.
+                2 * (CGFloat(AlasGhostty.windowPadding) * scale).rounded(.down)
+            }
+
+            var cellSize: CGSize {
+                CGSize(width: cellPixels.width / scale, height: cellPixels.height / scale)
+            }
+
+            func backingSize(for grid: GridSize) -> CGSize {
+                CGSize(
+                    width: CGFloat(grid.columns) * cellPixels.width + padding,
+                    height: CGFloat(grid.rows) * cellPixels.height + padding
+                )
+            }
+
+            func extent(for grid: GridSize) -> CGSize {
+                let pixels = backingSize(for: grid)
+                return CGSize(width: pixels.width / scale, height: pixels.height / scale)
+            }
+
+            func grid(fitting pane: CGSize) -> GridSize? {
+                guard pane.width.isFinite, pane.height.isFinite, pane.width > 0, pane.height > 0 else { return nil }
+                let pixels = backingSize(of: pane)
+                return GridSize(
+                    rows: max(1, Int((pixels.height - padding) / cellPixels.height)),
+                    columns: max(1, Int((pixels.width - padding) / cellPixels.width))
+                )
+            }
+
+            func backingSize(of pane: CGSize) -> CGSize {
+                CGSize(width: pane.width * scale, height: pane.height * scale)
+            }
+        }
+
+        @MainActor
+        @Observable
+        final class PeerViewport {
+            fileprivate(set) var grid: GridSize?
+            fileprivate(set) var extent: CGSize?
+        }
+
+        let peerViewport = PeerViewport()
+
+        func pinPeerGrid(_ grid: GridSize) {
+            guard let current = gridSize, current != grid else { return }
+            peerViewport.grid = grid
+            reportGridSizeIfChanged()
+        }
+
+        func hasDifferentPeerGrid(in pane: CGSize) -> Bool {
+            guard let pinned = peerViewport.grid, let natural = gridMetrics?.grid(fitting: pane) else { return false }
+            return pinned != natural
+        }
+
+        func restoreHostGrid(in pane: CGSize) {
+            guard peerViewport.grid != nil, let metrics = gridMetrics, metrics.grid(fitting: pane) != nil else { return }
+            peerViewport.grid = nil
+            peerViewport.extent = nil
+            sendSizeInBackingPixels(metrics.backingSize(of: pane))
+        }
+
         /// One cell in points, or nil before the surface has font metrics.
-        var cellSize: CGSize? {
+        var cellSize: CGSize? { gridMetrics?.cellSize }
+
+        var gridMetrics: GridMetrics? {
             guard let surface = cSurface else { return nil }
             let size = ghostty_surface_size(surface)
             guard size.cell_width_px > 0, size.cell_height_px > 0 else { return nil }
-            let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
-            return CGSize(width: CGFloat(size.cell_width_px) / scale, height: CGFloat(size.cell_height_px) / scale)
+            return GridMetrics(
+                cellPixels: CGSize(width: CGFloat(size.cell_width_px), height: CGFloat(size.cell_height_px)),
+                scale: backingScale
+            )
         }
 
         var gridSize: GridSize? {

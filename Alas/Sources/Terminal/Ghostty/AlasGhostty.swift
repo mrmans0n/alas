@@ -12,6 +12,10 @@ import os.log
 /// Top-level namespace for Alas's Ghostty wrapper.
 /// All types live inside this enum so they never collide with upstream's `Ghostty` namespace.
 enum AlasGhostty {
+    /// Ghostty's default padding in points on each edge. Keep the generated
+    /// config and viewport sizing in agreement.
+    static let windowPadding = 2
+
     // Shared subsystem logger used by all sub-files.
     static let logger = Logger(subsystem: "io.nlopez.alas", category: "AlasGhostty")
 
