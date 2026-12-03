@@ -2196,7 +2196,7 @@ public struct WorkspaceSetupScriptRunner: WorkspaceScriptRunning, Sendable {
         switch operation.executionLocation.normalized {
         case .local:
             let result = try await Process.run(
-                "/bin/zsh",
+                ScriptShell.path,
                 args: ["-c", operation.script],
                 cwd: URL(fileURLWithPath: operation.worktreePath),
                 timeout: StartupScriptResolver.worktreeCreateTimeout

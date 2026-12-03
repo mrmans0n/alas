@@ -2,9 +2,20 @@ import Foundation
 import Testing
 @testable import AlasCore
 @testable import AlasHostCore
+@testable import AlasFoundation
 
 @MainActor
 struct RunServiceTests {
+    /// A stock Linux host has no zsh: scripts and hooks must still get a shell that exists.
+    @Test(arguments: [
+        (["/bin/zsh", "/bin/bash", "/bin/sh"], "/bin/zsh"),
+        (["/bin/bash", "/bin/sh"], "/bin/bash"),
+        (["/bin/sh"], "/bin/sh"),
+    ])
+    func scriptShellFallsBackWhenZshIsMissing(installed: [String], expected: String) {
+        #expect(ScriptShell.resolve(isExecutable: installed.contains) == expected)
+    }
+
     @Test(.timeLimit(.minutes(5)))
     func launchedScriptReceivesItsExactRunIdentity() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("alas-run-\(UUID().uuidString)")

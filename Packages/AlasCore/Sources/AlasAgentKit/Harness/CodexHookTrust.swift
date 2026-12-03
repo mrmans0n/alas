@@ -72,7 +72,7 @@ public enum CodexHookTrust {
     /// re-lists to confirm Codex now runs every one of them.
     public static func trustViaAppServer(hooksURL: URL, commands: Set<String>) async throws {
         let transport = JSONRPCStdioTransport(
-            executable: URL(fileURLWithPath: "/bin/zsh"),
+            executable: URL(fileURLWithPath: ScriptShell.path),
             arguments: ["-l", "-c", "exec codex app-server"],
             environment: nil,
             framing: .newline
