@@ -12,6 +12,7 @@ struct ReviewTabReviewPresentationTests {
         (nil as String?, "reviewed a1b2c3d · round 2"),
         ("a1b2c3d4e5", "reviewed a1b2c3d · round 2"),
         ("e4f5a6b7c8", "reviewed a1b2c3d · now e4f5a6b · round 2"),
+        ("a1b2c3d4e5@f00", "reviewed a1b2c3d · base moved · round 2"),
     ])
     func metaPrefix(current: String?, expected: String) {
         #expect(ReviewTabReviewPresentation.metaPrefix(round: round, currentRevision: current) == expected)

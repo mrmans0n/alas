@@ -110,11 +110,13 @@ writes, so `ReviewVerdictBanner` shows it. The banner reads:
 ### Stale results
 
 When the tab's current revision differs from the one the latest round
-reviewed, the meta line reads "reviewed a1b2c3d · now e4f5a6b" and Review
-again becomes the banner's primary button. Working tree targets compare a
-hash of their diff text (it works over SSH, where `workingTreeSnapshot`
-doesn't); every other target compares head SHAs. The tab checks when it
-loads and, for working tree targets, when the worktree's
+reviewed, the meta line reads "reviewed a1b2c3d · now e4f5a6b" (or "base
+moved" when only the comparison base did) and Review again becomes the
+banner's primary button. Working tree targets compare a hash of their diff
+text (it works over SSH, where `workingTreeSnapshot` doesn't). Ranges,
+branches and requests compare both resolved endpoints as "<head>@<base>", so
+a base that moves under an unchanged head also counts. The tab checks when
+it loads and, for working tree targets, when the worktree's
 `RightPaneState.changesGeneration` moves: a review tab does not reload its
 own diff on edits.
 

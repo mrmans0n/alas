@@ -25,13 +25,16 @@ public enum ReviewTabReviewPresentation {
         }
     }
 
-    /// The verdict banner's meta line before its time.
+    /// The verdict banner's meta line before its time. A revision is
+    /// "<head>@<base>" for a range, so the same short head with a different
+    /// revision means the base moved.
     public static func metaPrefix(round: ReviewTabReviewRound, currentRevision: String?) -> String {
         let reviewed = "reviewed \(round.revision.prefix(7))"
         guard let currentRevision, currentRevision != round.revision else {
             return "\(reviewed) · round \(round.number)"
         }
-        return "\(reviewed) · now \(currentRevision.prefix(7)) · round \(round.number)"
+        let now = currentRevision.prefix(7) == round.revision.prefix(7) ? "base moved" : "now \(currentRevision.prefix(7))"
+        return "\(reviewed) · \(now) · round \(round.number)"
     }
 
     /// The latest round reviewed something other than what the tab shows now.

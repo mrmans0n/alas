@@ -110,4 +110,23 @@ struct CodeReviewSubjectResolverTests {
             #expect(subject.code == code)
         }
     }
+
+    @Test func branchRevisionMovesWhenTheBaseMovesUnderAnUnchangedHead() async throws {
+        // A feature commit landing on the base shrinks the diff the tab shows.
+        let repo = try await repo()
+        try await git(["switch", "-q", "-c", "feature"], in: repo)
+        try write("one\n", to: "one.txt", in: repo)
+        try await git(["add", "."], in: repo)
+        try await git(["commit", "-q", "-m", "one"], in: repo)
+        let first = try await git(["rev-parse", "HEAD"], in: repo)
+        try write("two\n", to: "two.txt", in: repo)
+        try await git(["add", "."], in: repo)
+        try await git(["commit", "-q", "-m", "two"], in: repo)
+        let target = ReviewSessionTarget.branch(worktreeID: "wt", repositoryPath: repo, base: "main", head: "feature")
+        let before = try await resolver.revision(of: target, worktreePath: repo)
+
+        try await git(["branch", "-f", "main", first], in: repo)
+
+        #expect(try await resolver.revision(of: target, worktreePath: repo) != before)
+    }
 }

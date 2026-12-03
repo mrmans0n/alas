@@ -30,7 +30,7 @@ public struct CodeReviewSubjectResolver: Sendable {
         case let .commitRange(base, head):
             let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: false)
             return CodeReviewSubject(
-                diff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                diff: try await treeDiff(trees.before, trees.after, in: path), revision: Self.revision(trees.after, from: trees.before),
                 description: "Commits \(base)..\(head), head \(Self.short(trees.after)).",
                 code: .commit(trees.after), namespace: .fixed("range")
             )
@@ -38,7 +38,7 @@ public struct CodeReviewSubjectResolver: Sendable {
             let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: true)
             let worktreeHead = try? await ShipReviewGit.live.headSHA(path)
             return CodeReviewSubject(
-                diff: try await treeDiff(trees.before, trees.after, in: path), revision: trees.after,
+                diff: try await treeDiff(trees.before, trees.after, in: path), revision: Self.revision(trees.after, from: trees.before),
                 description: "Branch \(head) → \(base), head \(Self.short(trees.after)).",
                 code: worktreeHead == trees.after ? .worktree(headSHA: trees.after) : .commit(trees.after),
                 namespace: .fixed("range")
@@ -47,7 +47,7 @@ public struct CodeReviewSubjectResolver: Sendable {
             let current = try await git.workingTreeSnapshot(worktreePath: path)
             let left = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: "HEAD", threeDot: true).before
             return CodeReviewSubject(
-                diff: try await treeDiff(left, current, in: path), revision: current,
+                diff: try await treeDiff(left, current, in: path), revision: Self.revision(current, from: left),
                 description: "The branch → \(base), uncommitted changes included.",
                 code: .workingTree, namespace: .fixed("range")
             )
@@ -71,7 +71,7 @@ public struct CodeReviewSubjectResolver: Sendable {
                 headSHA = try await ShipReviewGit.live.headSHA(path)
             }
             return CodeReviewSubject(
-                diff: CodeReviewDiff(rawDiff: context.diff), revision: headSHA,
+                diff: CodeReviewDiff(rawDiff: context.diff), revision: Self.revision(headSHA, from: context.mergeBaseSHA),
                 description: "Branch \(head) → \(base), a pull request not opened yet, head \(Self.short(headSHA)).",
                 code: .worktree(headSHA: headSHA), namespace: .fixed("draft-review-request")
             )
@@ -93,7 +93,7 @@ public struct CodeReviewSubjectResolver: Sendable {
                 throw CodeReviewSubjectError("couldn't fetch \(request.displayIdentity): \(detail)")
             }
             return CodeReviewSubject(
-                diff: CodeReviewDiff(rawDiff: diff), revision: head,
+                diff: CodeReviewDiff(rawDiff: diff), revision: Self.revision(head, from: request.baseSHA),
                 description: "\(request.displayIdentity): \(request.title), head \(Self.short(head)).",
                 code: .commit(head), namespace: .fixed(kind == .github ? "github-pr" : "gitlab-mr")
             )
@@ -110,7 +110,14 @@ public struct CodeReviewSubjectResolver: Sendable {
         guard let head = request.headSHA, !head.isEmpty else {
             throw CodeReviewSubjectError("the provider didn't report the head commit")
         }
-        return head
+        return Self.revision(head, from: request.baseSHA)
+    }
+
+    /// "<head>@<base>": a moved base changes the diff as much as a moved head.
+    /// The head comes first, so its short form is what the banner shows.
+    static func revision(_ head: String, from base: String?) -> String {
+        guard let base, !base.isEmpty else { return head }
+        return "\(head)@\(base)"
     }
 
     // MARK: - Targets
