@@ -13,6 +13,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Upstream and file history on the web.** In Remote Web and Alas Lite, the Changes summary shows the branch against its upstream as last fetched (↑ ahead, ↓ behind), and an open file has History: the commits that touched it, each opening that commit's diff of the file ([#2914](https://github.com/mrmans0n/alas/pull/2914)).
 - **Edit a commit message on the web.** In Remote Web and Alas Lite, an expanded branch commit under Changes has Edit message: the host rewrites it and replays the commits above it, as the Mac's commit editor does ([#2915](https://github.com/mrmans0n/alas/pull/2915)).
 
+### 🐛 Fixes
+
+- **Repository hooks and run scripts on a Linux host without zsh.** An approved worktree-create hook, a run script or a worktree setup script never ran on a stock Ubuntu host, which has no `/bin/zsh`, and nothing said so: the host now runs them with zsh where it's installed, else bash, else sh.
+
 ## [0.24.15] - 2026-12-03
 
 ### ✨ Features

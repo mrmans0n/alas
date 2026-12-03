@@ -205,7 +205,7 @@ extension AlasCoreContext {
             )
         } else {
             _ = try? await Process.run(
-                "/bin/zsh",
+                ScriptShell.path,
                 args: ["-c", script],
                 cwd: worktree.path,
                 timeout: StartupScriptResolver.worktreeCreateTimeout

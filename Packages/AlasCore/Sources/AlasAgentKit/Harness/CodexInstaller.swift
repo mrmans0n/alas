@@ -298,7 +298,7 @@ public struct CodexInstaller: AgentInstaller, Sendable {
 
     private static func defaultEnableHooks() async throws -> CommandResult {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.executableURL = URL(fileURLWithPath: ScriptShell.path)
         process.arguments = ["-l", "-c", "codex features enable hooks"]
         let errorPipe = Pipe.closingOnExec()
         process.standardError = errorPipe

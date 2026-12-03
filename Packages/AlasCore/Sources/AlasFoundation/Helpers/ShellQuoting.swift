@@ -13,3 +13,11 @@ public enum ShellQuoting: Sendable {
         return "'\(escaped)'"
     }
 }
+
+/// The shell that runs repository hooks, run scripts and setup scripts:
+/// zsh, which they're written for on macOS, else bash or sh on a host
+/// without it (a stock Linux install).
+public enum ScriptShell {
+    public static let path: String = ["/bin/zsh", "/bin/bash"]
+        .first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/bin/sh"
+}

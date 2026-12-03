@@ -47,7 +47,7 @@ public final class RunService {
             try await withCheckedThrowingContinuation { continuation in
                 do {
                     let process = try SpawnedProcess(
-                        executable: URL(fileURLWithPath: "/bin/zsh"),
+                        executable: URL(fileURLWithPath: ScriptShell.path),
                         arguments: ["-c", shellScript],
                         environment: ProcessInfo.processInfo.environment,
                         directory: workingDirectory,
