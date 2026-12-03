@@ -2518,6 +2518,18 @@ function loadDiffs() {
   return diffsModule;
 }
 
+// CodeMirror (editor/, also built by scripts/remote-web-bundle) loads the first time a file is edited.
+// Without it the file edits in a plain textarea.
+let editorModule = null;
+let editorLib = null;
+function loadEditor() {
+  editorModule = editorModule || import("/editor/editor.js?v=1").then(lib => (editorLib = lib), error => {
+    editorModule = null;
+    throw error;
+  });
+  return editorModule;
+}
+
 let diffView = null;   // the FileDiff showing in #diff-rows
 let diffRender = 0;    // bumped whenever #diff-rows changes, so a late load knows it is stale
 
@@ -3656,6 +3668,7 @@ function renderFileContents(path, text, truncated, version) {
   const lines = text.split("\n");
   const linesTruncated = lines.length > MAX_RENDERED_FILE_LINES;
   fileEdit = { path, text, version, draft: null, saving: false, error: "" };
+  dropFileEditorView();
   fileHistoryRead++;   // the file's text replaces any history still loading
   const editable = version && !truncated && !linesTruncated && fileEditTarget();
   if (editable || fileHistoryTarget()) body.append(fileEditBar(!!editable));
@@ -3676,6 +3689,14 @@ function renderFileContents(path, text, truncated, version) {
 // ---- Editing a file of the session's worktree: the host writes it only if it is still at the version
 // read, so an edit made elsewhere in the meantime is never overwritten.
 let fileEdit = { path: null, text: "", version: null, draft: null, saving: false, error: "" };
+// The CodeMirror view editing `fileEdit`, { edit, editor }: kept across the editor's re-renders (saving,
+// a refused save), which re-append its DOM, so its undo history and selection survive them.
+let fileEditorView = null;
+
+function dropFileEditorView() {
+  if (fileEditorView) fileEditorView.editor.destroy();
+  fileEditorView = null;
+}
 
 // Whether the open file's editor may close: nothing unsaved, or its user lets it go.
 function leaveFileEdit() {
@@ -3683,6 +3704,7 @@ function leaveFileEdit() {
   // Not while saving: a refused save shows in the editor, with its text.
   if (fileEdit.saving || (fileEdit.draft !== fileEdit.text && !confirm("Discard your changes to " + fileEdit.path + "?"))) return false;
   fileEdit.draft = null;
+  dropFileEditorView();
   return true;
 }
 
@@ -3695,7 +3717,16 @@ function fileEditBar(editable) {
   if (editable) {
     const edit = el("button", "review-btn", "Edit");
     edit.type = "button";
-    edit.onclick = () => { fileEdit.draft = fileEdit.text; renderFileEditor(); };
+    edit.onclick = async () => {
+      const shown = fileEdit;
+      edit.disabled = true;
+      await loadEditor().catch(() => {});   // the textarea, then
+      // Unless the file moved on meanwhile: another read, another file, History, or closed.
+      if (fileEdit !== shown || shown.draft !== null || fileHistoryOpen || $("file-view").classList.contains("hidden")
+        || $("file-view-path").textContent !== shown.path) return;
+      shown.draft = shown.text;
+      renderFileEditor();
+    };
     bar.append(edit);
   }
   if (fileHistoryTarget()) {
@@ -3789,6 +3820,22 @@ function renderFileEditor() {
   bar.append(save, cancel);
   body.append(bar);
   if (fileEdit.error) body.append(el("p", "sheet-error", fileEdit.error));
+  if (editorLib) {
+    if (!fileEditorView || fileEditorView.edit !== fileEdit) {
+      dropFileEditorView();
+      const edit = fileEdit;
+      const editor = editorLib.createEditor({
+        doc: edit.draft, path: edit.path, label: "Contents of " + edit.path,
+        onChange: (text) => { if (edit.draft !== null) edit.draft = text; },
+        onSave: saveFileEdit,
+      });
+      fileEditorView = { edit, editor };
+    }
+    fileEditorView.editor.setReadOnly(fileEdit.saving);
+    body.append(fileEditorView.editor.dom);
+    if (!fileEdit.saving) fileEditorView.editor.focus();
+    return;
+  }
   const area = document.createElement("textarea");
   area.className = "file-editor";
   area.spellcheck = false;

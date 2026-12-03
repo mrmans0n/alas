@@ -1,8 +1,15 @@
 {
   "private": true,
-  "description": "Builds Alas/Resources/RemoteWeb/diffs from @pierre/diffs. Run `npm ci && node build.mjs` here after changing a version.",
+  "description": "Builds Alas/Resources/RemoteWeb/diffs from @pierre/diffs and editor/ from CodeMirror. Run `npm ci && node build.mjs` here after changing a version.",
   "type": "module",
   "dependencies": {
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/language-data": "6.5.2",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.2",
+    "@lezer/highlight": "1.2.5",
     "@pierre/diffs": "1.7.2",
     "esbuild": "0.28.2"
   }

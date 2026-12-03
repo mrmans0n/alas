@@ -1092,15 +1092,15 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/tests/remote-web-wire/run.sh
 
-      - name: Check the remote web diff bundle matches its sources
+      - name: Check the remote web diff and editor bundles match their sources
         if: ${{ !cancelled() }}
         run: |
           npm ci --prefix scripts/remote-web-bundle --no-audit --no-fund
           node scripts/remote-web-bundle/build.mjs
           node scripts/remote-web-bundle/test-backends.mjs
           node scripts/remote-web-bundle/test-notices.mjs
-          test -z "$(git status --porcelain -- Alas/Resources/RemoteWeb/diffs)" || {
-            git status --short -- Alas/Resources/RemoteWeb/diffs
-            echo "Alas/Resources/RemoteWeb/diffs is stale: run npm ci && node build.mjs in scripts/remote-web-bundle."
+          test -z "$(git status --porcelain -- Alas/Resources/RemoteWeb/diffs Alas/Resources/RemoteWeb/editor)" || {
+            git status --short -- Alas/Resources/RemoteWeb/diffs Alas/Resources/RemoteWeb/editor
+            echo "Alas/Resources/RemoteWeb/diffs or editor is stale: run npm ci && node build.mjs in scripts/remote-web-bundle."
             exit 1
           }

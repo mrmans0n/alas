@@ -80,6 +80,29 @@ assert.deepEqual(
   [...expectedPackageVersions].sort(),
   "LICENSES.txt package versions must exactly match the esbuild input inventory",
 );
+
+// The editor bundle's notices: the same inventory check against its own entry.
+const editorSections = fs.readFileSync(path.resolve(here, "../../Alas/Resources/RemoteWeb/editor/LICENSES.txt"), "utf8")
+  .split(`\n\n${"-".repeat(72)}\n\n`);
+const editorAudit = await esbuild.build(bundleOptions({
+  outdir: path.join(here, ".notice-audit-output"),
+  write: false,
+  entryPoints: { editor: "editor-entry.js" },
+}));
+const expectedEditorVersions = new Set();
+for (const output of Object.values(editorAudit.metafile.outputs)) {
+  for (const input of Object.keys(output.inputs)) {
+    const dir = packageDirFromInput(input, here);
+    if (!dir) continue;
+    const packageJSON = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
+    expectedEditorVersions.add(`${packageJSON.name} ${packageJSON.version}`);
+  }
+}
+assert.deepEqual(
+  editorSections.map(section => section.slice(0, section.indexOf("\n"))).sort(),
+  [...expectedEditorVersions].sort(),
+  "editor/LICENSES.txt package versions must exactly match the esbuild input inventory",
+);
 const nestedPackageDir = path.join(
   here,
   "node_modules/@shikijs/core/node_modules/hast-util-to-html",
