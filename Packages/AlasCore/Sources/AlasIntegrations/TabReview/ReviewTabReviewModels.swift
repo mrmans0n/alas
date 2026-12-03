@@ -55,7 +55,7 @@ public struct ReviewTabReviewRecord: Codable, Equatable, Sendable {
     public var phase: ReviewTabReviewPhase
     /// Newest last, capped at `roundHistoryLimit`.
     public var rounds: [ReviewTabReviewRound]
-    /// Reused by the next round while it is live and idle.
+    /// The running round's reviewer session, for "Open session"; ended with the round.
     public var reviewerSessionID: String?
     public let createdAt: Date
     public var updatedAt: Date

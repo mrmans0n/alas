@@ -388,20 +388,28 @@ struct ReviewSessionTabView: View {
         return ReviewTabReviewContext(sessionID: tabState.sessionID, worktree: worktree, state: appState)
     }
 
-    /// Reruns the stale check when the tab reloads, a round lands, or the
-    /// worktree's changes move: the tab doesn't reload its diff on edits.
+    /// Reruns the stale check when the tab reloads or a round lands, and for
+    /// targets that follow the working tree when the worktree's changes
+    /// move: the tab doesn't reload its diff on edits. Other targets only
+    /// move with HEAD or the provider, which a reload already covers.
     private var tabReviewRevisionCheckID: String {
         guard let latest = tabReviewRecord?.rounds.last else { return "" }
-        let changes = appState?.rightPaneStore.activeState(worktreeId: tabState.worktreeId)?.changesGeneration ?? 0
+        let followsWorkingTree = switch headerRecord?.target.kind {
+        case .localChanges, .draftCommit, .branchWithLocalChanges, .sinceSnapshot, .draftReviewRequest: true
+        default: false
+        }
+        let changes = followsWorkingTree
+            ? appState?.rightPaneStore.activeState(worktreeId: tabState.worktreeId)?.changesGeneration ?? 0
+            : 0
         return "\(loadTaskID):\(changes):\(latest.number)"
     }
 
     private func performTabReviewAction(_ action: ShipReviewLineAction) {
-        guard let appState, let worktree else { return }
+        guard let appState else { return }
         switch action {
         case .openSession: appState.openTabReviewerSession(tabState.sessionID)
         case .stop: appState.stopTabReview(tabState.sessionID)
-        case .retry, .reviewNow: appState.startTabReview(tabState.sessionID, worktree: worktree)
+        case .retry, .reviewNow: appState.retryTabReview(tabState.sessionID)
         case .openReview, .shipAnyway, .sendToSession, .allow: break
         }
     }

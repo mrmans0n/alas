@@ -84,7 +84,7 @@ struct ReviewTabReviewerTests {
         )
     }
 
-    @Test func aRoundFilesFindingsAndRecordsTheReviewedRevision() async {
+    @Test func aRoundFilesFindingsRecordsTheRevisionAndEndsItsReviewer() async {
         let fake = FakeEffects()
         fake.replies = [oneFinding]
         let reviewer = makeReviewer(fake)
@@ -98,8 +98,38 @@ struct ReviewTabReviewerTests {
         #expect(record?.phase == .idle)
         #expect(record?.rounds.map(\.revision) == ["rev-1"])
         #expect(record?.rounds.map(\.verdict) == [.requestChanges])
-        #expect(record?.reviewerSessionID == "reviewer-1")
         #expect(fake.runs.first?.reviewer == ResolvedReviewer(agentID: "codex", modelID: nil))
+        // Nothing outlives the round: no idle reviewer process, no scratch checkout.
+        #expect(record?.reviewerSessionID == nil)
+        #expect(fake.discarded == ["reviewer-1"])
+        #expect(fake.removedCheckouts == [sessionID])
+    }
+
+    @Test func retryRunsWithTheReviewerTheStoppedRoundResolved() async {
+        let fake = FakeEffects()
+        fake.turnFailure = "Codex couldn't start: offline"
+        let reviewer = makeReviewer(fake)
+        reviewer.review(sessionID, worktreeID: "wt-1", fallbackAgentID: "codex")
+        await reviewer.settle()
+        fake.turnFailure = nil
+
+        reviewer.retry(sessionID)
+        await reviewer.settle()
+
+        #expect(fake.runs.map(\.reviewer.agentID) == ["codex", "codex"])
+        #expect(reviewer.record(for: sessionID)?.rounds.count == 1)
+    }
+
+    @Test func startLeavesARoundStartedBeforeItRunning() async {
+        let fake = FakeEffects()
+        let reviewer = makeReviewer(fake)
+
+        reviewer.review(sessionID, worktreeID: "wt-1", fallbackAgentID: "codex")
+        reviewer.start()
+        await reviewer.settle()
+
+        #expect(reviewer.record(for: sessionID)?.phase == .idle)
+        #expect(reviewer.record(for: sessionID)?.rounds.count == 1)
     }
 
     @Test func theNextRoundCarriesOpenAndDismissedAgentFindingsButNotTheUsers() async {

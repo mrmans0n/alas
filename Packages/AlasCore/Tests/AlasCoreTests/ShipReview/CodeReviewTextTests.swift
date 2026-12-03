@@ -113,6 +113,20 @@ import AlasModel
         #expect(prompt.contains("- [o1] Sources/B.swift Missing test."))
     }
 
+    @Test(arguments: [
+        (CodeReviewPromptInput.Purpose.beforePush, "Report any that still apply again as new findings."),
+        (.review, "Leave the ones that still apply out of `findings`: they stay open."),
+    ])
+    func stillOpenFindingsFollowWhereTheRoundFiles(purpose: CodeReviewPromptInput.Purpose, instruction: String) {
+        // Ship files each round in a new session; a tab files into the same one, so a re-report would duplicate.
+        let open = CodeReviewEarlierFinding(id: "o1", path: "Sources/B.swift", line: nil, body: "Missing test.", replies: [])
+        let prompt = CodeReviewPromptBuilder.build(.init(
+            globalPrompt: "", instructions: .init(), purpose: purpose, subject: "Round 2.",
+            diff: CodeReviewDiff(rawDiff: Self.twoFileDiff), earlierFindings: [open]
+        ))
+        #expect(prompt.contains(instruction))
+    }
+
     @Test(arguments: [true, false])
     func workingDirectoryNoteOnlyWhenItDiffers(differs: Bool) {
         let prompt = CodeReviewPromptBuilder.build(.init(

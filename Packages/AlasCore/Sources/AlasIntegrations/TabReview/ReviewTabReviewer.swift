@@ -32,7 +32,6 @@ public final class ReviewTabReviewer {
         public let sessionID: ReviewSessionID
         public let worktreeID: String
         public let reviewer: ResolvedReviewer
-        public let reuseSessionID: String?
         public let code: CodeReviewSubject.Code
         public let prompt: String
         /// Called with the reviewer's session once it runs, so "Open session"
@@ -135,12 +134,13 @@ public final class ReviewTabReviewer {
 
     /// Once per run, from the app only: a run Alas quit during is stopped,
     /// not restarted, and a record whose review session is gone is dropped.
-    /// Reviewer sessions from before do not survive a restart.
+    /// Reviewer sessions from before do not survive a restart. A round
+    /// started in this run before `start()` is left running.
     public func start() {
         guard !started else { return }
         started = true
         let current = now()
-        for (id, var record) in records {
+        for (id, var record) in records where roundTasks[id] == nil {
             if effects?.reviewSession(id) == nil {
                 records[id] = nil
                 continue
@@ -170,11 +170,24 @@ public final class ReviewTabReviewer {
 
     // MARK: - Controls
 
-    /// Runs a round; does nothing while one runs.
+    /// Runs a round; does nothing while one runs. `fallbackAgentID` is
+    /// what `.sameAsSession` resolves to now.
     public func review(_ id: ReviewSessionID, worktreeID: String, fallbackAgentID: String) {
         var record = records[id] ?? ReviewTabReviewRecord(sessionID: id, worktreeID: worktreeID, now: now())
         guard !record.phase.isReviewing else { return }
         record.fallbackAgentID = fallbackAgentID
+        run(record)
+    }
+
+    /// Runs a stopped round again with the reviewer it resolved to.
+    public func retry(_ id: ReviewSessionID) {
+        guard let record = records[id], !record.phase.isReviewing else { return }
+        run(record)
+    }
+
+    private func run(_ record: ReviewTabReviewRecord) {
+        var record = record
+        let id = record.sessionID
         record.phase = .reviewing(startedAt: now())
         record.updatedAt = now()
         put(record)
@@ -234,7 +247,7 @@ public final class ReviewTabReviewer {
 
         let outcome = await effects.runReviewer(Run(
             sessionID: id, worktreeID: current.worktreeID, reviewer: prepared.reviewer,
-            reuseSessionID: current.reviewerSessionID, code: prepared.subject.code, prompt: prepared.prompt,
+            code: prepared.subject.code, prompt: prepared.prompt,
             sessionStarted: { [weak self] sessionID in
                 guard let self, isCurrent(id, generation), var running = records[id],
                       running.reviewerSessionID != sessionID
@@ -287,6 +300,9 @@ public final class ReviewTabReviewer {
         }
         reviewed.phase = .idle
         reviewed.updatedAt = now()
+        // A tab review has no next push to wait for: its reviewer and checkout
+        // end with the round, so nothing outlives the review.
+        dropReviewer(&reviewed)
         put(reviewed)
         roundTasks[id] = nil
     }

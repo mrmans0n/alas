@@ -7,7 +7,9 @@ public enum ReviewTabReviewPresentation {
         switch record?.phase {
         case .reviewing:
             let what = fileCount.map { " \($0) \($0 == 1 ? "file" : "files")" } ?? ""
-            return ShipReviewLine(tone: .running, text: "\(reviewerName) is reviewing\(what)…", actions: [.openSession, .stop])
+            // "Open session" only once there is a session to open.
+            let actions: [ShipReviewLineAction] = record?.reviewerSessionID == nil ? [.stop] : [.openSession, .stop]
+            return ShipReviewLine(tone: .running, text: "\(reviewerName) is reviewing\(what)…", actions: actions)
         case let .stopped(stop):
             return ShipReviewLine(tone: .stopped, text: stopMessage(stop), actions: [.retry])
         case .idle, nil:

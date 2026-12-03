@@ -45,7 +45,7 @@ extension AlasCoreContext {
                 await self?.runCodeReviewTurn(CodeReviewTurnRequest(
                     worktreeID: run.worktreeID, checkoutKey: .tab(run.sessionID),
                     parentSessionID: "review-tab:\(run.sessionID.rawValue)", title: "Review",
-                    reviewer: run.reviewer, reuseSessionID: run.reuseSessionID, code: run.code,
+                    reviewer: run.reviewer, reuseSessionID: nil, code: run.code,
                     prompt: run.prompt, sessionStarted: run.sessionStarted
                 )) ?? .failed(sessionID: nil, reason: "Alas is shutting down")
             },

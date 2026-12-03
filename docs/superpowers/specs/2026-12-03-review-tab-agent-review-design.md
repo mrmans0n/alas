@@ -124,7 +124,10 @@ Review again starts a new round in the same session. The prompt carries:
 
 - the reviewer's findings still active in this session, with every reply
   (`CodeReviewEarlierFinding.replies`), so the reviewer resolves the ones now
-  fixed through `resolved`, as Ship's rounds do;
+  fixed through `resolved`, as Ship's rounds do. Unlike Ship, which files
+  each round in a new session and asks for still-open findings again, a tab
+  asks the reviewer to leave them out: they are still open in this session,
+  and reporting them again would file duplicates;
 - the reviewer's findings the user dismissed, under "Dismissed findings",
   with an instruction not to raise them again.
 
@@ -158,7 +161,9 @@ A new `@MainActor @Observable` type in `AlasIntegrations`, shaped like
 - `reviewer: ReviewerChoice?`, the per-tab override;
 - `phase`: `idle`, `reviewing(revision:startedAt:)` or `stopped(reason)`;
 - `rounds`: number, revision, verdict, reviewer label, `reviewedAt`;
-- `reviewerSessionID`, reused by the next round while it is live and idle;
+- `reviewerSessionID`, the running round's reviewer. A tab review has no
+  next push to wait for, so the reviewer session and its scratch checkout end
+  with each round; Review again starts a fresh one;
 - `createdAt` and `updatedAt`.
 
 Records persist in `Paths.tabReviewsFile` (`tab-reviews.json`), decoded per
@@ -296,8 +301,9 @@ findings are that session's agent comments in the dismissed state.
   verdict and shows counts by author.
 - `.sameAsSession` in a tab resolves to a fallback agent the app passes when
   a run starts: the agent of the worktree's newest non-archived ACP session,
-  else `defaultAgentID(projectId:worktreeRoot:)`. The record keeps it so
-  Retry resolves the same way.
+  else `defaultAgentID(projectId:worktreeRoot:)`. The record keeps it, and
+  Retry after a stop (`ReviewTabReviewer.retry`) reuses it; Review again
+  resolves it afresh.
 
 ## Error handling
 

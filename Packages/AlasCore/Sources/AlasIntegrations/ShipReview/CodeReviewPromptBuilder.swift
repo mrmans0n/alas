@@ -92,9 +92,14 @@ public enum CodeReviewPromptBuilder {
                 lines.append(contentsOf: finding.replies.map { "  - \($0)" })
             }
             lines.append("")
-            lines.append(
-                "Check each one. Put the ids of the ones now fixed in `resolved`. Report any that still apply again as new findings."
-            )
+            // Ship files each round in a new session, so a finding that still
+            // applies must be reported again; a tab files into the same one,
+            // where it is still open.
+            let stillApplying = switch input.purpose {
+            case .beforePush: "Report any that still apply again as new findings."
+            case .review: "Leave the ones that still apply out of `findings`: they stay open."
+            }
+            lines.append("Check each one. Put the ids of the ones now fixed in `resolved`. \(stillApplying)")
             sections.append(lines.joined(separator: "\n"))
         }
 

@@ -48,9 +48,12 @@ extension AlasCoreContext {
             case .refused:
                 return .failed(sessionID: nil, reason: "\(agent) can't review an SSH worktree; pick Claude Code or Codex")
             case let .checkout(sha):
+                // A round stopped while it waited must not touch the checkout a newer round may use.
+                guard !Task.isCancelled else { return .failed(sessionID: nil, reason: "the review was cancelled") }
                 workingDirectory = try await reviewCheckouts.prepare(request.checkoutKey, repository: repository, sha: sha).path
             case .checkoutOfWorkingTree:
                 let sha = try await Self.workingTreeCommit(in: repository)
+                guard !Task.isCancelled else { return .failed(sessionID: nil, reason: "the review was cancelled") }
                 workingDirectory = try await reviewCheckouts.prepare(request.checkoutKey, repository: repository, sha: sha).path
             }
         } catch {

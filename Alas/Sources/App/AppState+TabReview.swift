@@ -16,6 +16,12 @@ extension AppState {
         core.tabReviewer.review(sessionID, worktreeID: worktree.id, fallbackAgentID: tabReviewFallbackAgentID(worktree: worktree))
     }
 
+    /// Retry from the status line: the reviewer the stopped round resolved,
+    /// not whatever `.sameAsSession` would pick now.
+    func retryTabReview(_ sessionID: ReviewSessionID) {
+        core.tabReviewer.retry(sessionID)
+    }
+
     func stopTabReview(_ sessionID: ReviewSessionID) {
         core.tabReviewer.cancel(sessionID)
     }

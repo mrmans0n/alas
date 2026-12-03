@@ -18,17 +18,20 @@ struct ReviewTabReviewPresentationTests {
     }
 
     @Test(arguments: [
-        (ReviewTabReviewPhase.reviewing(startedAt: Date(timeIntervalSince1970: 0)),
+        (ReviewTabReviewPhase.reviewing(startedAt: Date(timeIntervalSince1970: 0)), "reviewer-1" as String?,
          ShipReviewLine(tone: .running, text: "Codex is reviewing 12 files…", actions: [.openSession, .stop])),
-        (.stopped(.failed("Codex can't run read-only")),
+        (.reviewing(startedAt: Date(timeIntervalSince1970: 0)), nil,
+         ShipReviewLine(tone: .running, text: "Codex is reviewing 12 files…", actions: [.stop])),
+        (.stopped(.failed("Codex can't run read-only")), nil,
          ShipReviewLine(tone: .stopped, text: "Review didn't finish: Codex can't run read-only", actions: [.retry])),
-        (.stopped(.instructionsUnreadable(".alas/code-review.md: bad")),
+        (.stopped(.instructionsUnreadable(".alas/code-review.md: bad")), nil,
          ShipReviewLine(tone: .stopped, text: "Couldn't read .alas/code-review.md: bad", actions: [.retry])),
-        (.stopped(.interrupted), ShipReviewLine(tone: .stopped, text: "Alas quit during the review", actions: [.retry])),
+        (.stopped(.interrupted), nil, ShipReviewLine(tone: .stopped, text: "Alas quit during the review", actions: [.retry])),
     ])
-    func statusLine(phase: ReviewTabReviewPhase, expected: ShipReviewLine) {
+    func statusLine(phase: ReviewTabReviewPhase, reviewerSessionID: String?, expected: ShipReviewLine) {
         var record = ReviewTabReviewRecord(sessionID: ReviewSessionID(rawValue: "r"), worktreeID: "wt", now: Date(timeIntervalSince1970: 0))
         record.phase = phase
+        record.reviewerSessionID = reviewerSessionID
         #expect(ReviewTabReviewPresentation.line(record, reviewerName: "Codex", fileCount: 12) == expected)
     }
 
