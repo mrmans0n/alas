@@ -3799,7 +3799,11 @@ async function followOpenFile(path) {
   state.path = path;
   if (!(await subscribeToHostFileEvents()) || fileFollow !== state || state.key !== key) return;
   const result = await hostRequest({ followFile: { worktree: target.worktree, path } });
-  if (hostFailure(result) && fileFollow === state && state.key === key) state.key = null;
+  if (fileFollow !== state || state.key !== key) return;
+  if (hostFailure(result)) { state.key = null; return; }
+  // The watch starts from the file as it is now, so a change since the first read sends no event: read
+  // it once more. An open editor keeps its text (`renderFileContents` skips it), and History reads it on Back.
+  if ($("file-view-path").textContent === path && !fileHistoryOpen) send({ type: "readFile", sessionId: currentSession, path });
 }
 
 function unfollowOpenFile() {
