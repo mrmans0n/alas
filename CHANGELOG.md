@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Upstream and file history on the web.** In Remote Web and Alas Lite, the Changes summary shows the branch against its upstream as last fetched (↑ ahead, ↓ behind), and an open file has History: the commits that touched it, each opening that commit's diff of the file ([#2914](https://github.com/mrmans0n/alas/pull/2914)).
+
 ## [0.24.15] - 2026-12-03
 
 ### ✨ Features
