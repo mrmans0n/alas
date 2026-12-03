@@ -19,7 +19,7 @@ public struct ShipReviewLine: Equatable, Sendable {
 }
 
 public enum ShipReviewLineAction: String, Equatable, Sendable {
-    case openSession, openReview, retry, shipAnyway, sendToSession, allow, reviewNow
+    case openSession, openReview, retry, shipAnyway, sendToSession, allow, reviewNow, stop
 }
 
 public enum ShipReviewPresentation {
