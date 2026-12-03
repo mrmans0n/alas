@@ -4342,10 +4342,18 @@ $("toggle-panel").addEventListener("click", () => togglePane("panelCollapsed"));
 // The wide sidebar's own toolbar, as on the Mac: search, new session, hide.
 $("side-collapse").addEventListener("click", () => togglePane("sideCollapsed"));
 $("side-new").addEventListener("click", showCreateSheet);
-$("side-search").addEventListener("click", () => {
-  const open = !document.body.classList.contains("side-search");
+function setSideSearch(open) {
   document.body.classList.toggle("side-search", open);
   $("side-search").setAttribute("aria-pressed", String(open));
+}
+// A search or filter set in a narrow window stays visible when it widens, rather than filtering
+// the sidebar from behind a closed search button.
+wideLayout.addEventListener("change", () => {
+  if (wideLayout.matches && (repoSearchQuery || repoActiveFilter !== "all")) setSideSearch(true);
+});
+$("side-search").addEventListener("click", () => {
+  const open = !document.body.classList.contains("side-search");
+  setSideSearch(open);
   if (open) { showRepos(); $("repo-search-input").focus(); return; }
   // Closing drops the query and the filter, which a hidden field would otherwise keep applying.
   $("repo-search-input").value = "";
