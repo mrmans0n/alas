@@ -100,7 +100,8 @@ struct CodeReviewSubjectResolverTests {
         let cases: [(ReviewSessionTarget, String, String, Bool, String, CodeReviewSubject.Code)] = [
             (.commit(worktreeID: "wt", repositoryPath: repo, sha: first, title: "one"), "\(first)^", first, false, "commit", .commit(first)),
             (.commitRange(worktreeID: "wt", repositoryPath: repo, base: base, head: head), base, head, false, "range", .commit(head)),
-            (.branch(worktreeID: "wt", repositoryPath: repo, base: "main", head: "feature"), "main", "feature", true, "range", .worktree(headSHA: head)),
+            // The checked-out branch still reads its commit: uncommitted edits aren't in the diff.
+            (.branch(worktreeID: "wt", repositoryPath: repo, base: "main", head: "feature"), "main", "feature", true, "range", .commit(head)),
         ]
         for (target, loaderBase, loaderHead, threeDot, namespace, code) in cases {
             let subject = try await resolver.resolve(target, worktreePath: repo)

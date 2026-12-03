@@ -203,9 +203,9 @@ primitives, so a run survives the tab closing.
 |---|---|---|---|---|
 | commit, tracked commit | `resolvedRangeTrees(base: "<sha>^", head: sha)`, then `diff -M -C` (a root commit diffs against the empty tree) | sha | `commit` | scratch checkout at sha |
 | commit range | `resolvedRangeTrees(base, head)`, two-dot | head | `range` | scratch checkout at head |
-| branch | `resolvedRangeTrees(base, head, threeDot: true)` | head | `range` | the worktree when head is its HEAD, else a scratch checkout at head |
+| branch | `resolvedRangeTrees(base, head, threeDot: true)` | head and merge base | `range` | scratch checkout at head, even when head is the worktree's HEAD: uncommitted edits aren't in the diff |
 | branch with local changes, since snapshot | left tree vs `workingTreeSnapshot`, as the loader does | snapshot tree | `range` | working tree (below) |
-| draft pull request | `reviewRequestDraftContext(baseRef:).diff`, the text the tab splits | its `headSHA` | `draft-review-request` | the worktree |
+| draft pull request | `reviewRequestDraftContext(baseRef:).diff`, the text the tab splits, after checking HEAD is still the tab's branch and SHA | its `headSHA` and merge base | `draft-review-request` | scratch checkout at its `headSHA` |
 | pull or merge request | the provider's `reviewDiff`, the text the tab shows | `ReviewRequest.headSHA` | `github-pr` / `gitlab-mr` | scratch checkout at the head, fetched as below |
 | local changes: unstaged | `git diff -M -C`, plus `diff --no-index /dev/null <f>` per untracked file (first 200) | hash of the diff text | `unstaged` | working tree |
 | local changes: staged, draft commit | `git diff -M -C --cached <HEAD or empty tree>` | hash of the diff text | `staged` | the index (below) |

@@ -36,11 +36,12 @@ public struct CodeReviewSubjectResolver: Sendable {
             )
         case let .branch(base, head):
             let trees = try await git.resolvedRangeTrees(worktreePath: path, base: base, head: head, threeDot: true)
-            let worktreeHead = try? await ShipReviewGit.live.headSHA(path)
             return CodeReviewSubject(
                 diff: try await treeDiff(trees.before, trees.after, in: path), revision: Self.revision(trees.after, from: trees.before),
                 description: "Branch \(head) → \(base), head \(Self.short(trees.after)).",
-                code: worktreeHead == trees.after ? .worktree(headSHA: trees.after) : .commit(trees.after),
+                // The commit, not the worktree: a matching HEAD says nothing about uncommitted
+                // edits, which this diff leaves out and which would hide what the branch holds.
+                code: .commit(trees.after),
                 namespace: .fixed("range")
             )
         case let .branchWithLocalChanges(base):
@@ -75,7 +76,8 @@ public struct CodeReviewSubjectResolver: Sendable {
             return CodeReviewSubject(
                 diff: CodeReviewDiff(rawDiff: context.diff), revision: Self.revision(headSHA, from: context.mergeBaseSHA),
                 description: "Branch \(head) → \(base), a pull request not opened yet, head \(Self.short(headSHA)).",
-                code: .worktree(headSHA: headSHA), namespace: .fixed("draft-review-request")
+                // Committed changes only, as for a branch: the reviewer reads the commit.
+                code: .commit(headSHA), namespace: .fixed("draft-review-request")
             )
         case let .reviewRequest(kind, _, _, number, _):
             let (remote, provider) = try source(target, kind: kind)
