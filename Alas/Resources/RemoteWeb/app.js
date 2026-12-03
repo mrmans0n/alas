@@ -3848,11 +3848,16 @@ function followedFileChanged(change) {
   const target = fileEditTarget();
   if (!change || !target || target.worktreeId !== change.worktreeID || fileFollow.key !== fileFollowKey(change.worktreeID, change.path)) return;
   const path = change.path;
-  if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden") || fileEdit.path !== path || fileEdit.saving) return;
+  // The open, followed file, even one whose first read failed (`fileEdit` then still names another).
+  if ($("file-view-path").textContent !== path || $("file-view").classList.contains("hidden")) return;
+  const shown = fileEdit.path === path;
+  if (shown && fileEdit.saving) return;
+  // A read on its way may hold an older text than this change, even one back to what the view shows.
+  if (fileFollow.reading === path) return refreshOpenFile(path);
   // The host's version of what this view already shows, such as its own save.
   const hash = change.version && change.version.contentHash;
-  if (hash && fileEdit.version && hash === fileEdit.version.contentHash) return;
-  if (fileEdit.draft !== null) {
+  if (shown && hash && fileEdit.version && hash === fileEdit.version.contentHash) return;
+  if (shown && fileEdit.draft !== null) {
     if (!fileEdit.error) {
       fileEdit.error = "The file changed on the host. Saving now would be refused: copy your changes, then Cancel to see its current text.";
       $("file-view-body").querySelector(".file-edit-bar")?.after(el("p", "sheet-error", fileEdit.error));
