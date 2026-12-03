@@ -8,34 +8,40 @@ private let scratchLogger = Logger(subsystem: "io.nlopez.alas", category: "Revie
 
 /// The throwaway checkouts a reviewer whose read-only mode Alas can't
 /// enforce reviews in, so its edits never reach the user's worktree. One
-/// detached linked worktree per ship review, under `root`, moved to each
-/// round's head and removed with the reviewer. Local worktrees only.
+/// detached linked worktree per ship review or review tab, under `root`,
+/// moved to each round's revision and removed with the reviewer. Local
+/// worktrees only.
 ///
-/// Operations on one review run in call order.
+/// Operations on one owner run in call order.
 @MainActor
 public final class ReviewScratchCheckouts {
     private let root: URL
-    /// The last operation queued per review.
-    private var tails: [ShipReviewID: Task<Void, Never>] = [:]
+    /// The last operation queued per owner.
+    private var tails: [ReviewCheckoutKey: Task<Void, Never>] = [:]
 
     public init(root: URL = Paths.reviewCheckoutsDir) {
         self.root = root
     }
 
-    /// Where `id`'s checkout lives: a stable name per worktree and owning session.
-    public func directory(for id: ShipReviewID) -> URL {
-        let digest = SHA256.hash(data: Data("\(id.worktreeID)\u{0}\(id.sessionID)".utf8))
+    /// Where `key`'s checkout lives: a stable name per owner.
+    public func directory(for key: ReviewCheckoutKey) -> URL {
+        let input = switch key {
+        // Unchanged from before tab reviews, so existing ship checkouts keep their names.
+        case let .ship(id): "\(id.worktreeID)\u{0}\(id.sessionID)"
+        case let .tab(id): "tab\u{0}\(id.rawValue)"
+        }
+        let digest = SHA256.hash(data: Data(input.utf8))
         let name = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
         return root.appendingPathComponent(name, isDirectory: true)
     }
 
-    /// `id`'s checkout of `repository` at `sha`, created on first use. A
+    /// `key`'s checkout of `repository` at `sha`, created on first use. A
     /// checkout from an earlier round is moved to `sha` and cleaned, so
     /// nothing a reviewer wrote carries over.
-    public func prepare(_ id: ShipReviewID, repository: URL, sha: String) async throws -> URL {
-        let directory = directory(for: id)
+    public func prepare(_ key: ReviewCheckoutKey, repository: URL, sha: String) async throws -> URL {
+        let directory = directory(for: key)
         let root = root
-        try await serialized(id) {
+        try await serialized(key) {
             if Self.isCheckout(directory) {
                 try await Self.git(["checkout", "--detach", "--force", sha], in: directory, op: "checkout")
                 try await Self.git(["clean", "-fdx"], in: directory, op: "clean")
@@ -52,17 +58,17 @@ public final class ReviewScratchCheckouts {
         return directory
     }
 
-    /// Removes `id`'s checkout, if any, and its registration in the repository.
-    public func remove(_ id: ShipReviewID) async {
-        let directory = directory(for: id)
-        try? await serialized(id) {
+    /// Removes `key`'s checkout, if any, and its registration in the repository.
+    public func remove(_ key: ReviewCheckoutKey) async {
+        let directory = directory(for: key)
+        try? await serialized(key) {
             await Self.removeCheckout(directory, prune: false)
         }
     }
 
     /// Removes every checkout under `root` that none of `live` owns, and
     /// prunes the registrations they leave in their repositories.
-    public func pruneLeftovers(keeping live: Set<ShipReviewID>) async {
+    public func pruneLeftovers(keeping live: Set<ReviewCheckoutKey>) async {
         let kept = Set(live.map { directory(for: $0).lastPathComponent })
         let entries = (try? FileManager.default.contentsOfDirectory(
             at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
@@ -74,17 +80,17 @@ public final class ReviewScratchCheckouts {
 
     // MARK: - Helpers
 
-    /// Runs `body` after every operation queued for `id` before it.
-    private func serialized(_ id: ShipReviewID, _ body: @escaping @Sendable () async throws -> Void) async throws {
-        let previous = tails[id]
+    /// Runs `body` after every operation queued for `key` before it.
+    private func serialized(_ key: ReviewCheckoutKey, _ body: @escaping @Sendable () async throws -> Void) async throws {
+        let previous = tails[key]
         let task = Task<Void, any Error> {
             await previous?.value
             try await body()
         }
         let tail = Task<Void, Never> { _ = try? await task.value }
-        tails[id] = tail
+        tails[key] = tail
         defer {
-            if tails[id] == tail { tails[id] = nil }
+            if tails[key] == tail { tails[key] = nil }
         }
         try await task.value
     }

@@ -93,10 +93,10 @@ extension AlasCoreContext {
                 return try await shipReviewHead(id, target: target)
             },
             removeReviewCheckout: { [weak self] id in
-                await self?.shipReviewCheckouts.remove(id)
+                await self?.reviewCheckouts.remove(.ship(id))
             },
             pruneReviewCheckouts: { [weak self] live in
-                await self?.shipReviewCheckouts.pruneLeftovers(keeping: live)
+                await self?.reviewCheckouts.pruneLeftovers(keeping: Set(live.map(ReviewCheckoutKey.ship)))
             }
         )
     }
@@ -225,7 +225,7 @@ extension AlasCoreContext {
     /// Runs the round's reviewer. One whose read-only mode Alas can't enforce
     /// reviews in a throwaway checkout of the round's head instead of the
     /// worktree; that needs a local worktree.
-    private func runShipReviewer(_ run: ShipReviewer.ReviewerRun) async -> ShipReviewer.ReviewerOutcome {
+    private func runShipReviewer(_ run: ShipReviewer.ReviewerRun) async -> CodeReviewTurnOutcome {
         guard let worktree = worktree(withId: run.id.worktreeID), let manager = orchestrationManager(for: worktree) else {
             return .failed(sessionID: nil, reason: "the worktree is gone")
         }
@@ -236,8 +236,8 @@ extension AlasCoreContext {
                 return .failed(sessionID: nil, reason: "\(agent) can't review an SSH worktree; pick Claude Code or Codex")
             }
             do {
-                workingDirectory = try await shipReviewCheckouts.prepare(
-                    run.id, repository: URL(fileURLWithPath: manager.worktreePath), sha: run.headSHA
+                workingDirectory = try await reviewCheckouts.prepare(
+                    .ship(run.id), repository: URL(fileURLWithPath: manager.worktreePath), sha: run.headSHA
                 ).path
             } catch {
                 return .failed(sessionID: nil, reason: "couldn't prepare a review checkout: \(error.localizedDescription)")

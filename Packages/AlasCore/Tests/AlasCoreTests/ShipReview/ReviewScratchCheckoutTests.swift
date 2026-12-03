@@ -5,7 +5,7 @@ import Testing
 /// Throwaway review checkouts of a real repository.
 @MainActor
 struct ReviewScratchCheckoutTests {
-    private let id = ShipReviewID(worktreeID: "wt-1", sessionID: "s1")
+    private let id = ReviewCheckoutKey.ship(ShipReviewID(worktreeID: "wt-1", sessionID: "s1"))
 
     /// A repository with three commits and an empty checkouts root.
     private func fixture() async throws -> (repo: URL, checkouts: ReviewScratchCheckouts, shas: [String]) {
@@ -46,7 +46,7 @@ struct ReviewScratchCheckoutTests {
 
     @Test func pruneLeftoversRemovesCheckoutsNoLiveReviewOwns() async throws {
         let (repo, checkouts, shas) = try await fixture()
-        let orphanID = ShipReviewID(worktreeID: "wt-1", sessionID: "gone")
+        let orphanID = ReviewCheckoutKey.ship(ShipReviewID(worktreeID: "wt-1", sessionID: "gone"))
         let kept = try await checkouts.prepare(id, repository: repo, sha: shas[0])
         let orphan = try await checkouts.prepare(orphanID, repository: repo, sha: shas[0])
 
@@ -55,5 +55,24 @@ struct ReviewScratchCheckoutTests {
         #expect(FileManager.default.fileExists(atPath: kept.path))
         #expect(!FileManager.default.fileExists(atPath: orphan.path))
         #expect(try await !git(["worktree", "list"], in: repo).contains(orphan.lastPathComponent))
+    }
+
+    @Test func pruneKeepsShipAndTabCheckoutsItIsGiven() async throws {
+        let (repo, checkouts, shas) = try await fixture()
+        let tab = ReviewCheckoutKey.tab(ReviewSessionID(rawValue: "review-1"))
+        let ship = try await checkouts.prepare(id, repository: repo, sha: shas[0])
+        let tabbed = try await checkouts.prepare(tab, repository: repo, sha: shas[1])
+
+        await checkouts.pruneLeftovers(keeping: [id, tab])
+
+        #expect(ship != tabbed)
+        #expect(FileManager.default.fileExists(atPath: ship.path))
+        #expect(FileManager.default.fileExists(atPath: tabbed.path))
+    }
+
+    @Test func aShipCheckoutKeepsTheDirectoryNameItHadBeforeTabReviews() {
+        let checkouts = ReviewScratchCheckouts(root: URL(fileURLWithPath: "/tmp/checkouts"))
+        // SHA256("wt-1\0s1"), first 8 bytes: the name ship checkouts already use on disk.
+        #expect(checkouts.directory(for: id).lastPathComponent == "4cd9a2c95c0f8b35")
     }
 }

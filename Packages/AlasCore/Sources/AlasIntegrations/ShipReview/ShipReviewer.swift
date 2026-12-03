@@ -131,19 +131,6 @@ public final class ShipReviewer {
         }
     }
 
-    /// How a reviewer turn ended. `reason` reads after "Review didn't finish: ".
-    public enum ReviewerOutcome: Equatable, Sendable {
-        case finished(sessionID: String, finalText: String)
-        case failed(sessionID: String?, reason: String)
-
-        public var sessionID: String? {
-            switch self {
-            case let .finished(sessionID, _): sessionID
-            case let .failed(sessionID, _): sessionID
-            }
-        }
-    }
-
     /// A round's result, filed in the review pane on `target`.
     public struct Filing: Sendable {
         public let id: ShipReviewID
@@ -187,7 +174,7 @@ public final class ShipReviewer {
         public var git: ShipReviewGit
         /// Throws when a file exists but can't be read.
         public var instructions: @MainActor (_ path: URL, _ project: String?) async throws -> CodeReviewInstructions
-        public var runReviewer: @MainActor (ReviewerRun) async -> ReviewerOutcome
+        public var runReviewer: @MainActor (ReviewerRun) async -> CodeReviewTurnOutcome
         public var discardReviewer: @MainActor (_ id: ShipReviewID, _ sessionID: String) async -> Void
         /// Removes the review's throwaway checkout, if it has one.
         public var removeReviewCheckout: @MainActor (_ id: ShipReviewID) async -> Void
@@ -226,7 +213,7 @@ public final class ShipReviewer {
             agentLabel: @escaping @MainActor (_ reviewer: ResolvedReviewer) -> String?,
             git: ShipReviewGit,
             instructions: @escaping @MainActor (_ path: URL, _ project: String?) async throws -> CodeReviewInstructions,
-            runReviewer: @escaping @MainActor (ReviewerRun) async -> ReviewerOutcome,
+            runReviewer: @escaping @MainActor (ReviewerRun) async -> CodeReviewTurnOutcome,
             discardReviewer: @escaping @MainActor (_ id: ShipReviewID, _ sessionID: String) async -> Void,
             earlierFindings: @escaping @MainActor (_ reviewSessionIDs: [ReviewSessionID]) -> [CodeReviewEarlierFinding],
             openFindingCount: @escaping @MainActor (_ reviewSessionID: ReviewSessionID) -> Int?,
