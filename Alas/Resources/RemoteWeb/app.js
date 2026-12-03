@@ -2421,7 +2421,7 @@ function replayActiveDetailRequest() {
   if (!currentSession || detailStack.length === 0) return;
   const top = detailStack[detailStack.length - 1];
   if (top.tab === "files") {
-    send({ type: "readFile", sessionId: currentSession, path: top.path });
+    refreshOpenFile(top.path);
   } else if (top.tab === "changes" && isPullRequestStage(top.stage)) {
     redrawPullRequestDiff();
   } else if (top.tab === "changes" && isStashStage(top.stage)) {
@@ -2598,7 +2598,11 @@ function receiveHostReply(message) {
   const response = message && message.response;
   if (response) finishHostRequest(response.id, response.result);
   const events = message && message.events && message.events.events;
-  if (Array.isArray(events)) for (const event of events) if (event && event.fileChanged) followedFileChanged(event.fileChanged);
+  if (Array.isArray(events)) for (const event of events) {
+    if (event && event.fileChanged) followedFileChanged(event.fileChanged);
+    // Events were dropped, maybe the open file's change among them: read it again as if it changed.
+    if (event && event.resync && fileFollow.key) followedFileChanged({ worktreeID: fileFollow.worktreeId, path: fileFollow.path, version: null });
+  }
 }
 
 function failHostRequests() {
@@ -3595,7 +3599,7 @@ function openFileView(path) {
   $("file-view").classList.remove("hidden");
   setDetailPath("file-view-path", path);
   $("file-view-body").textContent = "Loading…";
-  send({ type: "readFile", sessionId: currentSession, path });
+  refreshOpenFile(path);
   setCenter("document");
 }
 
@@ -3717,7 +3721,7 @@ function fileHistoryBar(path) {
     fileHistoryRead++;
     fileHistoryOpen = false;
     $("file-view-body").textContent = "Loading…";
-    send({ type: "readFile", sessionId: currentSession, path });
+    refreshOpenFile(path);
   };
   bar.append(back);
   return bar;
@@ -3738,7 +3742,7 @@ function renderFileEditor() {
     const path = fileEdit.path;
     if (!leaveFileEdit()) return;
     $("file-view-body").textContent = "Loading…";
-    send({ type: "readFile", sessionId: currentSession, path });
+    refreshOpenFile(path);
   };
   bar.append(save, cancel);
   body.append(bar);
@@ -3809,6 +3813,7 @@ async function followOpenFile(path) {
   unfollowOpenFile();
   const state = fileFollow;
   state.key = key;
+  state.worktreeId = target.worktreeId;
   state.worktree = target.worktree;
   state.path = path;
   const subscribed = await subscribeToHostFileEvents();
@@ -3828,7 +3833,7 @@ async function followOpenFile(path) {
   if ($("file-view-path").textContent === path && !fileHistoryOpen) refreshOpenFile(path);
 }
 
-// One refresh read at a time: the host drops a read identical to one still running, which could be holding
+// Every read of the open file goes through here, so a change while one runs is never lost. One read at a time: the host drops a read identical to one still running, which could be holding
 // the text from before a newer change. A change meanwhile reads once more after it lands.
 function refreshOpenFile(path) {
   if (fileFollow.reading === path) { fileFollow.again = true; return; }
@@ -3844,6 +3849,8 @@ function fileRefreshLanded(path) {
 }
 
 function unfollowOpenFile() {
+  fileFollow.reading = null;   // a read still on its way belongs to the view being left
+  fileFollow.again = false;
   if (!fileFollow.key) return;
   hostRequest({ unfollowFile: { worktree: fileFollow.worktree, path: fileFollow.path } });
   fileFollow.key = null;
