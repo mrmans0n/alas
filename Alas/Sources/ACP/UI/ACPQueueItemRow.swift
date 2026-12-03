@@ -213,9 +213,9 @@ struct ACPQueueItemRow: View {
                 actionButton(
                     systemName: "paperplane.fill",
                     foreground: theme.color("accent"),
-                    // ⌃⏎ in an empty composer sends the first FIFO row.
+                    // The steer key in an empty composer sends the first FIFO row.
                     help: position == 1 && item.scheduledAt == nil
-                        ? "Send now (interrupts a running turn). ⌃⏎ from an empty composer."
+                        ? "Send now (interrupts a running turn). From an empty composer: ⌥⏎, or ⏎ if follow-ups steer."
                         : "Send now (interrupts a running turn)",
                     action: onSendNow
                 )

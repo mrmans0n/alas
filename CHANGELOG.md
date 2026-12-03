@@ -18,6 +18,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### 🐛 Fixes
 
 - **Repository hooks and run scripts on a Linux host without zsh.** An approved worktree-create hook, a run script or a worktree setup script never ran on a stock Ubuntu host, which has no `/bin/zsh`, and nothing said so: the host now runs them with zsh where it's installed, else bash, else sh.
+- **Send the next queued item from the keyboard.** Control-Return didn't do it, because since macOS 15 the system uses that key to show a contextual menu. In an empty composer, the steer key (Option-Return, or Return when follow-ups steer by default) now sends the first Up next item right away.
 
 ## [0.24.15] - 2026-12-03
 

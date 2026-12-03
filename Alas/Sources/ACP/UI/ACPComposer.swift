@@ -81,8 +81,8 @@ struct ACPInputField: NSViewRepresentable {
     var onCommandAction: (String, String) -> Void = { _, _ in }
     /// Opens a skill command's `SKILL.md`; nil where the host cannot.
     var onOpenSkill: ((ACPPromptSuggestion) -> Void)? = nil
-    /// ⌃⏎ in an empty composer: send the first queued item now (steering
-    /// a running turn). Returns false when there is nothing to send.
+    /// The steer key in an empty composer: send the first queued item now
+    /// (steering a running turn). Returns false when there is nothing to send.
     var onSendNextQueuedNow: () -> Bool = { false }
     /// Reports the height the field wants after its text changes, so the
     /// chrome can animate the resize.
@@ -521,7 +521,7 @@ struct ACPInputField: NSViewRepresentable {
             // `actions.submitWithIntent` and submits the intent it
             // advertises verbatim.
             if selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)) {
-                submit(textView, intent: resolvedIntent(raw: .steer))
+                submitFromKeyboard(textView, raw: .steer)
                 return true
             }
             if selector == #selector(NSResponder.insertNewline(_:)) {
@@ -540,7 +540,7 @@ struct ACPInputField: NSViewRepresentable {
                     textView.insertText("\n", replacementRange: textView.selectedRange())
                     return true
                 }
-                submit(textView, intent: resolvedIntent(raw: .auto))
+                submitFromKeyboard(textView, raw: .auto)
                 return true
             }
             return false
@@ -551,6 +551,20 @@ struct ACPInputField: NSViewRepresentable {
         /// ⏎ and ⌥⏎ swap roles, so `.auto` ↔ `.steer`.
         private func resolvedIntent(raw: ACPSubmitIntent) -> ACPSubmitIntent {
             sendOnEnter ? raw : (raw == .auto ? .steer : .auto)
+        }
+
+        /// The steer key (⌥⏎, or ⏎ when follow-ups steer by default) in an
+        /// empty composer sends the first queued item now, as in agent TUIs.
+        /// ⌃⏎ can't do it: since macOS 15 the system takes it for "Show
+        /// contextual menu" before the text view sees the key.
+        private func submitFromKeyboard(_ textView: NSTextView, raw: ACPSubmitIntent) {
+            let intent = resolvedIntent(raw: raw)
+            if intent == .steer,
+               textView.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               onSendNextQueuedNow() {
+                return
+            }
+            submit(textView, intent: intent)
         }
 
         /// Re-apply markdown styling to the whole storage on every edit.
@@ -1875,15 +1889,6 @@ final class ACPNSTextView: PairedDelimiterTextView {
         if event.keyCode == 36 || event.keyCode == 76,
            event.modifierFlags.contains(.command) {
             coordinator?.submit(self, intent: .auto)
-            return
-        }
-
-        // ⌃⏎ in an empty composer sends the first queued item now, as in
-        // agent TUIs. With text in the composer it keeps its usual meaning.
-        if event.keyCode == 36 || event.keyCode == 76,
-           event.modifierFlags.intersection([.shift, .control, .option, .command]) == .control,
-           string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           coordinator?.onSendNextQueuedNow() == true {
             return
         }
 
