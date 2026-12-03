@@ -315,6 +315,7 @@ extension ShipReviewLineAction {
         case .sendToSession: "Send to session"
         case .allow: "Allow"
         case .reviewNow: "Review now"
+        case .stop: "Stop"
         }
     }
 }

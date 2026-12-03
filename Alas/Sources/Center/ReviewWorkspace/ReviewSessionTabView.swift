@@ -68,6 +68,8 @@ struct ProviderReviewPublishConfirmationState: Equatable {
     let commentCount: Int
     let unpublishableMessages: [String]
     let allowedDecisions: [ProviderReviewDecision]
+    /// "3 from Codex · 1 from you"; nil when the user wrote every comment.
+    var authorBreakdown: String? = nil
 }
 
 struct ReviewSessionTabView: View {
@@ -129,6 +131,8 @@ struct ReviewSessionTabView: View {
     /// Threads with a reply or (un)resolve on its way to the provider: a
     /// second click on one is ignored until the first returns.
     @State private var providerThreadsInFlight: Set<String> = []
+    /// What the tab's target is at now, for the agent review's stale check.
+    @State private var tabReviewRevision: String?
 
     init(
         worktree: Worktree,
@@ -228,11 +232,24 @@ struct ReviewSessionTabView: View {
         VStack(spacing: 0) {
             header
             Divider().overlay(theme.color("line"))
+            if let context = tabReviewContext,
+               let line = ReviewTabReviewPresentation.line(
+                   context.record, reviewerName: context.labeler.name(context.record?.reviewer),
+                   fileCount: loaded?.session.files.count
+               ) {
+                ShipReviewLineView(line: line) { performTabReviewAction($0) }
+                    .padding(.horizontal, scale.space[4])
+                    .padding(.vertical, scale.space[2])
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.color("bg-2"))
+                    .accessibilityIdentifier("review-tab-review-status")
+                Divider().overlay(theme.color("line"))
+            }
             if let verdict = record?.verdict {
                 ReviewVerdictBanner(
                     verdict: verdict,
-                    ship: shipContext,
-                    actions: shipActions,
+                    context: verdictContext,
+                    actions: verdictActions,
                     now: now
                 )
                 Divider().overlay(theme.color("line"))
@@ -251,6 +268,13 @@ struct ReviewSessionTabView: View {
         }
         .task(id: reviewedHeadCheckID) {
             await checkReviewedHeadOnRemote()
+        }
+        .task(id: tabReviewRevisionCheckID) {
+            guard !tabReviewRevisionCheckID.isEmpty, let target = headerRecord?.target else {
+                tabReviewRevision = nil
+                return
+            }
+            tabReviewRevision = await appState?.core.tabReviewer.currentRevision(of: target)
         }
         .onReceive(NotificationCenter.default.publisher(for: .alasReviewDraftCommentsDidChangeExternally)) { _ in
             selectionPersister.flush()
@@ -283,7 +307,37 @@ struct ReviewSessionTabView: View {
         return nil
     }
 
-    private var shipContext: ReviewVerdictShipContext? {
+    /// A ship round's context, or else the tab's own agent review's.
+    private var verdictContext: ReviewVerdictContext? {
+        if shipRound != nil { return shipVerdictContext }
+        guard let appState, let record = tabReviewRecord, let round = record.rounds.last else { return nil }
+        let reviewerLive = record.reviewerSessionID.flatMap { appState.acpManager(forSession: $0)?.liveSession(for: $0) } != nil
+        let reviewAgain: ReviewAgainEmphasis? = if record.phase.isReviewing {
+            nil
+        } else if ReviewTabReviewPresentation.isStale(record, currentRevision: tabReviewRevision) {
+            .primary
+        } else {
+            .normal
+        }
+        return ReviewVerdictContext(
+            reviewerLabel: round.reviewerLabel,
+            metaPrefix: ReviewTabReviewPresentation.metaPrefix(round: round, currentRevision: tabReviewRevision),
+            reviewAgain: reviewAgain,
+            reviewerSessionLive: reviewerLive
+        )
+    }
+
+    private var verdictActions: ReviewVerdictBannerActions {
+        if shipRound != nil { return shipActions }
+        guard let appState, let worktree else { return ReviewVerdictBannerActions() }
+        let sessionID = tabState.sessionID
+        return ReviewVerdictBannerActions(
+            reviewAgain: { appState.startTabReview(sessionID, worktree: worktree) },
+            openReviewerSession: { appState.openTabReviewerSession(sessionID) }
+        )
+    }
+
+    private var shipVerdictContext: ReviewVerdictContext? {
         guard let appState, let sessionID = record?.id, let ship = shipRound else { return nil }
         let shipRecord = ship.record
         let isLive = ShipReviewPresentation.isLiveRound(shipRecord, roundSessionID: sessionID)
@@ -301,11 +355,11 @@ struct ReviewSessionTabView: View {
         let reviewerLive = shipRecord.reviewerSessionID.flatMap { id in
             appState.acpManager(forSession: id)?.liveSession(for: id)
         } != nil
-        return ReviewVerdictShipContext(
-            round: ship.round,
-            maxRounds: shipRecord.maxRounds,
-            sentToOwner: sent ? "Sent to \(ownerTitle ?? "owner") session" : nil,
-            canReviewAgain: actions.contains(.retry),
+        return ReviewVerdictContext(
+            reviewerLabel: ship.round.reviewerLabel,
+            metaPrefix: "reviewed \(ship.round.headSHA.prefix(7)) · round \(ship.round.number) of \(shipRecord.maxRounds)",
+            note: sent ? "Sent to \(ownerTitle ?? "owner") session" : nil,
+            reviewAgain: actions.contains(.retry) ? .normal : nil,
             canShipAnyway: actions.contains(.shipAnyway),
             reviewerSessionLive: reviewerLive
         )
@@ -320,6 +374,36 @@ struct ReviewSessionTabView: View {
             shipAnyway: { appState.shipReviewedHead(id, headSHA: headSHA) },
             openReviewerSession: { appState.openReviewerSession(id) }
         )
+    }
+
+    // MARK: - Agent review
+
+    private var tabReviewRecord: ReviewTabReviewRecord? {
+        appState?.core.tabReviewer.record(for: tabState.sessionID)
+    }
+
+    /// Nil for a ship round's session, which Ship reviews, and in previews.
+    private var tabReviewContext: ReviewTabReviewContext? {
+        guard let appState, let worktree, shipRound == nil else { return nil }
+        return ReviewTabReviewContext(sessionID: tabState.sessionID, worktree: worktree, state: appState)
+    }
+
+    /// Reruns the stale check when the tab reloads, a round lands, or the
+    /// worktree's changes move: the tab doesn't reload its diff on edits.
+    private var tabReviewRevisionCheckID: String {
+        guard let latest = tabReviewRecord?.rounds.last else { return "" }
+        let changes = appState?.rightPaneStore.activeState(worktreeId: tabState.worktreeId)?.changesGeneration ?? 0
+        return "\(loadTaskID):\(changes):\(latest.number)"
+    }
+
+    private func performTabReviewAction(_ action: ShipReviewLineAction) {
+        guard let appState, let worktree else { return }
+        switch action {
+        case .openSession: appState.openTabReviewerSession(tabState.sessionID)
+        case .stop: appState.stopTabReview(tabState.sessionID)
+        case .retry, .reviewNow: appState.startTabReview(tabState.sessionID, worktree: worktree)
+        case .openReview, .shipAnyway, .sendToSession, .allow: break
+        }
     }
 
     /// Reruns the remote check once the ship review pushes or passes the head.
@@ -402,6 +486,15 @@ struct ReviewSessionTabView: View {
                         .font(scale.meta.font(weight: .medium))
                         .foregroundColor(theme.color("fg-muted"))
                         .lineLimit(1)
+                }
+                if let context = tabReviewContext, let appState, let worktree {
+                    let sessionID = tabState.sessionID
+                    ReviewTabReviewButton(
+                        context: context,
+                        start: { appState.startTabReview(sessionID, worktree: worktree) },
+                        stop: { appState.stopTabReview(sessionID) },
+                        setReviewer: { appState.core.tabReviewer.setReviewer($0, for: sessionID, worktreeID: worktree.id) }
+                    )
                 }
             }
             if showsTrackedRevisionRow {
@@ -1045,7 +1138,8 @@ struct ReviewSessionTabView: View {
         )
         guard !allowedDecisions.isEmpty else { return }
         selectedProviderDecision = Self.defaultProviderDecision(
-            allowedDecisions: allowedDecisions
+            allowedDecisions: allowedDecisions,
+            verdict: record?.verdict?.verdict
         )
         providerReviewSummaryBody = ""
         providerPublishError = nil
@@ -1055,7 +1149,8 @@ struct ReviewSessionTabView: View {
             reviewIdentity: providerContext.reviewRequest.displayIdentity,
             commentCount: comments.count,
             unpublishableMessages: unpublishableMessages,
-            allowedDecisions: allowedDecisions
+            allowedDecisions: allowedDecisions,
+            authorBreakdown: Self.authorBreakdown(comments)
         )
     }
 
@@ -1076,13 +1171,46 @@ struct ReviewSessionTabView: View {
         return decisions
     }
 
+    /// The agent's verdict when the provider allows that decision, else
+    /// Comment when allowed, else the first allowed one.
     static func defaultProviderDecision(
-        allowedDecisions: [ProviderReviewDecision]
+        allowedDecisions: [ProviderReviewDecision],
+        verdict: ReviewVerdict?
     ) -> ProviderReviewDecision {
-        if allowedDecisions.contains(.comment) {
-            return .comment
+        let preferred: ProviderReviewDecision? = switch verdict {
+        case .approve: .approve
+        case .requestChanges: .requestChanges
+        case .comment: .comment
+        case nil: nil
         }
+        if let preferred, allowedDecisions.contains(preferred) { return preferred }
+        if allowedDecisions.contains(.comment) { return .comment }
         return allowedDecisions.first ?? .comment
+    }
+
+    /// "3 from Codex · 1 from you": everything posts under the user's
+    /// account, so the confirmation says who wrote it. Nil when the user
+    /// wrote it all.
+    static func authorBreakdown(_ comments: [ReviewDraftComment]) -> String? {
+        var agents: [(name: String, count: Int)] = []
+        var mine = 0
+        for comment in comments {
+            switch comment.effectiveAuthor {
+            case .user:
+                mine += 1
+            case let .agent(label):
+                // "Codex · gpt-5.2" → "Codex", so the separator stays unambiguous.
+                let name = label.components(separatedBy: " · ").first.flatMap { $0.isEmpty ? nil : $0 } ?? "an agent"
+                if let index = agents.firstIndex(where: { $0.name == name }) {
+                    agents[index].count += 1
+                } else {
+                    agents.append((name, 1))
+                }
+            }
+        }
+        guard !agents.isEmpty else { return nil }
+        let parts = agents.map { "\($0.count) from \($0.name)" } + (mine > 0 ? ["\(mine) from you"] : [])
+        return parts.joined(separator: " · ")
     }
 
     private func providerPublishableComments(commentID: String?) -> [ReviewDraftComment] {
@@ -1107,6 +1235,7 @@ struct ReviewSessionTabView: View {
                     providerName: providerPublishConfirmation.providerName,
                     reviewIdentity: providerPublishConfirmation.reviewIdentity,
                     commentCount: providerPublishConfirmation.commentCount,
+                    authorBreakdown: providerPublishConfirmation.authorBreakdown,
                     unpublishableMessages: providerPublishConfirmation.unpublishableMessages,
                     allowedDecisions: providerPublishConfirmation.allowedDecisions,
                     selectedDecision: $selectedProviderDecision,

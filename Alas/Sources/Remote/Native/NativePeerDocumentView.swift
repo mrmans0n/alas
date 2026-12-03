@@ -964,7 +964,7 @@ struct NativePeerReviewView: View {
             commentCount: comments.count, capabilities: pr.capabilities
         )
         guard !allowedDecisions.isEmpty else { return }
-        providerDecision = ReviewSessionTabView.defaultProviderDecision(allowedDecisions: allowedDecisions)
+        providerDecision = ReviewSessionTabView.defaultProviderDecision(allowedDecisions: allowedDecisions, verdict: nil)
         providerSummaryBody = ""
         providerError = nil
         providerConfirmation = ProviderReviewPublishConfirmationState(

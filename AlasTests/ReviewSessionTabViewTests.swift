@@ -902,6 +902,34 @@ struct ReviewSessionTabViewTests {
         #expect(ReviewSessionTabView.publishRefusal(decision: decision, allowed: allowed, summaryBody: body) == refusal)
     }
 
+    @Test(arguments: [
+        (ReviewVerdict?.none, [ProviderReviewDecision.comment, .approve, .requestChanges], ProviderReviewDecision.comment),
+        (.approve, [.comment, .approve, .requestChanges], .approve),
+        (.requestChanges, [.comment, .approve, .requestChanges], .requestChanges),
+        (.approve, [.comment], .comment),
+        (.comment, [.approve, .requestChanges], .approve),
+    ] as [(ReviewVerdict?, [ProviderReviewDecision], ProviderReviewDecision)])
+    func defaultDecisionFollowsTheAgentVerdictWhenAllowed(verdict: ReviewVerdict?, allowed: [ProviderReviewDecision], expected: ProviderReviewDecision) {
+        #expect(ReviewSessionTabView.defaultProviderDecision(allowedDecisions: allowed, verdict: verdict) == expected)
+    }
+
+    @Test func authorBreakdownNamesAgentsBeforeTheUser() {
+        let draftSessionID = ReviewSessionTarget.draftCommit(worktreeID: "wt", repositoryPath: URL(fileURLWithPath: "/tmp/wt")).draftSessionID
+        func comment(_ id: String, _ author: ReviewDraftCommentAuthor?) -> ReviewDraftComment {
+            ReviewDraftComment(
+                id: id, sessionID: draftSessionID, fileID: DiffReviewFileID(namespace: "github-pr", path: "a"),
+                path: "a", anchor: .file, bodyMarkdown: id, state: .active,
+                createdAt: Date(timeIntervalSince1970: 0), updatedAt: Date(timeIntervalSince1970: 0), author: author
+            )
+        }
+        let mixed = [
+            comment("1", .user), comment("2", .agent(name: "Codex · gpt-5.2")), comment("3", .agent(name: "Codex · gpt-5.2")),
+            comment("4", nil), comment("5", .agent(name: "Codex · gpt-5.2")),
+        ]
+        #expect(ReviewSessionTabView.authorBreakdown(mixed) == "3 from Codex · 2 from you")
+        #expect(ReviewSessionTabView.authorBreakdown([comment("1", .user)]) == nil)
+    }
+
     private static func parsedDiff() -> ParsedDiff {
         DiffParser.parse("""
         diff --git a/Sources/App.swift b/Sources/App.swift
