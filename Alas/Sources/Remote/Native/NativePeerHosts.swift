@@ -334,6 +334,11 @@ final class NativePeerHosts {
         supports(serverId, HostProtocolCapability.filesIgnoredV1)
     }
 
+    /// Whether `serverId` compares changes against a base branch a peer names.
+    func servesComparisonBase(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.changesBaseV1)
+    }
+
     /// Whether `serverId` answers a prompt once it has taken it, so a
     /// follow-up's delivery shows before the agent's turn ends.
     func canSubmitPrompts(serverId: String) -> Bool {

@@ -471,25 +471,15 @@ public final class RemoteSessionGateway {
             await withQueueItem(id: id, itemId: itemId) { uuid in
                 await self.editQueue(id, .promote(uuid))
             }
-        case .listChanges(let id, let comparisonMode):
-            let key = if let comparisonMode {
-                "listChanges\u{0}\(id)\u{0}\(comparisonMode.rawValue)"
-            } else {
-                "listChanges\u{0}\(id)"
-            }
-            guard inFlightFileRequests.insert(key).inserted else { return }
+        case .listChanges(let id, let comparisonMode, let base):
+            guard let key = message.fileRequestDedupKey, inFlightFileRequests.insert(key).inserted else { return }
             defer { inFlightFileRequests.remove(key) }
-            send(await hostCalls.inspection.remoteRead(.changes(comparisonMode: comparisonMode), sessionId: id))
-        case .fileDiff(let id, let path, let stage, let comparisonMode):
-            let key = if let comparisonMode {
-                "fileDiff\u{0}\(id)\u{0}\(path)\u{0}\(stage ?? "")\u{0}\(comparisonMode.rawValue)"
-            } else {
-                "fileDiff\u{0}\(id)\u{0}\(path)\u{0}\(stage ?? "")"
-            }
-            guard inFlightFileRequests.insert(key).inserted else { return }
+            send(await hostCalls.inspection.remoteRead(.changes(comparisonMode: comparisonMode, base: base), sessionId: id))
+        case .fileDiff(let id, let path, let stage, let comparisonMode, let base):
+            guard let key = message.fileRequestDedupKey, inFlightFileRequests.insert(key).inserted else { return }
             defer { inFlightFileRequests.remove(key) }
             send(await hostCalls.inspection.remoteRead(
-                .fileDiff(path: path, stage: stage, comparisonMode: comparisonMode), sessionId: id))
+                .fileDiff(path: path, stage: stage, comparisonMode: comparisonMode, base: base), sessionId: id))
         case .listCommitFiles(let id, let sha):
             guard let key = message.fileRequestDedupKey,
                   inFlightFileRequests.insert(key).inserted else { return }
@@ -500,11 +490,12 @@ public final class RemoteSessionGateway {
                   inFlightFileRequests.insert(key).inserted else { return }
             defer { inFlightFileRequests.remove(key) }
             send(await hostCalls.inspection.remoteRead(.commitDiff(sha: sha, path: path), sessionId: id))
-        case .listFiles(let id, let path, let comparisonMode, let includeIgnored):
+        case .listFiles(let id, let path, let comparisonMode, let includeIgnored, let base):
             guard let key = message.fileRequestDedupKey, inFlightFileRequests.insert(key).inserted else { return }
             defer { inFlightFileRequests.remove(key) }
             send(await hostCalls.inspection.remoteRead(
-                .files(path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored ? true : nil), sessionId: id))
+                .files(path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored ? true : nil, base: base),
+                sessionId: id))
         case .searchMentions(let id, let query):
             // Ungated by the writer lease, like the file reads: seeing a
             // session is enough to read its project.

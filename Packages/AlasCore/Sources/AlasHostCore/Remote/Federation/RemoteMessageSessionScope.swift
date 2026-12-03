@@ -29,7 +29,7 @@ extension RemoteClientMessage {
              .setMode(let id, _), .setAutoRun(let id, _), .setConfigOption(let id, _, _), .renameSession(let id, _), .fetchOlder(let id, _, _),
              .queueForceSend(let id, _), .queueRemove(let id, _), .queueRetry(let id, _), .queueEdit(let id, _),
              .queueMove(let id, _, _), .queuePromote(let id, _),
-             .listCommitFiles(let id, _), .commitFileDiff(let id, _, _), .listChanges(let id, _), .fileDiff(let id, _, _, _), .listFiles(let id, _, _, _), .readFile(let id, _), .readTranscriptImage(let id, _),
+             .listCommitFiles(let id, _), .commitFileDiff(let id, _, _), .listChanges(let id, _, _), .fileDiff(let id, _, _, _, _), .listFiles(let id, _, _, _, _), .readFile(let id, _), .readTranscriptImage(let id, _),
              .readArtifact(let id, _, _),
              .readSkill(let id, _), .resolveReferences(let id, _),
              .readToolTerminal(let id, _), .readSubagent(let id, _), .suggestNextPrompt(let id),
@@ -79,17 +79,19 @@ extension RemoteClientMessage {
         case .queueMove(_, let itemId, let targetItemId):
             return .queueMove(sessionId: new, itemId: itemId, targetItemId: targetItemId)
         case .queuePromote(_, let itemId): return .queuePromote(sessionId: new, itemId: itemId)
-        case .listChanges(_, let comparisonMode):
-            return .listChanges(sessionId: new, comparisonMode: comparisonMode)
-        case .fileDiff(_, let path, let stage, let comparisonMode):
+        case .listChanges(_, let comparisonMode, let base):
+            return .listChanges(sessionId: new, comparisonMode: comparisonMode, base: base)
+        case .fileDiff(_, let path, let stage, let comparisonMode, let base):
             return .fileDiff(
                 sessionId: new,
                 path: path,
                 stage: stage,
-                comparisonMode: comparisonMode
+                comparisonMode: comparisonMode,
+                base: base
             )
-        case .listFiles(_, let path, let comparisonMode, let includeIgnored):
-            return .listFiles(sessionId: new, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored)
+        case .listFiles(_, let path, let comparisonMode, let includeIgnored, let base):
+            return .listFiles(
+                sessionId: new, path: path, comparisonMode: comparisonMode, includeIgnored: includeIgnored, base: base)
         case .listCommitFiles(_, let sha): return .listCommitFiles(sessionId: new, sha: sha)
         case .commitFileDiff(_, let sha, let path): return .commitFileDiff(sessionId: new, sha: sha, path: path)
         case .readTranscriptImage(_, let path): return .readTranscriptImage(sessionId: new, path: path)

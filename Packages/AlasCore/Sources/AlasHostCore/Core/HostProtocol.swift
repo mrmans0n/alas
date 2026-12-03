@@ -451,11 +451,15 @@ public enum HostOperationKind: String, Codable, Sendable {
 
 /// One read of a worktree's code, as the Remote session requests of the same name.
 public enum HostWorktreeRead: Codable, Equatable, Sendable {
-    case changes(comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
-    case fileDiff(path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
+    /// `base`, on these three reads, compares against that branch in place
+    /// of the host's base branch; see `HostProtocolCapability.changesBaseV1`.
+    case changes(comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String? = nil)
+    case fileDiff(path: String, stage: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String? = nil)
     /// `includeIgnored` also lists the nodes git ignores or excludes; see
     /// `HostProtocolCapability.filesIgnoredV1`. Nil reads as false.
-    case files(path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool? = nil)
+    case files(
+        path: String?, comparisonMode: AppConfig.Changes.ChangesComparisonMode?, includeIgnored: Bool? = nil, base: String? = nil
+    )
     case commitFiles(sha: String)
     case commitDiff(sha: String, path: String)
     /// A range's files, answered as `.commitFiles` / `.commitFilesFailed`
@@ -489,8 +493,9 @@ public enum HostFileRevision: Codable, Equatable, Sendable {
     case index
     /// HEAD, the old side of a staged change.
     case head
-    /// The comparison ref the host's changes use, or HEAD without one.
-    case base(comparisonMode: AppConfig.Changes.ChangesComparisonMode?)
+    /// The comparison ref the host's changes use, or HEAD without one;
+    /// `base` names the branch they compare against, as the reads do.
+    case base(comparisonMode: AppConfig.Changes.ChangesComparisonMode?, base: String? = nil)
     case commit(sha: String)
     /// The commit before `sha`: a root commit's has no file.
     case parent(sha: String)

@@ -205,22 +205,25 @@ struct RemoteProtocolTests {
         #expect(decoded == .helloAck(protocolVersion: 1, challenge: nil))
     }
 
-    @Test func fileInspectionRequestsCarryComparisonModeAndDecodeOlderPayloads() throws {
+    @Test func fileInspectionRequestsCarryComparisonModeAndBaseAndDecodeOlderPayloads() throws {
         let listChanges = RemoteClientMessage.listChanges(
             sessionId: "s1",
-            comparisonMode: .branchUpstream
+            comparisonMode: .branchUpstream,
+            base: "origin/release"
         )
         let fileDiff = RemoteClientMessage.fileDiff(
             sessionId: "s1",
             path: "Sources/App.swift",
             stage: nil,
-            comparisonMode: .manual
+            comparisonMode: .manual,
+            base: "origin/release"
         )
         let listFiles = RemoteClientMessage.listFiles(
             sessionId: "s1",
             path: nil,
             comparisonMode: .branchUpstream,
-            includeIgnored: true
+            includeIgnored: true,
+            base: "origin/release"
         )
 
         #expect(try roundTrip(listChanges) == listChanges)

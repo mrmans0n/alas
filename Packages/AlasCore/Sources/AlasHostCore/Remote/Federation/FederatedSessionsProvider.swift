@@ -568,13 +568,13 @@ public final class FederatedSessionsProvider {
         switch message {
         case .listChanges:
             .changes(sessionId: namespacedSessionId)
-        case .fileDiff(_, let path, let stage, _):
+        case .fileDiff(_, let path, let stage, _, _):
             .diff(sessionId: namespacedSessionId, path: path, stage: stage)
         case .listCommitFiles(_, let sha):
             .commitFiles(sessionId: namespacedSessionId, sha: sha)
         case .commitFileDiff(_, let sha, let path):
             .commitDiff(sessionId: namespacedSessionId, sha: sha, path: path)
-        case .listFiles(_, let path, _, _):
+        case .listFiles(_, let path, _, _, _):
             .files(sessionId: namespacedSessionId, path: path)
         default:
             nil

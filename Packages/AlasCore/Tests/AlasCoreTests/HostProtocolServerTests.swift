@@ -612,6 +612,38 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "worktree \(ref.path) in project \(fixture.projectID)")))
     }
 
+    /// A peer that picks a base branch sees the worktree's commits and files
+    /// against it, as the local Changes tab's base picker shows them.
+    @Test func aWorktreesChangesCompareAgainstTheBaseAPeerPicks() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        for arguments in [["branch", "picked"], ["commit", "-q", "--allow-empty", "-m", "Later"]] {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+        }
+        try "new\n".write(to: repo.appendingPathComponent("later.txt"), atomically: true, encoding: .utf8)
+        _ = try await Process.git(["add", "later.txt"], cwd: repo)
+        _ = try await Process.git(["commit", "-q", "-m", "Add later"], cwd: repo)
+
+        guard case .worktreeRead(.changeList(_, let ref1, _, let files, _, _, let commits, _, _, _, _)) =
+            try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil, base: "picked")))
+        else {
+            Issue.record("expected a change list")
+            return
+        }
+        #expect(ref1 == "picked")
+        #expect(commits.map(\.subject) == ["Add later", "Later"])
+        #expect(files.map(\.path) == ["later.txt"])
+        guard case .worktreeRead(.fileTree(_, nil, let nodes, _)) = try await fixture.request(
+            .readWorktree(worktree: ref, read: .files(path: nil, comparisonMode: nil, base: "picked")))
+        else {
+            Issue.record("expected a file tree")
+            return
+        }
+        #expect(nodes.first { $0.path == "later.txt" }?.badge == "A")
+    }
+
     /// A peer's search dialog finds a worktree's files by name and its lines
     /// by content, as the local dialog would.
     @Test func aWorktreeIsSearchedByFileNameAndContent() async throws {

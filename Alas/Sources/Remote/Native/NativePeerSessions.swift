@@ -467,6 +467,8 @@ final class NativePeerSessions {
     /// dedup would silently drop all but the first.
     @ObservationIgnored private var changesRequestInFlight = false
     @ObservationIgnored private var changesRequestOutdated = false
+    /// Each worktree's picked comparison base; see `comparisonBase`.
+    private var comparisonBases: [NativePeerWorktreeSelection: String] = [:]
     @ObservationIgnored private var changesPollInFlight = false
     /// Documents (by their own identity, not just "the open one") with a
     /// `readFile`/`fileDiff` request currently outstanding. Keyed per
@@ -2183,14 +2185,37 @@ final class NativePeerSessions {
         changesRequestInFlight = true
         workspace.beginChangesLoad()
         let mode = comparisonMode()
-        if !routeWorkspaceRead(.changes(comparisonMode: mode), session: {
-            .listChanges(sessionId: $0, comparisonMode: mode)
+        let base = comparisonBase
+        if !routeWorkspaceRead(.changes(comparisonMode: mode, base: base), session: {
+            .listChanges(sessionId: $0, comparisonMode: mode, base: base)
         }) {
             changesRequestInFlight = false
             workspace.markUnavailable()
             return false
         }
         return true
+    }
+
+    /// Whether the selected worktree's host compares its changes against a branch picked here.
+    var canPickComparisonBase: Bool {
+        guard let serverId = selectedPeer?.serverId ?? selectedWorktree?.serverId else { return false }
+        return hosts?.servesComparisonBase(serverId: serverId) == true
+    }
+
+    /// The branch the selected worktree's changes, diffs and file badges
+    /// compare against, as picked in the Commits header; nil leaves the
+    /// host's base branch. Kept per worktree for the app's run, as a local
+    /// worktree keeps its pick.
+    var comparisonBase: String? {
+        guard canPickComparisonBase, let selectedWorktree else { return nil }
+        return comparisonBases[selectedWorktree]
+    }
+
+    /// Compares the selected worktree against `branch`, and reads it again.
+    func selectComparisonBase(_ branch: String) {
+        guard canPickComparisonBase, let selectedWorktree, comparisonBases[selectedWorktree] != branch else { return }
+        comparisonBases[selectedWorktree] = branch
+        reloadWorkspace()
     }
 
     /// Whether the selected worktree's host lists the files git ignores or excludes.
@@ -2215,8 +2240,9 @@ final class NativePeerSessions {
         fileTreeRequestInFlight = true
         let mode = comparisonMode()
         let ignored = includesIgnoredFiles
-        if !routeWorkspaceRead(.files(path: nil, comparisonMode: mode, includeIgnored: ignored ? true : nil), session: {
-            .listFiles(sessionId: $0, path: nil, comparisonMode: mode, includeIgnored: ignored)
+        let base = comparisonBase
+        if !routeWorkspaceRead(.files(path: nil, comparisonMode: mode, includeIgnored: ignored ? true : nil, base: base), session: {
+            .listFiles(sessionId: $0, path: nil, comparisonMode: mode, includeIgnored: ignored, base: base)
         }) {
             fileTreeRequestInFlight = false
             workspace.markUnavailable()
@@ -2229,8 +2255,9 @@ final class NativePeerSessions {
         guard canReadWorkspace, workspace.beginChildrenLoad(path: path) else { return }
         let mode = comparisonMode()
         let ignored = includesIgnoredFiles
-        if !routeWorkspaceRead(.files(path: path, comparisonMode: mode, includeIgnored: ignored ? true : nil), session: {
-            .listFiles(sessionId: $0, path: path, comparisonMode: mode, includeIgnored: ignored)
+        let base = comparisonBase
+        if !routeWorkspaceRead(.files(path: path, comparisonMode: mode, includeIgnored: ignored ? true : nil, base: base), session: {
+            .listFiles(sessionId: $0, path: path, comparisonMode: mode, includeIgnored: ignored, base: base)
         }) {
             workspace.markUnavailable()
         }
@@ -2303,18 +2330,21 @@ final class NativePeerSessions {
         }
         if let target = hostBytesTarget,
            !newerRevisions || hosts?.servesImageRevisions(serverId: target.serverId) == true,
-           let plan = workspace.imageDiffPlan(for: document, comparisonMode: comparisonMode()) {
+           let plan = workspace.imageDiffPlan(for: document, comparisonMode: comparisonMode(), base: comparisonBase) {
             imageDiffRead = (document, plan)
             return readImageDiff(document, plan: plan, target: target)
         }
         return switch document {
         case .diff(let path, let stage):
-            routeWorkspaceRead(.fileDiff(path: path, stage: stage?.rawValue, comparisonMode: comparisonMode())) {
+            routeWorkspaceRead(.fileDiff(
+                path: path, stage: stage?.rawValue, comparisonMode: comparisonMode(), base: comparisonBase
+            )) {
                 .fileDiff(
                     sessionId: $0,
                     path: path,
                     stage: stage?.rawValue,
-                    comparisonMode: comparisonMode()
+                    comparisonMode: comparisonMode(),
+                    base: comparisonBase
                 )
             }
         case .commitDiff(let path, let sha):
@@ -2664,9 +2694,9 @@ final class NativePeerSessions {
     private static func unserved(_ read: HostWorktreeRead, worktreeId id: String) -> RemoteServerMessage {
         switch read {
         case .changes: .changeListFailed(sessionId: id, reason: .unknown, message: nil)
-        case .fileDiff(let path, let stage, _):
+        case .fileDiff(let path, let stage, _, _):
             .fileDiffFailed(sessionId: id, path: path, stage: stage, reason: .unknown, message: nil)
-        case .files(let path, _, _): .fileTreeFailed(sessionId: id, path: path, reason: .unknown, message: nil)
+        case .files(let path, _, _, _): .fileTreeFailed(sessionId: id, path: path, reason: .unknown, message: nil)
         case .commitFiles(let sha): .commitFilesFailed(sessionId: id, sha: sha, reason: .unknown, message: nil)
         case .commitDiff(let sha, let path):
             .commitDiffFailed(sessionId: id, sha: sha, path: path, reason: .unknown, message: nil)
@@ -2978,7 +3008,7 @@ final class NativePeerSessions {
     private func replanImageDiff() {
         guard let read = imageDiffRead, read.document == workspace.document, openedReview == nil,
               openedCommitEditor == nil, openedWebPreview == nil,
-              workspace.imageDiffPlan(for: read.document, comparisonMode: comparisonMode()) != read.plan
+              workspace.imageDiffPlan(for: read.document, comparisonMode: comparisonMode(), base: comparisonBase) != read.plan
         else { return }
         open(read.document)
     }
