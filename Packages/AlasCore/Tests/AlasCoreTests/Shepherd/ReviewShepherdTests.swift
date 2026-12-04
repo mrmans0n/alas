@@ -105,6 +105,7 @@ struct ReviewShepherdTests {
         others: [ReviewRequest] = [],
         checkedOut: String = "fix-login",
         localName: String? = nil,
+        reviewGate: ShepherdReviewGate? = nil,
         archive: @escaping @MainActor () -> Void = {},
         store: MemoryStore = MemoryStore(),
         deliverPrompt: @escaping @MainActor (String, @escaping @MainActor () -> Bool) async -> ReviewShepherd.Delivery,
@@ -150,7 +151,8 @@ struct ReviewShepherdTests {
                 archive()
                 return .declined
             },
-            servesWorktree: servesWorktree
+            servesWorktree: servesWorktree,
+            reviewGate: { _ in reviewGate }
         )
         return shepherd
     }
@@ -183,15 +185,24 @@ struct ReviewShepherdTests {
         }
     }
 
-    @Test("fix turns in one worktree go one at a time, switching branches", arguments: ["session-1", "session-2"])
-    func fixesInAWorktreeGoOneAtATime(otherOwner: String) async {
+    @Test("fix turns in one worktree go one at a time, switching branches", arguments: [
+        // The other request's owner, review before push, whether its fix follows the first turn's end.
+        ("session-1", false, true), ("session-2", false, true),
+        // The first fix's commits are still to be reviewed and pushed from the checkout.
+        ("session-1", true, false),
+    ])
+    func fixesInAWorktreeGoOneAtATime(otherOwner: String, reviewBeforePush: Bool, followsTurnEnd: Bool) async {
         let checkedOut = F.request(threads: [F.trustedThread])
         let other = F.request(threads: [F.trustedThread], number: 8, branch: "next-slice")
         var fixes: [String] = []
-        let shepherd = makeShepherd(request: checkedOut, others: [other], deliverPrompt: { text, _ in
-            fixes.append(text)
-            return .delivered
-        })
+        let shepherd = makeShepherd(
+            request: checkedOut, others: [other],
+            reviewGate: reviewBeforePush ? ShepherdReviewGate(passedSHAs: [F.head], reviewing: false) : nil,
+            deliverPrompt: { text, _ in
+                fixes.append(text)
+                return .delivered
+            }
+        )
         var ids: [ShepherdRecordID] = []
         for (request, owner) in [(checkedOut, "session-1"), (other, otherOwner)] {
             ids.append(await shepherd.bind(
@@ -207,6 +218,10 @@ struct ReviewShepherdTests {
 
         shepherd.turnCompleted(sessionID: "session-1")
         await shepherd.evaluateNow(ids[1])
+        guard followsTurnEnd else {
+            #expect(fixes.count == 1)
+            return
+        }
         #expect(fixes.count == 2)
         #expect(fixes.last?.contains("Run `git switch next-slice`") == true)
         #expect(fixes.last?.contains("switch back to fix-login") == true)

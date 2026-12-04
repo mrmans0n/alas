@@ -31,6 +31,8 @@ private final class FakeEffects {
     }
 
     var head = "h1"
+    /// The branch git has checked out; nil leaves the listed "feature".
+    var checkedOut: String?
     /// Thrown by every HEAD read when set.
     var headError: (any Error)?
     var label: String? = "Codex"
@@ -74,9 +76,11 @@ private final class FakeEffects {
             }
         }
         return ShipReviewer.Effects(
-            context: { _ in
+            context: { _, branch in
+                // "next-slice" has a request of its own, based on "release".
                 ShipReviewer.Context(
-                    worktreePath: URL(fileURLWithPath: "/tmp/wt-1"), branch: "feature", baseBranch: "main",
+                    worktreePath: URL(fileURLWithPath: "/tmp/wt-1"), branch: branch ?? "feature",
+                    baseBranch: branch == "next-slice" ? "release" : "main",
                     providerName: "GitHub", projectSettings: nil
                 )
             },
@@ -89,7 +93,8 @@ private final class FakeEffects {
                     return await self.head
                 },
                 mergeBase: { _, _, _ in "base0" },
-                diff: { _, _, _ in diff }
+                diff: { _, _, _ in diff },
+                currentBranch: { _ in await self.checkedOut }
             ),
             instructions: { _, _ in
                 if let error = self.instructionsError { throw error }
@@ -147,6 +152,18 @@ struct ShipReviewerTests {
         let reviewer = ShipReviewer(store: store, fileURL: fileURL, now: { t0 })
         reviewer.effects = fake.effects()
         return reviewer
+    }
+
+    @Test func aRoundReviewsTheBranchGitHasCheckedOut() async {
+        let fake = FakeEffects()
+        fake.checkedOut = "next-slice"
+        let reviewer = makeReviewer(fake)
+        let push = ShipReviewTarget.pullRequest(PendingPRPush(title: "", body: "", draft: false, base: nil))
+
+        _ = reviewer.requestPush(id, target: push, headSHA: "h1")
+        await reviewer.settle()
+
+        #expect(fake.runs.first?.prompt.contains("Branch next-slice → release, head h1") == true)
     }
 
     @Test func cleanReviewPushesTheReviewedSHA() async {
