@@ -2893,6 +2893,54 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// A peer's Artifacts tab lists a worktree's unpublished file, publishes it, and then lists it as published.
+    @Test func aPeerListsAndPublishesAWorktreesArtifacts() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        let folder = repo.appendingPathComponent(".alas/artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("# Plan\n".utf8).write(to: folder.appendingPathComponent("plan.md"))
+
+        guard case .artifactRail(let before) = try await fixture.request(.artifactRail(worktree: ref)) else {
+            Issue.record("expected the artifact rail")
+            return
+        }
+        #expect(before.folder == ".alas/artifacts")
+        #expect(before.published.isEmpty)
+        #expect(before.unpublished.map(\.path) == ["plan.md"])
+
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactRail(let after) = try await fixture.request(.artifactRail(worktree: ref)) else {
+            Issue.record("expected the artifact rail")
+            return
+        }
+        #expect(after.published.map(\.path) == ["plan.md"])
+        #expect(after.unpublished.isEmpty)
+        // Alas keeps the folder out of git; its rows still open, and only its files do.
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(".alas/artifacts/\nsecret.env\n".utf8).write(to: exclude)
+        try Data("KEY=1\n".utf8).write(to: repo.appendingPathComponent("secret.env"))
+        guard case .worktreeRead(.fileContents(_, _, "# Plan\n", _, _)) =
+            try await fixture.request(.readWorktree(worktree: ref, read: .file(path: ".alas/artifacts/plan.md")))
+        else {
+            Issue.record("expected the ignored artifact read")
+            return
+        }
+        // Nor through a folder inside it linked elsewhere in the worktree.
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: repo)
+        for path in ["secret.env", ".alas/artifacts/linked/secret.env"] {
+            // Refused either way: as ignored, or by git, which reads no path beyond a symlink.
+            let answer = try await fixture.request(.readWorktree(worktree: ref, read: .file(path: path)))
+            guard case .worktreeRead(.fileUnavailable) = answer else {
+                Issue.record("expected \(path), ignored, refused: \(answer)")
+                return
+            }
+        }
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
+    }
+
     /// The Create PR editor lists the branch's commits against the base the drawer counts them
     /// against, which can exist only as its remote branch.
     @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {

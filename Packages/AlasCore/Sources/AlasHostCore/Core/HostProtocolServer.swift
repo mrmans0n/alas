@@ -482,6 +482,19 @@ public final class HostProtocolConnection {
             caller.log("worktrees.resolveConflict", "\(listed.id) \(path)")
             try await host.core.resolveConflict(path, content: content, in: listed)
             return .done
+        case .artifactRail(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
+            return .artifactRail(rail: try await host.core.artifactRail(of: listed))
+        case .publishArtifact(let ref, let path):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
+            caller.log("worktrees.publishArtifact", "\(listed.id) \(path)")
+            try await host.core.artifactLibrary(of: listed)
+            do {
+                _ = try await host.artifacts.publishListed(path: path, owner: .worktree(listed.id))
+            } catch let error as ArtifactPublishError {
+                throw HostError.failed(message: error.message)
+            }
+            return .done
         case .reviewRequestDraft(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
             return .reviewRequestDraft(draft: try await host.core.reviewRequestDraft(of: listed))

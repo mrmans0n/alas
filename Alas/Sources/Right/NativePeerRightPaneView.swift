@@ -437,6 +437,14 @@ struct NativePeerRightPaneView: View {
         } else if shownTab == .device, let deviceHost {
             NativePeerDevicesView(manager: state.remotePeers, serverId: deviceHost)
                 .id(deviceHost)
+        } else if shownTab == .artifacts, let artifactsTarget, let hosts = client.hosts {
+            NativePeerArtifactsView(
+                load: { await hosts.artifactRail(in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
+                publish: { await hosts.publishArtifact($0, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
+                onOpen: { client.openDocumentTab(.file(path: $0)) },
+                refreshGeneration: runRefreshGeneration
+            )
+            .id("\(artifactsTarget.serverId)\u{1F}\(artifactsTarget.worktree.snapshot.worktree.id)")
         } else if shownTab == .run, let runTarget, let hosts = client.hosts {
             // Runs come from the host channel, so they need no session.
             NativePeerRunTabView(
@@ -1680,6 +1688,15 @@ struct NativePeerRightPaneView: View {
         return behind
     }
 
+    /// The selected host worktree, on a host that serves its Artifacts tab.
+    private var artifactsTarget: (serverId: String, worktree: PeerHostWorktree)? {
+        guard let selection = client.selectedWorktree, let worktree = client.selectedWorktreeGroup?.host,
+              client.hosts?.servesWorktreeArtifacts(serverId: selection.serverId) == true,
+              worktree.project.host == nil
+        else { return nil }
+        return (selection.serverId, worktree)
+    }
+
     private var deviceHost: String? {
         guard let serverId = client.selectedWorktree?.serverId,
               state.remotePeers.supportsPeerDevices(serverId: serverId) else { return nil }
@@ -1687,7 +1704,10 @@ struct NativePeerRightPaneView: View {
     }
 
     private var tabs: [RightPaneTab] {
-        RightPaneTab.peerAvailable(isFolder: isFolder, servesRuns: runTarget != nil, servesDevices: deviceHost != nil)
+        RightPaneTab.peerAvailable(
+            isFolder: isFolder, servesRuns: runTarget != nil, servesDevices: deviceHost != nil,
+            servesArtifacts: artifactsTarget != nil
+        )
     }
 
     /// Keeps the folder rule (Files in place of Changes) and drops a Run tab

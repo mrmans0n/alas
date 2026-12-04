@@ -11,6 +11,9 @@ struct DiffReviewLineAnchor: Equatable, Hashable, Sendable {
     let side: DiffReviewInlineFeedbackSide
     let line: Int
     let endLine: Int?
+    /// The hunk's source row (`DiffLineAnchor.rowIndex`) of the first and last
+    /// selected lines, not the rendered row: a stacked replacement renders
+    /// as two rows.
     let rowIndex: Int
     let endRowIndex: Int
     let selectedLines: [SelectedLine]

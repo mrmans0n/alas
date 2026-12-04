@@ -24,5 +24,8 @@ struct RightPaneTabTests {
     ])
     func peerTabsOfferRunOnlyWhenTheHostServesScripts(isFolder: Bool, servesRuns: Bool, expected: [RightPaneTab]) {
         #expect(RightPaneTab.peerAvailable(isFolder: isFolder, servesRuns: servesRuns) == expected)
+        // Artifacts, when the host serves them, sits after Files as locally.
+        let withArtifacts = RightPaneTab.peerAvailable(isFolder: isFolder, servesRuns: servesRuns, servesArtifacts: true)
+        #expect(withArtifacts == RightPaneTab.available(isFolder: isFolder, artifacts: true).filter { expected.contains($0) || $0 == .artifacts })
     }
 }

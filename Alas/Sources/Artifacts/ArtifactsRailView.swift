@@ -239,10 +239,11 @@ private struct ArtifactRailRowView: View {
     let row: ArtifactRailRow
     let versionCount: Int
     let onOpen: () -> Void
-    let onPublish: () -> Void
-    let onToggleKeep: () -> Void
-    let onReveal: () -> Void
-    let onDelete: () -> Void
+    /// Each nil leaves its control out: a peer's rail offers only some.
+    let onPublish: (() -> Void)?
+    var onToggleKeep: (() -> Void)? = nil
+    var onReveal: (() -> Void)? = nil
+    var onDelete: (() -> Void)? = nil
     /// No Finder and no Trash: Delete deletes the file over SSH.
     let isOnMachine: Bool
     @State private var isConfirmingDelete = false
@@ -270,18 +271,20 @@ private struct ArtifactRailRowView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 8)
-            if case .unpublished = row.status {
+            if case .unpublished = row.status, let onPublish {
                 Button("Publish", action: onPublish)
                     .controlSize(.small)
                     .help("Publish \(row.title) as a new Version")
             }
-            actionMenu
+            if onToggleKeep != nil || onReveal != nil || onDelete != nil {
+                actionMenu
+            }
         }
         .artifactRailRowChrome(accent: isUnpublished ? "fg-faint" : "accent", help: row.path, onOpen: onOpen)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifact-row-\(row.path)")
         .confirmationDialog(confirmationTitle, isPresented: $isConfirmingDelete, titleVisibility: .visible) {
-            Button(deleteButtonTitle, role: .destructive, action: onDelete)
+            Button(deleteButtonTitle, role: .destructive) { onDelete?() }
             Button("Cancel", role: .cancel) {}
         } message: {
             if let deleteMessage {
@@ -341,14 +344,16 @@ private struct ArtifactRailRowView: View {
 
     private var actionMenu: some View {
         ArtifactRailRowMenu(title: row.title) {
-            if !isUnpublished {
+            if !isUnpublished, let onToggleKeep {
                 Button(row.isKept ? "Remove from Kept" : "Keep", action: onToggleKeep)
             }
-            if !fileMissing && !isOnMachine {
+            if !fileMissing && !isOnMachine, let onReveal {
                 Button("Reveal in Finder", action: onReveal)
             }
-            Divider()
-            Button("Delete…", role: .destructive) { isConfirmingDelete = true }
+            if onDelete != nil {
+                Divider()
+                Button("Delete…", role: .destructive) { isConfirmingDelete = true }
+            }
         }
     }
 }
@@ -475,5 +480,102 @@ private struct ArtifactRailRowChrome: ViewModifier {
 private extension View {
     func artifactRailRowChrome(accent: String, help: String, onOpen: @escaping () -> Void) -> some View {
         modifier(ArtifactRailRowChrome(accent: accent, help: help, onOpen: onOpen))
+    }
+}
+
+/// A peer worktree's Artifacts tab: its published artifacts and the files in
+/// its folder not published yet, as its host lists them. A row opens its file
+/// in the center; an unpublished one can be published on the host.
+struct NativePeerArtifactsView: View {
+    let load: @MainActor () async -> Result<HostArtifactRail, NativePeerReviewGitClientError>
+    /// The error message to show, nil once published.
+    let publish: @MainActor (_ path: String) async -> String?
+    let onOpen: (_ worktreePath: String) -> Void
+    /// Bumped by the pane's poll and Refresh: the host lists the folder again.
+    var refreshGeneration = 0
+
+    @State private var rail: HostArtifactRail?
+    @State private var loadError: String?
+    @State private var publishGeneration = 0
+    @State private var failure: String?
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        Group {
+            if let rail {
+                if rail.published.isEmpty && rail.unpublished.isEmpty {
+                    ContentUnavailableView(
+                        "No artifacts yet", systemImage: "doc.richtext",
+                        description: Text("Files an agent writes to .alas/artifacts show up here."))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    list(rail)
+                }
+            } else if let loadError {
+                NativePeerRailMessage(text: loadError)
+            } else {
+                RightPaneLoadingSkeletonView(activeTab: .artifacts)
+            }
+        }
+        .task(id: [refreshGeneration, publishGeneration]) {
+            switch await load() {
+            case .success(let loaded):
+                rail = loaded
+                loadError = nil
+            case .failure(let error):
+                // A failed refresh keeps the lists read before.
+                if rail == nil { loadError = error.message }
+            }
+        }
+        .alert(
+            "Artifact action failed",
+            isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(failure ?? "")
+        }
+    }
+
+    private func list(_ rail: HostArtifactRail) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if !rail.published.isEmpty {
+                    RunScopeHeader(title: "Published", count: rail.published.count)
+                    ForEach(rail.published) { row(for: $0, in: rail).id("published:\($0.path)") }
+                }
+                if !rail.unpublished.isEmpty {
+                    RunScopeHeader(title: "Unpublished", count: rail.unpublished.count)
+                    ForEach(rail.unpublished) { row(for: $0, in: rail).id("unpublished:\($0.path)") }
+                }
+                if rail.isTruncated {
+                    Text("Showing the \(ArtifactFolderScan.limit) most recently changed files.")
+                        .font(scale.metaFont)
+                        .foregroundStyle(theme.color("fg-faint"))
+                        .padding(.horizontal, scale.space[3])
+                        .padding(.vertical, scale.space[2])
+                }
+            }
+        }
+    }
+
+    private func row(for row: ArtifactRailRow, in rail: HostArtifactRail) -> some View {
+        ArtifactRailRowView(
+            row: row,
+            versionCount: 0,
+            onOpen: {
+                // A published artifact whose file is gone has nothing to open here.
+                if case .published(_, _, _, true) = row.status { return }
+                onOpen("\(rail.folder)/\(row.path)")
+            },
+            onPublish: {
+                Task { @MainActor in
+                    if let message = await publish(row.path) { failure = message }
+                    publishGeneration += 1
+                }
+            },
+            isOnMachine: false
+        )
     }
 }

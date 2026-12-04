@@ -294,26 +294,6 @@ enum ReviewDraftCommentRowSegmentation {
         return anchor
     }
 
-    static func sourceIndexedAnchor(
-        _ anchor: DiffReviewLineAnchor,
-        in rows: [DiffDisplayRow]
-    ) -> DiffReviewLineAnchor {
-        let rowIndex = sourceRowIndex(for: anchor.rowIndex, side: anchor.side, in: rows) ?? anchor.rowIndex
-        let endRowIndex = sourceRowIndex(for: anchor.endRowIndex, side: anchor.side, in: rows) ?? anchor.endRowIndex
-        guard rowIndex != anchor.rowIndex || endRowIndex != anchor.endRowIndex else { return anchor }
-
-        return DiffReviewLineAnchor(
-            path: anchor.path,
-            side: anchor.side,
-            line: anchor.line,
-            endLine: anchor.endLine,
-            rowIndex: rowIndex,
-            endRowIndex: endRowIndex,
-            selectedLines: anchor.selectedLines,
-            selectedText: anchor.selectedText
-        )
-    }
-
     private static func pendingRowKey(
         for anchor: DiffReviewLineAnchor,
         in group: DiffDisplayGroup
@@ -343,23 +323,6 @@ enum ReviewDraftCommentRowSegmentation {
         row.old?.anchor.rowIndex == rowIndex
             || row.new?.anchor.rowIndex == rowIndex
             || row.collapsedRows.contains { rowContainsDisplayRowIndex(rowIndex, row: $0) }
-    }
-
-    private static func sourceRowIndex(
-        for localRowIndex: Int,
-        side: DiffReviewInlineFeedbackSide,
-        in rows: [DiffDisplayRow]
-    ) -> Int? {
-        guard rows.indices.contains(localRowIndex) else { return nil }
-        let row = rows[localRowIndex]
-        switch side {
-        case .old:
-            return row.old?.anchor.rowIndex ?? row.new?.anchor.rowIndex
-        case .new:
-            return row.new?.anchor.rowIndex ?? row.old?.anchor.rowIndex
-        case .unknown:
-            return row.old?.anchor.rowIndex ?? row.new?.anchor.rowIndex
-        }
     }
 
     private static func selectedLineRange(
