@@ -47,6 +47,19 @@ private typealias F = ShepherdFixtures
         }
     }
 
+    @Test("a fix on another branch stays there for review before push", arguments: [
+        (false, "When the fix is pushed, switch back to next-slice."),
+        (true, "Stay on fix-login when you are done: Alas reviews and pushes what is checked out."),
+    ])
+    func switchSection(reviewBeforePush: Bool, ending: String) {
+        let request = F.request(checks: [F.failing])
+        let prompt = ShepherdPromptBuilder.fixPrompt(
+            request: request, fix: ShepherdPolicy.problems(in: request, handled: []), logs: [], rules: .none,
+            reviewBeforePush: reviewBeforePush, checkedOutBranch: "next-slice"
+        ).text
+        #expect(prompt.contains("Run `git switch fix-login` before changing anything, and make the fix there. \(ending)"))
+    }
+
     @Test("fix prompt labels cancelled checks and suggests a rerun")
     func cancelledLabel() {
         let request = F.request(checks: [F.failing, F.check("train", .cancel)])
