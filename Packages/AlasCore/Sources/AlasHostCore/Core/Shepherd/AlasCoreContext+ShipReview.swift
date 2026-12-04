@@ -165,7 +165,9 @@ extension AlasCoreContext {
         guard let shepherd = reviewShepherd.effects?.worktreeContext(worktreeID),
               let resolved = projectAndWorktree(withWorktreeId: worktreeID)
         else { return nil }
-        let bound = reviewShepherd.record(forWorktree: worktreeID).flatMap { $0.phase.isTerminal ? nil : $0 }
+        // The review is of the checked-out branch, so it diffs against that
+        // branch's request, not another the worktree also ships.
+        let bound = reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: resolved.worktree.branch)
         let kind = bound?.remote.kind ?? reviewLoops[worktreeID]?.snapshot?.remote?.kind
         return ShipReviewer.Context(
             worktreePath: shepherd.path,
