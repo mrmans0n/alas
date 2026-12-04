@@ -3067,9 +3067,9 @@ public final class ACPSessionRunner {
             providerTitleRevision += 1
             clearSessionInfoTitle()
         case .value(let rawTitle):
-            guard !rawTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            guard let title = PromptProse.agentTitle(rawTitle) else { return }
             providerTitleRevision += 1
-            applySessionInfoTitleValue(rawTitle)
+            applySessionInfoTitleValue(title)
         }
     }
 

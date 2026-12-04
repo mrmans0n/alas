@@ -452,7 +452,9 @@ struct NativePeerRightPaneView: View {
                         url, serverId: runTarget.serverId, runID: runID,
                         hostName: client.selectedWorktreePeer?.name ?? runTarget.serverId, from: asking
                     )
-                }
+                },
+                // As locally, Edit opens the script's file, here the host's, editable.
+                editScript: client.hostFileTarget == nil ? nil : { client.openDocumentTab(.file(path: $0)) }
             )
         } else if !client.canReadWorkspace {
             // Changes and files are served per session, or per worktree by a

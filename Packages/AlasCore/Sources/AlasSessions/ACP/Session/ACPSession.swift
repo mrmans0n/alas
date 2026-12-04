@@ -4677,8 +4677,7 @@ public final class ACPSession: ChangeTracking, Identifiable {
                 titleSource = .placeholder
             }
         case .value(let rawTitle):
-            let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, titleSource != .manual {
+            if let trimmed = PromptProse.agentTitle(rawTitle), titleSource != .manual {
                 title = trimmed
                 titleSource = .provider
             }
