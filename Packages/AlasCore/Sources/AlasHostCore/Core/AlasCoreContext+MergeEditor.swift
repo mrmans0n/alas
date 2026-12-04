@@ -6,6 +6,7 @@ import AlasPlatform
 /// host, as the local editor reads and resolves it.
 extension AlasCoreContext {
     nonisolated static let mergeEditorRemoteRefusal = "The host does not merge files of remote projects."
+    nonisolated static let mergeEditorSymlinkRefusal = "A symbolic link can't be merged here. Use ours or Use theirs in the Conflicts list."
 
     /// `path`'s three sides and merged text; nil once it is no longer conflicted.
     /// Only a worktree on this machine: the editor reads and writes its files here.
@@ -14,6 +15,11 @@ extension AlasCoreContext {
             throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
         }
         try await Self.refuseOutside([path], of: worktree.path)
+        // The merged buffer is read through the file: a symlink would hand over wherever it points.
+        var status = stat()
+        if lstat(worktree.path.appendingPathComponent(path).path, &status) == 0, status.st_mode & S_IFMT == S_IFLNK {
+            throw HostError.invalidRequest(reason: Self.mergeEditorSymlinkRefusal)
+        }
         do {
             return try await GitService().conflictedFile(worktreePath: worktree.path, relativePath: path)
         } catch ConflictedFileError.notConflicted {
@@ -39,7 +45,10 @@ extension AlasCoreContext {
             }
         }
         do {
-            try await GitService().markResolved(worktreePath: worktree.path, relativePath: path)
+            // A literal pathspec, as the host's other conflict changes stage: `[x].txt` must not stage `x.txt`.
+            try await Process.$gitLiteralPathspecs.withValue(true) {
+                try await GitService().markResolved(worktreePath: worktree.path, relativePath: path)
+            }
         } catch {
             throw HostError.failed(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }

@@ -2959,6 +2959,41 @@ struct HostProtocolServerTests {
         }
     }
 
+    /// The merge editor refuses a conflicted symlink, which would read wherever it points, and stages
+    /// only the file it resolves, whatever its name holds.
+    @Test func theMergeEditorReadsNoSymlinkAndStagesOnlyItsFile() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws -> String {
+            try await Process.git(arguments, cwd: repo).stdout
+        }
+        let file = repo.appendingPathComponent("[x].txt"), link = repo.appendingPathComponent("link")
+        func commit(_ text: String, linkTo target: String, _ message: String) async throws {
+            try Data(text.utf8).write(to: file)
+            try? FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: target)
+            _ = try await git("add", "--", "[x].txt", "link")
+            _ = try await git("commit", "-q", "-m", message)
+        }
+        try Data("x\n".utf8).write(to: repo.appendingPathComponent("x.txt"))
+        _ = try await git("add", "x.txt")
+        try await commit("base\n", linkTo: "a", "Base")
+        _ = try await git("checkout", "-q", "-b", "other")
+        try await commit("theirs\n", linkTo: "/etc/hosts", "Other")
+        _ = try await git("checkout", "-q", "-")
+        try await commit("ours\n", linkTo: "b", "Ours")
+        _ = try await git("merge", "-q", "other")
+        try Data("edited\n".utf8).write(to: repo.appendingPathComponent("x.txt"))
+
+        #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "link"))
+            == .failure(error: .invalidRequest(reason: AlasCoreContext.mergeEditorSymlinkRefusal)))
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "[x].txt", content: "mine\n")) == .done)
+        let staged = try await git("diff", "--cached", "--name-only")
+        #expect(staged.contains("[x].txt"))
+        #expect(!staged.split(separator: "\n").contains("x.txt"))
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {
