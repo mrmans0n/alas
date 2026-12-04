@@ -2860,6 +2860,37 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// A peer's Retry Create creates a failed worktree again from the base it failed with; a worktree
+    /// whose creation did not fail is refused.
+    @Test func aPeerRetriesAFailedWorktreeCreation() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, _) = try await fixture.mainWorktree()
+        let destination = repo.deletingLastPathComponent().appendingPathComponent("retry")
+
+        let first = try await fixture.request(
+            .createWorktree(projectID: fixture.projectID, base: "later", branch: "feature", destination: destination.path)
+        )
+        guard case .failure = first else {
+            Issue.record("expected the creation from a missing base to fail: \(first)")
+            return
+        }
+        _ = try await Process.git(["branch", "later"], cwd: repo)
+        // As a peer names it: by the path the host lists the failed row at.
+        let failed = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first { $0.branch == "feature" })
+        let ref = WorktreeRef(projectID: fixture.projectID, path: failed.path.path)
+
+        let retried = try await fixture.request(.retryCreateWorktree(worktree: ref))
+        guard case .worktree(let created) = retried else {
+            Issue.record("expected the retry to create the worktree: \(retried)")
+            return
+        }
+        #expect(created.branch == "feature")
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".git").path))
+        #expect(try await fixture.request(.retryCreateWorktree(worktree: ref))
+            == .failure(error: .invalidRequest(reason: "This worktree's creation did not fail.")))
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {
