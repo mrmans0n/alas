@@ -42,6 +42,11 @@ extension AlasCoreContext {
         guard let snapshot = loop.snapshot, let remote = snapshot.remote else {
             throw HostError.failed(message: "Review state is still loading.")
         }
+        // The snapshot's HEAD was read before the provider refresh, which can
+        // take a while; the branch is read from git once more, as Merge does.
+        guard (try? await AlasPlatform.GitService().revParseHEAD(worktreePath: worktree.path)) == headSHA else {
+            throw HostError.failed(message: Self.reviewDraftMoved)
+        }
         let url: URL
         do {
             url = try await loop.createReviewRequest(snapshot: snapshot, title: title, body: body, isDraft: isDraft)
