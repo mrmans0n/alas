@@ -419,7 +419,12 @@ extension AlasCoreContext {
         let shepherd = bound
             .flatMap { reviewShepherd.records[$0.id] }
             .map { PRStatusWire.Shepherd(record: $0, rules: rules, reviewBeforePush: reviewBeforePush) }
-        return PRStatusWire(pullRequest: pullRequest, shepherd: shepherd, review: nil)
+        var status = PRStatusWire(pullRequest: pullRequest, shepherd: shepherd, review: nil)
+        status.otherShips = reviewShepherd.records(forSession: sessionID)
+            .filter { $0.id.worktreeID == worktreeID && !$0.phase.isTerminal && $0.id != bound?.id }
+            .sorted { $0.id.requestNumber < $1.id.requestNumber }
+            .map { PRStatusWire.OtherShip(record: $0, status: reviewShepherd.presentation(of: $0).phaseLine) }
+        return status
     }
 
     private func prShepherdTarget(

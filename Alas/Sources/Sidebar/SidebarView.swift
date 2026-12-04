@@ -496,7 +496,9 @@ struct SidebarView: View {
                 vms[guest] = sidebarVMStatus(worktreeID: wt.id, guest: guest)
             }
         }
-        let pr = state.reviewShepherd.record(forWorktree: wt.id)
+        // The request that needs the user soonest leads; a finished one says nothing.
+        let lead = state.reviewShepherd.leadRecord(forWorktree: wt.id)
+        let pr = lead?.record ?? state.reviewShepherd.record(forWorktree: wt.id)
         let stack = state.stackShepherd.activeRecord(forWorktree: wt.id)
         return WorktreeRowPresentation.liveActivity(
             hasMachineBadge: false,
@@ -504,6 +506,7 @@ struct SidebarView: View {
             devices: ownedDevices(worktreeID: wt.id),
             ship: state.core.stackShipActivity[wt.id],
             pr: pr,
+            morePRs: lead?.others ?? 0,
             stack: stack,
             seen: shepherdObservations(pr: pr, stack: stack)
         )

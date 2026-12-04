@@ -231,7 +231,8 @@ extension WorktreeRowPresentation {
     // MARK: Shepherd
 
     struct ShepherdNote: Equatable {
-        /// "#2041", or "4 PRs" for a stack.
+        /// "#2041", "#2041 +2" with two more requests shipping from the
+        /// worktree, or "4 PRs" for a stack.
         let number: String
         let note: String?
         /// Needs the user: leads line 2 like conflicts do.
@@ -253,9 +254,11 @@ extension WorktreeRowPresentation {
     }
 
     /// A stack shepherd wins over a single PR's. Finished and idle shepherds
-    /// say nothing.
+    /// say nothing. `pr` is the worktree's request that needs the user
+    /// soonest, and `morePRs` how many others it ships.
     nonisolated static func shepherdNote(
         pr: ShepherdRecord?,
+        morePRs: Int = 0,
         stack: StackShepherdRecord?,
         seen: ShepherdObservations = ShepherdObservations()
     ) -> ShepherdNote? {
@@ -279,9 +282,11 @@ extension WorktreeRowPresentation {
             record: pr, request: seen.prRequest, mergeGatePasses: seen.prGatePasses
         )
         guard let (note, isLoud) = shepherdWording(presentation.badge, loud: "needs you") else { return nil }
+        let number = presentation.number ?? ""
         return ShepherdNote(
-            number: presentation.number ?? "", note: note, isLoud: isLoud,
-            tooltip: presentation.tooltip, sessionID: pr.sessionID, replacesStackChip: false
+            number: morePRs > 0 ? "\(number) +\(morePRs)" : number, note: note, isLoud: isLoud,
+            tooltip: morePRs > 0 ? "\(presentation.tooltip) · \(morePRs) more shipping" : presentation.tooltip,
+            sessionID: pr.sessionID, replacesStackChip: false
         )
     }
 
@@ -349,6 +354,7 @@ extension WorktreeRowPresentation {
         devices: [OwnedDevice],
         ship: StackShipActivity?,
         pr: ShepherdRecord?,
+        morePRs: Int = 0,
         stack: StackShepherdRecord?,
         seen: ShepherdObservations = ShepherdObservations()
     ) -> LiveActivity {
@@ -356,7 +362,7 @@ extension WorktreeRowPresentation {
         return LiveActivity(
             glyphs: resourceGlyphs(vms: vms, devices: devices),
             ship: shipLine(ship),
-            shepherd: shepherdNote(pr: pr, stack: stack, seen: seen)
+            shepherd: shepherdNote(pr: pr, morePRs: morePRs, stack: stack, seen: seen)
         )
     }
 }

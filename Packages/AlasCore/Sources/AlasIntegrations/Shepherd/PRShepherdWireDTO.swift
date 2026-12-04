@@ -292,13 +292,35 @@ public struct PRStatusWire: Encodable, Equatable, Sendable {
         public var reviewBeforePush: Bool
     }
 
+    /// Another request the session ships from the worktree, on a branch
+    /// other than the one `pull_request` is for.
+    public struct OtherShip: Encodable, Equatable, Sendable {
+        public var number: Int
+        public var url: String
+        public var branch: String
+        /// As `Shepherd.phase`.
+        public var phase: String
+        /// The toolbar's line for it: "checks running", "needs attention: …".
+        public var status: String
+
+        public init(record: ShepherdRecord, status: String) {
+            number = record.id.requestNumber
+            url = record.remote.reviewRequestURL(number: record.id.requestNumber).absoluteString
+            branch = record.branch
+            phase = Shepherd.wireName(record.phase)
+            self.status = status
+        }
+    }
+
     public var pullRequest: PullRequest?
     public var shepherd: Shepherd?
     /// Nil when review before push is off for the session.
     public var review: ShipReviewWire?
+    /// Left out of the JSON when the session ships nothing else.
+    public var otherShips: [OtherShip] = []
 
     public enum CodingKeys: String, CodingKey {
-        case pullRequest, shepherd, review
+        case pullRequest, shepherd, review, otherShips
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -306,6 +328,7 @@ public struct PRStatusWire: Encodable, Equatable, Sendable {
         try container.encode(pullRequest, forKey: .pullRequest)
         try container.encode(shepherd, forKey: .shepherd)
         try container.encode(review, forKey: .review)
+        if !otherShips.isEmpty { try container.encode(otherShips, forKey: .otherShips) }
     }
 }
 
