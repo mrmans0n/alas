@@ -12,7 +12,7 @@
   <link rel="icon" href="/icon-32.png" sizes="32x32" type="image/png" />
   <link rel="apple-touch-icon" href="/icon-180.png" />
   <title>Alas</title>
-  <link rel="stylesheet" href="/style.css?v=102" />
+  <link rel="stylesheet" href="/style.css?v=103" />
 </head>
 <body>
   <div id="side-head" class="desk-only">
@@ -104,6 +104,7 @@
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 4L5 8.5a2.5 2.5 0 003.5 3.5l4.5-4.5a4 4 0 00-5.7-5.7L3 6.6"/></svg>
               </button>
               <textarea id="prompt" rows="1" placeholder="Message…"></textarea>
+              <span id="composer-chips" class="desk-only"></span>
               <button id="usage" class="hidden" type="button" aria-label="Token usage"></button>
               <button id="config" type="button" aria-label="Configure session">
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M14.5 8h-2M3.5 8h-2M12.6 3.4l-1.4 1.4M4.8 11.2l-1.4 1.4M12.6 12.6l-1.4-1.4M4.8 4.8L3.4 3.4"/></svg>
@@ -138,7 +139,7 @@
         <span id="changes-summary"></span>
         <button id="changes-refresh" type="button" aria-label="Refresh changes">↻</button>
       </div>
-      <div id="git-bar" class="hidden"><div id="git-actions"></div><div id="git-commit" class="hidden"></div></div>
+      <div id="git-bar" class="hidden"><h2 id="prepare-title" class="desk-only">Prepare</h2><div id="git-actions"></div><div id="git-commit" class="hidden"></div></div>
       <div id="pr-card" class="hidden"><div id="pr-main"></div><div id="pr-review" class="hidden"></div></div>
       <div id="review-bar" class="hidden"></div>
       <p id="changes-error" class="sheet-error hidden" role="alert"></p>
@@ -419,7 +420,7 @@
   <script src="/artifacts.js?v=1"></script>
   <script src="/peer-console.js?v=1"></script>
   <script src="/terminals.js?v=10"></script>
-  <script src="/app.js?v=203"></script>
+  <script src="/app.js?v=204"></script>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

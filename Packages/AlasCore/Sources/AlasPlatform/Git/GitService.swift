@@ -1070,16 +1070,14 @@ extension GitService {
                     excludedSourcePaths: excludedSources
                 )
             }
-            let lazyDirectories = path.isEmpty ? directories : directories.subtracting([path])
-            let built = FileTreeBuilder.build(
+            return Self.remoteChildNodes(
+                of: path,
                 paths: paths,
+                directories: directories,
                 badges: badges,
                 visibility: visibility,
-                directories: directories,
-                lazyDirectories: lazyDirectories,
                 submodules: (try? await submodulePaths(worktreePath: worktreePath)) ?? []
             )
-            return path.isEmpty ? built : findFileTreeNode(path: path, in: built)?.children ?? []
         }
         let directory = worktreePath.appendingPathComponent(path)
         let urls = try FileManager.default.contentsOfDirectory(
@@ -1135,6 +1133,33 @@ extension GitService {
             submodules: submodules
         )
         guard !path.isEmpty else { return built }
+        return Self.findFileTreeNode(path: path, in: built)?.children ?? []
+    }
+
+    /// One level of the remote Files tree: builds `paths` and returns the
+    /// children of `path`, with every directory below it left lazy. `path`
+    /// and its ancestors must stay eager: a lazy ancestor drops its subtree,
+    /// so a nested folder would come back empty and never expand.
+    public static func remoteChildNodes(
+        of path: String,
+        paths: [String],
+        directories: Set<String>,
+        badges: [String: String],
+        visibility: [String: FileVisibility],
+        submodules: Set<String>
+    ) -> [FileTreeNode] {
+        let lazyDirectories = path.isEmpty
+            ? directories
+            : directories.filter { $0 != path && !path.hasPrefix($0 + "/") }
+        let built = FileTreeBuilder.build(
+            paths: paths,
+            badges: badges,
+            visibility: visibility,
+            directories: directories,
+            lazyDirectories: lazyDirectories,
+            submodules: submodules
+        )
+        guard !path.isEmpty else { return built }
         return findFileTreeNode(path: path, in: built)?.children ?? []
     }
 
@@ -1156,10 +1181,10 @@ extension GitService {
         let directories = Set(entries.filter(\.isDirectory).map { prefix + $0.name })
         let built = FileTreeBuilder.build(
             paths: paths, badges: [:], directories: directories, lazyDirectories: directories)
-        return path.isEmpty ? built : findFileTreeNode(path: path, in: built)?.children ?? []
+        return path.isEmpty ? built : Self.findFileTreeNode(path: path, in: built)?.children ?? []
     }
 
-    private func findFileTreeNode(path: String, in nodes: [FileTreeNode]) -> FileTreeNode? {
+    private static func findFileTreeNode(path: String, in nodes: [FileTreeNode]) -> FileTreeNode? {
         for node in nodes {
             if node.path == path {
                 return node

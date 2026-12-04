@@ -2101,6 +2101,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `olderCommits`, the Commits section's "Load older"
     /// pages, and date their change list's commits.
     public static let worktreesHistoryV1 = "host.worktrees.history.v1"
+    /// Hosts that serve the Create PR editor (`reviewRequestDraft`,
+    /// `createReviewRequest`), through their own code host login.
+    public static let worktreesReviewCreateV1 = "host.worktrees.reviewCreate.v1"
     /// Hosts that serve the review drawer's Merge and "Rerun failed checks"
     /// (`mergeReviewRequest`, `rerunFailedChecks`), through their own code host login.
     public static let worktreesReviewActionsV1 = "host.worktrees.reviewActions.v1"
@@ -2155,6 +2158,9 @@ public enum HostProtocolCapability: Sendable {
     public static let shepherdsTogglesV1 = "host.shepherds.toggles.v1"
     /// Hosts that serve `setProjectGGMode` and list each project's `ggMode`.
     public static let projectsGGModeV1 = "host.projects.ggMode.v1"
+    /// Hosts that serve `setWorktreeGGMode` and list each project's
+    /// `ggWorktreeModes`: only a headless host.
+    public static let worktreesGGModeV1 = "host.worktrees.ggMode.v1"
     /// Hosts that serve `ggStack`.
     public static let worktreesGGStackV1 = "host.worktrees.ggStack.v1"
     /// Hosts that serve `ggStackAction`.

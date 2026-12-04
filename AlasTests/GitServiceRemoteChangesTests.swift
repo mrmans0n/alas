@@ -928,6 +928,25 @@ struct GitServiceRemoteChangesTests {
         #expect(result)
     }
 
+    /// Expanding a nested folder on an SSH worktree must list its children:
+    /// its ancestors stay eager while directories below it stay lazy.
+    @Test func remoteChildNodesListsANestedFolderOneLevelDeep() {
+        let paths = ["src/app/main.swift", "src/app/views/row.swift", "src/lib.swift", "README.md"]
+        let directories: Set<String> = ["src", "src/app", "src/app/views"]
+
+        let children = GitService.remoteChildNodes(
+            of: "src/app",
+            paths: paths,
+            directories: directories,
+            badges: [:],
+            visibility: [:],
+            submodules: []
+        )
+
+        #expect(children.map(\.path) == ["src/app/views", "src/app/main.swift"])
+        #expect(children.first?.childrenState == .notLoaded)
+    }
+
     @Test func shouldClassifyRemotelyDiscoveredEntry_skipsOnlyForADirectDescendantNotAPrefixCollision() {
         // ".vscode-extra/tracked.txt" is NOT a descendant of ".vscode" (no
         // "/" boundary), so this must not false-positive via a naive

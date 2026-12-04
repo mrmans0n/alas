@@ -415,6 +415,26 @@ public final class AlasCoreContext {
         projects.setGGMode(projectId: id, mode: mode)
     }
 
+    /// Sets and saves `worktree`'s gg mode. Saved before it is set, so a
+    /// failed save changes nothing.
+    public func setWorktreeGGMode(of worktree: Worktree, mode: GGWorktreeMode) throws {
+        guard let project = projects.projects.first(where: { $0.id == worktree.projectId }) else {
+            throw HostError.notFound(what: "project \(worktree.projectId)")
+        }
+        // As its row's menu: a folder's or an SSH project's worktrees are never stacks.
+        guard project.host == nil, !project.isFolder else {
+            throw HostError.invalidRequest(reason: "This worktree can't be a gg stack.")
+        }
+        try store.write(ProjectsFile(projects: projects.projects.map {
+            var project = $0
+            if project.id == worktree.projectId {
+                project.ggWorktreeModes[worktree.id] = mode == .inherit ? nil : mode
+            }
+            return project
+        }), to: projectsFile)
+        projects.setGGWorktreeMode(projectId: worktree.projectId, worktreeId: worktree.id, mode: mode)
+    }
+
     /// Lists every project's worktrees from what `projects.json` cached, then
     /// reads them from git and saves what changed, as the app does at launch.
     /// A host that serves starts with this; until then its projects have none.

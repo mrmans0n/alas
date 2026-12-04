@@ -38,7 +38,11 @@ struct PluginManifestTests {
         (#"{"id":"io.x.h","name":" ","version":"1","api":4,"entry":"p.js"}"#, .missingField("name")),
         (#"{"id":"io.x.h","name":"H","version":"\n\t ","api":4,"entry":"p.js"}"#, .missingField("version")),
         (#"{"id":"Hello","name":"H","version":"1","api":4,"entry":"p.js"}"#, .invalidID("Hello")),
-        (manifest(api: 20), .unsupportedAPI(20)),
+        (manifest(api: 21), .unsupportedAPI(21)),
+        (manifest(api: 19, #","requires":{"noProject":true}"#), .needsNewerAPI(#""requires.noProject""#, api: 20)),
+        (manifest(api: 20, #","requires":{"noProject":"yes"}"#), .malformed),
+        (manifest(api: 19, #","noProject":true"#), .needsNewerAPI(#""noProject""#, api: 20)),
+        (manifest(api: 20, #","noProject":"yes""#), .malformed),
         (manifest(api: 16, #","requires":{"codeHost":"github"}"#), .needsNewerAPI(#""requires""#, api: 17)),
         (manifest(api: 17, #","requires":{"codeHost":"bitbucket"}"#), .invalidRequires(#"unknown codeHost "bitbucket"; use "github" or "gitlab""#)),
         (manifest(api: 17, #","requires":{"codeHots":"github"}"#), .invalidRequires(#"unknown key "codeHots""#)),
@@ -286,8 +290,8 @@ struct PluginManifestTests {
     }
 
     @Test(arguments: [
-        (2, "built for plugin API 2, the WebAssembly runtime, which Alas no longer supports; rebuild it for API 19"),
-        (20, "requires plugin API 20; this Alas supports up to 19"),
+        (2, "built for plugin API 2, the WebAssembly runtime, which Alas no longer supports; rebuild it for API 20"),
+        (21, "requires plugin API 21; this Alas supports up to 20"),
     ])
     func unsupportedAPIMessageSaysWhatToDo(api: Int, message: String) {
         #expect(PluginManifestError.unsupportedAPI(api).description == message)
