@@ -334,6 +334,11 @@ final class NativePeerHosts {
         supports(serverId, HostProtocolCapability.filesIgnoredV1)
     }
 
+    /// Whether `serverId` pages a worktree's older commits.
+    func servesCommitHistory(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesHistoryV1)
+    }
+
     /// Whether `serverId` compares changes against a base branch a peer names.
     func servesComparisonBase(serverId: String) -> Bool {
         supports(serverId, HostProtocolCapability.changesBaseV1)
@@ -570,6 +575,20 @@ final class NativePeerHosts {
     /// Whether `serverId` searches its worktrees' files for the search dialog.
     func servesSearch(serverId: String) -> Bool {
         canRead(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesSearchV1)
+    }
+
+    /// Up to `count` of `worktree`'s commits before `before`, newest first, and with `comparisonRef`
+    /// how many of them, first, are still ahead of it. Nil for a refusal or no answer.
+    func olderCommits(
+        before: String, count: Int, comparisonRef: String? = nil, skip: Int? = nil,
+        in worktree: PeerHostWorktree, serverId: String
+    ) async -> (commits: [CommitInfo], aheadCount: Int)? {
+        guard servesCommitHistory(serverId: serverId), let channel = channels.channel(for: serverId),
+              case .commits(let commits, let aheadCount) = await channel.request(
+                  .olderCommits(
+                      worktree: Self.ref(worktree), before: before, count: count, comparisonRef: comparisonRef, skip: skip))
+        else { return nil }
+        return (commits, aheadCount ?? 0)
     }
 
     /// `worktree`'s files best matching `query`, ranked by the host. Nil for a refusal or no answer.

@@ -485,7 +485,8 @@ struct NativePeerRightPaneView: View {
                     reviews: gitTarget.flatMap { target in
                         reviewsKey != nil && !reviews.isEmpty ? AnyView(reviewsSection(target)) : nil
                     },
-                    commitsAccessory: commitsAccessory
+                    commitsAccessory: commitsAccessory,
+                    olderCommits: client.olderCommits
                 )
                 .id(client.selectedSessionId ?? client.selectedWorktree?.worktreeId)
                 .frame(maxHeight: .infinity, alignment: .top)

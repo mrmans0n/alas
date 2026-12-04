@@ -35,7 +35,7 @@ struct HostProtocolTests {
         func message(_ id: Int) throws -> OpaqueHostMessage {
             OpaqueHostMessage(json: try JSONEncoder().encode(HostServerMessage.response(id: id, result: .worktreeRead(reply: list))))
         }
-        guard case .success(.changeList(let sessionId, _, _, let files, _, _, _, _, _, _, _))? = RemoteWorktreeRead.reply(to: 4, in: try message(4)) else {
+        guard case .success(.changeList(let sessionId, _, _, let files, _, _, _, _, _, _, _, _))? = RemoteWorktreeRead.reply(to: 4, in: try message(4)) else {
             Issue.record("expected a changeList")
             return
         }
@@ -373,7 +373,7 @@ struct HostProtocolTests {
         }
         let data = try JSONEncoder().encode(changeList(op))
         #expect(try JSONDecoder().decode(RemoteServerMessage.self, from: data) == changeList(op))
-        guard case .changeList(_, _, _, _, _, _, _, _, _, _, let scoped) = changeList(op).replacingSessionId("b") else {
+        guard case .changeList(_, _, _, _, _, _, _, _, _, _, let scoped, _) = changeList(op).replacingSessionId("b") else {
             Issue.record("expected a changeList")
             return
         }
