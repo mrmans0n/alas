@@ -14,9 +14,11 @@ extension AlasCoreContext {
         let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
         guard let snapshot = loop.snapshot else { throw HostError.failed(message: "Review state is still loading.") }
         let baseBranch = snapshot.local.baseBranch
-        let context = try await AlasPlatform.GitService().reviewRequestDraftContext(
-            worktreePath: worktree.path, baseRef: baseBranch
-        )
+        let git = AlasPlatform.GitService()
+        // The ref the drawer counted the commits ahead against, remote first,
+        // so a base with no local branch lists them too.
+        let baseRef = try await git.resolveBaseRef(worktreePath: worktree.path, baseBranch: baseBranch)?.baseRef ?? baseBranch
+        let context = try await git.reviewRequestDraftContext(worktreePath: worktree.path, baseRef: baseRef)
         return HostReviewRequestDraft(
             baseBranch: baseBranch, headSHA: context.headSHA, commitSubjects: context.commitSubjects,
             singleCommitBody: context.singleCommitBody, hasUncommittedChanges: context.hasUncommittedChanges

@@ -2860,6 +2860,28 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// The Create PR editor lists the branch's commits against the base the drawer counts them
+    /// against, which can exist only as its remote branch.
+    @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+        }
+        try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        try await git("checkout", "-q", "-b", "feature")
+        try await git("branch", "-D", "main")
+        try await git("commit", "-q", "--allow-empty", "-m", "Feature")
+
+        guard case .reviewRequestDraft(let draft) = try await fixture.request(.reviewRequestDraft(worktree: ref)) else {
+            Issue.record("expected the draft")
+            return
+        }
+        #expect(draft.commitSubjects == ["Feature"])
+    }
+
     /// The host opens the request a peer drafted only on the head it drafted on, and never a second one.
     @Test(arguments: [
         (existing: false, draftedHead: ShepherdFixtures.head, blocker: String?.none),
