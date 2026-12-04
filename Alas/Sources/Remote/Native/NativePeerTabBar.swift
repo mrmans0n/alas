@@ -51,7 +51,6 @@ struct NativePeerTabBar: View {
         return order.compactMap { tab in rows.first { $0.id == tab } }
     }
 
-
     var body: some View {
         let rows = rows
         let activeTab = client.activeCenterTab

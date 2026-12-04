@@ -182,8 +182,7 @@ public final class ACPSessionDiscoveryHandle {
         guard includeLinked || target?.worktreeId == worktreeId else { return nil }
         var local = try? await target?.persistence?.loadSession(agentId: agentId, remoteSessionId: info.sessionId)
         if let id = local?.id, removedLocalCopies[info.sessionId] == id { local = nil }
-        let remoteTitle = info.title?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayTitle = if let remoteTitle, !remoteTitle.isEmpty { remoteTitle } else { "Agent session" }
+        let displayTitle = info.title.flatMap(PromptProse.agentTitle) ?? "Agent session"
         return ACPDiscoveredSession(
             worktreeId: target?.worktreeId,
             agentId: agentId,
