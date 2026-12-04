@@ -1569,21 +1569,19 @@ final class AppState {
             confirmTitle: "Rename",
             errorTitle: "Rename File Failed"
         ), path != file.path, let source = client.selectedWorktree else { return }
-        // Nothing is typed into the old tab while the host moves the file: those edits would be left behind.
-        let buffer = client.hostFileBuffer(file)
-        do {
-            try buffer?.beginWorkspaceEditMutation()
-        } catch {
+        // Nothing is typed into the file while the host moves it, even after switching away and
+        // back: those edits would be left behind.
+        guard client.beginHostFileRename(file) else {
             showFileActionError(title: "Rename File Failed", message: "\(file.path) is busy. Try again once it has saved.")
             return
         }
-        guard buffer?.dirty != true else {
-            buffer?.endWorkspaceEditMutation()
+        guard client.hostFileBuffer(file)?.dirty != true else {
+            client.endHostFileRename(file)
             showFileActionError(title: "Rename File Failed", message: "Save \(file.path) before renaming it.")
             return
         }
         Task { @MainActor in
-            defer { buffer?.endWorkspaceEditMutation() }
+            defer { client.endHostFileRename(file) }
             if let message = await hosts.moveFile(file.path, to: path, in: file.worktree, serverId: file.serverId) {
                 showFileActionError(title: "Rename File Failed", message: message)
                 return

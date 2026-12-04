@@ -1161,6 +1161,24 @@ final class NativePeerSessions {
         hostFileBuffers[file]
     }
 
+    /// Host files Rename File is moving; each keeps its locked buffer until the move answers.
+    @ObservationIgnored private var renamingHostFiles: Set<NativePeerHostFile> = []
+
+    /// Locks `file`'s editor for a rename: typing stops and its buffer is kept,
+    /// so switching away and back can't open an editable copy. False when it can't lock now.
+    func beginHostFileRename(_ file: NativePeerHostFile) -> Bool {
+        if let buffer = hostFileBuffers[file] {
+            guard (try? buffer.beginWorkspaceEditMutation()) != nil else { return false }
+        }
+        renamingHostFiles.insert(file)
+        return true
+    }
+
+    func endHostFileRename(_ file: NativePeerHostFile) {
+        renamingHostFiles.remove(file)
+        hostFileBuffers[file]?.endWorkspaceEditMutation()
+    }
+
     /// Whether the open host file has edits not saved to the host.
     var openedHostFileIsDirty: Bool {
         openedHostFile.flatMap { hostFileBuffers[$0]?.dirty } == true
@@ -1192,7 +1210,8 @@ final class NativePeerSessions {
     /// Closes and forgets `file`'s buffer unless it is dirty.
     // ponytail: dirty host buffers live until the app quits (which asks about them), with no hot-exit.
     func releaseHostFileBuffer(_ file: NativePeerHostFile) {
-        guard let buffer = hostFileBuffers[file], !buffer.dirty else { return }
+        // A file being renamed keeps its locked buffer: a new one would take edits the rename leaves behind.
+        guard let buffer = hostFileBuffers[file], !buffer.dirty, !renamingHostFiles.contains(file) else { return }
         hostFileBuffers[file] = nil
         buffer.close(persistDirtySnapshot: false)
     }
