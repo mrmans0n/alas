@@ -322,6 +322,13 @@ public final class ReviewShepherd {
         return local.branchName == branch && local.upstreamBranchName == record.branch
     }
 
+    /// The live record, of any session, for the worktree's checked-out `branch`.
+    public func liveRecord(forWorktree worktreeID: String, checkedOut branch: String) -> ShepherdRecord? {
+        Self.preferred(records.values.filter {
+            $0.id.worktreeID == worktreeID && !$0.phase.isTerminal && isRequest($0, onCheckedOut: branch)
+        })
+    }
+
     public func record(forWorktree worktreeID: String) -> ShepherdRecord? {
         Self.preferred(records.values.filter { $0.id.worktreeID == worktreeID })
     }
@@ -679,15 +686,14 @@ public final class ReviewShepherd {
     /// Reads the worktree and, when it has another branch checked out, the
     /// record's branch from its own ref, so a session's other requests are
     /// still decided. That is skipped, and the record waits for its branch
-    /// to be checked out again, when the probe can't read a branch, the
-    /// local branch is gone, or review before push is on: a review reads
-    /// the checkout, so it can't cover a branch that isn't checked out.
+    /// to be checked out again, when the probe can't read a branch or the
+    /// local branch is gone.
     private func probe(_ record: ShepherdRecord, path: URL) async throws -> Probed {
         let probed = try await localProbe.probe(path, record.baseBranch)
         let checkout = probed.local
         let onBranch = checkout.branchName == record.branch || checkout.upstreamBranchName == record.branch
         var branch: ReviewLoopLocalState?
-        if !onBranch, effects?.reviewGate(record) == nil, let branchProbe = localProbe.branchProbe {
+        if !onBranch, let branchProbe = localProbe.branchProbe {
             branch = try await branchProbe(path, record.branch, record.baseBranch)
         }
         return Probed(
@@ -702,13 +708,31 @@ public final class ReviewShepherd {
 
     /// Whether a fix turn is out, or on its way, for another record in
     /// `id`'s worktree. Other sessions' count too: their fix turns switch the
-    /// same checkout.
-    private func hasOtherFix(besides id: ShepherdRecordID) -> Bool {
+    /// same checkout. With review before push a fix is not done when its
+    /// turn ends: Alas reviews and pushes what is checked out, so the
+    /// checkout stays put until the fix shows up on the request, and while a
+    /// review of the checked-out branch runs.
+    private func hasOtherFix(besides id: ShepherdRecordID, checkout: ShepherdCheckout) -> Bool {
         records.values.contains { other in
-            guard other.id != id, other.id.worktreeID == id.worktreeID else { return false }
-            if case .fixing = other.phase { return true }
-            return deliveringFix[other.id] != nil
+            guard other.id.worktreeID == id.worktreeID, !other.phase.isTerminal else { return false }
+            let gate = effects?.reviewGate(other)
+            if checkout != .onBranch, gate?.reviewing == true { return true }
+            guard other.id != id else { return false }
+            switch other.phase {
+            case .fixing: return true
+            case .awaitingPush where gate != nil: return true
+            default: return deliveringFix[other.id] != nil
+            }
         }
+    }
+
+    /// The review before push state `record` is decided with. A review is of
+    /// the checked-out branch, so one in flight says nothing about a record
+    /// on another branch; the heads that passed count for any.
+    private func reviewGate(_ record: ShepherdRecord, checkout: ShepherdCheckout) -> ShepherdReviewGate? {
+        guard var gate = effects?.reviewGate(record) else { return nil }
+        if checkout != .onBranch { gate.reviewing = false }
+        return gate
     }
 
     private func evaluate(_ id: ShepherdRecordID) async {
@@ -779,7 +803,7 @@ public final class ReviewShepherd {
         guard let current = records[id], current.sessionID == owner, !current.phase.isTerminal else { return }
         failureCounts[id] = nil
         snapshots[id] = observed
-        let reviewGate = effects.reviewGate(current)
+        let reviewGate = reviewGate(current, checkout: probed.checkout)
         let observation = ShepherdObservation(
             snapshot: observed,
             headReviewers: reviewers,
@@ -788,7 +812,7 @@ public final class ReviewShepherd {
             now: now(),
             reviewGate: reviewGate,
             checkout: probed.checkout,
-            worktreeHasOtherFix: hasOtherFix(besides: id)
+            worktreeHasOtherFix: hasOtherFix(besides: id, checkout: probed.checkout)
         )
         let decision = ShepherdPolicy.decide(current, observation)
         // A fix turn is noted once its delivery is known.
@@ -805,7 +829,9 @@ public final class ReviewShepherd {
             next.updatedAt = now()
             put(next)
         }
-        if let reviewGate, !reviewGate.reviewing, let request = observed.reviewRequest, request.state == .open,
+        // Only the checked-out branch's head can be reviewed.
+        if probed.checkout == .onBranch,
+           let reviewGate, !reviewGate.reviewing, let request = observed.reviewRequest, request.state == .open,
            let head = request.headSHA, !head.isEmpty, !reviewGate.passedSHAs.contains(head) {
             effects.unreviewedHead(current, head)
         }
@@ -1079,9 +1105,9 @@ public final class ReviewShepherd {
             session: session,
             rules: rules,
             now: now(),
-            reviewGate: effects.reviewGate(record),
+            reviewGate: reviewGate(record, checkout: fresh.checkout),
             checkout: fresh.checkout,
-            worktreeHasOtherFix: hasOtherFix(besides: id)
+            worktreeHasOtherFix: hasOtherFix(besides: id, checkout: fresh.checkout)
         )
         let decision = ShepherdPolicy.decide(record, observation)
         gatePasses[id] = ShepherdPolicy.mergeGatePasses(decision.record, observation)
