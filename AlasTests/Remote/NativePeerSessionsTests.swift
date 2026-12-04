@@ -624,6 +624,33 @@ struct NativePeerSessionsTests {
         #expect(client.selectedSessionId == "B:s")
     }
 
+    /// After a drag, a tab the host closes hands over to its neighbour in the dragged order, not the host's.
+    @Test func aClosedTabSelectsItsNeighbourInTheDraggedOrder() throws {
+        let links = FakeLinks()
+        links.online("B", name: "Mac B")
+        let client = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: links),
+            peers: { [.init(serverId: "B", name: "Mac B", state: "online")] }
+        )
+        client.start()
+        func list(_ open: [String]) -> RemoteServerMessage {
+            .sessionList(sessions: open.enumerated().map { index, id in
+                .init(id: id, title: id, agentId: "claude", status: "idle", canDrive: true,
+                      isActive: true, tabIndex: index, worktreeId: "w")
+            })
+        }
+        links.receive(list(["a", "b", "c"]), from: "B")
+        let worktree = try #require(client.snapshot.groups.first?.repos(ordering: .manual).first?.worktrees.first)
+        client.selectWorktree(NativePeerWorktreeSelection(serverId: "B", worktreeId: worktree.id))
+        client.moveCenterTab(.host(.session("B:c")), onto: .host(.session("B:a")))
+        client.select("B:a")
+        #expect(client.centerTabs.prefix(3) == [.host(.session("B:c")), .host(.session("B:a")), .host(.session("B:b"))])
+
+        links.receive(list(["b", "c"]), from: "B")
+
+        #expect(client.selectedSessionId == "B:c")
+    }
+
     @Test func aRefusedTabCloseClearsTheMarkAndShowsTheReason() throws {
         let (links, client) = try clientClosingSession()
         links.receive(.sessionTabActionFailed(sessionId: "h", message: "This session is archived."), from: "B")

@@ -660,6 +660,24 @@ struct HostProtocolServerTests {
         #expect(nodes.first { $0.path == "later.txt" }?.badge == "A")
     }
 
+    /// The host merges only what the peer confirmed: the same request at the same head, checked out
+    /// with nothing uncommitted, and still mergeable.
+    @Test(arguments: [
+        (localHead: ShepherdFixtures.head, dirty: false, confirmedHead: ShepherdFixtures.head, sameRequest: true, merges: true),
+        (localHead: "b4", dirty: false, confirmedHead: ShepherdFixtures.head, sameRequest: true, merges: false),
+        (localHead: ShepherdFixtures.head, dirty: true, confirmedHead: ShepherdFixtures.head, sameRequest: true, merges: false),
+        (localHead: ShepherdFixtures.head, dirty: false, confirmedHead: "c5", sameRequest: true, merges: false),
+        (localHead: ShepherdFixtures.head, dirty: false, confirmedHead: ShepherdFixtures.head, sameRequest: false, merges: false),
+    ])
+    func aPeersMergeGoesAheadOnlyAsConfirmed(
+        localHead: String, dirty: Bool, confirmedHead: String, sameRequest: Bool, merges: Bool
+    ) {
+        let request = ShepherdFixtures.request()
+        let snapshot = ShepherdFixtures.snapshot(request, localHead: localHead, dirty: dirty)
+        let requestID = sameRequest ? request.id : request.id + "-other"
+        #expect(AlasCoreContext.canMerge(snapshot, requestID: requestID, headSHA: confirmedHead) == merges)
+    }
+
     /// "Load older" pages a worktree's commits before one it names, dated, and refuses anything but a
     /// commit SHA or HEAD, which git could otherwise read as an option.
     @Test func aWorktreesOlderCommitsArePagedBeforeTheOneNamed() async throws {

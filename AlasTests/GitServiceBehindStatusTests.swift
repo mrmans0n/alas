@@ -189,6 +189,33 @@ struct GitServiceBehindStatusTests {
         #expect(resolved?.ref == "origin/main")
     }
 
+    @Test func branchTrackingReadsABranchThatIsNotCheckedOut() async throws {
+        let (repo, remote) = try await makeRepoWithRemote()
+        defer {
+            try? FileManager.default.removeItem(at: repo)
+            try? FileManager.default.removeItem(at: remote)
+        }
+        _ = try await Process.git(["checkout", "-q", "-b", "feature"], cwd: repo)
+        _ = try await Process.git(["commit", "-q", "--allow-empty", "-m", "pushed"], cwd: repo)
+        _ = try await Process.git(["push", "-q", "-u", "origin", "feature"], cwd: repo)
+        _ = try await Process.git(["commit", "-q", "--allow-empty", "-m", "unpushed"], cwd: repo)
+        _ = try await Process.git(["branch", "-q", "untracked"], cwd: repo)
+        let head = try await Self.checkedGit(["rev-parse", "feature"], cwd: repo)
+        _ = try await Process.git(["checkout", "-q", "main"], cwd: repo)
+
+        let git = GitService()
+        let feature = try #require(try await git.branchTracking(worktreePath: repo, branch: "feature"))
+        #expect(feature.headSHA == head)
+        #expect(feature.upstream?.remote == "origin")
+        #expect(feature.upstream?.ref == "origin/feature")
+        #expect(feature.needsPush)
+        #expect(feature.upstreamAheadCommitCount == 0)
+        let untracked = try #require(try await git.branchTracking(worktreePath: repo, branch: "untracked"))
+        #expect(untracked.upstream == nil)
+        #expect(untracked.needsPush)
+        #expect(try await git.branchTracking(worktreePath: repo, branch: "missing") == nil)
+    }
+
     @Test func resolveUpstreamRefHandlesRemoteNameWithSlash() async throws {
         // Configure a remote whose name contains a slash. Without robust
         // parsing the splitter would pick "foo" as the remote and silently

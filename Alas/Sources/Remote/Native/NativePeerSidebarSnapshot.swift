@@ -272,6 +272,26 @@ enum NativePeerCenterTab: Hashable {
         "\(commit.shortSha) \(commit.subject)"
     }
 
+    /// `tabs` with `moved` dropped onto `target`'s place, as a local tab drag
+    /// moves it; unchanged when either is not one of them.
+    static func moving<Tab: Equatable>(_ moved: Tab, onto target: Tab, in tabs: [Tab]) -> [Tab] {
+        guard moved != target, let from = tabs.firstIndex(of: moved), let to = tabs.firstIndex(of: target) else { return tabs }
+        var reordered = tabs
+        reordered.remove(at: from)
+        reordered.insert(moved, at: to)
+        return reordered
+    }
+
+    /// The host's `tabs` in the order this Mac dragged them to: the ones in
+    /// `order` first, as ordered there, then the rest in the host's order.
+    static func ordered<Tab: Hashable>(_ tabs: [Tab], by order: [Tab]?) -> [Tab] {
+        guard let order else { return tabs }
+        let present = Set(tabs)
+        let kept = order.filter(present.contains)
+        let keptSet = Set(kept)
+        return kept + tabs.filter { !keptSet.contains($0) }
+    }
+
     /// `tabs` with `tab` appended, unless it is already one of them.
     static func opening(_ tab: Self, in tabs: [Self]) -> [Self] {
         tabs.contains(tab) ? tabs : tabs + [tab]
