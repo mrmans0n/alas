@@ -515,24 +515,39 @@ struct HostProtocolServerTests {
         #expect(persisted.projects.isEmpty)
     }
 
-    /// A gg mode set from a Mac is saved and listed; a host that serves no
-    /// worktree Git refuses it and keeps the mode it had.
+    /// A project's and a worktree's gg modes set from a Mac are saved and
+    /// listed, and a worktree set back to its project's lists none; a host
+    /// that serves no worktree Git refuses them and keeps the modes it had.
     @Test(arguments: [true, false])
-    func setProjectGGModeSavesAndListsIt(served: Bool) async throws {
+    func setGGModesSavesAndListsThem(served: Bool) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: served))
         defer { fixture.tearDown() }
+        let (_, ref) = try await fixture.mainWorktree()
+        let worktreeID = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.id)
 
         let response = try await fixture.request(.setProjectGGMode(projectID: fixture.projectID, mode: .on))
+        let worktreeResponse = try await fixture.request(.setWorktreeGGMode(worktree: ref, mode: .off))
 
         let expected: GGProjectMode = served ? .on : .auto
-        if served { #expect(response == .done) } else { #expect(response != .done) }
+        let expectedWorktrees: [String: GGWorktreeMode] = served ? [worktreeID: .off] : [:]
+        if served { #expect(response == .done && worktreeResponse == .done) } else { #expect(response != .done && worktreeResponse != .done) }
         guard case .snapshot(let snapshot) = try await fixture.request(.snapshot) else {
             Issue.record("expected a snapshot")
             return
         }
         #expect(snapshot.projects.map(\.ggMode) == [expected])
+        #expect(snapshot.projects.map(\.ggWorktreeModes) == [expectedWorktrees])
         let persisted = try #require(try PersistenceStore().readIfExists(ProjectsFile.self, from: fixture.projectsFile))
         #expect(persisted.projects.map(\.ggMode) == [expected])
+        #expect(persisted.projects.map(\.ggWorktreeModes) == [expectedWorktrees])
+
+        guard served else { return }
+        #expect(try await fixture.request(.setWorktreeGGMode(worktree: ref, mode: .inherit)) == .done)
+        guard case .snapshot(let inherited) = try await fixture.request(.snapshot) else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        #expect(inherited.projects.map(\.ggWorktreeModes) == [[:]])
     }
 
     /// A project with a session in one of its worktrees stays, whether its
@@ -2858,6 +2873,44 @@ struct HostProtocolServerTests {
         #expect(sent.withLock { $0 } == [[worktree.id, sessionID, target.id]])
         #expect(await request(.sendReviewToAgent(worktree: ref, sessionID: "other", target: target))
             == .failure(error: .notFound(what: "review other")))
+    }
+
+    /// The Create PR editor lists the branch's commits against the base the drawer counts them
+    /// against, which can exist only as its remote branch.
+    @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+        }
+        try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        try await git("checkout", "-q", "-b", "feature")
+        try await git("branch", "-D", "main")
+        try await git("commit", "-q", "--allow-empty", "-m", "Feature")
+
+        guard case .reviewRequestDraft(let draft) = try await fixture.request(.reviewRequestDraft(worktree: ref)) else {
+            Issue.record("expected the draft")
+            return
+        }
+        #expect(draft.commitSubjects == ["Feature"])
+    }
+
+    /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
+    @Test(arguments: [
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: String?.none),
+        (existing: false, draftedHead: ShepherdFixtures.newHead, draftedBase: "main", blocker: AlasCoreContext.reviewDraftMoved),
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "develop", blocker: AlasCoreContext.reviewDraftRebased),
+        (existing: true, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: "A PR already exists for this branch."),
+    ])
+    func aPeersDraftedRequestIsCreatedOnlyOnTheHeadAndBaseItWasDraftedOn(
+        existing: Bool, draftedHead: String, draftedBase: String, blocker: String?
+    ) {
+        let snapshot = ShepherdFixtures.snapshot(existing ? ShepherdFixtures.request() : nil)
+        #expect(AlasCoreContext.reviewCreationBlocker(
+            snapshot, title: "Fix login", body: "Why", headSHA: draftedHead, baseBranch: draftedBase
+        ) == blocker)
     }
 
     /// A peer's Retry Create creates a failed worktree again from the base it failed with; a worktree

@@ -724,8 +724,20 @@ struct SidebarView: View {
                     .padding(.bottom, scale.space[5])
                 }
             }
+            // While the page is shown, its idle rows' diff stats and commits
+            // are read again, as the local rows' git status refreshes.
+            .task(id: isActive && client.snapshot.groups.contains { $0.serverId == serverId && $0.state.carriesSessions }) {
+                guard isActive else { return }
+                while !Task.isCancelled {
+                    if NSApp.isActive { client.readWorktreeMetrics(serverId: serverId) }
+                    try? await Task.sleep(for: Self.peerWorktreeMetricsInterval)
+                }
+            }
         }
     }
+
+    /// How often a shown peer page reads its worktrees' metrics again.
+    static let peerWorktreeMetricsInterval: Duration = .seconds(20)
 
     nonisolated static func retryCreateParameters(
         operationState: WorktreeOperationState?,

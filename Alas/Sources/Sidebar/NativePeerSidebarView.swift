@@ -202,6 +202,21 @@ struct NativePeerSidebarView: View {
     }
 
     /// "New Terminal" for a host that opens shells, then the local row's
+    private func ggModeButton(
+        _ item: WorktreeRowView.GGModeMenuItem, of worktree: PeerHostWorktree, hosts: NativePeerHosts, serverId: String
+    ) -> some View {
+        Button {
+            guard !item.isSelected else { return }
+            hosts.setGGMode(item.mode, of: worktree, serverId: serverId)
+        } label: {
+            if item.isSelected {
+                Label(item.title, systemImage: "checkmark")
+            } else {
+                Text(item.title)
+            }
+        }
+    }
+
     /// Archive and Delete items, for a host that serves them.
     @ViewBuilder
     private func worktreeMenu(_ worktree: NativePeerWorktreeGroup, peer: NativePeerGroup) -> some View {
@@ -235,6 +250,17 @@ struct NativePeerSidebarView: View {
         if let host = worktree.host, let hosts = client.hosts, hosts.canRenameBranch(host, serverId: peer.serverId) {
             Button("Rename Branch…") {
                 model.renamingBranch = NativePeerBranchRename(worktree: host, serverId: peer.serverId, peerName: peer.name)
+            }
+        }
+        // As a local row's Stacked Diffs Mode menu.
+        if let host = worktree.host, let hosts = client.hosts, let mode = hosts.ggMode(of: host, serverId: peer.serverId) {
+            Divider()
+            Menu(WorktreeRowView.ggModeMenuTitle) {
+                // Static buttons, as the local menu's: a ForEach in a context-menu submenu renders empty.
+                let items = WorktreeRowView.ggModeMenuItems(selectedMode: mode)
+                ggModeButton(items[0], of: host, hosts: hosts, serverId: peer.serverId)
+                ggModeButton(items[1], of: host, hosts: hosts, serverId: peer.serverId)
+                ggModeButton(items[2], of: host, hosts: hosts, serverId: peer.serverId)
             }
         }
         if let host = worktree.host, let hosts = client.hosts {
