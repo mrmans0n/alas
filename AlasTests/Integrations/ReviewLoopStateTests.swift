@@ -353,8 +353,13 @@ struct ReviewLoopStateTests {
             providerRegistry: CodeHostProviderRegistry(providers: [.github: provider])
         )
 
+        let local = ReviewLoopLocalState(
+            branchName: "feature/review-loop", headSHA: "abc123", baseBranch: "upstream/main",
+            hasWorkingTreeChanges: false, hasStagedChanges: false, aheadCommitCount: 0, hasUpstream: true,
+            upstreamRemoteName: "origin", upstreamBranchName: "feature/review-loop", needsPush: false
+        )
         await state.refresh(
-            local: Self.makeLocal(baseBranch: "upstream/main", needsPush: false),
+            local: local,
             remotes: [
                 GitRemote(name: "origin", url: "git@github.com:nacho/alas.git"),
                 GitRemote(name: "upstream", url: "git@github.com:mrmans0n/alas.git"),
@@ -365,6 +370,11 @@ struct ReviewLoopStateTests {
         #expect(remote.remoteName == "upstream")
         #expect(remote.owner == "mrmans0n")
         #expect(remote.repository == "alas")
+        // The branch's commits live on the fork it pushes to, where a peer links them.
+        let headRemote = try #require(state.snapshot?.local.headRemote)
+        #expect(headRemote.remoteName == "origin")
+        #expect(headRemote.owner == "nacho")
+        #expect(headRemote.commitURL(sha: "abc123").absoluteString == "https://github.com/nacho/alas/commit/abc123")
     }
 
     @Test func emptyRemotesReturnNoneAndPreserveLocalSnapshot() async throws {

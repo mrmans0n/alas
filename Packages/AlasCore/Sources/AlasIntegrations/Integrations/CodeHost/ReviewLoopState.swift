@@ -178,7 +178,7 @@ public final class ReviewLoopState {
             return local
         }
 
-        return local.withHeadRemote(name: current.headRemoteName, owner: current.headRemoteOwner)
+        return local.withHeadRemote(name: current.headRemoteName, owner: current.headRemoteOwner, remote: current.headRemote)
     }
 
     public func refresh(local: ReviewLoopLocalState, remotes: [GitRemote]) async {
@@ -582,7 +582,7 @@ public final class ReviewLoopState {
               headRemote.host == baseRemote.host
         else { return local }
 
-        return local.withHeadRemote(name: candidate.name, owner: headRemote.owner)
+        return local.withHeadRemote(name: candidate.name, owner: headRemote.owner, remote: headRemote)
     }
 
     private static func headRemoteCandidate(for local: ReviewLoopLocalState, remotes: [GitRemote]) -> GitRemote? {
