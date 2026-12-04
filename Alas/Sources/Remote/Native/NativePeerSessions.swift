@@ -324,6 +324,9 @@ final class NativePeerSessions {
     /// The documents, histories and reviews opened as tabs in each worktree
     /// during this app run. They outlive switching tabs, which resets the workspace.
     private var localTabsByWorktree: [NativePeerWorktreeSelection: [NativePeerCenterTab]] = [:]
+    /// The host's tabs in the order they were dragged to on this Mac, by
+    /// worktree. The host keeps its own order.
+    private var hostTabOrders: [NativePeerWorktreeSelection: [NativePeerTab]] = [:]
     /// A review tab, by the worktree whose strip holds it: two hosts with a
     /// checkout at the same path share their review session ids.
     private struct ReviewTabKey: Hashable {
@@ -636,7 +639,7 @@ final class NativePeerSessions {
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
-        let tabs = worktree.tabs
+        let tabs = orderedHostTabs(worktree.tabs, in: selection)
         if let tab = lastTabs[selection].flatMap({ tabs.contains($0) ? $0 : nil }) ?? tabs.first {
             selectTab(tab, in: selection)
         } else {
@@ -707,7 +710,8 @@ final class NativePeerSessions {
 
     /// The strip's tabs in order, and the one on screen.
     var centerTabs: [NativePeerCenterTab] {
-        (selectedWorktreeGroup?.tabs ?? []).map(NativePeerCenterTab.host) + localTabs
+        (selectedWorktree.map { orderedHostTabs(selectedWorktreeGroup?.tabs ?? [], in: $0) } ?? [])
+            .map(NativePeerCenterTab.host) + localTabs
     }
     var activeCenterTab: NativePeerCenterTab? {
         activeLocalTab ?? selectedTab.map(NativePeerCenterTab.host)
@@ -815,6 +819,28 @@ final class NativePeerSessions {
         guard selection != selectedWorktree else { return closeLocalTab(tab) }
         let remaining = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? []).remaining
         localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+    }
+
+    /// `tabs`, the host's tabs of `selection`, in the order dragged to here.
+    func orderedHostTabs(_ tabs: [NativePeerTab], in selection: NativePeerWorktreeSelection) -> [NativePeerTab] {
+        NativePeerCenterTab.ordered(tabs, by: hostTabOrders[selection])
+    }
+
+    /// Drops `moved` onto `target`'s place, as a local tab drag does: a host
+    /// tab among the host's tabs, a tab opened here among those.
+    func moveCenterTab(_ moved: NativePeerCenterTab, onto target: NativePeerCenterTab) {
+        guard let selection = selectedWorktree else { return }
+        switch (moved, target) {
+        case (.host(let moved), .host(let target)):
+            let tabs = orderedHostTabs(selectedWorktreeGroup?.tabs ?? [], in: selection)
+            let reordered = NativePeerCenterTab.moving(moved, onto: target, in: tabs)
+            hostTabOrders[selection] = reordered
+            selectedWorktreeTabs = reordered
+        case (.host, _), (_, .host):
+            return
+        default:
+            localTabsByWorktree[selection] = NativePeerCenterTab.moving(moved, onto: target, in: localTabs)
+        }
     }
 
     /// Closes a local tab. The one on screen hands over to its neighbour, or
@@ -936,7 +962,8 @@ final class NativePeerSessions {
         guard let worktree else { return }
         let selection = NativePeerWorktreeSelection(serverId: serverId, worktreeId: worktree.id)
         selectedWorktree = selection
-        selectedWorktreeTabs = worktree.tabs
+        // In the strip's order, so a closed tab hands over to its visible neighbour.
+        selectedWorktreeTabs = orderedHostTabs(worktree.tabs, in: selection)
         if selectedWorktreeTabs.contains(tab) { lastTabs[selection] = tab }
     }
 
@@ -950,7 +977,7 @@ final class NativePeerSessions {
         if case .console = selected, consoles?.consoles[selection.serverId] == nil { return }
         let current: [NativePeerTab]
         if let worktree = worktree(selection) {
-            current = worktree.tabs
+            current = orderedHostTabs(worktree.tabs, in: selection)
         } else if case .console = selected {
             // The console list is known (checked above), so its last console closed.
             current = []

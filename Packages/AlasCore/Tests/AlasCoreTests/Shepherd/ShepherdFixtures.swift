@@ -60,12 +60,14 @@ enum ShepherdFixtures {
         threads: [ReviewThread] = [],
         threadsComplete: Bool = true,
         isMergeQueueEnabled: Bool = false,
-        isInMergeQueue: Bool = false
+        isInMergeQueue: Bool = false,
+        number: Int = 7,
+        branch: String = "fix-login"
     ) -> ReviewRequest {
         let host = remote(kind)
         return ReviewRequest(
-            remote: host, number: 7, title: "Fix login", url: host.reviewRequestURL(number: 7),
-            state: state, isDraft: false, headRefName: "fix-login", baseRefName: "main",
+            remote: host, number: number, title: "Fix login", url: host.reviewRequestURL(number: number),
+            state: state, isDraft: false, headRefName: branch, baseRefName: "main",
             headSHA: head, reviewDecision: .approved, mergeState: mergeState,
             checks: checks, threads: threads, areThreadsComplete: threadsComplete,
             isMergeQueueEnabled: isMergeQueueEnabled, isInMergeQueue: isInMergeQueue
@@ -131,10 +133,13 @@ enum ShepherdFixtures {
         rules: ShepherdRules = .none,
         headReviewers: Set<String>? = nil,
         now: Date = ShepherdFixtures.now,
-        reviewGate: ShepherdReviewGate? = nil
+        reviewGate: ShepherdReviewGate? = nil,
+        checkout: ShepherdCheckout = .onBranch,
+        worktreeHasOtherFix: Bool = false
     ) -> ShepherdObservation {
         ShepherdObservation(snapshot: snapshot, headReviewers: headReviewers,
-                            session: session, rules: rules, now: now, reviewGate: reviewGate)
+                            session: session, rules: rules, now: now, reviewGate: reviewGate,
+                            checkout: checkout, worktreeHasOtherFix: worktreeHasOtherFix)
     }
 
     static func fingerprint(_ fix: ShepherdFixRequest, head: String = ShepherdFixtures.head) -> ShepherdFingerprint {

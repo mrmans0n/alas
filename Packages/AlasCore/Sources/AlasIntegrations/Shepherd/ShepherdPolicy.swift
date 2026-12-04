@@ -86,6 +86,11 @@ public struct ShepherdObservation: Equatable, Sendable {
     public let now: Date
     /// Nil when review before push is off.
     public let reviewGate: ShepherdReviewGate?
+    public let checkout: ShepherdCheckout
+    /// A fix turn is out for another request in the worktree, whoever owns
+    /// it. A worktree has one branch checked out at a time, so this one's
+    /// fix waits its turn.
+    public let worktreeHasOtherFix: Bool
 
     public init(
         snapshot: ReviewLoopSnapshot,
@@ -93,8 +98,12 @@ public struct ShepherdObservation: Equatable, Sendable {
         session: ShepherdSessionState,
         rules: ShepherdRules,
         now: Date,
-        reviewGate: ShepherdReviewGate? = nil
+        reviewGate: ShepherdReviewGate? = nil,
+        checkout: ShepherdCheckout = .onBranch,
+        worktreeHasOtherFix: Bool = false
     ) {
+        self.checkout = checkout
+        self.worktreeHasOtherFix = worktreeHasOtherFix
         self.snapshot = snapshot
         self.headReviewers = headReviewers
         self.session = session
@@ -102,6 +111,17 @@ public struct ShepherdObservation: Equatable, Sendable {
         self.now = now
         self.reviewGate = reviewGate
     }
+}
+
+/// Where the worktree stands relative to the request's branch. A session can
+/// ship several branches from one worktree, so the request being decided is
+/// not always the one checked out; `snapshot.local` then describes the
+/// request's branch from its own ref.
+public enum ShepherdCheckout: Equatable, Sendable {
+    case onBranch
+    /// Another branch is checked out. A fix turn has to switch branches,
+    /// which uncommitted edits (`isDirty`) would be carried into or block.
+    case elsewhere(isDirty: Bool)
 }
 
 /// Why the policy answered `.wait` although the request has work for the
@@ -118,6 +138,12 @@ public enum ShepherdHold: Equatable, Sendable {
     case incompleteData
     /// A fix turn ended without a push or a reply.
     case idleGrace(until: Date)
+    /// Problems are waiting behind a fix turn for another request in the
+    /// worktree.
+    case otherFix
+    /// Problems are waiting, but another branch is checked out with
+    /// uncommitted edits.
+    case dirtyCheckout
 }
 
 public struct ShepherdDecision: Equatable, Sendable {
@@ -426,6 +452,16 @@ public enum ShepherdPolicy {
         if record.fixAttempts >= record.fixAttemptBudget {
             record.phase = .escalated(.attemptsExhausted)
             return .escalate(.attemptsExhausted)
+        }
+        if observation.worktreeHasOtherFix {
+            record.phase = .watching
+            hold = .otherFix
+            return .wait
+        }
+        if observation.checkout == .elsewhere(isDirty: true) {
+            record.phase = .watching
+            hold = .dirtyCheckout
+            return .wait
         }
         record.phase = .fixing(dispatchedAt: observation.now)
         var attempts = record.problemAttempts ?? [:]
