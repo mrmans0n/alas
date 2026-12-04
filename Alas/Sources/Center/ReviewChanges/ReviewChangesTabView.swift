@@ -99,11 +99,24 @@ struct ReviewChangesTabView: View {
     /// The working tree as of the loaded diff; feedback sent on it becomes
     /// the worktree's "since last review" baseline.
     @State private var reviewedWorkingTree: String?
+    /// The worktree's local-changes review session, once one exists: the
+    /// agent review runs on it and files its findings into its drafts,
+    /// which are this tab's.
+    @State private var reviewSessionID: ReviewSessionID?
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
             Divider().overlay(theme.color("line"))
+            if let line = agentReviewLine {
+                ShipReviewLineView(line: line) { performAgentReviewAction($0) }
+                    .padding(.horizontal, scale.space[4])
+                    .padding(.vertical, scale.space[2])
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.color("bg-2"))
+                    .accessibilityIdentifier("review-tab-review-status")
+                Divider().overlay(theme.color("line"))
+            }
             content
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -115,6 +128,7 @@ struct ReviewChangesTabView: View {
         }
         .task(id: reviewDraftSessionID.rawValue) {
             loadDraftCommentController()
+            reviewSessionID = try? ReviewSessionStore().findActive(targetID: localChangesTarget.id)?.id
         }
         .designCaptureReviewScroll(comments: draftCommentController?.comments ?? [], select: selectDraftComment)
         .onReceive(NotificationCenter.default.publisher(for: .alasReviewDraftCommentsDidChangeExternally)) { _ in
@@ -198,6 +212,14 @@ struct ReviewChangesTabView: View {
                     .truncationMode(.middle)
             }
             LSPServerChipStrip(chips: lspLeases.chips, appState: appState)
+            ReviewTabReviewButton(
+                context: agentReviewContext,
+                start: startAgentReview,
+                stop: { appState.stopTabReview(agentReviewSessionID) },
+                setReviewer: {
+                    appState.core.tabReviewer.setReviewer($0, for: agentReviewSessionID, worktreeID: worktree.id)
+                }
+            )
             toolbarButton(
                 systemName: "scope",
                 tooltip: "Choose review scope",
@@ -210,13 +232,7 @@ struct ReviewChangesTabView: View {
                 tooltip: Self.reviewSessionLauncherLabel,
                 isActive: false
             ) {
-                openReviewSession(
-                    target: Self.reviewSessionTarget(
-                        worktreeID: worktree.id,
-                        repositoryPath: worktree.path,
-                        scope: .all
-                    )
-                )
+                openReviewSession()
             }
             layoutSwitcher
             toolbarButton(
@@ -506,18 +522,66 @@ struct ReviewChangesTabView: View {
     }
 
     @MainActor
-    private func openReviewSession(target: ReviewSessionTarget) {
+    private func openReviewSession() {
+        withReviewSession { appState.tabs.openOrFocusReviewSession(worktreeId: worktree.id, record: $0) }
+    }
+
+    /// Finds or creates the worktree's local-changes review session and
+    /// hands it to `use`.
+    @MainActor
+    private func withReviewSession(_ use: (ReviewSessionRecord) -> Void) {
         let store = ReviewSessionStore()
         ReviewSessionLauncher.openOrFocus(
-            target: target,
+            target: localChangesTarget,
             findActive: { try store.findActive(targetID: $0) },
             save: { try store.save($0) },
             open: {
                 reviewSessionLaunchError = nil
-                appState.tabs.openOrFocusReviewSession(worktreeId: worktree.id, record: $0)
+                reviewSessionID = $0.id
+                use($0)
             },
             onFailure: { reviewSessionLaunchError = $0.localizedDescription }
         )
+    }
+
+    // MARK: - Agent review
+
+    private var localChangesTarget: ReviewSessionTarget {
+        Self.reviewSessionTarget(worktreeID: worktree.id, repositoryPath: worktree.path, scope: .all)
+    }
+
+    /// A new session takes its target's id, so the reviewer picked before
+    /// the first review stays with the session that review creates.
+    private var agentReviewSessionID: ReviewSessionID {
+        reviewSessionID ?? localChangesTarget.id
+    }
+
+    private var agentReviewContext: ReviewTabReviewContext {
+        ReviewTabReviewContext(sessionID: agentReviewSessionID, worktree: worktree, state: appState)
+    }
+
+    private var agentReviewLine: ShipReviewLine? {
+        let context = agentReviewContext
+        return ReviewTabReviewPresentation.line(
+            context.record, reviewerName: context.labeler.name(context.record?.reviewer),
+            fileCount: session?.files.count
+        )
+    }
+
+    /// The reviewer reads the session's target and files its findings into
+    /// the session's drafts, so the session has to exist first.
+    @MainActor
+    private func startAgentReview() {
+        withReviewSession { appState.startTabReview($0.id, worktree: worktree) }
+    }
+
+    private func performAgentReviewAction(_ action: ShipReviewLineAction) {
+        switch action {
+        case .openSession: appState.openTabReviewerSession(agentReviewSessionID)
+        case .stop: appState.stopTabReview(agentReviewSessionID)
+        case .retry, .reviewNow: appState.retryTabReview(agentReviewSessionID)
+        case .openReview, .shipAnyway, .sendToSession, .allow: break
+        }
     }
 
     private func loadDraftCommentController() {
