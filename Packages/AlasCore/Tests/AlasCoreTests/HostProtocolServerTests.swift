@@ -2899,6 +2899,23 @@ struct HostProtocolServerTests {
         }
         #expect(after.published.map(\.path) == ["plan.md"])
         #expect(after.unpublished.isEmpty)
+        // Alas keeps the folder out of git; its rows still open, and only its files do.
+        let exclude = repo.appendingPathComponent(".git/info/exclude")
+        try FileManager.default.createDirectory(at: exclude.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(".alas/artifacts/\nsecret.env\n".utf8).write(to: exclude)
+        try Data("KEY=1\n".utf8).write(to: repo.appendingPathComponent("secret.env"))
+        guard case .worktreeRead(.fileContents(_, _, "# Plan\n", _, _)) =
+            try await fixture.request(.readWorktree(worktree: ref, read: .file(path: ".alas/artifacts/plan.md")))
+        else {
+            Issue.record("expected the ignored artifact read")
+            return
+        }
+        guard case .worktreeRead(.fileUnavailable(_, _, .pathRejected, _, _)) =
+            try await fixture.request(.readWorktree(worktree: ref, read: .file(path: "secret.env")))
+        else {
+            Issue.record("expected another ignored file refused")
+            return
+        }
         #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
     }
 

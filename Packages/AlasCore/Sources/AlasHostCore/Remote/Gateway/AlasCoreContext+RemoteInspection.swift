@@ -770,7 +770,7 @@ extension AlasCoreContext {
         }
         do {
             // A folder has no ignore rules, and its tree lists every file.
-            let ignored = isFolderWorktree(worktree)
+            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath)
                 ? false
                 : try await GitService().isPathIgnored(worktreePath: worktree.path, path: normalizedPath)
             if ignored {
@@ -1076,6 +1076,12 @@ extension AlasCoreContext {
         }
     }
 
+    /// Whether `path` is in the worktree's artifacts folder, which Alas keeps
+    /// out of git itself: its files are read though git ignores them.
+    nonisolated static func isArtifactPath(_ path: String) -> Bool {
+        path.hasPrefix(ArtifactFolderGitExclusion.entryPath + "/")
+    }
+
     /// The working-tree file's bytes, through `remoteFileContents`'s path chain.
     private func remoteWorkingTreeBytes(
         _ worktree: Worktree, normalizedPath: String, url: URL, maxBytes: Int
@@ -1084,7 +1090,7 @@ extension AlasCoreContext {
             return .failure(reason: .notFound, byteSize: nil, message: nil)
         }
         do {
-            let ignored = isFolderWorktree(worktree)
+            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath)
                 ? false
                 : try await GitService().isPathIgnored(worktreePath: worktree.path, path: normalizedPath)
             if ignored { return .failure(reason: .pathRejected, byteSize: nil, message: nil) }
