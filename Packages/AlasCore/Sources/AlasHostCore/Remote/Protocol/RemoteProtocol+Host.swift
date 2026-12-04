@@ -47,13 +47,14 @@ extension HostProtocolCapability {
         worktreesRenameBranchV1, repoHooksApprovalV1, worktreesFileBytesV1, worktreesFileHistoryV1, delegationV1, artifacts,
         sessionsSubmitV1, filesIgnoredV1, worktreesSearchV1, changesBaseV1, worktreesHistoryV1,
         worktreesArtifactsV1,
+        worktreesReviewCreateV1,
     ]
     /// What only a headless host serves.
     public static let headlessOnly = [worktreesGitV1, reviewsV1, reviewsProviderV1, worktreesStashV1, worktreesOperationsV1,
                                        worktreesCommitEditV1, worktreesCheckpointsV1, worktreesFilesV1, worktreesIntegrateV1,
                                        worktreesCheckpointRecoveryV1, worktreesHunksV1, worktreesFileBytesV2, worktreesFileBytesV3,
                                        shepherdsV1, projectsGGModeV1, worktreesGGStackV1, worktreesGGStackActionsV1,
-                                       worktreesGGStackLandV1, shepherdsTogglesV1, worktreesUpstreamV1, reviewsCommitV1]
+                                       worktreesGGStackLandV1, shepherdsTogglesV1, worktreesUpstreamV1, reviewsCommitV1, worktreesGGModeV1]
 }
 
 extension RemoteVisualAid {

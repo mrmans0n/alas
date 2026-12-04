@@ -56,6 +56,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Sets whether a project's worktrees are gg stacks
     /// (`host.projects.ggMode.v1`).
     case setProjectGGMode(projectID: String, mode: GGProjectMode)
+    /// Sets whether one listed worktree is a gg stack, or follows its
+    /// project, as its row's Stacked Diffs Mode menu does
+    /// (`host.worktrees.ggMode.v1`).
+    case setWorktreeGGMode(worktree: WorktreeRef, mode: GGWorktreeMode)
     case createWorktree(projectID: String, base: String, branch: String, destination: String)
     /// `lineageID` and `branch` are the worktree's as the client last saw
     /// it: a checkout replaced or switched since is refused as changed.
@@ -166,6 +170,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A commit message for what is staged, written by the AI tool the
     /// host's Settings → Changes picks (`host.commitMessage.agent.phone.v1`).
     case writeCommitMessage(worktree: WorktreeRef)
+    /// What the Create PR editor starts from: the branch's commits since its
+    /// base (`host.worktrees.reviewCreate.v1`).
+    case reviewRequestDraft(worktree: WorktreeRef)
+    /// Opens the branch's pull or merge request, as the Create PR editor
+    /// does, while HEAD is still `headSHA` and the base still `baseBranch`,
+    /// the ones the peer drafted it on;
+    /// answered with its URL (`host.worktrees.reviewCreate.v1`).
+    case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String)
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
@@ -866,6 +878,10 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case commitMessageInput(input: CommitMessageSuggestionInput)
     /// The answer to `writeCommitMessage`.
     case commitMessage(subject: String, body: String)
+    /// The answer to `reviewRequestDraft`.
+    case reviewRequestDraft(draft: HostReviewRequestDraft)
+    /// The answer to `createReviewRequest`.
+    case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `artifactRail`.
@@ -995,6 +1011,27 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
         self.published = published
         self.unpublished = unpublished
         self.isTruncated = isTruncated
+    }
+}
+
+/// What the Create PR editor starts from for a peer: the branch's commits
+/// since `baseBranch`, as of `headSHA`.
+public struct HostReviewRequestDraft: Codable, Equatable, Sendable {
+    public let baseBranch: String
+    public let headSHA: String?
+    public let commitSubjects: [String]
+    /// The body of the only commit, which the editor starts from with its subject.
+    public let singleCommitBody: String?
+    public let hasUncommittedChanges: Bool
+
+    public init(
+        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool
+    ) {
+        self.baseBranch = baseBranch
+        self.headSHA = headSHA
+        self.commitSubjects = commitSubjects
+        self.singleCommitBody = singleCommitBody
+        self.hasUncommittedChanges = hasUncommittedChanges
     }
 }
 

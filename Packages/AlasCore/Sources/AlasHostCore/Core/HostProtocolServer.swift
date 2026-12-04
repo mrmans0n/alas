@@ -238,6 +238,10 @@ public final class HostProtocolConnection {
             }
             try host.projects.setGGMode(projectID: projectID, mode: mode, caller: caller)
             return .done
+        case .setWorktreeGGMode(let ref, let mode):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesGGModeV1)
+            try host.projects.setGGMode(of: listed, mode: mode, caller: caller)
+            return .done
         case .createWorktree(let projectID, let base, let branch, let destination):
             var request = WorktreeCreateRequest(
                 projectID: projectID, base: base, branch: branch, destination: URL(fileURLWithPath: destination)
@@ -483,6 +487,15 @@ public final class HostProtocolConnection {
                 throw HostError.failed(message: error.message)
             }
             return .done
+        case .reviewRequestDraft(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
+            return .reviewRequestDraft(draft: try await host.core.reviewRequestDraft(of: listed))
+        case .createReviewRequest(let ref, let title, let body, let isDraft, let headSHA, let baseBranch):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
+            caller.log("worktrees.createReviewRequest", "\(listed.id) at \(headSHA)")
+            return .reviewRequestCreated(url: try await host.core.createReviewRequest(
+                in: listed, title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: baseBranch
+            ))
         case .reviewStatus(let ref):
             let listed = try gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)
