@@ -31,26 +31,34 @@ extension AlasCoreContext {
 
     /// Writes `content` over `path` and stages it, as the local Mark
     /// Resolved does, while it is still conflicted. Nothing is written over a
-    /// binary file or a deleted side: writing would undo the side kept.
+    /// binary file or a deleted side: writing would undo the side kept. The
+    /// check, write and stage run in the project's mutation gate, as the
+    /// host's other conflict changes do, so an abort or Use ours from another
+    /// client can't land between them.
     func resolveConflict(_ path: String, content: String?, in worktree: Worktree) async throws {
-        guard let file = try await conflictedFile(path, in: worktree) else {
-            throw HostError.failed(message: "\(path) is no longer conflicted.")
+        guard !worktree.path.isRemoteAlasPath else {
+            throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
         }
-        let absolute = worktree.path.appendingPathComponent(path)
-        if let content, !file.isBinary, FileManager.default.fileExists(atPath: absolute.path) {
+        try await changeListedFiles(in: worktree) { [self] listed in
+            guard let file = try await conflictedFile(path, in: listed) else {
+                throw HostError.failed(message: "\(path) is no longer conflicted.")
+            }
+            let absolute = listed.path.appendingPathComponent(path)
+            if let content, !file.isBinary, FileManager.default.fileExists(atPath: absolute.path) {
+                do {
+                    try content.write(to: absolute, atomically: true, encoding: .utf8)
+                } catch {
+                    throw HostError.failed(message: error.localizedDescription)
+                }
+            }
             do {
-                try content.write(to: absolute, atomically: true, encoding: .utf8)
+                // A literal pathspec, as the host's other conflict changes stage: `[x].txt` must not stage `x.txt`.
+                try await Process.$gitLiteralPathspecs.withValue(true) {
+                    try await GitService().markResolved(worktreePath: listed.path, relativePath: path)
+                }
             } catch {
-                throw HostError.failed(message: error.localizedDescription)
+                throw HostError.failed(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
-        }
-        do {
-            // A literal pathspec, as the host's other conflict changes stage: `[x].txt` must not stage `x.txt`.
-            try await Process.$gitLiteralPathspecs.withValue(true) {
-                try await GitService().markResolved(worktreePath: worktree.path, relativePath: path)
-            }
-        } catch {
-            throw HostError.failed(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
         }
     }
 }
