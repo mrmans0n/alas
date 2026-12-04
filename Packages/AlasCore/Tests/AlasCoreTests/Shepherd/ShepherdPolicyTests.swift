@@ -657,6 +657,24 @@ private let policyCases: [ShepherdPolicyCase] = [
         #expect(decision.record.fixAttempts == 1)
     }
 
+    @Test("a fix waits for the worktree's other fix and for a clean tree on another branch", arguments: [
+        (ShepherdCheckout.onBranch, true, ShepherdHold.otherFix),
+        (.elsewhere(isDirty: true), false, .dirtyCheckout),
+        (.elsewhere(isDirty: false), false, nil),
+    ] as [(ShepherdCheckout, Bool, ShepherdHold?)])
+    func fixWaitsItsTurn(checkout: ShepherdCheckout, worktreeHasOtherFix: Bool, hold: ShepherdHold?) {
+        let decision = ShepherdPolicy.decide(F.record(), F.observation(
+            F.snapshot(F.request(checks: [F.failing])), checkout: checkout, worktreeHasOtherFix: worktreeHasOtherFix))
+        #expect(decision.hold == hold)
+        #expect(decision.record.fixAttempts == (hold == nil ? 1 : 0))
+        if hold == nil {
+            #expect(decision.record.phase == .fixing(dispatchedAt: F.now))
+        } else {
+            #expect(decision.action == .wait)
+            #expect(decision.record.phase == .watching)
+        }
+    }
+
     @Test("a busy owner holds feedback but not a clean request", arguments: [
         ([F.failing], ShepherdHold.ownerBusy), ([], nil),
     ] as [([ReviewCheck], ShepherdHold?)])

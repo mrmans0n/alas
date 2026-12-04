@@ -361,10 +361,20 @@ extension AlasCoreContext {
         }
     }
 
+    /// The record `sessionID` has in the worktree for the branch checked out
+    /// there, else its preferred one: a session can ship several branches.
+    func sessionRecord(sessionID: String, worktreeID: String) -> ShepherdRecord? {
+        if let branch = projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch,
+           let current = reviewShepherd.record(forSession: sessionID, worktreeID: worktreeID, branch: branch) {
+            return current
+        }
+        return reviewShepherd.record(forSession: sessionID).flatMap { $0.id.worktreeID == worktreeID ? $0 : nil }
+    }
+
     /// Read-only: neither path runs the shepherd's policy or changes its record.
     private func providerPRStatus(sessionID: String, worktreeID: String) async throws -> PRStatusWire {
         let (effects, context) = try prShepherdTarget(worktreeID)
-        let bound = reviewShepherd.record(forSession: sessionID).flatMap { $0.id.worktreeID == worktreeID ? $0 : nil }
+        let bound = sessionRecord(sessionID: sessionID, worktreeID: worktreeID)
         let snapshot: ReviewLoopSnapshot
         if let bound {
             guard let fresh = await reviewShepherd.statusSnapshot(for: bound.id) else {

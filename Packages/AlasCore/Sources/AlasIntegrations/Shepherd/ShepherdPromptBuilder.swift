@@ -58,7 +58,8 @@ public enum ShepherdPromptBuilder {
         fix: ShepherdFixRequest,
         logs: [ShepherdCheckLog],
         rules: ShepherdRules,
-        reviewBeforePush: Bool = false
+        reviewBeforePush: Bool = false,
+        checkedOutBranch: String? = nil
     ) -> ShepherdPrompt {
         let label = request.provider.reviewRequestLabel
         let instruction = reviewBeforePush
@@ -68,6 +69,9 @@ public enum ShepherdPromptBuilder {
             identity(request),
             instruction + "\nNever force-push or rewrite published history. When done, call pr_status to confirm.",
         ]
+        if let checkedOutBranch {
+            sections.append(switchSection(to: request.headRefName, from: checkedOutBranch))
+        }
         if fix.hasConflict { sections.append(conflictSection(request, reviewBeforePush: reviewBeforePush)) }
         if !fix.failingChecks.isEmpty { sections.append(checksSection(fix.failingChecks, logs: logs)) }
         if !fix.threads.isEmpty { sections.append(threadsSection(fix.threads)) }
@@ -119,6 +123,17 @@ public enum ShepherdPromptBuilder {
     }
 
     // MARK: - Sections
+
+    /// For a fix on a branch other than the one checked out; `current` is
+    /// empty on a detached HEAD.
+    private static func switchSection(to branch: String, from current: String) -> String {
+        let back = current.isEmpty
+            ? "When the fix is pushed, return to the commit that was checked out."
+            : "When the fix is pushed, switch back to \(current)."
+        return "## Switch branches first\n"
+            + "This worktree is \(current.isEmpty ? "on a detached HEAD" : "on \(current)"), not on this \(branch.isEmpty ? "branch" : "request's branch"). "
+            + "Run `git switch \(branch)` before changing anything, and make the fix there. \(back)"
+    }
 
     private static func identity(_ request: ReviewRequest) -> String {
         var branchLine = "Branch \(request.headRefName) → \(request.baseRefName)"
