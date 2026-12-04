@@ -770,7 +770,7 @@ extension AlasCoreContext {
         }
         do {
             // A folder has no ignore rules, and its tree lists every file.
-            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath)
+            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath, at: url, in: worktree.path)
                 ? false
                 : try await GitService().isPathIgnored(worktreePath: worktree.path, path: normalizedPath)
             if ignored {
@@ -1078,8 +1078,13 @@ extension AlasCoreContext {
 
     /// Whether `path` is in the worktree's artifacts folder, which Alas keeps
     /// out of git itself: its files are read though git ignores them.
-    nonisolated static func isArtifactPath(_ path: String) -> Bool {
-        path.hasPrefix(ArtifactFolderGitExclusion.entryPath + "/")
+    /// Both by name and on disk: a symlinked folder inside it must not lend
+    /// the exemption to an ignored file elsewhere. A remote worktree's disk is
+    /// not here to resolve, so it gets none.
+    nonisolated static func isArtifactPath(_ path: String, at url: URL, in root: URL) -> Bool {
+        guard path.hasPrefix(ArtifactFolderGitExclusion.entryPath + "/"), !root.isRemoteAlasPath else { return false }
+        let folder = root.appendingPathComponent(ArtifactFolderGitExclusion.entryPath).resolvingSymlinksInPath().path
+        return url.resolvingSymlinksInPath().path.hasPrefix(folder + "/")
     }
 
     /// The working-tree file's bytes, through `remoteFileContents`'s path chain.
@@ -1090,7 +1095,7 @@ extension AlasCoreContext {
             return .failure(reason: .notFound, byteSize: nil, message: nil)
         }
         do {
-            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath)
+            let ignored = isFolderWorktree(worktree) || Self.isArtifactPath(normalizedPath, at: url, in: worktree.path)
                 ? false
                 : try await GitService().isPathIgnored(worktreePath: worktree.path, path: normalizedPath)
             if ignored { return .failure(reason: .pathRejected, byteSize: nil, message: nil) }

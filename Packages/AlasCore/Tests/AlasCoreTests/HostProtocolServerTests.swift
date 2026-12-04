@@ -2910,11 +2910,15 @@ struct HostProtocolServerTests {
             Issue.record("expected the ignored artifact read")
             return
         }
-        guard case .worktreeRead(.fileUnavailable(_, _, .pathRejected, _, _)) =
-            try await fixture.request(.readWorktree(worktree: ref, read: .file(path: "secret.env")))
-        else {
-            Issue.record("expected another ignored file refused")
-            return
+        // Nor through a folder inside it linked elsewhere in the worktree.
+        try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent("linked"), withDestinationURL: repo)
+        for path in ["secret.env", ".alas/artifacts/linked/secret.env"] {
+            // Refused either way: as ignored, or by git, which reads no path beyond a symlink.
+            let answer = try await fixture.request(.readWorktree(worktree: ref, read: .file(path: path)))
+            guard case .worktreeRead(.fileUnavailable) = answer else {
+                Issue.record("expected \(path), ignored, refused: \(answer)")
+                return
+            }
         }
         #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
     }
