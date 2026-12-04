@@ -318,6 +318,48 @@ struct DiffReviewSurfaceTests {
         }
     }
 
+    /// A stacked replacement renders as two rows, so rendered rows below one no
+    /// longer line up with display rows; a context line there still opens the composer.
+    @Test func stackedContextLineBelowReplacementOpensComposer() async throws {
+        let path = "Sources/Context.swift"
+        let diff = ParsedDiff(hunks: [
+            ParsedDiff.Hunk(
+                header: "@@ -1,6 +1,7 @@",
+                oldStart: 1,
+                newStart: 1,
+                lines: [
+                    .init(kind: .context, text: "c1", oldNumber: 1, newNumber: 1),
+                    .init(kind: .delete, text: "a2", oldNumber: 2, newNumber: nil),
+                    .init(kind: .delete, text: "a3", oldNumber: 3, newNumber: nil),
+                    .init(kind: .add, text: "b2", oldNumber: nil, newNumber: 2),
+                    .init(kind: .add, text: "b3", oldNumber: nil, newNumber: 3),
+                    .init(kind: .add, text: "b4", oldNumber: nil, newNumber: 4),
+                    .init(kind: .context, text: "c4", oldNumber: 4, newNumber: 5),
+                    .init(kind: .context, text: "c5", oldNumber: 5, newNumber: 6),
+                    .init(kind: .context, text: "c6", oldNumber: 6, newNumber: 7),
+                ]
+            ),
+        ])
+        let file = DiffReviewFileSectionModel(
+            summary: summary(path: path), parsedDiff: diff,
+            displayModel: DiffDisplayModelBuilder.build(diff: diff, filePath: path),
+            placeholderMessage: nil, openFile: nil, contextProvider: nil
+        )
+        let state = AppKitDiffReviewFileState()
+        let view = await mountReviewFile(AppKitDiffReviewRowInput(file: file, state: state, theme: theme(), layoutMode: .stacked))
+        let hunk = try #require(allSubviews(of: view).lazy.compactMap { $0 as? DiffSplitCoreTextRowView }.first)
+
+        // Rendered rows: c1, -a2, -a3, +b2, +b3, +b4, c4.
+        hunk.selectReviewLineForTesting(side: .new, row: 6)
+
+        #expect(state.pendingDraftAnchor?.selectedText == "c4")
+        for _ in 0..<10 where draftComposerTextView(in: view) == nil {
+            pumpMainRunLoop(seconds: 0.05)
+            await drainSwiftUI(view)
+        }
+        #expect(draftComposerTextView(in: view) != nil)
+    }
+
     @Test func appKitReviewKeepsViewportWhenFirstComposerAppearsBelowFold() async throws {
         let file = fileSection(
             summary: summary(path: "Sources/ComposerReset.swift"),
@@ -1736,17 +1778,16 @@ struct DiffReviewSurfaceTests {
             sourceHunk: parsedDiff().hunks[0],
             rows: [firstRow, secondRow]
         )
-        let localAnchor = DiffReviewLineAnchor(
+        let pendingAnchor = DiffReviewLineAnchor(
             path: "A.swift",
             side: .unknown,
             line: 2,
-            rowIndex: 0,
+            rowIndex: 1,
             selectedLines: [
                 DiffReviewLineAnchor.SelectedLine(side: .unknown, line: 2, isChange: false),
             ],
             selectedText: "two"
         )
-        let sourceAnchor = ReviewDraftCommentRowSegmentation.sourceIndexedAnchor(localAnchor, in: [secondRow])
         let placement = ReviewDraftCommentPlacement.position(
             [draftComment(id: "draft-shifted", path: "A.swift", side: .unknown, startLine: 2)],
             in: [group]
@@ -1755,7 +1796,7 @@ struct DiffReviewSurfaceTests {
         let segments = ReviewDraftCommentRowSegmentation.segments(
             for: group,
             placement: placement,
-            pendingAnchor: sourceAnchor
+            pendingAnchor: pendingAnchor
         )
 
         #expect(segments.items.map(\.rows).map { $0.map(\.id) } == [["row-1"], ["row-2"]])
