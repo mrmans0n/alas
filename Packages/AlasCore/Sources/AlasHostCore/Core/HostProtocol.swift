@@ -199,6 +199,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Opens the review of the worktree's pull or merge request `number`,
     /// reusing the open one, as an agent would (`host.reviews.provider.v1`).
     case openProviderReview(worktree: WorktreeRef, number: Int)
+    /// Opens, or reuses, the review of commit `sha`, as Review Commit… does,
+    /// titled by its `subject`; answered as `.review` (`host.reviews.commit.v1`).
+    case openCommitReview(worktree: WorktreeRef, sha: String, subject: String)
     /// Replies to, resolves or unresolves thread `threadID` of pull or merge
     /// request review `sessionID` on its provider, as the host's user
     /// (`host.reviews.provider.v1`).
