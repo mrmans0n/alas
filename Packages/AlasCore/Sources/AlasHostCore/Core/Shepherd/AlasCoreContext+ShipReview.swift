@@ -199,8 +199,7 @@ extension AlasCoreContext {
 
     /// The live PR shepherd record the owning session has in the worktree.
     private func shipReviewBoundRecord(_ id: ShipReviewID) -> ShepherdRecord? {
-        reviewShepherd.record(forSession: id.sessionID)
-            .flatMap { $0.id.worktreeID == id.worktreeID && !$0.phase.isTerminal ? $0 : nil }
+        sessionRecord(sessionID: id.sessionID, worktreeID: id.worktreeID).flatMap { $0.phase.isTerminal ? nil : $0 }
     }
 
     /// The live stack shepherd record the owning session has in the worktree.

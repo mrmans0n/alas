@@ -40,10 +40,17 @@ struct NativePeerTabBar: View {
         client.snapshot.groups.first { $0.serverId == selection.serverId }
     }
 
+    /// A tab drag's worktree: one dragged from another worktree's strip moves nothing here.
+    private var dragScope: String { "\(selection.serverId)\u{1F}\(selection.worktreeId)" }
+
+    /// The host's tabs, in the order they were dragged to on this Mac.
     private var rows: [NativePeerTabRow] {
-        peer?.repos(ordering: .manual).lazy.flatMap(\.worktrees)
+        let rows = peer?.repos(ordering: .manual).lazy.flatMap(\.worktrees)
             .first { $0.id == selection.worktreeId }?.tabRows ?? []
+        let order = client.orderedHostTabs(rows.map(\.id), in: selection)
+        return order.compactMap { tab in rows.first { $0.id == tab } }
     }
+
 
     var body: some View {
         let rows = rows
@@ -120,6 +127,7 @@ struct NativePeerTabBar: View {
                     }
                 }
                 .id(NativePeerCenterTab.host(row.id))
+                .peerTabReorder(.host(row.id), scope: dragScope, in: strip) { client.moveCenterTab($0, onto: $1) }
             }
             ForEach(client.localTabs, id: \.self) { tab in
                 TabItemView(item: localItem(for: tab), active: activeTab == tab) {
@@ -142,6 +150,7 @@ struct NativePeerTabBar: View {
                         Button("Copy Commit SHA") { Self.copy(sha) }
                     }
                 }
+                .peerTabReorder(tab, scope: dragScope, in: strip) { client.moveCenterTab($0, onto: $1) }
                 .id(tab)
             }
         } trailing: {
@@ -432,5 +441,33 @@ private struct WidthCap: Layout {
         let ideal = child.sizeThatFits(.unspecified).width
         let width = min(ideal, maxWidth, proposal.width ?? .infinity)
         return ProposedViewSize(width: width, height: proposal.height)
+    }
+}
+
+private extension View {
+    /// Drags a peer tab by its identity within `scope`, its worktree, as a
+    /// local tab drags; a drop onto another tab of the same worktree moves
+    /// it there. A tab the host closed mid-drag is no longer in `strip`, so
+    /// its drop moves nothing.
+    func peerTabReorder(
+        _ tab: NativePeerCenterTab, scope: String, in strip: [NativePeerCenterTab],
+        move: @escaping (_ moved: NativePeerCenterTab, _ target: NativePeerCenterTab) -> Void
+    ) -> some View {
+        draggable(NativePeerCenterTab.dragPayload(tab, scope: scope))
+            .dropDestination(for: String.self) { items, _ in
+                guard let payload = items.first,
+                      let moved = strip.first(where: { NativePeerCenterTab.dragPayload($0, scope: scope) == payload }),
+                      moved != tab
+                else { return false }
+                move(moved, tab)
+                return true
+            }
+    }
+}
+
+extension NativePeerCenterTab {
+    /// What a tab drag carries: the tab's worktree and its identity, never its place.
+    static func dragPayload(_ tab: Self, scope: String) -> String {
+        "alas-peer-tab\u{1F}\(scope)\u{1F}\(String(describing: tab))"
     }
 }

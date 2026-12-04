@@ -45,8 +45,7 @@ extension HostProtocolCapability {
     public static let served = [
         v1, sessionsV1, worktreesFollowV1, eventsV1, runsOutputV1, worktreesLifecycleV1, worktreesReadV1, transcriptImagesV1, runsScriptsV1,
         worktreesRenameBranchV1, repoHooksApprovalV1, worktreesFileBytesV1, worktreesFileHistoryV1, delegationV1, artifacts,
-        sessionsSubmitV1, filesIgnoredV1, worktreesSearchV1, changesBaseV1, worktreesHistoryV1,
-        worktreesRetryCreateV1, worktreesReviewCreateV1,
+        sessionsSubmitV1, filesIgnoredV1, worktreesSearchV1, changesBaseV1, worktreesHistoryV1, worktreesRetryCreateV1, worktreesReviewCreateV1, worktreesReviewActionsV1,
     ]
     /// What only a headless host serves.
     public static let headlessOnly = [worktreesGitV1, reviewsV1, reviewsProviderV1, worktreesStashV1, worktreesOperationsV1,
