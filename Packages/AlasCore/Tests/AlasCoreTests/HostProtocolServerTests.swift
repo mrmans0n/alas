@@ -515,24 +515,39 @@ struct HostProtocolServerTests {
         #expect(persisted.projects.isEmpty)
     }
 
-    /// A gg mode set from a Mac is saved and listed; a host that serves no
-    /// worktree Git refuses it and keeps the mode it had.
+    /// A project's and a worktree's gg modes set from a Mac are saved and
+    /// listed, and a worktree set back to its project's lists none; a host
+    /// that serves no worktree Git refuses them and keeps the modes it had.
     @Test(arguments: [true, false])
-    func setProjectGGModeSavesAndListsIt(served: Bool) async throws {
+    func setGGModesSavesAndListsThem(served: Bool) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: served))
         defer { fixture.tearDown() }
+        let (_, ref) = try await fixture.mainWorktree()
+        let worktreeID = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.id)
 
         let response = try await fixture.request(.setProjectGGMode(projectID: fixture.projectID, mode: .on))
+        let worktreeResponse = try await fixture.request(.setWorktreeGGMode(worktree: ref, mode: .off))
 
         let expected: GGProjectMode = served ? .on : .auto
-        if served { #expect(response == .done) } else { #expect(response != .done) }
+        let expectedWorktrees: [String: GGWorktreeMode] = served ? [worktreeID: .off] : [:]
+        if served { #expect(response == .done && worktreeResponse == .done) } else { #expect(response != .done && worktreeResponse != .done) }
         guard case .snapshot(let snapshot) = try await fixture.request(.snapshot) else {
             Issue.record("expected a snapshot")
             return
         }
         #expect(snapshot.projects.map(\.ggMode) == [expected])
+        #expect(snapshot.projects.map(\.ggWorktreeModes) == [expectedWorktrees])
         let persisted = try #require(try PersistenceStore().readIfExists(ProjectsFile.self, from: fixture.projectsFile))
         #expect(persisted.projects.map(\.ggMode) == [expected])
+        #expect(persisted.projects.map(\.ggWorktreeModes) == [expectedWorktrees])
+
+        guard served else { return }
+        #expect(try await fixture.request(.setWorktreeGGMode(worktree: ref, mode: .inherit)) == .done)
+        guard case .snapshot(let inherited) = try await fixture.request(.snapshot) else {
+            Issue.record("expected a snapshot")
+            return
+        }
+        #expect(inherited.projects.map(\.ggWorktreeModes) == [[:]])
     }
 
     /// A project with a session in one of its worktrees stays, whether its

@@ -56,6 +56,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Sets whether a project's worktrees are gg stacks
     /// (`host.projects.ggMode.v1`).
     case setProjectGGMode(projectID: String, mode: GGProjectMode)
+    /// Sets whether one listed worktree is a gg stack, or follows its
+    /// project, as its row's Stacked Diffs Mode menu does
+    /// (`host.worktrees.ggMode.v1`).
+    case setWorktreeGGMode(worktree: WorktreeRef, mode: GGWorktreeMode)
     case createWorktree(projectID: String, base: String, branch: String, destination: String)
     /// `lineageID` and `branch` are the worktree's as the client last saw
     /// it: a checkout replaced or switched since is refused as changed.

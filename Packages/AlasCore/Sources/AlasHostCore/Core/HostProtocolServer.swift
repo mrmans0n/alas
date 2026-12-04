@@ -238,6 +238,10 @@ public final class HostProtocolConnection {
             }
             try host.projects.setGGMode(projectID: projectID, mode: mode, caller: caller)
             return .done
+        case .setWorktreeGGMode(let ref, let mode):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesGGModeV1)
+            try host.projects.setGGMode(of: listed, mode: mode, caller: caller)
+            return .done
         case .createWorktree(let projectID, let base, let branch, let destination):
             var request = WorktreeCreateRequest(
                 projectID: projectID, base: base, branch: branch, destination: URL(fileURLWithPath: destination)
