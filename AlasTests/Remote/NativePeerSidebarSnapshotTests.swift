@@ -352,12 +352,21 @@ struct NativePeerSidebarSnapshotTests {
         #expect(worktrees.map(\.isDetached) == [false, true])
     }
 
+    /// An idle row is summarized with the git metrics the host's worktree list carries.
     @Test func hostWorktreesListIdleOnesAndJoinSessionRowsByWorktreeId() {
         let (main, feature, idle) = (hostWorktree("main", isMain: true), hostWorktree("feature"), hostWorktree("idle"))
+        func metrics(_ worktree: PeerHostWorktree, added: Int) -> RemoteWorktreeOption {
+            RemoteWorktreeOption(
+                id: worktree.snapshot.worktree.id, projectName: "repo", worktreeName: worktree.snapshot.worktree.name,
+                branch: worktree.snapshot.worktree.branch, path: worktree.snapshot.worktree.path.path, metricsAvailable: true,
+                comparisonRef: "origin/main", commitCount: 2, changedFileCount: 1, addedLines: added, deletedLines: 3, conflictCount: 0
+            )
+        }
         let snapshot = NativePeerSidebarSnapshot.build(
             peers: [RemoteHelloPeer(serverId: "b", name: "Mac B", state: "online")],
             rows: [worktreeRow("s", project: "repo", worktreeId: feature.snapshot.worktree.id, branch: "feature", projectId: "p")],
-            hostWorktrees: ["b": [main, feature, idle]]
+            hostWorktrees: ["b": [main, feature, idle]],
+            worktreeMetrics: ["b": [idle.snapshot.worktree.id: metrics(idle, added: 7), feature.snapshot.worktree.id: metrics(feature, added: 9)]]
         )
 
         let repos = snapshot.groups[0].repos(ordering: .manual)
@@ -368,6 +377,10 @@ struct NativePeerSidebarSnapshotTests {
         #expect(worktrees[1].host == feature)
         #expect(worktrees[2].sessions.isEmpty)
         #expect(worktrees[2].worktree?.branch == "idle")
+        #expect(worktrees[2].worktree.map { [$0.addedLines, $0.deletedLines, $0.commitCount] } == [7, 3, 2])
+        // A session's own summary still comes first.
+        #expect(worktrees[1].worktree?.addedLines != 9)
+        #expect(worktrees[0].worktree?.metricsAvailable == false)
         #expect(worktrees[2].peerWorktreeId == idle.snapshot.worktree.id)
     }
 

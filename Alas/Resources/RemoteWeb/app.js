@@ -1224,7 +1224,10 @@ function renderChanges() {
 
   const git = !!gitTarget();
   for (const section of sections) {
-    const title = el("h2", "changes-section-title", section.title);
+    // The Working tree band totals its staged and unstaged files; a file in both counts once per side.
+    const files = section.files || (section.commits ? [] : (changesState.staged || []).concat(changesState.unstaged || []));
+    const title = sectionTitle(section.title, section.stage ? null : section.commits ? "commit" : "diff",
+      section.commits ? section.commits.length : new Set(files.map(file => file.path)).size, section.commits ? null : files);
     // A truncated list doesn't name every file, so "all" would not be all.
     if (git && section.stage && !changesState.truncated) title.append(changeActions(section.stage, section.files.map(file => file.path), true));
     list.append(title);
@@ -1283,6 +1286,34 @@ function renderChanges() {
 }
 
 let keptFocus = null;
+
+// A section's header, as the Mac's right pane draws it: a band with the section's icon, its name, a
+// count and the line totals. `icon` null makes a plain sub-header (Staged, Unstaged).
+const sectionIcons = {
+  diff: '<path d="M4 13V5.5M4 5.5L2 7.5M4 5.5L6 7.5M12 3v7.5M12 10.5l2-2M12 10.5l-2-2"/>',
+  commit: '<circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/>',
+  stash: '<path d="M2.5 4.5h11v3h-11zM3.5 7.5v5h9v-5M6.5 10h3"/>',
+  checkpoint: '<path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9M2.5 2.5v2.5H5M8 5v3l2 1.5"/>',
+  stack: '<path d="M8 2.5l5.5 3-5.5 3-5.5-3zM2.5 8.5l5.5 3 5.5-3M2.5 11l5.5 3 5.5-3"/>',
+};
+function sectionTitle(text, icon, count, files) {
+  const title = el("h2", "changes-section-title " + (icon ? "is-band" : "is-sub"));
+  if (icon) {
+    const svg = el("span", "section-icon");
+    svg.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${sectionIcons[icon]}</svg>`;
+    title.append(svg);
+  }
+  title.append(el("span", "section-name", text));
+  if (icon && count) title.append(el("span", "section-count", String(count)));
+  const add = (files || []).reduce((sum, file) => sum + (file.add || 0), 0);
+  const del = (files || []).reduce((sum, file) => sum + (file.del || 0), 0);
+  if (icon && (add || del)) {
+    const stats = el("span", "section-stats change-counts");
+    stats.append(el("span", "count-add", "+" + add), el("span", "count-del", "−" + del));
+    title.append(stats);
+  }
+  return title;
+}
 
 // The session worktree's branch against its upstream, as last fetched; the host never fetches for it.
 let upstreamState = { key: null, status: null };
@@ -1586,6 +1617,10 @@ function renderGitBar() {
   };
   const commit = button("Commit…", "commit", openCommitForm, true);
   commit.disabled = !!running || !staged || !!commitDraft;
+  // The Mac's Prepare card words the commit button's second line so; only the wide layout shows it.
+  const stagedFiles = changesState.staged || [];
+  const lines = stagedFiles.reduce((sum, file) => [sum[0] + (file.add || 0), sum[1] + (file.del || 0)], [0, 0]);
+  commit.append(el("span", "btn-sub desk-only", staged ? `${staged} staged · +${lines[0]} −${lines[1]}` : "0 staged"));
   if (!staged && !running) commit.title = "Stage changes to commit them.";
   button("Push", "push", () => runGit({ push: { forceWithLease: false } }));
   button("Pull", "pull", () => runGit({ pull: {} }));
@@ -1812,7 +1847,7 @@ function appendGGStack(list) {
   if (!ggState.readError && !(read && (read.stack || read.problem || read.isPaused))) return;
   const stack = read && read.stack, paused = !!read && read.isPaused === true, running = ggState.running;
   const caps = activeCapabilities();
-  const title = el("h2", "changes-section-title", stack ? "Stack " + stack.name : "gg stack");
+  const title = sectionTitle(stack ? "Stack " + stack.name : "gg stack", "stack");
   const summary = paused ? "paused" : stack ? `${stack.entries.filter(entry => entry.prState === "merged").length}/${stack.totalCommits} merged` : "unavailable";
   title.append(el("span", "checkpoint-meta gg-summary", summary));
   const box = el("span", "change-actions is-section");
@@ -2046,7 +2081,7 @@ function appendStashes(list) {
   const key = stashKey();
   if (!key) return;
   if (stashState.key !== key) { loadStashes(); return; }
-  const title = el("h2", "changes-section-title", "Stashes");
+  const title = sectionTitle("Stashes", "stash", stashState.stashes && stashState.stashes.length);
   if (stashState.draft === null) {
     const box = el("span", "change-actions is-section");
     const button = el("button", "change-action", "Stash changes");
@@ -2257,7 +2292,7 @@ function appendCheckpoints(list) {
   if (!key) return;
   if (checkpointState.key !== key) { loadCheckpoints(); return; }
   const state = checkpointState;
-  const title = el("h2", "changes-section-title", "Checkpoints");
+  const title = sectionTitle("Checkpoints", "checkpoint");
   if (state.draft === null) {
     const save = el("span", "change-actions is-section");
     const button = el("button", "change-action", "Save checkpoint");
@@ -8317,6 +8352,7 @@ function renderConfigAffordances() {
   $("agent-issue").classList.toggle("hidden", !issue);
   if (issue && offersAdapterInstall(issue)) $("agent-issue").append(" ", adapterInstallButton(issue));
   renderConfigSheet();
+  renderComposerChips();
   renderUsage();
   renderSlash();
   renderQueue();
@@ -8968,6 +9004,34 @@ function renderChipSections(chips) {
     row.appendChild(input);
     box.appendChild(row);
   });
+}
+
+// The Mac composer's model, thinking and mode chips: on the wide layout each is a select under the
+// prompt. The ⚙ sheet keeps every option, these the three most changed.
+function renderComposerChips() {
+  const box = $("composer-chips");
+  box.innerHTML = "";
+  const cfg = sessionConfig;
+  const chip = (label, options, current, choose) => {
+    if (!options || options.length < 2) return;
+    const select = document.createElement("select");
+    select.className = "composer-chip";
+    select.setAttribute("aria-label", label);
+    select.title = label;
+    for (const option of options) select.append(new Option(option.name, option.id, false, option.id === current));
+    if (!options.some(option => option.id === current)) select.selectedIndex = -1;
+    select.onchange = () => { ensureWriter(); choose(select.value); };
+    box.append(select);
+  };
+  const chips = cfg && cfg.chips;
+  if (chips) {
+    for (const [label, c] of [["Model", chips.model], ["Thinking", chips.thinking], ["Mode", chips.mode]]) {
+      if (c && ["model", "mode", "config"].includes(c.source)) chip(label, c.options, c.currentId, id => sendChip(c, id));
+    }
+  } else if (cfg) {
+    chip("Model", cfg.models, cfg.currentModel, id => send({ type: "setModel", sessionId: currentSession, modelId: id }));
+    chip("Mode", cfg.modes, cfg.currentMode, id => send({ type: "setMode", sessionId: currentSession, modeId: id }));
+  }
 }
 
 function renderConfigSheet() {
