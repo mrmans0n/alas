@@ -1093,9 +1093,10 @@ struct NativePeerRightPaneView: View {
             blocker: { title, body in
                 ReviewRequestDraft.validationMessage(for: .init(title: title, body: body, snapshot: reviewLoop.snapshot))
             },
-            create: { title, body, isDraft, headSHA in
+            create: { title, body, isDraft, draft in
+                guard let headSHA = draft.headSHA else { return "Review state is still loading." }
                 let result = await hosts.createReviewRequest(
-                    title: title, body: body, isDraft: isDraft, headSHA: headSHA,
+                    title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: draft.baseBranch,
                     in: target.worktree, serverId: target.serverId
                 )
                 await readReviewStatus()

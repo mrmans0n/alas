@@ -935,12 +935,13 @@ final class NativePeerHosts {
         ) { if case .reviewRequestDraft(let draft) = $0 { draft } else { nil } }
     }
 
-    /// Opens `worktree`'s pull or merge request as the host's user, while HEAD is still `headSHA`.
+    /// Opens `worktree`'s pull or merge request as the host's user, while HEAD and the base are still the drafted ones.
     func createReviewRequest(
-        title: String, body: String, isDraft: Bool, headSHA: String, in worktree: PeerHostWorktree, serverId: String
+        title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String,
+        in worktree: PeerHostWorktree, serverId: String
     ) async -> Result<URL, NativePeerReviewGitClientError> {
         let request = HostRequest.createReviewRequest(
-            worktree: Self.ref(worktree), title: title, body: body, isDraft: isDraft, headSHA: headSHA
+            worktree: Self.ref(worktree), title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: baseBranch
         )
         return await answer(request, served: servesReviewCreation(serverId: serverId), serverId: serverId, timeout: .seconds(120)) {
             if case .reviewRequestCreated(let url) = $0 { url } else { nil }

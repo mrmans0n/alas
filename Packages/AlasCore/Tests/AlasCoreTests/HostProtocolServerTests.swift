@@ -2882,15 +2882,20 @@ struct HostProtocolServerTests {
         #expect(draft.commitSubjects == ["Feature"])
     }
 
-    /// The host opens the request a peer drafted only on the head it drafted on, and never a second one.
+    /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
     @Test(arguments: [
-        (existing: false, draftedHead: ShepherdFixtures.head, blocker: String?.none),
-        (existing: false, draftedHead: ShepherdFixtures.newHead, blocker: AlasCoreContext.reviewDraftMoved),
-        (existing: true, draftedHead: ShepherdFixtures.head, blocker: "A PR already exists for this branch."),
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: String?.none),
+        (existing: false, draftedHead: ShepherdFixtures.newHead, draftedBase: "main", blocker: AlasCoreContext.reviewDraftMoved),
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "develop", blocker: AlasCoreContext.reviewDraftRebased),
+        (existing: true, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: "A PR already exists for this branch."),
     ])
-    func aPeersDraftedRequestIsCreatedOnlyOnTheHeadItWasDraftedOn(existing: Bool, draftedHead: String, blocker: String?) {
+    func aPeersDraftedRequestIsCreatedOnlyOnTheHeadAndBaseItWasDraftedOn(
+        existing: Bool, draftedHead: String, draftedBase: String, blocker: String?
+    ) {
         let snapshot = ShepherdFixtures.snapshot(existing ? ShepherdFixtures.request() : nil)
-        #expect(AlasCoreContext.reviewCreationBlocker(snapshot, title: "Fix login", body: "Why", headSHA: draftedHead) == blocker)
+        #expect(AlasCoreContext.reviewCreationBlocker(
+            snapshot, title: "Fix login", body: "Why", headSHA: draftedHead, baseBranch: draftedBase
+        ) == blocker)
     }
 
     /// A Mac opens a worktree's pull request review, reusing the open one,

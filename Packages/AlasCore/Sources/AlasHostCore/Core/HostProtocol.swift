@@ -170,9 +170,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// base (`host.worktrees.reviewCreate.v1`).
     case reviewRequestDraft(worktree: WorktreeRef)
     /// Opens the branch's pull or merge request, as the Create PR editor
-    /// does, while HEAD is still `headSHA`, the one the peer drafted it on;
+    /// does, while HEAD is still `headSHA` and the base still `baseBranch`,
+    /// the ones the peer drafted it on;
     /// answered with its URL (`host.worktrees.reviewCreate.v1`).
-    case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String)
+    case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String)
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)

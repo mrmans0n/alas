@@ -7,6 +7,7 @@ import AlasIntegrations
 /// code host login, as the local editor creates the request.
 extension AlasCoreContext {
     nonisolated static let reviewDraftMoved = "The branch moved since this draft was opened. Reopen it to review the new commits."
+    nonisolated static let reviewDraftRebased = "The base branch changed since this draft was opened. Reopen it to review the commits against it."
 
     /// The branch's commits since its base, read again first, as the editor opens on them.
     func reviewRequestDraft(of worktree: Worktree) async throws -> HostReviewRequestDraft {
@@ -26,15 +27,16 @@ extension AlasCoreContext {
     }
 
     /// Opens `worktree`'s pull or merge request, read again first, and only
-    /// while the editor's checks pass and HEAD is still the drafted `headSHA`.
+    /// while the editor's checks pass and HEAD and the base are still the
+    /// drafted `headSHA` and `baseBranch`.
     func createReviewRequest(
-        in worktree: Worktree, title: String, body: String, isDraft: Bool, headSHA: String
+        in worktree: Worktree, title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String
     ) async throws -> URL {
         await refreshReviewStatus(worktree.id)
         let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let blocker = Self.reviewCreationBlocker(loop.snapshot, title: title, body: body, headSHA: headSHA) {
+        if let blocker = Self.reviewCreationBlocker(loop.snapshot, title: title, body: body, headSHA: headSHA, baseBranch: baseBranch) {
             throw HostError.failed(message: blocker)
         }
         guard let snapshot = loop.snapshot, let remote = snapshot.remote else {
@@ -51,11 +53,14 @@ extension AlasCoreContext {
     }
 
     /// Why the editor cannot create the request now: its own checks, or a HEAD
-    /// that moved past the one the peer drafted on.
-    static func reviewCreationBlocker(_ snapshot: ReviewLoopSnapshot?, title: String, body: String, headSHA: String) -> String? {
+    /// or base other than the ones the peer drafted on.
+    static func reviewCreationBlocker(
+        _ snapshot: ReviewLoopSnapshot?, title: String, body: String, headSHA: String, baseBranch: String
+    ) -> String? {
         if let message = ReviewRequestDraft.validationMessage(for: .init(title: title, body: body, snapshot: snapshot)) {
             return message
         }
-        return snapshot?.local.headSHA == headSHA ? nil : reviewDraftMoved
+        guard snapshot?.local.headSHA == headSHA else { return reviewDraftMoved }
+        return snapshot?.local.baseBranch == baseBranch ? nil : reviewDraftRebased
     }
 }

@@ -602,7 +602,7 @@ struct NativePeerReviewRequestSheet: View {
     /// Why the request cannot be created with this title and description, as the local editor says it.
     let blocker: (_ title: String, _ body: String) -> String?
     /// The error message to show, nil once created.
-    let create: @MainActor (_ title: String, _ body: String, _ isDraft: Bool, _ headSHA: String) async -> String?
+    let create: @MainActor (_ title: String, _ body: String, _ isDraft: Bool, _ draft: HostReviewRequestDraft) async -> String?
     let onDismiss: () -> Void
 
     @Environment(\.theme) private var theme
@@ -691,11 +691,11 @@ struct NativePeerReviewRequestSheet: View {
     }
 
     private func createRequest() {
-        guard canCreate, let headSHA = draft?.headSHA else { return }
+        guard canCreate, let draft else { return }
         isCreating = true
         errorMessage = nil
         Task { @MainActor in
-            errorMessage = await create(title, bodyText, isDraft, headSHA)
+            errorMessage = await create(title, bodyText, isDraft, draft)
             isCreating = false
             if errorMessage == nil { onDismiss() }
         }
