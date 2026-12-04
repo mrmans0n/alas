@@ -1574,12 +1574,13 @@ final class AppState {
                 showFileActionError(title: "Rename File Failed", message: message)
                 return
             }
-            client.closeLocalTab(.document(.file(path: file.path)))
-            client.reloadWorkspace()
-            // Another worktree selected meanwhile: opening `path` there would show a different file.
+            // Another worktree selected meanwhile: its tabs and list are not this file's, and
+            // closing or opening a path there would touch a different file.
             guard let current = client.hostFileTarget, current.serverId == file.serverId,
                   current.worktree.snapshot.worktree.id == file.worktree.snapshot.worktree.id
             else { return }
+            client.closeLocalTab(.document(.file(path: file.path)))
+            client.reloadWorkspace()
             client.openDocumentTab(.file(path: path))
         }
     }
