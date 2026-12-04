@@ -181,6 +181,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
+    /// The Artifacts tab's lists for a listed worktree: its published
+    /// artifacts and its folder's unpublished files, read again first
+    /// (`host.worktrees.artifacts.v1`).
+    case artifactRail(worktree: WorktreeRef)
+    /// Publishes `path`, as the Artifacts tab lists it, as a new Version
+    /// (`host.worktrees.artifacts.v1`).
+    case publishArtifact(worktree: WorktreeRef, path: String)
     /// Squash-merges the worktree's pull request and deletes its branch, as
     /// the review drawer's Merge does, while it is still `requestID` at
     /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
@@ -884,6 +891,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
+    /// The answer to `artifactRail`.
+    case artifactRail(rail: HostArtifactRail)
     /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
     case reviewRequestMerged(queued: Bool)
     /// The answer to `ggStack`.
@@ -993,6 +1002,25 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+}
+
+/// A worktree's Artifacts tab, as the host lists it.
+public struct HostArtifactRail: Codable, Equatable, Sendable {
+    /// The artifacts folder, relative to the worktree.
+    public let folder: String
+    /// Newest publish first.
+    public let published: [ArtifactRailRow]
+    /// Newest modification first.
+    public let unpublished: [ArtifactRailRow]
+    /// Whether the folder holds more files than it lists.
+    public let isTruncated: Bool
+
+    public init(folder: String, published: [ArtifactRailRow], unpublished: [ArtifactRailRow], isTruncated: Bool) {
+        self.folder = folder
+        self.published = published
+        self.unpublished = unpublished
+        self.isTruncated = isTruncated
+    }
 }
 
 /// What the Create PR editor starts from for a peer: the branch's commits

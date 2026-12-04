@@ -1,8 +1,8 @@
 import Foundation
 import AlasRemoteKit
 
-public struct ArtifactRailRow: Equatable, Sendable, Identifiable {
-    public enum Status: Equatable, Sendable {
+public struct ArtifactRailRow: Codable, Equatable, Sendable, Identifiable {
+    public enum Status: Codable, Equatable, Sendable {
         case published(latest: Int, publishedAt: Date, edited: Bool, fileMissing: Bool)
         case unpublished(byteSize: Int, modifiedAt: Date)
     }
