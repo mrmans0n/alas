@@ -61,9 +61,9 @@ struct ReviewShepherdTests {
         #expect(idle.record.phase == .awaitingPush(turnEndedAt: F.now.addingTimeInterval(3600), pollsWithoutProgress: 0))
     }
 
-    /// Serves one open request on the worktree's branch.
+    /// Serves each request on its own head branch.
     private struct FakeProvider: CodeHostProvider {
-        let request: ReviewRequest
+        let requests: [ReviewRequest]
         var kind: CodeHostKind { .github }
 
         func isAvailable(cwd: URL) async -> Bool { true }
@@ -71,7 +71,7 @@ struct ReviewShepherdTests {
         func currentReviewRequest(
             remote: CodeHostRemote, branch: String, headOwner: String?, baseBranch: String, cwd: URL
         ) async throws -> ReviewRequest? {
-            request
+            requests.first { $0.headRefName == branch }
         }
         func createReviewRequest(
             remote: CodeHostRemote, branch: String, headOwner: String?, baseBranch: String,
@@ -96,9 +96,16 @@ struct ReviewShepherdTests {
     private struct RulesUnreadable: Error {}
 
     /// A shepherd watching `request`, a branch pushed at its head, owned by an
-    /// idle session.
+    /// idle session. The worktree is on `checkedOut`, under `localName` when
+    /// the local branch is named differently from the one it tracks;
+    /// `others` are requests on branches that are not checked out, each
+    /// pushed at its head.
     private func makeShepherd(
         request: ReviewRequest,
+        others: [ReviewRequest] = [],
+        checkedOut: String = "fix-login",
+        localName: String? = nil,
+        archive: @escaping @MainActor () -> Void = {},
         store: MemoryStore = MemoryStore(),
         deliverPrompt: @escaping @MainActor (String, @escaping @MainActor () -> Bool) async -> ReviewShepherd.Delivery,
         rules: @escaping @MainActor () throws -> ShepherdRules = { .none },
@@ -107,19 +114,24 @@ struct ReviewShepherdTests {
         notify: @escaping @MainActor (ReviewShepherd.Event) -> Void = { _ in },
         now: @escaping @MainActor () -> Date = { F.now }
     ) -> ReviewShepherd {
-        let local = ReviewLoopLocalState(
-            branchName: "fix-login", headSHA: F.head, baseBranch: "main",
-            hasWorkingTreeChanges: false, hasStagedChanges: false, aheadCommitCount: 1,
-            hasUpstream: true, upstreamRemoteName: "origin", upstreamBranchName: "fix-login",
-            needsPush: false
-        )
+        let local: @Sendable (String, String?) -> ReviewLoopLocalState = { branch, name in
+            ReviewLoopLocalState(
+                branchName: name ?? branch, headSHA: F.head, baseBranch: "main",
+                hasWorkingTreeChanges: false, hasStagedChanges: false, aheadCommitCount: 1,
+                hasUpstream: true, upstreamRemoteName: "origin", upstreamBranchName: branch,
+                needsPush: false
+            )
+        }
         let shepherd = ReviewShepherd(
             store: store,
             fileURL: URL(fileURLWithPath: "/memory/review-shepherds.json"),
-            providerRegistry: CodeHostProviderRegistry(providers: [.github: FakeProvider(request: request)]),
-            localProbe: ReviewLoopLocalProbe { _, _ in
-                (local: local, remotes: [GitRemote(name: "origin", url: "https://github.com/acme/app.git")])
-            },
+            providerRegistry: CodeHostProviderRegistry(providers: [.github: FakeProvider(requests: [request] + others)]),
+            localProbe: ReviewLoopLocalProbe(
+                probe: { _, _ in
+                    (local: local(checkedOut, localName), remotes: [GitRemote(name: "origin", url: "https://github.com/acme/app.git")])
+                },
+                branchProbe: { _, branch, _ in local(branch, nil) }
+            ),
             now: now
         )
         shepherd.effects = ReviewShepherd.Effects(
@@ -134,10 +146,99 @@ struct ReviewShepherdTests {
             rules: { _ in try rules() },
             notify: notify,
             refreshPaneIfCached: { _ in },
-            archiveWorktreeIfAllowed: { _, _, _ in .declined },
+            archiveWorktreeIfAllowed: { _, _, _ in
+                archive()
+                return .declined
+            },
             servesWorktree: servesWorktree
         )
         return shepherd
+    }
+
+    @Test func aSessionKeepsOneLiveRecordPerBranch() async {
+        let first = F.request()
+        let second = F.request(number: 8, branch: "next-slice")
+        let reopened = F.request(number: 9)
+        let shepherd = makeShepherd(request: first, others: [second], deliverPrompt: { _, _ in .delivered })
+        for request in [first, second, reopened] {
+            await shepherd.bind(
+                sessionID: "session-1", worktreeID: "wt-1", request: request, baseBranch: "main",
+                autoFix: true, autoMerge: false, contextRules: nil
+            )
+        }
+        #expect(shepherd.records(forSession: "session-1").map(\.id.requestNumber).sorted() == [8, 9])
+    }
+
+    @Test func theCheckedOutBranchsShipIsFoundUnderItsLocalName() async {
+        let request = F.request()
+        let shepherd = makeShepherd(request: request, localName: "login-work", deliverPrompt: { _, _ in .delivered })
+        let record = await shepherd.bind(
+            sessionID: "session-1", worktreeID: "wt-1", request: request, baseBranch: "main",
+            autoFix: true, autoMerge: false, contextRules: nil
+        )
+        await shepherd.evaluateNow(record.id)
+        for (branch, found) in [("login-work", true), ("fix-login", true), ("next-slice", false)] {
+            let current = shepherd.record(forSession: "session-1", worktreeID: "wt-1", branch: branch)
+            #expect((current?.id == record.id) == found)
+        }
+    }
+
+    @Test("fix turns in one worktree go one at a time, switching branches", arguments: ["session-1", "session-2"])
+    func fixesInAWorktreeGoOneAtATime(otherOwner: String) async {
+        let checkedOut = F.request(threads: [F.trustedThread])
+        let other = F.request(threads: [F.trustedThread], number: 8, branch: "next-slice")
+        var fixes: [String] = []
+        let shepherd = makeShepherd(request: checkedOut, others: [other], deliverPrompt: { text, _ in
+            fixes.append(text)
+            return .delivered
+        })
+        var ids: [ShepherdRecordID] = []
+        for (request, owner) in [(checkedOut, "session-1"), (other, otherOwner)] {
+            ids.append(await shepherd.bind(
+                sessionID: owner, worktreeID: "wt-1", request: request, baseBranch: "main",
+                autoFix: true, autoMerge: false, contextRules: nil
+            ).id)
+        }
+
+        await shepherd.evaluateNow(ids[0])
+        await shepherd.evaluateNow(ids[1])
+        #expect(fixes.count == 1)
+        #expect(fixes.first?.contains("git switch") == false)
+
+        shepherd.turnCompleted(sessionID: "session-1")
+        await shepherd.evaluateNow(ids[1])
+        #expect(fixes.count == 2)
+        #expect(fixes.last?.contains("Run `git switch next-slice`") == true)
+        #expect(fixes.last?.contains("switch back to fix-login") == true)
+    }
+
+    @Test("a merge archives the worktree only when it shipped the checked-out branch and nothing else is live", arguments: [
+        // Checked-out branch, another live request in the worktree, archived.
+        ("fix-login", false, true),
+        ("next-slice", false, false),
+        ("fix-login", true, false),
+    ])
+    func mergeArchivesOnlyAnIdleCheckout(checkedOut: String, otherLive: Bool, archived: Bool) async {
+        let merged = F.request(state: .merged)
+        let other = F.request(number: 8, branch: "next-slice")
+        var archives = 0
+        let shepherd = makeShepherd(
+            request: merged, others: [other], checkedOut: checkedOut,
+            archive: { archives += 1 }, deliverPrompt: { _, _ in .delivered }
+        )
+        let record = await shepherd.bind(
+            sessionID: "session-1", worktreeID: "wt-1", request: merged, baseBranch: "main",
+            autoFix: true, autoMerge: false, contextRules: nil
+        )
+        if otherLive {
+            await shepherd.bind(
+                sessionID: "session-1", worktreeID: "wt-1", request: other, baseBranch: "main",
+                autoFix: true, autoMerge: false, contextRules: nil
+            )
+        }
+        await shepherd.evaluateNow(record.id)
+        #expect(shepherd.records[record.id]?.phase == .merged)
+        #expect(archives == (archived ? 1 : 0))
     }
 
     @Test func feedbackHeldByABusySessionNotifiesOnceAfterTheThreshold() async {

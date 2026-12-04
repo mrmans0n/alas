@@ -188,6 +188,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Publishes `path`, as the Artifacts tab lists it, as a new Version
     /// (`host.worktrees.artifacts.v1`).
     case publishArtifact(worktree: WorktreeRef, path: String)
+    /// Squash-merges the worktree's pull request and deletes its branch, as
+    /// the review drawer's Merge does, while it is still `requestID` at
+    /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
+    /// (`host.worktrees.reviewActions.v1`).
+    case mergeReviewRequest(worktree: WorktreeRef, requestID: String, headSHA: String)
+    /// Reruns the branch's failed checks (`host.worktrees.reviewActions.v1`).
+    case rerunFailedChecks(worktree: WorktreeRef)
     /// A listed worktree's gg stack by the host's gg settings, its pull
     /// requests read again with `refresh` (`host.worktrees.ggStack.v1`).
     case ggStack(worktree: WorktreeRef, refresh: Bool)
@@ -886,6 +893,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
+    /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
+    case reviewRequestMerged(queued: Bool)
     /// The answer to `ggStack`.
     case ggStack(read: HostGGStackRead)
     /// The answer to `listReviews`.

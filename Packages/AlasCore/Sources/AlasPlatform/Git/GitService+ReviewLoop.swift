@@ -146,4 +146,57 @@ extension GitService {
 
         return Int(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
     }
+
+    /// How a local branch stands against its upstream, read from its own ref
+    /// so it works while another branch is checked out.
+    public struct BranchTracking: Equatable, Sendable {
+        public let headSHA: String
+        /// `<remote>/<branch>`, with the remote it starts with.
+        public let upstream: (remote: String, ref: String)?
+        public let needsPush: Bool
+        public let upstreamAheadCommitCount: Int
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.headSHA == rhs.headSHA && lhs.upstream?.remote == rhs.upstream?.remote
+                && lhs.upstream?.ref == rhs.upstream?.ref && lhs.needsPush == rhs.needsPush
+                && lhs.upstreamAheadCommitCount == rhs.upstreamAheadCommitCount
+        }
+    }
+
+    /// Nil when the repository has no local branch named `branch`. Like
+    /// `needsPush`, a branch without an upstream, or one whose counts can't
+    /// be read, needs a push.
+    public func branchTracking(worktreePath: URL, branch: String) async throws -> BranchTracking? {
+        let ref = "refs/heads/\(branch)"
+        let head = try await Process.git(["rev-parse", "--verify", "--quiet", "\(ref)^{commit}"], cwd: worktreePath)
+        let headSHA = head.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard head.exitCode == 0, !headSHA.isEmpty else { return nil }
+        // `@{u}` takes a branch name, not a full ref.
+        let named = try await Process.git(
+            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "\(branch)@{u}"], cwd: worktreePath
+        )
+        let upstreamName = named.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard named.exitCode == 0, !upstreamName.isEmpty else {
+            return BranchTracking(headSHA: headSHA, upstream: nil, needsPush: true, upstreamAheadCommitCount: 0)
+        }
+        // Remote names may contain slashes, so the longest configured remote
+        // that prefixes the name wins, as in `resolveUpstreamRef`.
+        let remotes = try await Process.git(["remote"], cwd: worktreePath).stdout
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let remote = remotes.filter({ upstreamName.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) else {
+            return BranchTracking(headSHA: headSHA, upstream: nil, needsPush: true, upstreamAheadCommitCount: 0)
+        }
+        let counts = try await Process.git(
+            ["rev-list", "--left-right", "--count", "\(ref)...\(upstreamName)"], cwd: worktreePath
+        )
+        let parts = counts.stdout.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+        let known = counts.exitCode == 0 && parts.count == 2
+        return BranchTracking(
+            headSHA: headSHA,
+            upstream: (remote: remote, ref: upstreamName),
+            needsPush: known ? parts[0] > 0 : true,
+            upstreamAheadCommitCount: known ? parts[1] : 0
+        )
+    }
 }
