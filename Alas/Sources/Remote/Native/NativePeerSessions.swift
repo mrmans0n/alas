@@ -1129,6 +1129,11 @@ final class NativePeerSessions {
         return file
     }
 
+    /// `file`'s editor buffer, while one is open.
+    func hostFileBuffer(_ file: NativePeerHostFile) -> EditorBuffer? {
+        hostFileBuffers[file]
+    }
+
     /// Whether the open host file has edits not saved to the host.
     var openedHostFileIsDirty: Bool {
         openedHostFile.flatMap { hostFileBuffers[$0]?.dirty } == true
