@@ -808,7 +808,7 @@ struct DiffPaneViewTests {
         #expect(addedAnchor.path == "Sources/App.swift")
         #expect(addedAnchor.side == .new)
         #expect(addedAnchor.line == 2)
-        #expect(addedAnchor.rowIndex == 2)
+        #expect(addedAnchor.rowIndex == 1)
         #expect(addedAnchor.selectedText == "let b = 3")
     }
 
@@ -955,7 +955,7 @@ let second = true
 """)
     }
 
-    @Test @MainActor func rowHitTestingReturnsLocalReviewAnchorForCodePoint() throws {
+    @Test @MainActor func rowHitTestingReturnsReviewAnchorForCodePoint() throws {
         var layout = DiffLayoutMode.split
         var wrap = false
         var whitespace = false

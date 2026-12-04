@@ -2100,6 +2100,9 @@ public enum HostProtocolCapability: Sendable {
     /// Changes, diffs and files compared against a base branch the client
     /// names (`base`), as the local Changes tab's base picker does.
     public static let changesBaseV1 = "host.changes.base.v1"
+    /// Hosts that serve a worktree's Artifacts tab: `artifactRail` and
+    /// `publishArtifact`.
+    public static let worktreesArtifactsV1 = "host.worktrees.artifacts.v1"
     /// Hosts that serve `olderCommits`, the Commits section's "Load older"
     /// pages, and date their change list's commits.
     public static let worktreesHistoryV1 = "host.worktrees.history.v1"
