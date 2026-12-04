@@ -22,6 +22,8 @@ struct NativePeerWorkspace: Equatable {
         var commitsTruncated: Bool
         /// The host's in-progress cherry-pick/revert/merge/rebase; nil from older hosts.
         var operation: MergeOperation?
+        /// The commit checked out; nil from older hosts.
+        var headSHA: String? = nil
     }
 
     struct CommitFiles: Equatable {
@@ -382,7 +384,7 @@ struct NativePeerWorkspace: Equatable {
     mutating func apply(_ message: RemoteServerMessage) -> Bool {
         switch message {
         case .changeList(_, let ref, _, let files, let staged, let unstaged, let commits,
-                         let truncated, let commitsTruncated, _, let operation):
+                         let truncated, let commitsTruncated, _, let operation, let headSHA):
             changes = .loaded(Changes(
                 comparisonRef: ref,
                 // The branch list has no stage; `.unstaged` only satisfies
@@ -393,7 +395,8 @@ struct NativePeerWorkspace: Equatable {
                 commits: commits,
                 truncated: truncated,
                 commitsTruncated: commitsTruncated,
-                operation: operation
+                operation: operation,
+                headSHA: headSHA
             ))
         case .changeListFailed(_, let reason, let message):
             // A failed refresh keeps the list the user is already reading.
@@ -669,7 +672,7 @@ struct NativePeerReviewGitClient: ReviewChangesGitClient, CommitReviewGitClient,
 
     func status(worktreePath _: URL) async throws -> [ChangedFile] {
         switch await read(.changes(comparisonMode: nil)) {
-        case .changeList(_, _, _, _, let staged, let unstaged, _, let truncated, _, let workingTreeTruncated, _)?:
+        case .changeList(_, _, _, _, let staged, let unstaged, _, let truncated, _, let workingTreeTruncated, _, _)?:
             // An older host sends no `workingTreeTruncated`; its `truncated`
             // also covers the branch file list, so a capped branch diff
             // notes a cut-off review that may be whole.

@@ -1153,7 +1153,9 @@ public enum RemoteServerMessageOf<ServerHost: Codable & Equatable & Sendable, Cl
         // Whether `staged`/`unstaged` were capped, apart from `files`; nil from older hosts.
         workingTreeTruncated: Bool? = nil,
         // The worktree's in-progress cherry-pick/revert/merge/rebase; nil from older hosts and with none.
-        operation: MergeOperation? = nil)
+        operation: MergeOperation? = nil,
+        // The commit checked out; nil from older hosts.
+        headSHA: String? = nil)
     case changeListFailed(sessionId: String, reason: RemoteFileAccessReason, message: String?)
     case fileDiffResult(
         sessionId: String, path: String, stage: String? = nil, hunks: [RemoteDiffHunk], truncated: Bool,
@@ -1232,6 +1234,7 @@ public enum RemoteServerMessageOf<ServerHost: Codable & Equatable & Sendable, Cl
 
 extension RemoteServerMessageOf: Codable {
     private enum CodingKeys: String, CodingKey {
+        case headSHA
         case type, sessions, sessionId, projectId, streamingState, canDrive, messages, upserts, payload, requestId, message
         case hasCancellableBackgroundWork
         case worktrees, agents, session, projects, branches, preferredBase, stage, worktreeId
@@ -1444,7 +1447,8 @@ extension RemoteServerMessageOf: Codable {
                 truncated: try c.decodeIfPresent(Bool.self, forKey: .truncated) ?? false,
                 commitsTruncated: try c.decodeIfPresent(Bool.self, forKey: .commitsTruncated) ?? false,
                 workingTreeTruncated: try c.decodeIfPresent(Bool.self, forKey: .workingTreeTruncated),
-                operation: (try? c.decodeIfPresent(MergeOperation.self, forKey: .operation)) ?? nil)
+                operation: (try? c.decodeIfPresent(MergeOperation.self, forKey: .operation)) ?? nil,
+                headSHA: try c.decodeIfPresent(String.self, forKey: .headSHA))
         case "changeListFailed":
             self = .changeListFailed(
                 sessionId: try c.decode(String.self, forKey: .sessionId),
@@ -1788,7 +1792,7 @@ extension RemoteServerMessageOf: Codable {
         try c.encodeIfPresent(sessionId, forKey: .sessionId)
         case .changeList(
             let s, let ref, let available, let files, let staged, let unstaged, let commits, let truncated, let commitsTruncated,
-            let workingTreeTruncated, let operation
+            let workingTreeTruncated, let operation, let headSHA
         ):
             try c.encode("changeList", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -1802,6 +1806,7 @@ extension RemoteServerMessageOf: Codable {
             try c.encode(commitsTruncated, forKey: .commitsTruncated)
             try c.encodeIfPresent(workingTreeTruncated, forKey: .workingTreeTruncated)
             try c.encodeIfPresent(operation, forKey: .operation)
+            try c.encodeIfPresent(headSHA, forKey: .headSHA)
         case .changeListFailed(let s, let reason, let message):
             try c.encode("changeListFailed", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -2090,6 +2095,9 @@ public enum HostProtocolCapability: Sendable {
     /// Changes, diffs and files compared against a base branch the client
     /// names (`base`), as the local Changes tab's base picker does.
     public static let changesBaseV1 = "host.changes.base.v1"
+    /// Hosts that serve `olderCommits`, the Commits section's "Load older"
+    /// pages, and date their change list's commits.
+    public static let worktreesHistoryV1 = "host.worktrees.history.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

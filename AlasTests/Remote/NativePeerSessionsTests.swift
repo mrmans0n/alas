@@ -1023,6 +1023,110 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
+    /// A host worktree's changes reads, with "Load older"'s, answered by the test.
+    private struct OlderCommitsHost {
+        let host: HistoryHost
+
+        var olderReads: [(id: Int, before: String, comparisonRef: String?, skip: Int?)] {
+            host.sent.all.compactMap { message in
+                guard case .olderCommits(_, let before, _, let ref, let skip) = message.request else { return nil }
+                return (message.id, before, ref, skip)
+            }
+        }
+
+        func commit(_ sha: String) -> CommitInfo {
+            CommitInfo(sha: sha, shortSha: String(sha.prefix(7)), author: "A", authorInitials: "A", date: .distantPast,
+                       subject: sha, conventionalTag: nil, filesChanged: 1, insertions: 1, deletions: 0)
+        }
+
+        /// Answers the `count`th changes read, once sent, with commits `ahead` and HEAD at `head`.
+        @MainActor func answerChanges(_ count: Int, ahead: [String], head: String, truncated: Bool = false) async throws {
+            func reads() -> [HostClientMessage] {
+                host.sent.all.filter { if case .readWorktree(_, .changes) = $0.request { true } else { false } }
+            }
+            try await eventually("changes read \(count)") { reads().count == count }
+            host.answer(reads()[count - 1].id, .changeList(
+                sessionId: host.idle.id, comparisonRef: "main", metricsAvailable: true, files: [], staged: [], unstaged: [],
+                commits: ahead.map { RemoteCommit(commit($0)) }, truncated: false, commitsTruncated: truncated, headSHA: head))
+            try await eventually("changes") {
+                if case .loaded(let changes) = host.client.workspace.changes { changes.headSHA == head } else { false }
+            }
+        }
+
+        /// Answers "Load older"'s `index`th read with `shas`, `aheadCount` of them still ahead.
+        @MainActor func answerPage(_ index: Int, _ shas: [String], aheadCount: Int? = nil) async throws {
+            try await eventually("page \(index) asked") { olderReads.count > index }
+            host.hosts.receive(serverId: "B", .response(
+                id: olderReads[index].id, result: .commits(commits: shas.map(commit), aheadCount: aheadCount)))
+            try await eventually("page \(index)") { host.client.olderCommits?.commits.last?.sha == shas.last }
+        }
+    }
+
+    /// "Load older" pages from the oldest commit ahead, then from the last page, until a short page ends
+    /// them. They hold while that commit does; a rewritten branch starts them over.
+    @Test func olderCommitsArePagedAfterTheCommitsAheadUntilAShortPage() async throws {
+        let paging = OlderCommitsHost(host: try await historyHost())
+        let client = paging.host.client
+        defer { client.stop() }
+        try await paging.answerChanges(1, ahead: ["ahead1"], head: "ahead1")
+
+        client.olderCommits?.load()
+        let fullPage = (0..<NativePeerSessions.olderCommitsPageSize).map { "old\($0)" }
+        try await paging.answerPage(0, fullPage)
+        #expect(paging.olderReads[0].before == "ahead1")
+        #expect(client.olderCommits?.canLoadMore == true)
+
+        client.olderCommits?.load()
+        try await paging.answerPage(1, ["oldest"])
+        #expect(paging.olderReads[1].before == fullPage.last)
+        #expect(client.olderCommits?.canLoadMore == false)
+
+        client.reloadWorkspace()
+        try await paging.answerChanges(2, ahead: ["ahead2", "ahead1"], head: "ahead2")
+        #expect(client.olderCommits?.commits.count == fullPage.count + 1)
+        client.reloadWorkspace()
+        try await paging.answerChanges(3, ahead: ["rebased"], head: "rebased")
+        #expect(client.olderCommits?.commits.isEmpty == true)
+        #expect(client.olderCommits?.canLoadMore == true)
+    }
+
+    /// With no commits ahead, "Load older" pages from the commit checked out, so moving it, by a pull
+    /// or a reset, starts them over.
+    @Test func olderCommitsWithNoneAheadStartOverWhenHeadMoves() async throws {
+        let paging = OlderCommitsHost(host: try await historyHost())
+        let client = paging.host.client
+        defer { client.stop() }
+        try await paging.answerChanges(1, ahead: [], head: "h1")
+
+        client.olderCommits?.load()
+        try await paging.answerPage(0, ["h0"])
+        #expect(paging.olderReads[0].before == "h1")
+        client.reloadWorkspace()
+        try await paging.answerChanges(2, ahead: [], head: "h2")
+        #expect(client.olderCommits?.commits.isEmpty == true)
+    }
+
+    /// Past a list of commits ahead cut short, the host lists on from the ones shown, and those still
+    /// ahead stay the branch's own; once a page reaches the comparison branch, history pages as usual.
+    @Test func olderCommitsPastACutShortListKeepTheOnesStillAhead() async throws {
+        let paging = OlderCommitsHost(host: try await historyHost())
+        let client = paging.host.client
+        defer { client.stop() }
+        try await paging.answerChanges(1, ahead: ["a1"], head: "a0", truncated: true)
+
+        client.olderCommits?.load()
+        let page = (0..<NativePeerSessions.olderCommitsPageSize).map { "p\($0)" }
+        try await paging.answerPage(0, page, aheadCount: 3)
+        #expect(paging.olderReads[0].comparisonRef == "main")
+        #expect(paging.olderReads[0].skip == 1)
+        #expect(client.olderCommits?.aheadCount == 3)
+        client.olderCommits?.load()
+        try await paging.answerPage(1, ["q0"])
+        #expect(paging.olderReads[1].comparisonRef == nil)
+        #expect(paging.olderReads[1].before == page.last)
+        #expect(client.olderCommits?.aheadCount == 3)
+    }
+
     /// A picked base branch is read against, for that worktree only: another worktree reads against the
     /// host's base, and the first one's pick holds when it is selected again.
     @Test func aPickedBaseBranchIsReadAgainstForItsWorktreeOnly() async throws {
