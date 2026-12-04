@@ -181,6 +181,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
+    /// Squash-merges the worktree's pull request and deletes its branch, as
+    /// the review drawer's Merge does, while it is still `requestID` at
+    /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
+    /// (`host.worktrees.reviewActions.v1`).
+    case mergeReviewRequest(worktree: WorktreeRef, requestID: String, headSHA: String)
+    /// Reruns the branch's failed checks (`host.worktrees.reviewActions.v1`).
+    case rerunFailedChecks(worktree: WorktreeRef)
     /// A listed worktree's gg stack by the host's gg settings, its pull
     /// requests read again with `refresh` (`host.worktrees.ggStack.v1`).
     case ggStack(worktree: WorktreeRef, refresh: Bool)
@@ -877,6 +884,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
+    /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
+    case reviewRequestMerged(queued: Bool)
     /// The answer to `ggStack`.
     case ggStack(read: HostGGStackRead)
     /// The answer to `listReviews`.
