@@ -1000,7 +1000,7 @@ final class SessionWorkspace {
                 if let result = RemoteGitRequest.reply(to: id, in: reply) { return finishHostRequest(id, result.map { reply }) }
             }
         case .changeList(let id, let ref, let metrics, let files, let staged, let unstaged, let commits,
-                         let truncated, let commitsTruncated, _, _) where accepts(id):
+                         let truncated, let commitsTruncated, _, _, _) where accepts(id):
             if changeListLanded() { return }
             let reply = ChangeListReply(
                 comparisonRef: ref, metricsAvailable: metrics, files: files, staged: staged, unstaged: unstaged,

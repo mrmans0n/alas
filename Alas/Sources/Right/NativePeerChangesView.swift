@@ -62,6 +62,8 @@ struct NativePeerChangesView: View {
     /// The Commits header's trailing chips and menu, as the local header's.
     /// The section shows for them even with no commits to list.
     var commitsAccessory: AnyView? = nil
+    /// The commits "Load older" paged in below the branch's own; see `NativePeerOlderCommits`.
+    var olderCommits: NativePeerOlderCommits? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -257,79 +259,127 @@ struct NativePeerChangesView: View {
 
     @ViewBuilder
     private func commitSection(_ commits: [RemoteCommit], truncated: Bool) -> some View {
-        if !commits.isEmpty || commitsAccessory != nil {
+        let paged = olderCommits?.commits ?? []
+        // Paged commits still ahead, past a list cut short, stay with the branch's own.
+        let pagedAhead = paged.prefix(olderCommits?.aheadCount ?? 0)
+        let older = paged.dropFirst(pagedAhead.count)
+        if !commits.isEmpty || !older.isEmpty || commitsAccessory != nil || olderCommits != nil {
             let title = "Commits"
             let expanded = !collapsedSections.contains(title)
             Divider().opacity(0.4)
             SectionHeader(
                 role: .commits,
                 title: title,
-                count: commits.isEmpty ? nil : commits.count,
+                count: commits.count + paged.count == 0 ? nil : commits.count + paged.count,
                 expanded: expanded,
                 onToggle: { toggle(title) }
             ) { commitsAccessory }
             if expanded {
-                ForEach(commits, id: \.revision) { commit in
-                    let sha = commit.revision
-                    let isExpanded = expandedCommits.contains(sha)
-                    Button {
-                        if expandedCommits.remove(sha) == nil {
-                            expandedCommits.insert(sha)
-                            onLoadCommitFiles(sha)
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                                .font(scale.glyphFont)
-                                .foregroundColor(theme.color("fg-faint"))
-                                .frame(width: 8)
-                            Text(commit.shortSha).foregroundColor(theme.color("fg-faint"))
-                            Text(commit.subject)
-                                .font(scale.metaFont)
-                                .foregroundColor(theme.color("fg"))
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer(minLength: 4)
-                            if commit.add > 0 { Text("+\(commit.add)").foregroundColor(theme.color("add")) }
-                            if commit.del > 0 { Text("−\(commit.del)").foregroundColor(theme.color("del")) }
-                        }
-                        .font(scale.meta.font(weight: .regular, design: .monospaced))
-                        .padding(.horizontal, scale.space[3])
-                        .padding(.vertical, scale.space[1])
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(commit.subject)\n\(commit.author)")
-                    .accessibilityLabel("\(commit.shortSha) \(commit.subject)")
-                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-                    .contextMenu { commitMenu(commit) }
-                    if isExpanded {
-                        commitFilesSection(sha: sha)
-                    }
+                ForEach(commits + pagedAhead, id: \.revision) { commit in
+                    commitRow(commit, historical: false)
                 }
-                if truncated {
+                // "Load older" reaches the rest when the host pages them.
+                if truncated, olderCommits == nil {
                     NativePeerRailMessage(text: "Showing the latest \(commits.count) commits.")
+                }
+                // As locally: the comparison branch marks where the branch's own commits end.
+                if !older.isEmpty, let ref = comparisonRef {
+                    CommitHistoryDividerRow(label: ref)
+                }
+                ForEach(Array(older), id: \.revision) { commit in
+                    commitRow(commit, historical: comparisonRef != nil)
+                }
+                if let olderCommits {
+                    CommitHistoryFooterRow(
+                        isLoading: olderCommits.isLoading,
+                        canLoadMore: olderCommits.canLoadMore,
+                        hasOlderCommits: !older.isEmpty,
+                        onLoadOlder: olderCommits.load
+                    )
                 }
             }
         }
     }
 
+    private var comparisonRef: String? {
+        if case .loaded(let changes) = changes { changes.comparisonRef } else { nil }
+    }
+
+    /// A commit, its files listed below it while expanded. A `historical` one, from before the
+    /// comparison branch, is dimmed and is not offered for editing, as a local historical row.
+    @ViewBuilder
+    private func commitRow(_ commit: RemoteCommit, historical: Bool) -> some View {
+        let sha = commit.revision
+        let isExpanded = expandedCommits.contains(sha)
+        Button {
+            if expandedCommits.remove(sha) == nil {
+                expandedCommits.insert(sha)
+                onLoadCommitFiles(sha)
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(scale.glyphFont)
+                    .foregroundColor(theme.color("fg-faint"))
+                    .frame(width: 8)
+                Text(commit.shortSha).foregroundColor(theme.color("fg-faint"))
+                Text(commit.subject)
+                    .font(scale.metaFont)
+                    .foregroundColor(theme.color("fg"))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let authoredAt = commit.authoredAt {
+                    Text(relativeTime(Date(timeIntervalSince1970: authoredAt)))
+                        .font(scale.metaFont)
+                        .foregroundColor(theme.color("fg-faint"))
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                if commit.add > 0 { Text("+\(commit.add)").foregroundColor(theme.color("add")) }
+                if commit.del > 0 { Text("−\(commit.del)").foregroundColor(theme.color("del")) }
+            }
+            .font(scale.meta.font(weight: .regular, design: .monospaced))
+            .padding(.horizontal, scale.space[3])
+            .padding(.vertical, scale.space[1])
+            .contentShape(Rectangle())
+            .opacity(historical ? 0.6 : 1)
+        }
+        .buttonStyle(.plain)
+        .help(Self.commitHelp(commit))
+        .accessibilityLabel("\(commit.shortSha) \(commit.subject)")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .contextMenu { commitMenu(commit, historical: historical) }
+        if isExpanded {
+            commitFilesSection(sha: sha)
+        }
+    }
+
+    /// The row's tooltip: subject, author, and the files it changed when the host says.
+    static func commitHelp(_ commit: RemoteCommit) -> String {
+        var lines = [commit.subject, commit.author]
+        if let files = commit.filesChanged { lines.append("\(files) file\(files == 1 ? "" : "s")") }
+        return lines.joined(separator: "\n")
+    }
+
     /// As `CommitRow`'s menu; empty, so no menu shows, without a full SHA.
     @ViewBuilder
-    private func commitMenu(_ commit: RemoteCommit) -> some View {
+    private func commitMenu(_ commit: RemoteCommit, historical: Bool) -> some View {
         if let sha = commit.sha {
             if let onOpenCommit {
                 Button("Open Commit") { onOpenCommit(commit) }
                 Divider()
             }
             if let git {
-                if let onEditCommit = git.onEditCommit {
+                let canEdit = !historical && git.onEditCommit != nil
+                if canEdit, let onEditCommit = git.onEditCommit {
                     Button("Edit Commit…") { onEditCommit(commit) }
                 }
+                // As locally, older commits are reviewed too.
                 if let onReviewCommit = git.onReviewCommit {
                     Button("Review Commit…") { onReviewCommit(commit) }
                 }
-                if git.onEditCommit != nil || git.onReviewCommit != nil { Divider() }
+                if canEdit || git.onReviewCommit != nil { Divider() }
             }
             Button("Copy Commit SHA") { Clipboard.copy(sha) }
             if let onCopyMessage = git?.onCopyMessage {

@@ -572,6 +572,31 @@ public final class HostProtocolConnection {
             let result = await search.value
             if contentSearch == search { contentSearch = nil }
             return result
+        case .olderCommits(let ref, let before, let count, let comparisonRef, let skip):
+            let worktree = try servedWorktree(ref, capability: HostProtocolCapability.worktreesHistoryV1)
+            // Named by SHA, or HEAD: nothing a ref name could read as an option.
+            guard before == "HEAD" || RemoteWorktreeFileAccess.isCommitSHA(before) else {
+                throw HostError.invalidRequest(reason: "Not a commit: \(before)")
+            }
+            if let comparisonRef, comparisonRef.hasPrefix("-") || comparisonRef.isEmpty {
+                throw HostError.invalidRequest(reason: "Not a ref: \(comparisonRef)")
+            }
+            let git = GitService()
+            let count = min(max(count, 1), Self.maxOlderCommits)
+            guard let comparisonRef else {
+                return .commits(commits: try await git.commitsOlder(worktreePath: worktree.path, beforeSha: before, count: count))
+            }
+            // The rest of the commits ahead, as the change list lists them, then the history below them.
+            let ahead = try await git.commitsAhead(
+                worktreePath: worktree.path, comparisonRef: comparisonRef, skip: skip ?? 0, count: count)
+            guard ahead.count < count else { return .commits(commits: ahead, aheadCount: ahead.count) }
+            let base = try await Process.git(["merge-base", comparisonRef, "HEAD"], cwd: worktree.path)
+            let baseSHA = base.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard base.exitCode == 0, RemoteWorktreeFileAccess.isCommitSHA(baseSHA) else {
+                return .commits(commits: ahead, aheadCount: ahead.count)
+            }
+            let history = try await git.commitsFrom(worktreePath: worktree.path, sha: baseSHA, count: count - ahead.count)
+            return .commits(commits: ahead + history, aheadCount: ahead.count)
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):
@@ -647,6 +672,9 @@ public final class HostProtocolConnection {
         case .scopeUnsupported: "That Mac's Alas can't limit this host to delegated work. Update Alas there, then pair again."
         }
     }
+
+    /// The most commits one `olderCommits` page holds.
+    static let maxOlderCommits = 100
 
     static let delegationOnlyRefusal = "This pairing only allows delegated work. Pair again from the app for more."
 
