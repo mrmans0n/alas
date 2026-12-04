@@ -441,6 +441,9 @@ struct NativePeerRightPaneView: View {
             NativePeerArtifactsView(
                 load: { await hosts.artifactRail(in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
                 publish: { await hosts.publishArtifact($0, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
+                change: hosts.servesArtifactChanges(serverId: artifactsTarget.serverId)
+                    ? { await hosts.changeArtifact($0, change: $1, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) }
+                    : nil,
                 onOpen: { client.openDocumentTab(.file(path: $0)) },
                 refreshGeneration: runRefreshGeneration
             )
