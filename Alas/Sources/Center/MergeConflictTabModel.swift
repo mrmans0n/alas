@@ -103,20 +103,34 @@ final class MergeConflictTabModel {
 
     let worktreePath: URL
     let relativePath: String
-    private let gitService: GitService
+    private let source: MergeConflictSource
     private let agentBinaryUnavailable: (AgentExecutionTarget) async -> Void
     private let logger = Logger(subsystem: "io.nlopez.alas", category: "merge-conflict-tab")
 
-    init(
+    convenience init(
         worktreePath: URL,
         relativePath: String,
         gitService: GitService,
         agentBinaryUnavailable: @escaping (AgentExecutionTarget) async -> Void = { _ in },
         now: @escaping () -> Date = Date.init
     ) {
+        self.init(
+            worktreePath: worktreePath, relativePath: relativePath,
+            source: .git(gitService, worktreePath: worktreePath, relativePath: relativePath),
+            agentBinaryUnavailable: agentBinaryUnavailable, now: now
+        )
+    }
+
+    init(
+        worktreePath: URL,
+        relativePath: String,
+        source: MergeConflictSource,
+        agentBinaryUnavailable: @escaping (AgentExecutionTarget) async -> Void = { _ in },
+        now: @escaping () -> Date = Date.init
+    ) {
         self.worktreePath = worktreePath
         self.relativePath = relativePath
-        self.gitService = gitService
+        self.source = source
         self.agentBinaryUnavailable = agentBinaryUnavailable
         self.now = now
     }
@@ -151,10 +165,7 @@ final class MergeConflictTabModel {
         cancelExplanation()
         clearEditHistory()
         do {
-            let file = try await gitService.conflictedFile(
-                worktreePath: worktreePath,
-                relativePath: relativePath
-            )
+            let file = try await source.load()
             self.conflictedFile = file
             self.resultText = file.merged
             self.regions = ConflictMarkerParser.parse(file.merged)
@@ -1029,15 +1040,7 @@ final class MergeConflictTabModel {
     /// In both cases we simply stage whatever is currently in the index
     /// (or the missing-file state) via `git add`.
     func markFileResolved() async throws {
-        let absolute = worktreePath.appendingPathComponent(relativePath)
-        let exists = FileManager.default.fileExists(atPath: absolute.path)
-        if conflictedFile?.isBinary != true, exists {
-            try flatTextForWriting().write(to: absolute, atomically: true, encoding: .utf8)
-        }
-        try await gitService.markResolved(
-            worktreePath: worktreePath,
-            relativePath: relativePath
-        )
+        try await source.resolve(conflictedFile?.isBinary == true ? nil : flatTextForWriting())
     }
 
     /// Mirrors `MergeRegionVisualLayout.splitPreservingTrailingEmpty`:
@@ -1187,5 +1190,28 @@ final class MergeConflictTabModel {
     /// test-only intent obvious.
     func setAgentProposalForTesting(_ proposal: String) {
         agentProposal = proposal
+    }
+}
+
+/// Where the merge editor reads a conflicted file and writes its result: this
+/// Mac's git, or a peer worktree's host.
+struct MergeConflictSource {
+    let load: @MainActor () async throws -> ConflictedFile
+    /// Writes `text` and stages the file; nil stages what is there.
+    let resolve: @MainActor (_ text: String?) async throws -> Void
+
+    /// The worktree on this Mac. A missing file (a deleted side) is not
+    /// written: that would stage it back as an addition.
+    static func git(_ gitService: GitService, worktreePath: URL, relativePath: String) -> Self {
+        Self(
+            load: { try await gitService.conflictedFile(worktreePath: worktreePath, relativePath: relativePath) },
+            resolve: { text in
+                let absolute = worktreePath.appendingPathComponent(relativePath)
+                if let text, FileManager.default.fileExists(atPath: absolute.path) {
+                    try text.write(to: absolute, atomically: true, encoding: .utf8)
+                }
+                try await gitService.markResolved(worktreePath: worktreePath, relativePath: relativePath)
+            }
+        )
     }
 }

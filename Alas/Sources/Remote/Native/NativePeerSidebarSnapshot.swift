@@ -397,6 +397,13 @@ struct NativePeerCommitEditorSelection: Equatable {
     let comparisonMode: AppConfig.Changes.ChangesComparisonMode
 }
 
+/// A host worktree's conflicted file, opened in the merge editor over the peer center pane.
+struct NativePeerMergeConflictSelection: Equatable {
+    let serverId: String
+    let worktree: PeerHostWorktree
+    let path: String
+}
+
 /// A host file's history, opened over the peer center pane beside the selected commit's diff of the file.
 struct NativePeerFileHistory: Equatable {
     struct Listing: Equatable {

@@ -484,6 +484,14 @@ public final class HostProtocolConnection {
             guard callerIsPhone else { throw HostError.invalidRequest(reason: "Only the phone app reads this host's inbox.") }
             host.core.attention.store.acknowledge(eventIDs: eventIDs, at: Date())
             return .done
+        case .conflictedFile(let ref, let path):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesMergeEditorV1)
+            return .conflictedFile(file: try await host.core.conflictedFile(path, in: listed))
+        case .resolveConflict(let ref, let path, let content):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesMergeEditorV1)
+            caller.log("worktrees.resolveConflict", "\(listed.id) \(path)")
+            try await host.core.resolveConflict(path, content: content, in: listed)
+            return .done
         case .artifactRail(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
             return .artifactRail(rail: try await host.core.artifactRail(of: listed))

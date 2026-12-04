@@ -3043,6 +3043,87 @@ struct HostProtocolServerTests {
         #expect(AlasCoreContext.retryCreateRequest(for: worktree, state: nil, project: project, fetchesBaseFirst: fetches) == nil)
     }
 
+    /// A peer's merge editor reads a conflicted file's sides, writes its result and stages it; a file
+    /// no longer conflicted reads as nil and is not written again.
+    @Test func aPeerResolvesAConflictInTheMergeEditor() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            _ = try await Process.git(arguments, cwd: repo)
+        }
+        let file = repo.appendingPathComponent("song.txt")
+        try Data("la\n".utf8).write(to: file)
+        try await git("add", "song.txt")
+        try await git("commit", "-q", "-m", "Base")
+        try await git("checkout", "-q", "-b", "other")
+        try Data("do\n".utf8).write(to: file)
+        try await git("commit", "-q", "-am", "Other")
+        try await git("checkout", "-q", "-")
+        try Data("re\n".utf8).write(to: file)
+        try await git("commit", "-q", "-am", "Ours")
+        try await git("merge", "-q", "other")
+
+        guard case .conflictedFile(let conflicted?) = try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) else {
+            Issue.record("expected the conflicted file")
+            return
+        }
+        #expect(conflicted.local == "re\n")
+        #expect(conflicted.remote == "do\n")
+        #expect(conflicted.merged.contains("<<<<<<<"))
+
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "mi\n")) == .done)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
+        #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
+        guard case .failure(.invalidRequest) = try await fixture.request(.conflictedFile(worktree: ref, path: "../song.txt")) else {
+            Issue.record("expected a path outside the worktree refused")
+            return
+        }
+        // An SSH project's files are not on this disk: the editor would read nothing and stage markers.
+        var remote = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        remote.path = URL(fileURLWithPath: RemotePath.virtual(host: "mini", realPath: "/home/me/wt"))
+        await #expect(throws: HostError.invalidRequest(reason: AlasCoreContext.mergeEditorRemoteRefusal)) {
+            try await fixture.core.resolveConflict("song.txt", content: "x\n", in: remote)
+        }
+    }
+
+    /// The merge editor refuses a conflicted symlink, which would read wherever it points, and stages
+    /// only the file it resolves, whatever its name holds.
+    @Test func theMergeEditorReadsNoSymlinkAndStagesOnlyItsFile() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws -> String {
+            try await Process.git(arguments, cwd: repo).stdout
+        }
+        let file = repo.appendingPathComponent("[x].txt"), link = repo.appendingPathComponent("link")
+        func commit(_ text: String, linkTo target: String, _ message: String) async throws {
+            try Data(text.utf8).write(to: file)
+            try? FileManager.default.removeItem(at: link)
+            try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: target)
+            _ = try await git("add", "--", "[x].txt", "link")
+            _ = try await git("commit", "-q", "-m", message)
+        }
+        try Data("x\n".utf8).write(to: repo.appendingPathComponent("x.txt"))
+        _ = try await git("add", "x.txt")
+        try await commit("base\n", linkTo: "a", "Base")
+        _ = try await git("checkout", "-q", "-b", "other")
+        try await commit("theirs\n", linkTo: "/etc/hosts", "Other")
+        _ = try await git("checkout", "-q", "-")
+        try await commit("ours\n", linkTo: "b", "Ours")
+        _ = try await git("merge", "-q", "other")
+        try Data("edited\n".utf8).write(to: repo.appendingPathComponent("x.txt"))
+
+        #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "link"))
+            == .failure(error: .invalidRequest(reason: AlasCoreContext.mergeEditorSymlinkRefusal)))
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "[x].txt", content: "mine\n")) == .done)
+        let staged = try await git("diff", "--cached", "--name-only")
+        #expect(staged.contains("[x].txt"))
+        #expect(!staged.split(separator: "\n").contains("x.txt"))
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {
