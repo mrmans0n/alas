@@ -658,10 +658,35 @@ struct NativePeerRightPaneView: View {
             onCopyMessage: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
                 ? { copyCommitMessage($0, on: gitTarget) }
                 : nil,
+            ggID: { [stack = ggStack?.stack] commit in Self.ggID(of: commit, in: stack) },
+            remoteURL: { [snapshot = reviewLoop.snapshot] commit, historical in
+                Self.remoteCommitURL(commit, historical: historical, snapshot: snapshot)
+            },
             onReviewCommit: client.hosts?.servesCommitReviews(serverId: gitTarget.serverId) == true
                 ? { startCommitReview($0, on: gitTarget) }
                 : nil
         )
+    }
+
+    /// `commit`'s GG-ID, as the local rows read it from the commit: from its
+    /// entry in the worktree's gg stack, whose SHAs may be abbreviated.
+    static func ggID(of commit: RemoteCommit, in stack: GGStack?) -> String? {
+        guard let sha = commit.sha else { return nil }
+        return stack?.entry(matchingCommitSHA: sha)?.ggId
+    }
+
+    /// `commit` on the worktree's code host, as a local row links it: a
+    /// commit ahead only once it is pushed, an older one always.
+    ///
+    /// The snapshot's remote is the base's. A commit ahead lives where the
+    /// branch pushes, which the local rows resolve from its upstream remote;
+    /// the peer is sent only that remote's name, so a branch that pushes
+    /// elsewhere (a fork) gets no link rather than one to the wrong repository.
+    static func remoteCommitURL(_ commit: RemoteCommit, historical: Bool, snapshot: ReviewLoopSnapshot?) -> URL? {
+        guard let sha = commit.sha, let snapshot, let remote = snapshot.remote else { return nil }
+        if historical { return remote.commitURL(sha: sha) }
+        guard !snapshot.local.needsPush, snapshot.local.upstreamRemoteName == remote.remoteName else { return nil }
+        return remote.commitURL(sha: sha)
     }
 
     /// Copies `commit`'s full message, which only the host's commit details
