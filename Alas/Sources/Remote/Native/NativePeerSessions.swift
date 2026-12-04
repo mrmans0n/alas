@@ -825,7 +825,9 @@ final class NativePeerSessions {
         switch (moved, target) {
         case (.host(let moved), .host(let target)):
             let tabs = orderedHostTabs(selectedWorktreeGroup?.tabs ?? [], in: selection)
-            hostTabOrders[selection] = NativePeerCenterTab.moving(moved, onto: target, in: tabs)
+            let reordered = NativePeerCenterTab.moving(moved, onto: target, in: tabs)
+            hostTabOrders[selection] = reordered
+            selectedWorktreeTabs = reordered
         case (.host, _), (_, .host):
             return
         default:
@@ -952,7 +954,8 @@ final class NativePeerSessions {
         guard let worktree else { return }
         let selection = NativePeerWorktreeSelection(serverId: serverId, worktreeId: worktree.id)
         selectedWorktree = selection
-        selectedWorktreeTabs = worktree.tabs
+        // In the strip's order, so a closed tab hands over to its visible neighbour.
+        selectedWorktreeTabs = orderedHostTabs(worktree.tabs, in: selection)
         if selectedWorktreeTabs.contains(tab) { lastTabs[selection] = tab }
     }
 
@@ -966,7 +969,7 @@ final class NativePeerSessions {
         if case .console = selected, consoles?.consoles[selection.serverId] == nil { return }
         let current: [NativePeerTab]
         if let worktree = worktree(selection) {
-            current = worktree.tabs
+            current = orderedHostTabs(worktree.tabs, in: selection)
         } else if case .console = selected {
             // The console list is known (checked above), so its last console closed.
             current = []
