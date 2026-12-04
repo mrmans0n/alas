@@ -414,6 +414,33 @@ final class NativePeerHosts {
         }
     }
 
+    /// `worktree`'s own gg mode on a host that lets a Mac change it; nil
+    /// where its project's mode can't be changed either.
+    func ggMode(of worktree: PeerHostWorktree, serverId: String) -> GGWorktreeMode? {
+        let listed = worktree.snapshot.worktree
+        guard supports(serverId, HostProtocolCapability.worktreesGGModeV1),
+              ggMode(projectId: listed.projectId, serverId: serverId) != nil,
+              let project = worktrees[serverId]?.first(where: { $0.project.id == listed.projectId })?.project
+        else { return nil }
+        return project.ggWorktreeModes?[listed.id] ?? .inherit
+    }
+
+    /// The host's next project event then updates the menu; only a refusal is shown here.
+    func setGGMode(_ mode: GGWorktreeMode, of worktree: PeerHostWorktree, serverId: String) {
+        guard let channel = channels.channel(for: serverId) else { return }
+        let showError = showError
+        Task {
+            switch await channel.request(.setWorktreeGGMode(worktree: Self.ref(worktree), mode: mode)) {
+            case .done:
+                break
+            case .failure(let error):
+                showError("Stacked Diffs Mode Not Changed", PeerWorktreeRemoval.message(for: error))
+            default:
+                showError("Stacked Diffs Mode Not Changed", "The host sent an unexpected reply.")
+            }
+        }
+    }
+
     /// Whether `worktree`'s branch can be renamed, on a host that serves it.
     func canRenameBranch(_ worktree: PeerHostWorktree, serverId: String) -> Bool {
         channels.channel(for: serverId) != nil && supports(serverId, HostProtocolCapability.worktreesRenameBranchV1)

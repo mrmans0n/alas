@@ -2149,6 +2149,9 @@ public enum HostProtocolCapability: Sendable {
     public static let shepherdsTogglesV1 = "host.shepherds.toggles.v1"
     /// Hosts that serve `setProjectGGMode` and list each project's `ggMode`.
     public static let projectsGGModeV1 = "host.projects.ggMode.v1"
+    /// Hosts that serve `setWorktreeGGMode` and list each project's
+    /// `ggWorktreeModes`: only a headless host.
+    public static let worktreesGGModeV1 = "host.worktrees.ggMode.v1"
     /// Hosts that serve `ggStack`.
     public static let worktreesGGStackV1 = "host.worktrees.ggStack.v1"
     /// Hosts that serve `ggStackAction`.
