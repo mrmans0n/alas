@@ -1023,6 +1023,59 @@ struct NativePeerSessionsTests {
         #expect(client.workspace.document == .commitDiff(path: "b.txt", sha: "b2"))
     }
 
+    /// "Load older" pages from the last commit ahead, then from the last page, until a short page ends
+    /// them. They hold while the oldest commit ahead does; a rewritten branch starts them over.
+    @Test func olderCommitsArePagedAfterTheCommitsAheadUntilAShortPage() async throws {
+        let host = try await historyHost()
+        let client = host.client
+        defer { client.stop() }
+        func commit(_ sha: String) -> CommitInfo { historyEntry(sha, at: "a").commit }
+        func olderReads() -> [(id: Int, before: String)] {
+            host.sent.all.compactMap { message in
+                guard case .olderCommits(_, let before, _) = message.request else { return nil }
+                return (message.id, before)
+            }
+        }
+        func changesReads() -> [HostClientMessage] {
+            host.sent.all.filter { if case .readWorktree(_, .changes) = $0.request { true } else { false } }
+        }
+        // The `count`th changes read, once sent, answered with commits `ahead`.
+        func answerChanges(_ count: Int, ahead: [String]) async throws {
+            try await eventually("changes read \(count)") { changesReads().count == count }
+            let read = changesReads()[count - 1]
+            host.answer(read.id, .changeList(
+                sessionId: host.idle.id, comparisonRef: "main", metricsAvailable: true, files: [], staged: [], unstaged: [],
+                commits: ahead.map { RemoteCommit(commit($0)) }, truncated: false))
+            try await eventually("changes") {
+                if case .loaded(let changes) = client.workspace.changes { changes.commits.map(\.sha) == ahead } else { false }
+            }
+        }
+        try await answerChanges(1, ahead: ["ahead1"])
+
+        client.olderCommits?.load()
+        try await eventually("first page asked") { olderReads().count == 1 }
+        #expect(olderReads()[0].before == "ahead1")
+        let fullPage = (0..<NativePeerSessions.olderCommitsPageSize).map { "old\($0)" }
+        host.hosts.receive(serverId: "B", .response(id: olderReads()[0].id, result: .commits(commits: fullPage.map(commit))))
+        try await eventually("first page") { client.olderCommits?.commits.count == fullPage.count }
+        #expect(client.olderCommits?.canLoadMore == true)
+
+        client.olderCommits?.load()
+        try await eventually("next page asked") { olderReads().count == 2 }
+        #expect(olderReads()[1].before == fullPage.last)
+        host.hosts.receive(serverId: "B", .response(id: olderReads()[1].id, result: .commits(commits: [commit("oldest")])))
+        try await eventually("last page") { client.olderCommits?.commits.last?.sha == "oldest" }
+        #expect(client.olderCommits?.canLoadMore == false)
+
+        client.reloadWorkspace()
+        try await answerChanges(2, ahead: ["ahead2", "ahead1"])
+        #expect(client.olderCommits?.commits.count == fullPage.count + 1)
+        client.reloadWorkspace()
+        try await answerChanges(3, ahead: ["rebased"])
+        #expect(client.olderCommits?.commits.isEmpty == true)
+        #expect(client.olderCommits?.canLoadMore == true)
+    }
+
     /// A picked base branch is read against, for that worktree only: another worktree reads against the
     /// host's base, and the first one's pick holds when it is selected again.
     @Test func aPickedBaseBranchIsReadAgainstForItsWorktreeOnly() async throws {

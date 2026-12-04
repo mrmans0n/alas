@@ -859,14 +859,33 @@ public struct RemoteCommit: Codable, Equatable, Sendable {
     public let author: String
     public let add: Int
     public let del: Int
+    /// When it was authored, in seconds since 1970; absent from older hosts.
+    public var authoredAt: Double? = nil
+    /// How many files it changed; absent from older hosts.
+    public var filesChanged: Int? = nil
 
-    public init(sha: String? = nil, shortSha: String, subject: String, author: String, add: Int, del: Int) {
+    public init(
+        sha: String? = nil, shortSha: String, subject: String, author: String, add: Int, del: Int,
+        authoredAt: Double? = nil, filesChanged: Int? = nil
+    ) {
         self.sha = sha
         self.shortSha = shortSha
         self.subject = subject
         self.author = author
         self.add = add
         self.del = del
+        self.authoredAt = authoredAt
+        self.filesChanged = filesChanged
+    }
+}
+
+extension RemoteCommit {
+    /// As a host sends `commit`: its subject as written, dated, with its file count.
+    public init(_ commit: CommitInfo) {
+        self.init(
+            sha: commit.sha, shortSha: commit.shortSha, subject: commit.rawSubject, author: commit.author,
+            add: commit.insertions, del: commit.deletions,
+            authoredAt: commit.date.timeIntervalSince1970, filesChanged: commit.filesChanged)
     }
 }
 

@@ -565,6 +565,15 @@ public final class HostProtocolConnection {
             let result = await search.value
             if contentSearch == search { contentSearch = nil }
             return result
+        case .olderCommits(let ref, let before, let count):
+            let worktree = try servedWorktree(ref, capability: HostProtocolCapability.worktreesHistoryV1)
+            // Named by SHA, or HEAD: nothing a ref name could read as an option.
+            guard before == "HEAD" || RemoteWorktreeFileAccess.isCommitSHA(before) else {
+                throw HostError.invalidRequest(reason: "Not a commit: \(before)")
+            }
+            return .commits(commits: try await GitService().commitsOlder(
+                worktreePath: worktree.path, beforeSha: before, count: min(max(count, 1), Self.maxOlderCommits)
+            ))
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):
@@ -641,6 +650,8 @@ public final class HostProtocolConnection {
         }
     }
 
+    /// The most commits one `olderCommits` page holds.
+    static let maxOlderCommits = 100
     static let delegationOnlyRefusal = "This pairing only allows delegated work. Pair again from the app for more."
 
     /// What a delegation-only client may ask: enough to subscribe for

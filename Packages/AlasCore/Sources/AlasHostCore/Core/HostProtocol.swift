@@ -231,6 +231,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// The worktree's lines matching `query`, as the search dialog's content
     /// search finds them (`host.worktrees.search.v1`).
     case searchContent(worktree: WorktreeRef, query: String, options: HostContentSearchOptions)
+    /// Up to `count` commits before `before` (a commit SHA, or `HEAD` for
+    /// the branch's own), following first parents, as the Commits section's
+    /// "Load older" pages them; answered as `.commits` (`host.worktrees.history.v1`).
+    case olderCommits(worktree: WorktreeRef, before: String, count: Int)
     /// The worktree's checkpoints, newest first (`host.worktrees.checkpoints.v1`).
     case listCheckpoints(worktree: WorktreeRef)
     /// One of them, as listed (`host.worktrees.checkpoints.v1`).
@@ -883,6 +887,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     /// The answer to `searchContent`: the hits found before the dialog's
     /// caps, and why the search stopped short, if it did.
     case contentMatches(matches: [HostContentMatch], failure: HostContentSearchFailure?)
+    /// A page of commits, newest first; see `HostRequest.olderCommits`.
+    case commits(commits: [CommitInfo])
     /// The answer to an `editCommit` change.
     case commitEdited(result: CommitEditResult)
     /// The answer to `listCheckpoints`. `interruptedRestore` is nil from a

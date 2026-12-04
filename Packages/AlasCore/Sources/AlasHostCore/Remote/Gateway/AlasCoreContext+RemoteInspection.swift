@@ -251,9 +251,7 @@ extension AlasCoreContext {
     }
 
     private static func remoteCommit(_ commit: CommitInfo) -> RemoteCommit {
-        RemoteCommit(
-            sha: commit.sha, shortSha: commit.shortSha, subject: commit.rawSubject, author: commit.author,
-            add: commit.insertions, del: commit.deletions)
+        RemoteCommit(commit)
     }
 
     /// Drops ignored and excluded nodes at the wire boundary: the remote file

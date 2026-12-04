@@ -2090,6 +2090,9 @@ public enum HostProtocolCapability: Sendable {
     /// Changes, diffs and files compared against a base branch the client
     /// names (`base`), as the local Changes tab's base picker does.
     public static let changesBaseV1 = "host.changes.base.v1"
+    /// Hosts that serve `olderCommits`, the Commits section's "Load older"
+    /// pages, and date their change list's commits.
+    public static let worktreesHistoryV1 = "host.worktrees.history.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

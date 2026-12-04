@@ -634,6 +634,7 @@ struct HostProtocolServerTests {
         }
         #expect(ref1 == "picked")
         #expect(commits.map(\.subject) == ["Add later", "Later"])
+        #expect(commits.allSatisfy { $0.authoredAt != nil && $0.filesChanged != nil })
         #expect(files.map(\.path) == ["later.txt"])
         guard case .worktreeRead(.fileTree(_, nil, let nodes, _)) = try await fixture.request(
             .readWorktree(worktree: ref, read: .files(path: nil, comparisonMode: nil, base: "picked")))
@@ -642,6 +643,37 @@ struct HostProtocolServerTests {
             return
         }
         #expect(nodes.first { $0.path == "later.txt" }?.badge == "A")
+    }
+
+    /// "Load older" pages a worktree's commits before one it names, dated, and refuses anything but a
+    /// commit SHA or HEAD, which git could otherwise read as an option.
+    @Test func aWorktreesOlderCommitsArePagedBeforeTheOneNamed() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        for subject in ["First", "Second", "Third"] {
+            let result = try await Process.git(["commit", "-q", "--allow-empty", "-m", subject], cwd: repo)
+            #expect(result.exitCode == 0, "\(result.stderr)")
+        }
+
+        guard case .commits(let firstPage) = try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2)) else {
+            Issue.record("expected a page of commits")
+            return
+        }
+        #expect(firstPage.map(\.rawSubject) == ["Second", "First"])
+        guard case .commits(let nextPage) = try await fixture.request(
+            .olderCommits(worktree: ref, before: firstPage[0].sha, count: 1))
+        else {
+            Issue.record("expected the next page")
+            return
+        }
+        #expect(nextPage.map(\.rawSubject) == ["First"])
+        guard case .failure(.invalidRequest) = try await fixture.request(
+            .olderCommits(worktree: ref, before: "--output=/tmp/x", count: 1))
+        else {
+            Issue.record("expected an option refused")
+            return
+        }
     }
 
     /// A peer's search dialog finds a worktree's files by name and its lines

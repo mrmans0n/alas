@@ -467,6 +467,9 @@ final class NativePeerSessions {
     /// dedup would silently drop all but the first.
     @ObservationIgnored private var changesRequestInFlight = false
     @ObservationIgnored private var changesRequestOutdated = false
+    /// "Load older"'s pages, and the one being read; see `olderCommits`.
+    private var olderCommitPages: OlderCommitPages?
+    private var olderCommitsLoad: (epoch: Int, cursor: String)?
     /// Each worktree's picked comparison base; see `comparisonBase`.
     private var comparisonBases: [NativePeerWorktreeSelection: String] = [:]
     @ObservationIgnored private var changesPollInFlight = false
@@ -991,6 +994,73 @@ final class NativePeerSessions {
         guard openDocumentTab(.file(path: path)) else { return }
         hostFileRevealCount += 1
         hostFileReveal = NativePeerFileReveal(path: path, line: line, character: character, revision: hostFileRevealCount)
+    }
+
+    /// The selected git worktree on a host that pages its older commits.
+    var hostCommitHistoryTarget: (serverId: String, worktree: PeerHostWorktree)? {
+        guard let selectedWorktree, let group = selectedWorktreeGroup, !group.isFolder, let host = group.host,
+              hosts?.servesCommitHistory(serverId: selectedWorktree.serverId) == true
+        else { return nil }
+        return (selectedWorktree.serverId, host)
+    }
+
+    static let olderCommitsPageSize = 20
+
+    /// Where "Load older" pages from: the last commit ahead, or HEAD with none. Nil before the changes
+    /// are read, and for a commit without a full SHA, from an older host.
+    private var olderCommitsAnchor: String? {
+        guard case .loaded(let changes) = workspace.changes else { return nil }
+        guard let last = changes.commits.last else { return "HEAD" }
+        return last.sha
+    }
+
+    /// The pages loaded, while they still follow the commits shown: another worktree, base or commit
+    /// ahead starts them over, as a local refresh does.
+    private var currentOlderCommitPages: OlderCommitPages? {
+        guard let pages = olderCommitPages, pages.epoch == workspaceEpoch, pages.base == comparisonBase,
+              pages.anchor == olderCommitsAnchor
+        else { return nil }
+        return pages
+    }
+
+    /// The Commits section's "Load older", for a host that pages them.
+    var olderCommits: NativePeerOlderCommits? {
+        guard hostCommitHistoryTarget != nil, olderCommitsAnchor != nil else { return nil }
+        let pages = currentOlderCommitPages
+        return NativePeerOlderCommits(
+            commits: pages?.commits ?? [],
+            canLoadMore: pages?.exhausted != true,
+            isLoading: olderCommitsLoad?.epoch == workspaceEpoch,
+            load: { [weak self] in self?.loadOlderCommits() }
+        )
+    }
+
+    /// Reads the next page of older commits from the host.
+    func loadOlderCommits() {
+        guard olderCommitsLoad?.epoch != workspaceEpoch, let target = hostCommitHistoryTarget, let hosts,
+              let anchor = olderCommitsAnchor
+        else { return }
+        let loaded = currentOlderCommitPages
+        guard loaded?.exhausted != true, let cursor = loaded?.commits.last?.sha ?? (loaded == nil ? anchor : nil) else { return }
+        let epoch = workspaceEpoch
+        let base = comparisonBase
+        let load = (epoch: epoch, cursor: cursor)
+        olderCommitsLoad = load
+        Task { [weak self] in
+            let page = await hosts.olderCommits(
+                before: cursor, count: Self.olderCommitsPageSize, in: target.worktree, serverId: target.serverId)
+            guard let self else { return }
+            if olderCommitsLoad?.epoch == load.epoch, olderCommitsLoad?.cursor == load.cursor { olderCommitsLoad = nil }
+            // Shown commits moved on since it was asked for: the page no longer follows them.
+            let current = currentOlderCommitPages
+            guard let page, workspaceEpoch == epoch, comparisonBase == base, olderCommitsAnchor == anchor,
+                  (current?.commits.last?.sha ?? anchor) == cursor
+            else { return }
+            olderCommitPages = OlderCommitPages(
+                commits: (current?.commits ?? []) + page.map(RemoteCommit.init),
+                exhausted: page.count < Self.olderCommitsPageSize,
+                anchor: anchor, epoch: epoch, base: base)
+        }
     }
 
     /// The selected worktree's host listing, when the host searches it for the search dialog.
@@ -3050,6 +3120,23 @@ struct NativePeerWebPreview {
     let runID: String
     let url: URL
     let browser: WebPreviewBrowser
+}
+
+/// The Commits section's "Load older": the commits it paged in below the branch's own.
+struct NativePeerOlderCommits {
+    var commits: [RemoteCommit]
+    var canLoadMore: Bool
+    var isLoading: Bool
+    var load: () -> Void
+}
+
+/// Older commits a peer paged in after `anchor`, for the worktree, base and workspace they were read for.
+private struct OlderCommitPages {
+    var commits: [RemoteCommit]
+    var exhausted: Bool
+    var anchor: String
+    var epoch: Int
+    var base: String?
 }
 
 /// A position a host file's editor scrolls to; see `NativePeerSessions.hostFileReveal`.
