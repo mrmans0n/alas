@@ -2962,6 +2962,29 @@ struct HostProtocolServerTests {
             == .failure(error: .invalidRequest(reason: "This worktree's creation did not fail.")))
     }
 
+    /// A retry asks for what the local Retry Create does: no startup scripts, and the host's fetch policy,
+    /// from the fetched origin for a Machine checkout.
+    @Test(arguments: [(machine: false, fetches: false), (machine: true, fetches: true)])
+    func aRetriedCreationFollowsTheLocalRetrysPolicy(machine: Bool, fetches: Bool) throws {
+        let worktree = Worktree(id: "w", projectId: "p", name: "feature", branch: "feature",
+                                path: URL(fileURLWithPath: "/srv/feature"), status: .clean, lastActivity: .distantPast)
+        var project = ProjectConfig(id: "p", name: "repo", path: "/srv/repo", color: "blue", addedAt: .distantPast)
+        if machine {
+            project.host = "mini"
+            project.linkedProjectId = "local"
+        }
+        let failed = WorktreeOperationState.createFailed(
+            projectId: "p", message: "x", base: "main", ggWorktreeMode: .on, launchSurface: .none, issueAttachment: nil
+        )
+        let request = try #require(AlasCoreContext.retryCreateRequest(
+            for: worktree, state: failed, project: project, fetchesBaseFirst: fetches))
+        #expect(request.base == "main" && request.branch == "feature" && request.ggWorktreeMode == .on)
+        #expect(!request.runsStartupScripts)
+        #expect(request.fetchesBaseFirst == fetches)
+        #expect(request.createsFromFetchedOrigin == machine)
+        #expect(AlasCoreContext.retryCreateRequest(for: worktree, state: nil, project: project, fetchesBaseFirst: fetches) == nil)
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {

@@ -240,14 +240,12 @@ public final class HostProtocolConnection {
             return .done
         case .retryCreateWorktree(let ref):
             let listed = try worktree(ref)
-            guard case .createFailed(_, _, let base, let ggWorktreeMode, _, let issueAttachment, let namesBranchFromFirstPrompt)
-                = host.core.projects.operationState(forWorktreeId: listed.id, projectId: listed.projectId)
-            else { throw HostError.invalidRequest(reason: "This worktree's creation did not fail.") }
-            // Its own surface stays on the host's screen: nothing opens there for a peer.
-            var request = WorktreeCreateRequest(projectID: listed.projectId, base: base, branch: listed.branch, destination: listed.path)
-            request.ggWorktreeMode = ggWorktreeMode
-            request.issueAttachment = issueAttachment
-            request.namesBranchFromFirstPrompt = namesBranchFromFirstPrompt
+            guard var request = AlasCoreContext.retryCreateRequest(
+                for: listed,
+                state: host.core.projects.operationState(forWorktreeId: listed.id, projectId: listed.projectId),
+                project: host.core.projects.projects.first { $0.id == listed.projectId },
+                fetchesBaseFirst: host.core.environment.configuration().worktrees.fetchRemoteBeforeCreate
+            ) else { throw HostError.invalidRequest(reason: "This worktree's creation did not fail.") }
             request.asksAboutRepoHooks = promptsForRepoHooks
             return .worktree(worktree: try await host.worktrees.create(request, caller: caller))
         case .setWorktreeGGMode(let ref, let mode):
