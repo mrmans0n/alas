@@ -54,6 +54,14 @@ struct ACPShepherdButton: View {
         if context.record == nil, let held = review.heldShip(stack: false) {
             return Self.heldShipPill(held)
         }
+        let ships = ShepherdSessionContext.ships(sessionID: session.id, worktree: worktree, state: state)
+        if ships.isList, let badge = ships.badge {
+            return PillState(
+                presentation: ShepherdPresentation(badge: badge, number: nil, tooltip: ships.tooltip, phaseLine: ships.tooltip),
+                invitesShip: false,
+                label: "Ship · \(ships.rows.count)"
+            )
+        }
         return PillState(
             presentation: context.presentation,
             invitesShip: ShepherdShipAction.invitesShip(
@@ -139,13 +147,7 @@ struct ACPShepherdButton: View {
                     onClose: { open = false }
                 )
             } else {
-                ShepherdPopover(
-                    session: session,
-                    transcript: session.transcript,
-                    worktree: worktree,
-                    state: state,
-                    onClose: { open = false }
-                )
+                ShepherdShipsPopover(session: session, worktree: worktree, state: state, onClose: { open = false })
             }
         }
     }
@@ -174,13 +176,21 @@ struct ShepherdSessionContext {
     /// Since when the bound record's feedback has waited on a busy session.
     let heldSince: Date?
 
-    init(sessionID: String, worktree: Worktree, state: AppState, fetched: ReviewLoopSnapshot? = nil) {
+    /// A session can ship several branches of its worktree. The pill and
+    /// `/ship` are about the one checked out; `focus` picks another of the
+    /// session's ships, as the popover does for a row of its list.
+    init(
+        sessionID: String, worktree: Worktree, state: AppState,
+        fetched: ReviewLoopSnapshot? = nil, focus: ShepherdRecordID? = nil
+    ) {
         let shepherd = state.reviewShepherd
-        // A session can ship several branches of its worktree; the pill and
-        // `/ship` are about the one checked out.
-        let own = shepherd.record(forSession: sessionID, worktreeID: worktree.id, branch: worktree.branch)
+        let own = if let focus {
+            shepherd.records[focus].flatMap { $0.sessionID == sessionID ? $0 : nil }
+        } else {
+            shepherd.record(forSession: sessionID, worktreeID: worktree.id, branch: worktree.branch)
+        }
         record = own
-        otherRecord = own != nil ? nil : shepherd.records.values
+        otherRecord = own != nil || focus != nil ? nil : shepherd.records.values
             .filter {
                 $0.id.worktreeID == worktree.id && shepherd.isRequest($0, onCheckedOut: worktree.branch)
                     && $0.sessionID != sessionID && !$0.phase.isTerminal
@@ -198,7 +208,8 @@ struct ShepherdSessionContext {
         }
         shepherdGatePasses = own.map { shepherd.gatePasses[$0.id] ?? false }
         heldSince = own.flatMap { shepherd.heldSince[$0.id] }
-        review = own.flatMap { own in
+        // Review before push is kept per session, for the checked-out branch.
+        review = own.flatMap { shepherd.isRequest($0, onCheckedOut: worktree.branch) ? $0 : nil }.flatMap { own in
             ShipReviewContext(sessionID: sessionID, worktree: worktree, state: state)
                 .line(providerName: own.id.providerKind.displayName)
         }
@@ -225,6 +236,16 @@ struct ShepherdSessionContext {
         ShepherdPresentation.make(
             record: record, request: request, mergeGatePasses: mergeGatePasses, review: review, heldSince: heldSince
         )
+    }
+
+    /// The requests the session ships from the worktree, each as its pill.
+    static func ships(sessionID: String, worktree: Worktree, state: AppState) -> ShepherdShipList {
+        ShepherdShipList.make(
+            records: state.reviewShepherd.records(forSession: sessionID).filter { $0.id.worktreeID == worktree.id },
+            isCheckedOut: { state.reviewShepherd.isRequest($0, onCheckedOut: worktree.branch) }
+        ) { record in
+            ShepherdSessionContext(sessionID: sessionID, worktree: worktree, state: state, focus: record.id).presentation
+        }
     }
 }
 
@@ -358,6 +379,142 @@ extension ShepherdBadgeState {
     }
 }
 
+/// The toolbar popover: the checked-out branch's Ship, or, when the session
+/// ships several requests from the worktree, their list, where a row opens
+/// that request's Ship.
+private struct ShepherdShipsPopover: View {
+    @Environment(\.designScale) private var scale
+    let session: ACPSession
+    let worktree: Worktree
+    let state: AppState
+    let onClose: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var shown: Shown = .list
+
+    private enum Shown: Equatable {
+        case list
+        case ship(ShepherdRecordID)
+        /// The checked-out branch, which has no ship yet.
+        case checkedOut
+    }
+
+    var body: some View {
+        let ships = ShepherdSessionContext.ships(sessionID: session.id, worktree: worktree, state: state)
+        let back: (() -> Void)? = ships.isList ? { shown = .list } : nil
+        switch ships.isList ? shown : .checkedOut {
+        // A ship stopped or finished from its own popover falls back to the list.
+        case .ship(let id) where ships.rows.contains { $0.id == id }:
+            popover(focus: id, onBack: back)
+        case .checkedOut:
+            popover(focus: nil, onBack: back)
+        case .list, .ship:
+            list(ships)
+        }
+    }
+
+    private func popover(focus: ShepherdRecordID?, onBack: (() -> Void)?) -> some View {
+        ShepherdPopover(
+            session: session, transcript: session.transcript, worktree: worktree, state: state,
+            onClose: onClose, focus: focus, onBack: onBack
+        )
+        .id(focus)
+    }
+
+    private func list(_ ships: ShepherdShipList) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Ships · \(ships.rows.count)")
+                .font(scale.meta.font(weight: .semibold))
+                .foregroundStyle(theme.color("fg-dim"))
+                .padding(.horizontal, scale.space[3])
+                .padding(.vertical, scale.space[2])
+            ForEach(ships.rows) { row in
+                Divider().background(theme.color("line"))
+                shipRow(row)
+            }
+            if !ships.rows.contains(where: \.isCheckedOut) {
+                Divider().background(theme.color("line"))
+                ShepherdShipListRow(
+                    symbol: ShepherdBadgeState.noRequest.symbolName,
+                    tint: theme.color("fg-muted"),
+                    title: "Ship",
+                    detail: worktree.branch,
+                    help: "Ship the checked-out branch"
+                ) { shown = .checkedOut }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: 340)
+        .background(theme.color("bg-1"))
+    }
+
+    private func shipRow(_ row: ShepherdShipList.Row) -> some View {
+        let presentation = row.presentation
+        return ShepherdShipListRow(
+            symbol: presentation.badge.symbolName,
+            tint: presentation.badge.color(theme: theme),
+            title: presentation.number ?? "",
+            detail: row.isCheckedOut ? "\(presentation.phaseLine) · checked out" : presentation.phaseLine,
+            help: presentation.tooltip,
+            actionTitle: row.isResumable ? "Resume" : nil,
+            action: { state.reviewShepherd.resume(row.id) }
+        ) { shown = .ship(row.id) }
+    }
+}
+
+/// One line of the ships list: opens its Ship, with at most one action the
+/// row's state calls for.
+private struct ShepherdShipListRow: View {
+    @Environment(\.designScale) private var scale
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    let help: String
+    var actionTitle: String? = nil
+    var action: () -> Void = {}
+    let open: () -> Void
+    @Environment(\.theme) private var theme
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: scale.space[2]) {
+            Button(action: open) {
+                HStack(spacing: scale.space[2]) {
+                    Image(systemName: symbol)
+                        .font(scale.caption.font(weight: .semibold))
+                        .foregroundStyle(tint)
+                        .frame(width: 16)
+                    Text(title)
+                        .font(scale.meta.font(weight: .semibold, design: .monospaced))
+                        .foregroundStyle(theme.color("fg"))
+                    Text(detail)
+                        .font(scale.metaFont)
+                        .foregroundStyle(theme.color("fg-dim"))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(help)
+            if let actionTitle {
+                Button(actionTitle, action: action)
+                    .controlSize(.small)
+                    .font(scale.metaFont)
+            }
+            Image(systemName: "chevron.right")
+                .font(scale.caption.font(weight: .semibold))
+                .foregroundStyle(theme.color("fg-faint"))
+                .accessibilityHidden(true)
+        }
+        .padding(.horizontal, scale.space[3])
+        .padding(.vertical, scale.space[2])
+        .background(theme.color("bg-3").opacity(hovering ? 0.5 : 0))
+        .onHover { hovering = $0 }
+    }
+}
+
 private struct ShepherdPopover: View {
     @Environment(\.designScale) private var scale
     let session: ACPSession
@@ -365,6 +522,10 @@ private struct ShepherdPopover: View {
     let worktree: Worktree
     let state: AppState
     let onClose: () -> Void
+    /// One of the session's ships to show in place of the checked-out branch's.
+    var focus: ShepherdRecordID? = nil
+    /// Returns to the ships list, when the session has one.
+    var onBack: (() -> Void)? = nil
     @Environment(\.theme) private var theme
     @State private var fetchedSnapshot: ReviewLoopSnapshot?
     @State private var isLoading = true
@@ -384,10 +545,22 @@ private struct ShepherdPopover: View {
 
     var body: some View {
         let context = ShepherdSessionContext(
-            sessionID: session.id, worktree: worktree, state: state, fetched: fetchedSnapshot
+            sessionID: session.id, worktree: worktree, state: state, fetched: fetchedSnapshot, focus: focus
         )
         let review = ShipReviewContext(sessionID: session.id, worktree: worktree, state: state, ownerAgentID: session.agentId)
         VStack(alignment: .leading, spacing: 0) {
+            if let onBack {
+                Button(action: onBack) {
+                    Label("Ships", systemImage: "chevron.left")
+                        .font(scale.meta.font(weight: .medium))
+                        .foregroundStyle(theme.color("fg-dim"))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Back to this session's ships")
+                .padding(.horizontal, scale.space[3])
+                .padding(.top, scale.space[2])
+            }
             if let record = context.record {
                 boundContent(record: record, context: context, review: review)
             } else if let held = review.heldShip(stack: false) {
@@ -415,7 +588,7 @@ private struct ShepherdPopover: View {
             rules = .none
             rulesUnreadable = true
         }
-        let context = ShepherdSessionContext(sessionID: session.id, worktree: worktree, state: state)
+        let context = ShepherdSessionContext(sessionID: session.id, worktree: worktree, state: state, focus: focus)
         // Read-only fetches: the UI never runs the shepherd policy.
         if context.request == nil, let bound = context.record ?? context.otherRecord {
             fetchedSnapshot = await state.reviewShepherd.statusSnapshot(for: bound.id)
@@ -462,7 +635,7 @@ private struct ShepherdPopover: View {
     private func loadReviewers() async {
         guard !isLoading, !rules.requiredReviewers.isEmpty else { return }
         let context = ShepherdSessionContext(
-            sessionID: session.id, worktree: worktree, state: state, fetched: fetchedSnapshot
+            sessionID: session.id, worktree: worktree, state: state, fetched: fetchedSnapshot, focus: focus
         )
         guard let key = reviewerKey(context), let snapshot = context.snapshot else { return }
         let logins = await state.reviewShepherd.headReviewers(
