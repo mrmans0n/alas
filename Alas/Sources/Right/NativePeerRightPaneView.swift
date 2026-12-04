@@ -684,18 +684,16 @@ struct NativePeerRightPaneView: View {
         return stack?.entry(matchingCommitSHA: sha)?.ggId
     }
 
-    /// `commit` on the worktree's code host, as a local row links it: a
-    /// commit ahead only once it is pushed, an older one always.
-    ///
-    /// The snapshot's remote is the base's. A commit ahead lives where the
-    /// branch pushes, which the local rows resolve from its upstream remote;
-    /// the peer is sent only that remote's name, so a branch that pushes
-    /// elsewhere (a fork) gets no link rather than one to the wrong repository.
+    /// `commit` on the worktree's code host, as a local row links it: an older
+    /// commit on the base's remote, a commit ahead only once pushed, on the
+    /// remote the branch pushes to (a fork's own). A host that names no push
+    /// remote links a commit ahead only when the branch pushes to the base's.
     static func remoteCommitURL(_ commit: RemoteCommit, historical: Bool, snapshot: ReviewLoopSnapshot?) -> URL? {
-        guard let sha = commit.sha, let snapshot, let remote = snapshot.remote else { return nil }
-        if historical { return remote.commitURL(sha: sha) }
-        guard !snapshot.local.needsPush, snapshot.local.upstreamRemoteName == remote.remoteName else { return nil }
-        return remote.commitURL(sha: sha)
+        guard let sha = commit.sha, let snapshot, let base = snapshot.remote else { return nil }
+        if historical { return base.commitURL(sha: sha) }
+        guard !snapshot.local.needsPush else { return nil }
+        if let pushRemote = snapshot.local.headRemote { return pushRemote.commitURL(sha: sha) }
+        return snapshot.local.upstreamRemoteName == base.remoteName ? base.commitURL(sha: sha) : nil
     }
 
     /// Copies `commit`'s full message, which only the host's commit details
