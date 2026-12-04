@@ -43,15 +43,19 @@ public struct ShipReviewGit: Sendable {
     public var mergeBase: @Sendable (_ path: URL, _ base: String, _ head: String) async throws -> String
     /// `git diff --no-color base...head`.
     public var diff: @Sendable (_ path: URL, _ base: String, _ head: String) async throws -> String
+    /// The branch checked out now; nil when it can't be read or HEAD is detached.
+    public var currentBranch: @Sendable (_ path: URL) async -> String?
 
     public init(
         headSHA: @escaping @Sendable (_ path: URL) async throws -> String,
         mergeBase: @escaping @Sendable (_ path: URL, _ base: String, _ head: String) async throws -> String,
-        diff: @escaping @Sendable (_ path: URL, _ base: String, _ head: String) async throws -> String
+        diff: @escaping @Sendable (_ path: URL, _ base: String, _ head: String) async throws -> String,
+        currentBranch: @escaping @Sendable (_ path: URL) async -> String? = { _ in nil }
     ) {
         self.headSHA = headSHA
         self.mergeBase = mergeBase
         self.diff = diff
+        self.currentBranch = currentBranch
     }
 
     public static let live = ShipReviewGit(
@@ -65,6 +69,10 @@ public struct ShipReviewGit: Sendable {
             let result = try await Process.git(["diff", "--no-color", "\(base)...\(head)"], cwd: path, timeout: 120)
             try GitService.assertSuccess(result, op: "diff")
             return result.stdout
+        },
+        currentBranch: { path in
+            let branch = try? await GitService().currentBranch(worktreePath: path)
+            return branch.flatMap { $0.isEmpty ? nil : $0 }
         }
     )
 
@@ -164,8 +172,11 @@ public final class ShipReviewer {
     }
 
     public struct Effects {
-        /// Nil when the worktree is gone.
-        public var context: @MainActor (_ worktreeID: String) -> Context?
+        /// Nil when the worktree is gone. `checkedOutBranch` is the branch
+        /// git has checked out now, which the worktree list may not have
+        /// caught up with after the owner's turn switched branches; nil
+        /// uses the listed one.
+        public var context: @MainActor (_ worktreeID: String, _ checkedOutBranch: String?) -> Context?
         public var settings: @MainActor () -> (review: CodeReviewSettings, defaults: ShepherdDefaults)
         public var ownerAgentID: @MainActor (_ id: ShipReviewID) -> String?
         /// Nil when the agent isn't installed, enabled or ACP-capable; else
@@ -207,7 +218,7 @@ public final class ShipReviewer {
         public var servesWorktree: @MainActor (_ worktreeID: String) -> Bool
 
         public init(
-            context: @escaping @MainActor (_ worktreeID: String) -> Context?,
+            context: @escaping @MainActor (_ worktreeID: String, _ checkedOutBranch: String?) -> Context?,
             settings: @escaping @MainActor () -> (review: CodeReviewSettings, defaults: ShepherdDefaults),
             ownerAgentID: @escaping @MainActor (_ id: ShipReviewID) -> String?,
             agentLabel: @escaping @MainActor (_ reviewer: ResolvedReviewer) -> String?,
@@ -250,7 +261,7 @@ public final class ShipReviewer {
             self.notify = notify
             self.servesWorktree = servesWorktree
             self.shipHead = shipHead ?? { id, _ in
-                guard let path = context(id.worktreeID)?.worktreePath else { throw ShipReviewFailure.reviewer("the worktree is gone") }
+                guard let path = context(id.worktreeID, nil)?.worktreePath else { throw ShipReviewFailure.reviewer("the worktree is gone") }
                 return try await git.headSHA(path)
             }
         }
@@ -474,7 +485,7 @@ public final class ShipReviewer {
         round: ShipReviewRound,
         reviewSessionID: ReviewSessionID
     ) async -> ShepherdPrompt? {
-        guard let effects, let context = effects.context(record.id.worktreeID) else { return nil }
+        guard let effects, let context = await currentContext(record.id.worktreeID, effects: effects) else { return nil }
         let open = effects.earlierFindings([reviewSessionID])
         // A round can request changes in its summary alone (findings outside
         // the diff); that summary is still worth sending.
@@ -821,7 +832,9 @@ public final class ShipReviewer {
         effects: Effects
     ) async -> Result<PreparedRound, ShipReviewFailure> {
         let id = record.id
-        guard let context = effects.context(id.worktreeID) else { return .failure(.reviewer("the worktree is gone")) }
+        guard let context = await currentContext(id.worktreeID, effects: effects) else {
+            return .failure(.reviewer("the worktree is gone"))
+        }
         guard let reviewer = resolvedReviewer(record) else { return .failure(.reviewer("the session's agent is unknown")) }
         guard let label = effects.agentLabel(reviewer) else {
             return .failure(.reviewer("\(reviewer.agentID) isn't available"))
@@ -868,13 +881,21 @@ public final class ShipReviewer {
 
     // MARK: - Helpers
 
+    /// The worktree's context for the branch git has checked out, so a
+    /// round names and diffs against that branch's own base.
+    private func currentContext(_ worktreeID: String, effects: Effects) async -> Context? {
+        guard let listed = effects.context(worktreeID, nil) else { return nil }
+        guard let branch = await effects.git.currentBranch(listed.worktreePath) else { return listed }
+        return effects.context(worktreeID, branch) ?? listed
+    }
+
     /// The record's reviewer: ship choice, else project, else global; nil
     /// when it is the session's own agent and that is unknown.
     private func resolvedReviewer(_ record: ShipReviewRecord) -> ResolvedReviewer? {
         guard let effects else { return nil }
         let resolved = ReviewerResolver.resolve(
             ship: record.reviewer,
-            project: effects.context(record.id.worktreeID)?.projectSettings,
+            project: effects.context(record.id.worktreeID, nil)?.projectSettings,
             global: effects.settings().review,
             ownerAgentID: effects.ownerAgentID(record.id) ?? ""
         )

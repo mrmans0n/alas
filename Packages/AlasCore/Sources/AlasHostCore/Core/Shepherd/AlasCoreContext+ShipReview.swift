@@ -25,8 +25,8 @@ struct ShipReviewPending: Error {
 extension AlasCoreContext {
     func installShipReviewerEffects() {
         shipReviewer.effects = ShipReviewer.Effects(
-            context: { [weak self] worktreeID in
-                self?.shipReviewContext(worktreeID)
+            context: { [weak self] worktreeID, checkedOutBranch in
+                self?.shipReviewContext(worktreeID, checkedOutBranch: checkedOutBranch)
             },
             settings: { [weak self] in
                 guard let changes = self?.environment.configuration().changes else {
@@ -161,17 +161,18 @@ extension AlasCoreContext {
 
     // MARK: - Effects
 
-    private func shipReviewContext(_ worktreeID: String) -> ShipReviewer.Context? {
+    private func shipReviewContext(_ worktreeID: String, checkedOutBranch: String?) -> ShipReviewer.Context? {
         guard let shepherd = reviewShepherd.effects?.worktreeContext(worktreeID),
               let resolved = projectAndWorktree(withWorktreeId: worktreeID)
         else { return nil }
         // The review is of the checked-out branch, so it diffs against that
         // branch's request, not another the worktree also ships.
-        let bound = reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: resolved.worktree.branch)
+        let branch = checkedOutBranch ?? resolved.worktree.branch
+        let bound = reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: branch)
         let kind = bound?.remote.kind ?? reviewLoops[worktreeID]?.snapshot?.remote?.kind
         return ShipReviewer.Context(
             worktreePath: shepherd.path,
-            branch: resolved.worktree.branch,
+            branch: branch,
             baseBranch: bound?.baseBranch ?? shipReviewStackBase(worktreeID) ?? shepherd.baseBranch,
             providerName: kind?.displayName ?? "the remote",
             projectSettings: resolved.project.codeReview
