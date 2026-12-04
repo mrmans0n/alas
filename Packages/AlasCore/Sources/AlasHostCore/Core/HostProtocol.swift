@@ -209,6 +209,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// nil, with the Versions the host keeps; answered as `.artifactVersion`
     /// (`host.worktrees.artifacts.versions.v1`).
     case artifactVersion(worktree: WorktreeRef, path: String, version: Int?)
+    /// Keeps, unkeeps or deletes `path`, as the Artifacts tab's row menu does
+    /// (`host.worktrees.artifacts.edit.v1`).
+    case changeArtifact(worktree: WorktreeRef, path: String, change: HostArtifactChange)
     /// Squash-merges the worktree's pull request and deletes its branch, as
     /// the review drawer's Merge does, while it is still `requestID` at
     /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
@@ -1034,6 +1037,14 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case continueOperation, abortOperation
 }
 
+/// What the Artifacts tab's row menu does to an artifact.
+public enum HostArtifactChange: String, Codable, Sendable {
+    /// Marks a published artifact to outlive its worktree, or stops that.
+    case keep, unkeep
+    /// Removes the file and, for a published artifact, its Versions.
+    case delete
+}
+
 /// A worktree's Artifacts tab, as the host lists it.
 public struct HostArtifactRail: Codable, Equatable, Sendable {
     /// The artifacts folder, relative to the worktree.
@@ -1044,6 +1055,9 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
     public let unpublished: [ArtifactRailRow]
     /// Whether the folder holds more files than it lists.
     public let isTruncated: Bool
+    /// How many Versions each published artifact keeps, by path, for the
+    /// delete confirmation; nil from a host before it sent them.
+    public var versionCounts: [String: Int]?
 
     public init(folder: String, published: [ArtifactRailRow], unpublished: [ArtifactRailRow], isTruncated: Bool) {
         self.folder = folder

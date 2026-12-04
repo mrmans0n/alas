@@ -242,13 +242,16 @@ struct WorktreeRow: View {
     /// Its own quiet line, so the full name fits and the branch keeps the first line.
     @ViewBuilder private var machineLine: some View {
         if let machine {
-            Label { Text(machine) } icon: { PeerIconView(icon: machineIcon) }
-                .labelStyle(.titleAndIcon)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("on \(machine)")
+            // Same 16pt slot and spacing as the agent logo above, so the name lines up with the session title.
+            HStack(spacing: 6) {
+                PeerIconView(icon: machineIcon).frame(width: 16)
+                Text(machine)
+            }
+            .font(.caption)
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("on \(machine)")
         }
     }
 

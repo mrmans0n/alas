@@ -147,7 +147,7 @@ private struct ArtifactsRailList: View {
                 FileSystemOpen.reveal(url: resolved.file)
             } },
             onDelete: { delete(row) },
-            isOnMachine: owner.isOnMachine
+            permanentDeleteLocation: owner.isOnMachine ? "the Machine" : nil
         )
     }
 
@@ -237,7 +237,8 @@ private struct ArtifactsRailList: View {
 
 private struct ArtifactRailRowView: View {
     let row: ArtifactRailRow
-    let versionCount: Int
+    /// Nil when unknown: the delete prompt then names no count.
+    let versionCount: Int?
     let onOpen: () -> Void
     /// Each nil leaves its control out: a peer's rail offers only some.
     let onPublish: (() -> Void)?
@@ -245,8 +246,10 @@ private struct ArtifactRailRowView: View {
     var onReveal: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     var onShowVersions: (() -> Void)? = nil
-    /// No Finder and no Trash: Delete deletes the file over SSH.
-    let isOnMachine: Bool
+    /// Where Delete removes the file for good, with no Trash: "the Machine"
+    /// over SSH, or a peer's host, which may have none. Nil on this Mac, whose
+    /// Trash takes it.
+    let permanentDeleteLocation: String?
     @State private var isConfirmingDelete = false
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -303,23 +306,27 @@ private struct ArtifactRailRowView: View {
     }
 
     private var confirmationTitle: String {
-        isUnpublished && !isOnMachine ? "Move \(row.title) to the Trash?" : "Delete \(row.title)?"
+        isUnpublished && permanentDeleteLocation == nil ? "Move \(row.title) to the Trash?" : "Delete \(row.title)?"
     }
 
     private var deleteButtonTitle: String {
         guard isUnpublished else { return "Delete Artifact" }
-        return isOnMachine ? "Delete File" : "Move to Trash"
+        return permanentDeleteLocation != nil ? "Delete File" : "Move to Trash"
     }
 
-    /// What happens to the file: the Trash on this Mac, gone for good on a Machine.
+    /// What happens to the file: the Trash on this Mac, gone for good elsewhere.
     private var deleteMessage: String? {
-        let versions = versionCount == 1 ? "Its 1 version is" : "Its \(versionCount) versions are"
-        switch (isUnpublished, isOnMachine) {
-        case (true, false): return nil
-        case (true, true): return "The file is deleted on the Machine. It does not go to the Trash."
-        case (false, false): return "\(versions) removed from Alas and the file goes to the Trash."
-        case (false, true):
-            return "\(versions) removed from Alas and the file is deleted on the Machine. It does not go to the Trash."
+        let versions = switch versionCount {
+        case 1?: "Its 1 version is"
+        case let count?: "Its \(count) versions are"
+        case nil: "Its versions are"
+        }
+        switch (isUnpublished, permanentDeleteLocation) {
+        case (true, nil): return nil
+        case (true, let place?): return "The file is deleted on \(place). It does not go to the Trash."
+        case (false, nil): return "\(versions) removed from Alas and the file goes to the Trash."
+        case (false, let place?):
+            return "\(versions) removed from Alas and the file is deleted on \(place). It does not go to the Trash."
         }
     }
 
@@ -351,7 +358,7 @@ private struct ArtifactRailRowView: View {
             if !isUnpublished, let onToggleKeep {
                 Button(row.isKept ? "Remove from Kept" : "Keep", action: onToggleKeep)
             }
-            if !fileMissing && !isOnMachine, let onReveal {
+            if !fileMissing && permanentDeleteLocation == nil, let onReveal {
                 Button("Reveal in Finder", action: onReveal)
             }
             if onDelete != nil {
@@ -498,6 +505,8 @@ struct NativePeerArtifactsView: View {
     /// the host serves no past Versions.
     let readVersion: (@MainActor (_ path: String, _ version: Int?) async
         -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError>)?
+    /// Keep, Unkeep and Delete on the host; the error message, nil once done. Nil leaves them out.
+    var change: (@MainActor (_ path: String, _ change: HostArtifactChange) async -> String?)? = nil
     let onOpen: (_ worktreePath: String) -> Void
     /// Bumped by the pane's poll and Refresh: the host lists the folder again.
     var refreshGeneration = 0
@@ -578,9 +587,11 @@ struct NativePeerArtifactsView: View {
     }
 
     private func row(for row: ArtifactRailRow, in rail: HostArtifactRail) -> some View {
-        ArtifactRailRowView(
+        // The delete prompt counts the Versions the host keeps, which pruning and renumbering
+        // set apart from the latest number.
+        return ArtifactRailRowView(
             row: row,
-            versionCount: 0,
+            versionCount: rail.versionCounts?[row.path],
             onOpen: {
                 // A published artifact whose file is gone opens its Versions, when the host serves them.
                 if case .published(_, _, _, true) = row.status {
@@ -595,9 +606,24 @@ struct NativePeerArtifactsView: View {
                     publishGeneration += 1
                 }
             },
+            onToggleKeep: change.map { change in {
+                run { await change(row.path, row.isKept ? .unkeep : .keep) }
+            } },
+            onDelete: change.map { change in {
+                run { await change(row.path, .delete) }
+            } },
             onShowVersions: readVersion.map { _ in { versionsShown = row } },
-            isOnMachine: false
+            // A Linux host has no Trash: no promise one takes the file.
+            permanentDeleteLocation: "the host"
         )
+    }
+
+    /// Runs a row's change on the host, then lists the folder again.
+    private func run(_ action: @escaping @MainActor () async -> String?) {
+        Task { @MainActor in
+            if let message = await action() { failure = message }
+            publishGeneration += 1
+        }
     }
 }
 
