@@ -298,13 +298,16 @@ public enum PluginManifestError: Error, Equatable, CustomStringConvertible, Send
     }
 }
 
-/// What a project must be for the plugin to run there (API 17). No requirement means every project.
+/// What a project must be for the plugin to run there (API 17). No requirement means every project of the user's.
 public struct PluginRequirements: Equatable, Sendable {
     /// The project needs a recognized fetch remote on this code host.
     public var codeHost: CodeHostKind?
+    /// The plugin runs only in the built-in "No project" entry (API 20).
+    public var noProject: Bool
 
-    public init(codeHost: CodeHostKind? = nil) {
+    public init(codeHost: CodeHostKind? = nil, noProject: Bool = false) {
         self.codeHost = codeHost
+        self.noProject = noProject
     }
 
     /// Whether a project meets the requirement. `codeHosts` are the hosts of its recognized fetch remotes, nil when
@@ -318,7 +321,7 @@ public struct PluginRequirements: Equatable, Sendable {
 
 /// `plugin.json`. Unknown fields are ignored so newer manifests still load.
 public struct PluginManifest: Equatable, Sendable {
-    public static let supportedAPIVersions = 4...19
+    public static let supportedAPIVersions = 4...20
     public static let maxTabs = 4
     public static let maxTabTitleLength = 40
     public static let maxCommands = 16
@@ -357,6 +360,8 @@ public struct PluginManifest: Equatable, Sendable {
     public var web: String?
     /// Projects the plugin runs in (API 17).
     public var requires = PluginRequirements()
+    /// The plugin also runs in the built-in "No project" entry, which plugins otherwise stay out of (API 20).
+    public var runsInNoProject = false
     /// Shown in Settings → Plugins only, so any API may declare them and a bad value is dropped, never refused.
     public var summary: String?
     public var author: String?
@@ -484,12 +489,20 @@ public struct PluginManifest: Equatable, Sendable {
                 }
                 requires.codeHost = kind
             }
+            if let noProject = rawRequires.noProject {
+                guard api >= 20 else { throw .needsNewerAPI("\"requires.noProject\"", api: 20) }
+                requires.noProject = noProject
+            }
         }
-        return PluginManifest(
+        let runsInNoProject = raw.noProject ?? false
+        guard !runsInNoProject || api >= 20 else { throw .needsNewerAPI("\"noProject\"", api: 20) }
+        var manifest = PluginManifest(
             id: id, name: name, version: version, api: api, entry: entry,
             capabilities: capabilities, tabs: tabs, panels: panels, commands: commands, events: events,
             settings: settings, network: network, processes: processes, prompts: prompts, remote: remote, web: raw.web, requires: requires,
             summary: raw.summary, author: raw.author, authorGitHub: raw.authorGitHub, icon: raw.icon)
+        manifest.runsInNoProject = runsInNoProject
+        return manifest
     }
 
     /// Whether two relative paths can't both be files: the same name, or one a folder the other is in. Compared
@@ -765,6 +778,7 @@ private struct Raw: Decodable {
     }
     struct RawRequires: Decodable {
         let codeHost: String?
+        let noProject: Bool?
         /// Sorted, so the error names the same key every time.
         let unknownKeys: [String]
 
@@ -779,7 +793,9 @@ private struct Raw: Decodable {
             let container = try decoder.container(keyedBy: AnyKey.self)
             codeHost = try container.contains(AnyKey(stringValue: "codeHost")!)
                 ? container.decode(String.self, forKey: AnyKey(stringValue: "codeHost")!) : nil
-            unknownKeys = container.allKeys.map(\.stringValue).filter { $0 != "codeHost" }.sorted()
+            noProject = try container.contains(AnyKey(stringValue: "noProject")!)
+                ? container.decode(Bool.self, forKey: AnyKey(stringValue: "noProject")!) : nil
+            unknownKeys = container.allKeys.map(\.stringValue).filter { !["codeHost", "noProject"].contains($0) }.sorted()
         }
     }
     struct RawContributes: Decodable {
@@ -800,6 +816,7 @@ private struct Raw: Decodable {
     let network: [String]?
     let processes: [RawProcess]?
     let remote: Bool?
+    let noProject: Bool?
     let web: String?
     let requires: RawRequires?
     let contributes: RawContributes?
@@ -809,7 +826,7 @@ private struct Raw: Decodable {
     let authorGitHub: String?
     let icon: String?
 
-    private enum CodingKeys: String, CodingKey { case id, name, version, api, entry, capabilities, events, settings, network, processes, remote, web, requires, contributes, summary, author, authorGitHub, icon }
+    private enum CodingKeys: String, CodingKey { case id, name, version, api, entry, capabilities, events, settings, network, processes, remote, noProject, web, requires, contributes, summary, author, authorGitHub, icon }
 
     package init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -826,6 +843,7 @@ private struct Raw: Decodable {
         network = container.contains(.network) ? try container.decode([String].self, forKey: .network) : nil
         processes = container.contains(.processes) ? try container.decode([RawProcess].self, forKey: .processes) : nil
         remote = container.contains(.remote) ? try container.decode(Bool.self, forKey: .remote) : nil
+        noProject = container.contains(.noProject) ? try container.decode(Bool.self, forKey: .noProject) : nil
         web = container.contains(.web) ? try container.decode(String.self, forKey: .web) : nil
         requires = container.contains(.requires) ? try container.decode(RawRequires.self, forKey: .requires) : nil
         // Lenient here so `parse` can tell a malformed `contributes` from a missing one.
