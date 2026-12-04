@@ -621,10 +621,32 @@ struct NativePeerRightPaneView: View {
             onCopyMessage: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
                 ? { copyCommitMessage($0, on: gitTarget) }
                 : nil,
+            ggID: { [ggIDs = Self.ggIDs(in: ggStack)] commit in commit.sha.flatMap { ggIDs[$0] } },
+            remoteURL: { [snapshot = reviewLoop.snapshot] commit, historical in
+                Self.remoteCommitURL(commit, historical: historical, snapshot: snapshot)
+            },
             onReviewCommit: client.hosts?.servesCommitReviews(serverId: gitTarget.serverId) == true
                 ? { startCommitReview($0, on: gitTarget) }
                 : nil
         )
+    }
+
+    /// Each gg stack commit's GG-ID, by SHA, as the local rows read it from
+    /// the commit: only while the worktree is a stack.
+    static func ggIDs(in read: HostGGStackRead?) -> [String: String] {
+        Dictionary(
+            (read?.stack?.entries ?? []).compactMap { entry in entry.ggId.map { (entry.sha, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+    }
+
+    /// `commit` on the worktree's code host, as a local row links it: a
+    /// commit ahead only once it is pushed, an older one always.
+    static func remoteCommitURL(_ commit: RemoteCommit, historical: Bool, snapshot: ReviewLoopSnapshot?) -> URL? {
+        guard let sha = commit.sha, let snapshot, let remote = snapshot.remote,
+              historical || !snapshot.local.needsPush
+        else { return nil }
+        return remote.commitURL(sha: sha)
     }
 
     /// Copies `commit`'s full message, which only the host's commit details
