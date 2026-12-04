@@ -312,7 +312,21 @@
             # The largest sources take several GB each to compile.
             jobs=2
             [ "$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)" -ge 8000000 ] || jobs=1
-            "$swift" build --package-path "$pkg" --product alas-host -j "$jobs"
+            build() {
+              rm -f "$pkg.failed"
+              { "$swift" build --package-path "$pkg" --product alas-host -j "$jobs" 2>&1 || touch "$pkg.failed"; } \
+                | tee "$pkg.log"
+              [ ! -e "$pkg.failed" ]
+            }
+            # A build cut short (the VM stopped, or the compiler ran out of memory) can leave a
+            # build description naming objects that were never written, and every later build
+            # then fails to link them. Start that one over.
+            if ! build; then
+              grep -qF "no such file or directory: '$pkg/.build/" "$pkg.log" || exit 1
+              echo "The previous build left stale state; building from scratch" >&2
+              rm -rf "$pkg/.build"
+              build || exit 1
+            fi
             [ "$mode" != --build ] || exit 0
             built="$("$swift" build --package-path "$pkg" --show-bin-path)/alas-host"
             [ -e "$bin.release" ] || cp "$bin" "$bin.release"
