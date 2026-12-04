@@ -4,7 +4,8 @@ extension AppState {
     func startPluginsIfEnabled() async {
         guard config.pluginsEnabled, pluginManager == nil else { return }
         let manager = PluginManager(
-            projects: { [weak self] in self?.userProjects ?? [] },
+            // The "No project" entry included: only plugins that require it run there.
+            projects: { [weak self] in self?.projects ?? [] },
             actions: { [weak self] project in self?.pluginHostActions(for: project) ?? .inert })
         manager.reviewListenersChanged = { [weak self] projectIDs in self?.followPluginReviews(in: projectIDs) }
         pluginManager = manager

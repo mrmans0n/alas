@@ -298,7 +298,7 @@ public enum PluginManifestError: Error, Equatable, CustomStringConvertible, Send
     }
 }
 
-/// What a project must be for the plugin to run there (API 17). No requirement means every project.
+/// What a project must be for the plugin to run there (API 17). No requirement means every project of the user's.
 public struct PluginRequirements: Equatable, Sendable {
     /// The project needs a recognized fetch remote on this code host.
     public var codeHost: CodeHostKind?

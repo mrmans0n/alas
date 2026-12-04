@@ -259,16 +259,17 @@ struct PluginManagerDiscoveryTests {
         await manager.shutdown()
     }
 
-    /// A plugin that requires No project runs only in that built-in entry, not in the user's projects or folders.
+    /// A plugin that requires No project runs only in that built-in entry, and no other plugin runs there.
     @MainActor
-    @Test func aNoProjectPluginRunsOnlyInNoProject() async throws {
+    @Test(arguments: [(true, [ProjectConfig.noProjectID]), (false, ["a", "f"])])
+    func onlyNoProjectPluginsRunInNoProject(requiresNoProject: Bool, runsIn: [String]) async throws {
         var folder = Self.project("f")
         folder.kind = .folder
         var home = Self.project(ProjectConfig.noProjectID)
         home.kind = .folder
-        let (manager, cleanup) = try await approvedManager(projects: ProjectList([Self.project("a"), folder, home]), noProject: true)
+        let (manager, cleanup) = try await approvedManager(projects: ProjectList([Self.project("a"), folder, home]), noProject: requiresNoProject)
         defer { cleanup() }
-        #expect(manager.hostsByKey.keys.map(\.projectID) == [ProjectConfig.noProjectID])
+        #expect(manager.hostsByKey.keys.map(\.projectID).sorted() == runsIn)
         await manager.shutdown()
     }
 

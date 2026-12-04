@@ -34,6 +34,5 @@ includes every project when the user has turned the entry off in
 **Settings → General → Sidebar**, or added their home folder as a project of
 their own.
 
-A plugin that should run everywhere and only behave differently in No project
-needs no requirement: it can compare the activation's project id with
-`alas.no-project`.
+Plugins without the requirement never run in No project: the entry is not one
+of the user's projects, so it gets the plugins made for it and no others.
