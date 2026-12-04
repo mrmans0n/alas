@@ -40,25 +40,55 @@ extension ReviewsAPI {
         case .revision(let ref):
             resolved = await revisionTarget(ref, in: worktree)
         }
-        return resolved.flatMap { reviewTarget, label in
-            let store = core.reviewSessions
-            var saved: ReviewSessionRecord?
-            var isNew = false
-            ReviewSessionLauncher.openOrFocus(
-                target: reviewTarget,
-                findActive: {
-                    let active = try store.findActive(targetID: $0)
-                    isNew = active == nil
-                    return active
-                },
-                save: { try store.save($0) },
-                open: { saved = $0 }
-            )
-            guard let saved else { return .failure(.init(message: "could not open review session")) }
-            didChange(worktreeID: worktree.id)
-            if isNew { noticeOpened(in: worktree, label: label, sessionID: saved.target.draftSessionID.rawValue) }
-            return .success(OpenedReview(record: saved, label: label))
+        return resolved.flatMap { save($0, label: $1, in: worktree) }
+    }
+
+    /// Opens the review of commit `sha`, reusing the open one, as Review
+    /// Commit… does in the Commits list; `subject` names it as the list does.
+    public func openCommitReview(sha: String, subject: String, in worktree: Worktree, caller: HostCaller) async throws -> HostReview {
+        caller.log("reviews.openCommit", sha)
+        guard RemoteWorktreeFileAccess.isCommitSHA(sha) else {
+            throw HostError.invalidRequest(reason: "The commit must be a commit SHA.")
         }
+        try Self.checkSize(subject)
+        guard let resolved = try? await GitService().resolveRevision(at: worktree.path, ref: sha) else {
+            throw HostError.notFound(what: "commit \(sha)")
+        }
+        let target = ReviewSessionTarget.commit(
+            worktreeID: worktree.id, repositoryPath: worktree.path, sha: resolved,
+            title: Self.commitReviewTitle(sha: resolved, subject: subject)
+        )
+        switch save(target, label: "commit \(resolved.prefix(7))", in: worktree) {
+        case .failure(let failure): throw HostError.failed(message: failure.message)
+        case .success(let opened): return try read(opened.record.target.draftSessionID.rawValue, in: worktree)
+        }
+    }
+
+    /// A commit review's title, as the local Review Commit… names it.
+    nonisolated static func commitReviewTitle(sha: String, subject: String) -> String {
+        let subject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
+        return subject.isEmpty ? "Review \(sha.prefix(10))" : "Review \(subject)"
+    }
+
+    /// Saves `reviewTarget`'s session, reusing the active one for the same target.
+    private func save(_ reviewTarget: ReviewSessionTarget, label: String, in worktree: Worktree) -> Result<OpenedReview, ReviewOpenFailure> {
+        let store = core.reviewSessions
+        var saved: ReviewSessionRecord?
+        var isNew = false
+        ReviewSessionLauncher.openOrFocus(
+            target: reviewTarget,
+            findActive: {
+                let active = try store.findActive(targetID: $0)
+                isNew = active == nil
+                return active
+            },
+            save: { try store.save($0) },
+            open: { saved = $0 }
+        )
+        guard let saved else { return .failure(.init(message: "could not open review session")) }
+        didChange(worktreeID: worktree.id)
+        if isNew { noticeOpened(in: worktree, label: label, sessionID: saved.target.draftSessionID.rawValue) }
+        return .success(OpenedReview(record: saved, label: label))
     }
 
     private func providerTarget(

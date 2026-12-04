@@ -2070,6 +2070,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `readProviderReview`, `openProviderReview`,
     /// `mutateReviewThread` and `publishReview`: only a headless host.
     public static let reviewsProviderV1 = "host.reviews.provider.v1"
+    /// Hosts that serve `openCommitReview`, Review Commit… for a peer: only
+    /// a headless host.
+    public static let reviewsCommitV1 = "host.reviews.commit.v1"
     /// Hosts that serve `listStashes`, `stashFiles`, `stashDiff` and the
     /// stash changes of `mutateWorktree`: only a headless host.
     public static let worktreesStashV1 = "host.worktrees.stash.v1"

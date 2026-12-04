@@ -37,6 +37,8 @@ struct NativePeerChangesView: View {
         /// Copies the commit's full message, read from the host; nil leaves
         /// Copy Commit Message out of the menu.
         var onCopyMessage: ((RemoteCommit) -> Void)? = nil
+        /// Opens the host's review of the commit; nil leaves Review Commit… out of the menu.
+        var onReviewCommit: ((RemoteCommit) -> Void)? = nil
     }
 
     let changes: NativePeerWorkspace.Load<NativePeerWorkspace.Changes>
@@ -324,7 +326,10 @@ struct NativePeerChangesView: View {
                 if let onEditCommit = git.onEditCommit {
                     Button("Edit Commit…") { onEditCommit(commit) }
                 }
-                if git.onEditCommit != nil { Divider() }
+                if let onReviewCommit = git.onReviewCommit {
+                    Button("Review Commit…") { onReviewCommit(commit) }
+                }
+                if git.onEditCommit != nil || git.onReviewCommit != nil { Divider() }
             }
             Button("Copy Commit SHA") { Clipboard.copy(sha) }
             if let onCopyMessage = git?.onCopyMessage {
