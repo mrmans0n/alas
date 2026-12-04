@@ -809,6 +809,14 @@ final class NativePeerSessions {
         noteLocalTab(.review(sessionID: sessionID))
     }
 
+    /// Closes `tab` in `selection`'s tabs: as `closeLocalTab` while it is
+    /// selected, else only from its list.
+    func closeLocalTab(_ tab: NativePeerCenterTab, in selection: NativePeerWorktreeSelection) {
+        guard selection != selectedWorktree else { return closeLocalTab(tab) }
+        let remaining = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? []).remaining
+        localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+    }
+
     /// Closes a local tab. The one on screen hands over to its neighbour, or
     /// to the session underneath.
     func closeLocalTab(_ tab: NativePeerCenterTab) {

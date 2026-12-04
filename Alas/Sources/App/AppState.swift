@@ -1568,18 +1568,16 @@ final class AppState {
             defaultValue: file.path,
             confirmTitle: "Rename",
             errorTitle: "Rename File Failed"
-        ), path != file.path else { return }
+        ), path != file.path, let source = client.selectedWorktree else { return }
         Task { @MainActor in
             if let message = await hosts.moveFile(file.path, to: path, in: file.worktree, serverId: file.serverId) {
                 showFileActionError(title: "Rename File Failed", message: message)
                 return
             }
-            // Another worktree selected meanwhile: its tabs and list are not this file's, and
-            // closing or opening a path there would touch a different file.
-            guard let current = client.hostFileTarget, current.serverId == file.serverId,
-                  current.worktree.snapshot.worktree.id == file.worktree.snapshot.worktree.id
-            else { return }
-            client.closeLocalTab(.document(.file(path: file.path)))
+            // The old tab closes in the worktree it was renamed in, whichever is selected now.
+            client.closeLocalTab(.document(.file(path: file.path)), in: source)
+            // Another worktree selected meanwhile: reloading or opening `path` there would show a different file.
+            guard client.selectedWorktree == source else { return }
             client.reloadWorkspace()
             client.openDocumentTab(.file(path: path))
         }
