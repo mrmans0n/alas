@@ -508,6 +508,11 @@ public final class HostProtocolConnection {
                 throw HostError.failed(message: error.message)
             }
             return .done
+        case .writeReviewRequestMessage(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateMessageV1)
+            caller.log("worktrees.writeReviewRequestMessage", listed.id)
+            let message = try await host.core.writeReviewRequestMessage(in: listed)
+            return .reviewRequestMessage(title: message.title, body: message.body)
         case .reviewRequestDraft(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
             return .reviewRequestDraft(draft: try await host.core.reviewRequestDraft(of: listed))

@@ -177,6 +177,11 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// What the Create PR editor starts from: the branch's commits since its
     /// base (`host.worktrees.reviewCreate.v1`).
     case reviewRequestDraft(worktree: WorktreeRef)
+    /// A title and description for the branch's request, written by the AI
+    /// tool the host's Settings → Changes picks, as the Create PR editor's
+    /// Generate does; answered as `.reviewRequestMessage`
+    /// (`host.worktrees.reviewCreate.message.v1`).
+    case writeReviewRequestMessage(worktree: WorktreeRef)
     /// Opens the branch's pull or merge request, as the Create PR editor
     /// does, while HEAD is still `headSHA` and the base still `baseBranch`,
     /// the ones the peer drafted it on;
@@ -906,6 +911,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case commitMessage(subject: String, body: String)
     /// The answer to `reviewRequestDraft`.
     case reviewRequestDraft(draft: HostReviewRequestDraft)
+    /// The answer to `writeReviewRequestMessage`.
+    case reviewRequestMessage(title: String, body: String)
     /// The answer to `createReviewRequest`.
     case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.

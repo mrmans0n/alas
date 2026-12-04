@@ -1054,6 +1054,22 @@ final class NativePeerHosts {
         supports(serverId, HostProtocolCapability.worktreesReviewCreateV1)
     }
 
+    /// Whether `serverId` writes a request's title and description with its own AI tool.
+    func servesReviewRequestMessage(serverId: String) -> Bool {
+        servesReviewCreation(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesReviewCreateMessageV1)
+    }
+
+    /// A title and description for `worktree`'s request, written on the host, as Generate does.
+    func writeReviewRequestMessage(
+        in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<(title: String, body: String), NativePeerReviewGitClientError> {
+        // An AI tool can take a while over a long branch.
+        await answer(
+            .writeReviewRequestMessage(worktree: Self.ref(worktree)),
+            served: servesReviewRequestMessage(serverId: serverId), serverId: serverId, timeout: .seconds(300)
+        ) { if case .reviewRequestMessage(let title, let body) = $0 { (title, body) } else { nil } }
+    }
+
     /// What the Create PR editor starts from for `worktree`: its commits since its base.
     func reviewRequestDraft(
         in worktree: PeerHostWorktree, serverId: String
