@@ -490,6 +490,8 @@ struct NativePeerArtifactsView: View {
     let load: @MainActor () async -> Result<HostArtifactRail, NativePeerReviewGitClientError>
     /// The error message to show, nil once published.
     let publish: @MainActor (_ path: String) async -> String?
+    /// Keep, Unkeep and Delete on the host; the error message, nil once done. Nil leaves them out.
+    var change: (@MainActor (_ path: String, _ change: HostArtifactChange) async -> String?)? = nil
     let onOpen: (_ worktreePath: String) -> Void
     /// Bumped by the pane's poll and Refresh: the host lists the folder again.
     var refreshGeneration = 0
@@ -561,9 +563,11 @@ struct NativePeerArtifactsView: View {
     }
 
     private func row(for row: ArtifactRailRow, in rail: HostArtifactRail) -> some View {
-        ArtifactRailRowView(
+        // The delete prompt counts Versions: a published artifact's latest is its count.
+        let versions = if case .published(let latest, _, _, _) = row.status { latest } else { 0 }
+        return ArtifactRailRowView(
             row: row,
-            versionCount: 0,
+            versionCount: versions,
             onOpen: {
                 // A published artifact whose file is gone has nothing to open here.
                 if case .published(_, _, _, true) = row.status { return }
@@ -575,7 +579,21 @@ struct NativePeerArtifactsView: View {
                     publishGeneration += 1
                 }
             },
+            onToggleKeep: change.map { change in {
+                run { await change(row.path, row.isKept ? .unkeep : .keep) }
+            } },
+            onDelete: change.map { change in {
+                run { await change(row.path, .delete) }
+            } },
             isOnMachine: false
         )
+    }
+
+    /// Runs a row's change on the host, then lists the folder again.
+    private func run(_ action: @escaping @MainActor () async -> String?) {
+        Task { @MainActor in
+            if let message = await action() { failure = message }
+            publishGeneration += 1
+        }
     }
 }

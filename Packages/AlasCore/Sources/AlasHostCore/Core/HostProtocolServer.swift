@@ -484,6 +484,11 @@ public final class HostProtocolConnection {
             guard callerIsPhone else { throw HostError.invalidRequest(reason: "Only the phone app reads this host's inbox.") }
             host.core.attention.store.acknowledge(eventIDs: eventIDs, at: Date())
             return .done
+        case .changeArtifact(let ref, let path, let change):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsEditV1)
+            caller.log("worktrees.changeArtifact", "\(listed.id) \(path) \(change.rawValue)")
+            try await host.core.changeArtifact(path, change: change, in: listed)
+            return .done
         case .artifactRail(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
             return .artifactRail(rail: try await host.core.artifactRail(of: listed))

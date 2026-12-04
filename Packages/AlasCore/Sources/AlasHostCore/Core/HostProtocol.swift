@@ -192,6 +192,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Publishes `path`, as the Artifacts tab lists it, as a new Version
     /// (`host.worktrees.artifacts.v1`).
     case publishArtifact(worktree: WorktreeRef, path: String)
+    /// Keeps, unkeeps or deletes `path`, as the Artifacts tab's row menu does
+    /// (`host.worktrees.artifacts.edit.v1`).
+    case changeArtifact(worktree: WorktreeRef, path: String, change: HostArtifactChange)
     /// Squash-merges the worktree's pull request and deletes its branch, as
     /// the review drawer's Merge does, while it is still `requestID` at
     /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
@@ -1009,6 +1012,14 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+}
+
+/// What the Artifacts tab's row menu does to an artifact.
+public enum HostArtifactChange: String, Codable, Sendable {
+    /// Marks a published artifact to outlive its worktree, or stops that.
+    case keep, unkeep
+    /// Removes the file and, for a published artifact, its Versions.
+    case delete
 }
 
 /// A worktree's Artifacts tab, as the host lists it.

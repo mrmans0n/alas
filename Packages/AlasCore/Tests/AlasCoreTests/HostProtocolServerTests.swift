@@ -2949,6 +2949,20 @@ struct HostProtocolServerTests {
             }
         }
         #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
+
+        func rail() async throws -> HostArtifactRail? {
+            guard case .artifactRail(let rail) = try await fixture.request(.artifactRail(worktree: ref)) else { return nil }
+            return rail
+        }
+        // Keep and Unkeep mark the published artifact; Delete removes its Versions once its file is gone.
+        #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .keep)) == .done)
+        #expect(try await rail()?.published.map(\.isKept) == [true])
+        #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .unkeep)) == .done)
+        #expect(try await rail()?.published.map(\.isKept) == [false])
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("plan.md"))
+        #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .delete)) == .done)
+        #expect(try await rail()?.published.isEmpty == true)
+        #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "../escape.md", change: .delete)) != .done)
     }
 
     /// The Create PR editor lists the branch's commits against the base the drawer counts them

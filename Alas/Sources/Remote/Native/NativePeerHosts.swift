@@ -990,6 +990,23 @@ final class NativePeerHosts {
         supports(serverId, HostProtocolCapability.worktreesArtifactsV1)
     }
 
+    /// Whether `serverId` keeps, unkeeps and deletes its worktrees' artifacts.
+    func servesArtifactChanges(serverId: String) -> Bool {
+        servesWorktreeArtifacts(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesArtifactsEditV1)
+    }
+
+    /// Keeps, unkeeps or deletes `path` of `worktree`'s artifacts; the error message, nil once done.
+    func changeArtifact(
+        _ path: String, change: HostArtifactChange, in worktree: PeerHostWorktree, serverId: String
+    ) async -> String? {
+        let result = await answer(
+            .changeArtifact(worktree: Self.ref(worktree), path: path, change: change),
+            served: servesArtifactChanges(serverId: serverId), serverId: serverId
+        ) { if case .done = $0 { () } else { nil } }
+        if case .failure(let error) = result { return error.message }
+        return nil
+    }
+
     /// `worktree`'s Artifacts tab, its folder listed again.
     func artifactRail(in worktree: PeerHostWorktree, serverId: String) async -> Result<HostArtifactRail, NativePeerReviewGitClientError> {
         await answer(
