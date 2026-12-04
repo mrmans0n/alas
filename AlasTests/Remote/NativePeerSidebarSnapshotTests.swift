@@ -302,6 +302,24 @@ struct NativePeerSidebarSnapshotTests {
         ) == expected.map(tab))
     }
 
+    /// A dragged tab takes the place of the one it drops on, as a local tab
+    /// does; one not in the strip moves nothing.
+    @Test(arguments: [
+        ("a", "c", ["b", "c", "a", "d"]),
+        ("d", "b", ["a", "d", "b", "c"]),
+        ("a", "x", ["a", "b", "c", "d"]),
+    ])
+    func aDraggedTabTakesThePlaceItDropsOn(moved: String, target: String, expected: [String]) {
+        #expect(NativePeerCenterTab.moving(moved, onto: target, in: ["a", "b", "c", "d"]) == expected)
+    }
+
+    /// The host's tabs keep the dragged order; one the host closed drops out
+    /// and one it opened since follows, in the host's order.
+    @Test func hostTabsKeepTheDraggedOrderAsTheHostChangesThem() {
+        #expect(NativePeerCenterTab.ordered(["a", "b", "c"], by: nil) == ["a", "b", "c"])
+        #expect(NativePeerCenterTab.ordered(["a", "c", "d", "e"], by: ["c", "b", "a"]) == ["c", "a", "d", "e"])
+    }
+
     private func hostWorktree(
         _ branch: String, project: String = "p", isMain: Bool = false, operation: WorktreeOperation? = nil
     ) -> PeerHostWorktree {

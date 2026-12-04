@@ -40,10 +40,14 @@ struct NativePeerTabBar: View {
         client.snapshot.groups.first { $0.serverId == selection.serverId }
     }
 
+    /// The host's tabs, in the order they were dragged to on this Mac.
     private var rows: [NativePeerTabRow] {
-        peer?.repos(ordering: .manual).lazy.flatMap(\.worktrees)
+        let rows = peer?.repos(ordering: .manual).lazy.flatMap(\.worktrees)
             .first { $0.id == selection.worktreeId }?.tabRows ?? []
+        let order = client.orderedHostTabs(rows.map(\.id), in: selection)
+        return order.compactMap { tab in rows.first { $0.id == tab } }
     }
+
 
     var body: some View {
         let rows = rows
@@ -120,6 +124,7 @@ struct NativePeerTabBar: View {
                     }
                 }
                 .id(NativePeerCenterTab.host(row.id))
+                .peerTabReorder(.host(row.id), in: strip) { client.moveCenterTab($0, onto: $1) }
             }
             ForEach(client.localTabs, id: \.self) { tab in
                 TabItemView(item: localItem(for: tab), active: activeTab == tab) {
@@ -142,6 +147,7 @@ struct NativePeerTabBar: View {
                         Button("Copy Commit SHA") { Self.copy(sha) }
                     }
                 }
+                .peerTabReorder(tab, in: strip) { client.moveCenterTab($0, onto: $1) }
                 .id(tab)
             }
         } trailing: {
@@ -432,5 +438,22 @@ private struct WidthCap: Layout {
         let ideal = child.sizeThatFits(.unspecified).width
         let width = min(ideal, maxWidth, proposal.width ?? .infinity)
         return ProposedViewSize(width: width, height: proposal.height)
+    }
+}
+
+private extension View {
+    /// Drags a peer tab by its place in `strip`, as a local tab drags; a drop
+    /// onto another tab moves it there.
+    func peerTabReorder(
+        _ tab: NativePeerCenterTab, in strip: [NativePeerCenterTab],
+        move: @escaping (_ moved: NativePeerCenterTab, _ target: NativePeerCenterTab) -> Void
+    ) -> some View {
+        draggable(String(strip.firstIndex(of: tab) ?? -1))
+            .dropDestination(for: String.self) { items, _ in
+                guard let index = items.first.flatMap(Int.init), strip.indices.contains(index), strip[index] != tab
+                else { return false }
+                move(strip[index], tab)
+                return true
+            }
     }
 }
