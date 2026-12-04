@@ -64,7 +64,7 @@ you approve separately.
 - **Show step progress** as a bar, and center a row's items vertically (API 14).
 - **Show any UI in the right rail**: canvas and web panels, rail badges, commands that open a panel, and images from the plugin's hosts in web pages (API 15).
 - **Limit a plugin to some projects**: `requires.codeHost` starts it only in projects with a GitHub or GitLab remote (API 17).
-- **Run a plugin only in No project**: `requires.noProject` starts one instance in the home folder's entry, for plugins about the user rather than one repository (API 20).
+- **Run a plugin in No project**: `noProject` adds an instance in the home folder's entry, and `requires.noProject` runs the plugin only there, for plugins about the user rather than one repository (API 20).
 
 The roadmap lives in [#1560](https://github.com/mrmans0n/alas/issues/1560).
 
@@ -90,7 +90,7 @@ The roadmap lives in [#1560](https://github.com/mrmans0n/alas/issues/1560).
 | Show a plugin only in projects with a GitHub or GitLab remote | [API 17](api-v17.md) |
 | Present native stack workflows and reserve project mutations | [API 18](api-v18.md) |
 | Display meters, countdowns and commands in the workspace footer | [API 19](api-v19.md) |
-| Run a plugin only in the No project entry | [API 20](api-v20.md) |
+| Run a plugin in the No project entry, as well or only | [API 20](api-v20.md) |
 | Look up an exact message, field, or error | [API v1](api-v1.md), [API v2](api-v2.md), [API v3](api-v3.md) message references |
 | Write a plugin: structure, testing, TypeScript | [Writing plugins](writing-plugins.md) |
 | Work out why my plugin does not load or stops | [Troubleshooting](troubleshooting.md) |

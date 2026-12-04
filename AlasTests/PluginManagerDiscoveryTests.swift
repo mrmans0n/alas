@@ -111,7 +111,7 @@ struct PluginManagerDiscoveryTests {
 
     @MainActor
     func approvedManager(
-        projects: ProjectList, api: Int = 4, requires codeHost: CodeHostKind? = nil, noProject: Bool = false,
+        projects: ProjectList, api: Int = 4, requires codeHost: CodeHostKind? = nil, noProject: String? = nil,
         codeHosts: CodeHostProbe = CodeHostProbe(nil)
     ) async throws -> (PluginManager, cleanup: () -> Void) {
         let root = FileManager.default.temporaryDirectory.appending(path: "PluginReconcile-\(UUID().uuidString)")
@@ -119,8 +119,8 @@ struct PluginManagerDiscoveryTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let dir = root.appending(path: "p")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let requires = noProject ? #","requires":{"noProject":true}"# : codeHost.map { #","requires":{"codeHost":"\#($0.rawValue)"}"# } ?? ""
-        try Data(#"{"id":"io.x.p","name":"P","version":"1","api":\#(noProject ? 20 : codeHost == nil ? api : 17),"entry":"plugin.js"\#(requires)}"#.utf8)
+        let requires = noProject ?? codeHost.map { #","requires":{"codeHost":"\#($0.rawValue)"}"# } ?? ""
+        try Data(#"{"id":"io.x.p","name":"P","version":"1","api":\#(noProject != nil ? 20 : codeHost == nil ? api : 17),"entry":"plugin.js"\#(requires)}"#.utf8)
             .write(to: dir.appending(path: "plugin.json"))
         try PluginJSFixture.source([[.send(#"{"jsonrpc":"2.0","id":0,"result":{}}"#)]])
             .write(to: dir.appending(path: "plugin.js"))
@@ -259,15 +259,19 @@ struct PluginManagerDiscoveryTests {
         await manager.shutdown()
     }
 
-    /// A plugin that requires No project runs only in that built-in entry, and no other plugin runs there.
+    /// No project gets only the plugins that ask for it: `requires.noProject` runs there alone, `noProject` there too.
     @MainActor
-    @Test(arguments: [(true, [ProjectConfig.noProjectID]), (false, ["a", "f"])])
-    func onlyNoProjectPluginsRunInNoProject(requiresNoProject: Bool, runsIn: [String]) async throws {
+    @Test(arguments: [
+        (#","requires":{"noProject":true}"#, [ProjectConfig.noProjectID]),
+        (#","noProject":true"#, ["a", ProjectConfig.noProjectID, "f"]),
+        (#","noProject":false"#, ["a", "f"]),
+    ])
+    func noProjectGetsOnlyThePluginsThatAskForIt(manifest: String, runsIn: [String]) async throws {
         var folder = Self.project("f")
         folder.kind = .folder
         var home = Self.project(ProjectConfig.noProjectID)
         home.kind = .folder
-        let (manager, cleanup) = try await approvedManager(projects: ProjectList([Self.project("a"), folder, home]), noProject: requiresNoProject)
+        let (manager, cleanup) = try await approvedManager(projects: ProjectList([Self.project("a"), folder, home]), noProject: manifest)
         defer { cleanup() }
         #expect(manager.hostsByKey.keys.map(\.projectID).sorted() == runsIn)
         await manager.shutdown()

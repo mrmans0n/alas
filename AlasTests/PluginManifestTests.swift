@@ -41,6 +41,8 @@ struct PluginManifestTests {
         (manifest(api: 21), .unsupportedAPI(21)),
         (manifest(api: 19, #","requires":{"noProject":true}"#), .needsNewerAPI(#""requires.noProject""#, api: 20)),
         (manifest(api: 20, #","requires":{"noProject":"yes"}"#), .malformed),
+        (manifest(api: 19, #","noProject":true"#), .needsNewerAPI(#""noProject""#, api: 20)),
+        (manifest(api: 20, #","noProject":"yes""#), .malformed),
         (manifest(api: 16, #","requires":{"codeHost":"github"}"#), .needsNewerAPI(#""requires""#, api: 17)),
         (manifest(api: 17, #","requires":{"codeHost":"bitbucket"}"#), .invalidRequires(#"unknown codeHost "bitbucket"; use "github" or "gitlab""#)),
         (manifest(api: 17, #","requires":{"codeHots":"github"}"#), .invalidRequires(#"unknown key "codeHots""#)),

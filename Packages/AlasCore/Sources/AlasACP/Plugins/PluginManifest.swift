@@ -360,6 +360,8 @@ public struct PluginManifest: Equatable, Sendable {
     public var web: String?
     /// Projects the plugin runs in (API 17).
     public var requires = PluginRequirements()
+    /// The plugin also runs in the built-in "No project" entry, which plugins otherwise stay out of (API 20).
+    public var runsInNoProject = false
     /// Shown in Settings → Plugins only, so any API may declare them and a bad value is dropped, never refused.
     public var summary: String?
     public var author: String?
@@ -492,11 +494,15 @@ public struct PluginManifest: Equatable, Sendable {
                 requires.noProject = noProject
             }
         }
-        return PluginManifest(
+        let runsInNoProject = raw.noProject ?? false
+        guard !runsInNoProject || api >= 20 else { throw .needsNewerAPI("\"noProject\"", api: 20) }
+        var manifest = PluginManifest(
             id: id, name: name, version: version, api: api, entry: entry,
             capabilities: capabilities, tabs: tabs, panels: panels, commands: commands, events: events,
             settings: settings, network: network, processes: processes, prompts: prompts, remote: remote, web: raw.web, requires: requires,
             summary: raw.summary, author: raw.author, authorGitHub: raw.authorGitHub, icon: raw.icon)
+        manifest.runsInNoProject = runsInNoProject
+        return manifest
     }
 
     /// Whether two relative paths can't both be files: the same name, or one a folder the other is in. Compared
@@ -810,6 +816,7 @@ private struct Raw: Decodable {
     let network: [String]?
     let processes: [RawProcess]?
     let remote: Bool?
+    let noProject: Bool?
     let web: String?
     let requires: RawRequires?
     let contributes: RawContributes?
@@ -819,7 +826,7 @@ private struct Raw: Decodable {
     let authorGitHub: String?
     let icon: String?
 
-    private enum CodingKeys: String, CodingKey { case id, name, version, api, entry, capabilities, events, settings, network, processes, remote, web, requires, contributes, summary, author, authorGitHub, icon }
+    private enum CodingKeys: String, CodingKey { case id, name, version, api, entry, capabilities, events, settings, network, processes, remote, noProject, web, requires, contributes, summary, author, authorGitHub, icon }
 
     package init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -836,6 +843,7 @@ private struct Raw: Decodable {
         network = container.contains(.network) ? try container.decode([String].self, forKey: .network) : nil
         processes = container.contains(.processes) ? try container.decode([RawProcess].self, forKey: .processes) : nil
         remote = container.contains(.remote) ? try container.decode(Bool.self, forKey: .remote) : nil
+        noProject = container.contains(.noProject) ? try container.decode(Bool.self, forKey: .noProject) : nil
         web = container.contains(.web) ? try container.decode(String.self, forKey: .web) : nil
         requires = container.contains(.requires) ? try container.decode(RawRequires.self, forKey: .requires) : nil
         // Lenient here so `parse` can tell a malformed `contributes` from a missing one.
