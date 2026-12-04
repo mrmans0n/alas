@@ -56,6 +56,15 @@ public enum PromptProse: Sendable {
         return prose
     }
 
+    /// A session title an agent reported, without the Alas context it may
+    /// have copied from the first prompt: Codex titles a session with that
+    /// prompt's text until it names it. Nil when nothing else is left, as for
+    /// a title cut off inside the context.
+    public static func agentTitle(_ title: String) -> String? {
+        let text = removingAlasWorkspaceContext(from: title).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     public static func removingAlasWorkspaceContext(from text: String) -> String {
         var result = text
         let openingTag = "<alas-workspace-context>"

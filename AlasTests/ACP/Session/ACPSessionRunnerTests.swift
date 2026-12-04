@@ -1346,7 +1346,7 @@ struct ACPSessionRunnerTests {
         #expect(turns.map(\.promptID) == [1])
     }
 
-    @Test("session_info_update updates live session and persistence")
+    @Test("session_info_update updates live session and persistence without Alas workspace context")
     func sessionInfoUpdateRenamesGeneratedSession() async throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("rn-title-\(UUID().uuidString).sqlite")
@@ -1385,9 +1385,18 @@ struct ACPSessionRunnerTests {
         runner.start()
         defer { runner.stop() }
 
+        // Codex titles a session with its first prompt, which starts with the
+        // workspace context; cut off inside it, nothing of the user's is left.
         mock.emit(.init(
             sessionId: "s",
-            update: .sessionInfoUpdate(.init(title: "  Adapter Title  ", updatedAt: "2026-06-25T12:34:56Z"))
+            update: .sessionInfoUpdate(.init(title: "<alas-workspace-context> Private metadata…"))
+        ))
+        mock.emit(.init(
+            sessionId: "s",
+            update: .sessionInfoUpdate(.init(
+                title: "<alas-workspace-context> Private metadata </alas-workspace-context>  Adapter Title  ",
+                updatedAt: "2026-06-25T12:34:56Z"
+            ))
         ))
 
         try await waitUntil {
