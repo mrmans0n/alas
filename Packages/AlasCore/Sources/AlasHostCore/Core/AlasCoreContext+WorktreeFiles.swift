@@ -1,5 +1,6 @@
 import AlasRemoteKit
 import Foundation
+import AlasFoundation
 import AlasFeatures
 import AlasModel
 import AlasPlatform
@@ -57,6 +58,30 @@ extension AlasCoreContext {
                 try await refuseIfChanged()
                 throw HostError.fileChanged(current: nil)
             }
+        }
+    }
+
+    /// Moves file `path` to `destination`, both where the host edits files, as
+    /// Rename File does. A destination that exists is never replaced.
+    func moveListedFile(_ path: String, to destination: String, in worktree: Worktree) async throws {
+        try await changeListedFiles(in: worktree) { [self] listed in
+            _ = try await writableURL(path, in: listed)
+            _ = try await writableURL(destination, in: listed)
+            try beforeFileChange?()
+            let (fromFolder, fromName) = try Self.writableFolder(path, in: listed.path)
+            let (toFolder, toName) = try Self.writableFolder(destination, in: listed.path)
+            var status = stat()
+            guard fstatat(fromFolder.fileDescriptor, fromName, &status, AT_SYMLINK_NOFOLLOW) == 0,
+                  status.st_mode & S_IFMT == S_IFREG
+            else { throw HostError.failed(message: "\(path) is no longer on the host.") }
+            guard AtomicRename.renameAt(
+                fromFolder.fileDescriptor, fromName, toFolder.fileDescriptor, toName, mode: .exclusive
+            ) == 0 else {
+                if errno == EEXIST { throw HostError.failed(message: "\(destination) already exists on the host.") }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            fsync(fromFolder.fileDescriptor)
+            fsync(toFolder.fileDescriptor)
         }
     }
 

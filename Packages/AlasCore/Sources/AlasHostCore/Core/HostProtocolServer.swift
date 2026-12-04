@@ -651,6 +651,13 @@ public final class HostProtocolConnection {
             let listed = try fileWorktree(ref)
             caller.log("worktrees.files", path)
             try await host.core.createListedFolder(path, in: listed)
+        case .moveFile(let ref, let path, let destination):
+            guard host.servedCapabilities.contains(HostProtocolCapability.worktreesFilesMoveV1) else {
+                throw HostError.invalidRequest(reason: "This host does not rename files.")
+            }
+            let listed = try fileWorktree(ref)
+            caller.log("worktrees.files", "\(path) -> \(destination)")
+            try await host.core.moveListedFile(path, to: destination, in: listed)
         case .delegation(let request):
             return try await host.delegation.serve(request, device: delegationDevice, caller: caller)
         }

@@ -728,6 +728,21 @@ final class NativePeerHosts {
 
     /// The version written. A stale version throws RemoteFileAccessError.saveConflict(current == nil ? .deleted : .changed);
     /// any other refusal throws NativePeerReviewGitClientError with the host's message.
+    /// Whether `serverId` renames its worktrees' files.
+    func servesFileMove(serverId: String) -> Bool {
+        servesFiles(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesFilesMoveV1)
+    }
+
+    /// Moves `path` to `destination` in `worktree`, as Rename File does; the error message, nil once moved.
+    func moveFile(_ path: String, to destination: String, in worktree: PeerHostWorktree, serverId: String) async -> String? {
+        let result = await answer(
+            .moveFile(worktree: Self.ref(worktree), path: path, destination: destination),
+            served: servesFileMove(serverId: serverId), serverId: serverId, showsInvalidRequest: true
+        ) { if case .done = $0 { () } else { nil } }
+        if case .failure(let error) = result { return error.message }
+        return nil
+    }
+
     func writeFile(
         _ path: String, text: String, expected: WorktreeFileVersion?, in worktree: PeerHostWorktree, serverId: String
     ) async throws -> WorktreeFileVersion {

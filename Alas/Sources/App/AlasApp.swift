@@ -213,7 +213,7 @@ struct AlasApp: App {
             Button("Rename File…") {
                 NotificationCenter.default.post(name: .alasRenameActiveFile, object: nil)
             }
-            .disabled(!state.hasActiveEditorTab)
+            .disabled(!state.hasActiveEditorTab && !state.canRenamePeerHostFile)
         }
         Group {
             CommandGroup(replacing: .appSettings) {

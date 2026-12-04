@@ -2127,6 +2127,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `writeFile`, `createFolder`, `followFile` and `unfollowFile`, and send the
     /// `fileChanged` event. Only a headless host.
     public static let worktreesFilesV1 = "host.worktrees.files.v1"
+    /// Hosts that serve `moveFile`, Rename File for an open file. Only a
+    /// headless host.
+    public static let worktreesFilesMoveV1 = "host.worktrees.files.move.v1"
     /// Hosts that serve the merge and rebase changes of `mutateWorktree`.
     /// Only a headless host.
     public static let worktreesIntegrateV1 = "host.worktrees.integrate.v1"

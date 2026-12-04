@@ -1593,6 +1593,16 @@ struct HostProtocolServerTests {
             == .failure(error: .failed(message: "new.txt already exists on the host.")))
         #expect(try await write("gone/x.txt", "", expected: nil)
             == .failure(error: .failed(message: "The folder holding gone/x.txt is no longer on the host.")))
+
+        // Rename File moves a file, never over one that is there, and only where the host edits files.
+        #expect(try await fixture.request(.moveFile(worktree: ref, path: "new.txt", destination: "docs/moved.txt")) == .done)
+        #expect(!FileManager.default.fileExists(atPath: created.path))
+        #expect(try Data(contentsOf: repo.appendingPathComponent("docs/moved.txt")).isEmpty)
+        #expect(try await fixture.request(.moveFile(worktree: ref, path: path, destination: "docs/moved.txt"))
+            == .failure(error: .failed(message: "docs/moved.txt already exists on the host.")))
+        #expect(try Data(contentsOf: hello) == Data("newer\n".utf8))
+        #expect(try await fixture.request(.moveFile(worktree: ref, path: "docs/moved.txt", destination: "../out.txt"))
+            == .failure(error: .invalidRequest(reason: "The host does not edit ../out.txt.")))
     }
 
     enum OutsideChange: CaseIterable { case edited, deleted, touched }
