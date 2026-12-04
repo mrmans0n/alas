@@ -626,7 +626,7 @@ struct HostProtocolServerTests {
         _ = try await Process.git(["add", "later.txt"], cwd: repo)
         _ = try await Process.git(["commit", "-q", "-m", "Add later"], cwd: repo)
 
-        guard case .worktreeRead(.changeList(_, let ref1, _, let files, _, _, let commits, _, _, _, _)) =
+        guard case .worktreeRead(.changeList(_, let ref1, _, let files, _, _, let commits, _, _, _, _, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil, base: "picked")))
         else {
             Issue.record("expected a change list")
@@ -634,6 +634,7 @@ struct HostProtocolServerTests {
         }
         #expect(ref1 == "picked")
         #expect(commits.map(\.subject) == ["Add later", "Later"])
+        #expect(commits.allSatisfy { $0.authoredAt != nil && $0.filesChanged != nil })
         #expect(files.map(\.path) == ["later.txt"])
         guard case .worktreeRead(.fileTree(_, nil, let nodes, _)) = try await fixture.request(
             .readWorktree(worktree: ref, read: .files(path: nil, comparisonMode: nil, base: "picked")))
@@ -660,6 +661,68 @@ struct HostProtocolServerTests {
         let snapshot = ShepherdFixtures.snapshot(request, localHead: localHead, dirty: dirty)
         let requestID = sameRequest ? request.id : request.id + "-other"
         #expect(AlasCoreContext.canMerge(snapshot, requestID: requestID, headSHA: confirmedHead) == merges)
+    }
+
+    /// "Load older" pages a worktree's commits before one it names, dated, and refuses anything but a
+    /// commit SHA or HEAD, which git could otherwise read as an option.
+    @Test func aWorktreesOlderCommitsArePagedBeforeTheOneNamed() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        for subject in ["First", "Second", "Third"] {
+            let result = try await Process.git(["commit", "-q", "--allow-empty", "-m", subject], cwd: repo)
+            #expect(result.exitCode == 0, "\(result.stderr)")
+        }
+
+        guard case .commits(let firstPage, nil) = try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2)) else {
+            Issue.record("expected a page of commits")
+            return
+        }
+        #expect(firstPage.map(\.rawSubject) == ["Second", "First"])
+        guard case .commits(let nextPage, _) = try await fixture.request(
+            .olderCommits(worktree: ref, before: firstPage[0].sha, count: 1))
+        else {
+            Issue.record("expected the next page")
+            return
+        }
+        #expect(nextPage.map(\.rawSubject) == ["First"])
+        guard case .failure(.invalidRequest) = try await fixture.request(
+            .olderCommits(worktree: ref, before: "--output=/tmp/x", count: 1))
+        else {
+            Issue.record("expected an option refused")
+            return
+        }
+    }
+
+    /// Past a list of commits ahead cut short, "Load older" lists on as the list does, a merge's side
+    /// included, then the history from where the branch left its comparison ref.
+    @Test func olderCommitsPastACutShortListContinueItThenTheHistoryBelow() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws -> String {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+            return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Base")
+        let base = try await git("rev-parse", "HEAD")
+        _ = try await git("checkout", "-q", "-b", "side")
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Side")
+        _ = try await git("checkout", "-q", "-")
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Main")
+        _ = try await git("merge", "-q", "--no-ff", "side", "-m", "Merge")
+
+        // The list showed the merge; the page lists on from it.
+        guard case .commits(let page, let aheadCount) = try await fixture.request(
+            .olderCommits(worktree: ref, before: "HEAD", count: 4, comparisonRef: base, skip: 1))
+        else {
+            Issue.record("expected a page of commits")
+            return
+        }
+        #expect(aheadCount == 2)
+        #expect(Set(page.prefix(2).map(\.rawSubject)) == ["Main", "Side"])
+        #expect(page.dropFirst(2).first?.rawSubject == "Base")
     }
 
     /// A peer's search dialog finds a worktree's files by name and its lines
@@ -1309,7 +1372,7 @@ struct HostProtocolServerTests {
             #expect(try await Process.git(["rev-parse", "HEAD"], cwd: repo).stdout == ours)
         }
         #expect(!FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git/rebase-merge").path))
-        guard case .worktreeRead(.changeList(_, _, _, _, _, _, _, _, _, _, let operation)) =
+        guard case .worktreeRead(.changeList(_, _, _, _, _, _, _, _, _, _, let operation, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
         else {
             Issue.record("expected the changes")
@@ -1340,7 +1403,7 @@ struct HostProtocolServerTests {
             try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: change))
         }
         func changes() async throws -> (MergeOperation?, [RemoteChangedFile]) {
-            guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, let operation)) =
+            guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, let operation, _)) =
                 try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
             else { throw HostError.failed(message: "expected the changes") }
             return (operation, files + staged + unstaged)
@@ -1959,7 +2022,7 @@ struct HostProtocolServerTests {
             return
         }
         #expect(after.map(HostStashRef.init) == [stash])
-        guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, _)) =
+        guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, _, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
         else {
             Issue.record("expected the changes")
