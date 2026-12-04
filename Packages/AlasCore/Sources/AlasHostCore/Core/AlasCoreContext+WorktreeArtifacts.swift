@@ -34,7 +34,8 @@ extension AlasCoreContext {
                 let published = library.artifact(path: path) != nil
                 let folder = ArtifactPathPolicy.folder(ownerRoot: worktree.path)
                 var status = stat()
-                let fileGone = lstat(folder.appendingPathComponent(path).path, &status) != 0
+                // Only a file confirmed absent: a permission or I/O error must not cost the Versions.
+                let fileGone = lstat(folder.appendingPathComponent(path).path, &status) != 0 && errno == ENOENT
                 // A published artifact whose file is already gone has only its Versions to remove; the index
                 // names its path, so nothing outside the folder is touched.
                 switch published && fileGone ? .failure(.notFound(path)) : ArtifactPathPolicy.resolveExact(path, folder: folder) {
@@ -72,9 +73,13 @@ extension AlasCoreContext {
         let model = ArtifactRailModel.make(
             artifacts: library.artifacts, folder: library.folder, workingCopies: library.workingCopyStates, kept: []
         )
-        return HostArtifactRail(
+        var rail = HostArtifactRail(
             folder: ArtifactFolderGitExclusion.entryPath, published: model.published,
             unpublished: model.unpublished, isTruncated: model.isTruncated
         )
+        rail.versionCounts = Dictionary(
+            library.artifacts.map { ($0.path, $0.versions.count) }, uniquingKeysWith: { first, _ in first }
+        )
+        return rail
     }
 }

@@ -2957,6 +2957,7 @@ struct HostProtocolServerTests {
         // Keep and Unkeep mark the published artifact; Delete removes its Versions once its file is gone.
         #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .keep)) == .done)
         #expect(try await rail()?.published.map(\.isKept) == [true])
+        #expect(try await rail()?.versionCounts == ["plan.md": 1])
         #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .unkeep)) == .done)
         #expect(try await rail()?.published.map(\.isKept) == [false])
         try FileManager.default.removeItem(at: folder.appendingPathComponent("plan.md"))

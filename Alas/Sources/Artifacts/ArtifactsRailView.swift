@@ -237,7 +237,8 @@ private struct ArtifactsRailList: View {
 
 private struct ArtifactRailRowView: View {
     let row: ArtifactRailRow
-    let versionCount: Int
+    /// Nil when unknown: the delete prompt then names no count.
+    let versionCount: Int?
     let onOpen: () -> Void
     /// Each nil leaves its control out: a peer's rail offers only some.
     let onPublish: (() -> Void)?
@@ -314,7 +315,11 @@ private struct ArtifactRailRowView: View {
 
     /// What happens to the file: the Trash on this Mac, gone for good elsewhere.
     private var deleteMessage: String? {
-        let versions = versionCount == 1 ? "Its 1 version is" : "Its \(versionCount) versions are"
+        let versions = switch versionCount {
+        case 1?: "Its 1 version is"
+        case let count?: "Its \(count) versions are"
+        case nil: "Its versions are"
+        }
         switch (isUnpublished, permanentDeleteLocation) {
         case (true, nil): return nil
         case (true, let place?): return "The file is deleted on \(place). It does not go to the Trash."
@@ -565,11 +570,11 @@ struct NativePeerArtifactsView: View {
     }
 
     private func row(for row: ArtifactRailRow, in rail: HostArtifactRail) -> some View {
-        // The delete prompt counts Versions: a published artifact's latest is its count.
-        let versions = if case .published(let latest, _, _, _) = row.status { latest } else { 0 }
+        // The delete prompt counts the Versions the host keeps, which pruning and renumbering
+        // set apart from the latest number.
         return ArtifactRailRowView(
             row: row,
-            versionCount: versions,
+            versionCount: rail.versionCounts?[row.path],
             onOpen: {
                 // A published artifact whose file is gone has nothing to open here.
                 if case .published(_, _, _, true) = row.status { return }

@@ -1032,6 +1032,9 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
     public let unpublished: [ArtifactRailRow]
     /// Whether the folder holds more files than it lists.
     public let isTruncated: Bool
+    /// How many Versions each published artifact keeps, by path, for the
+    /// delete confirmation; nil from a host before it sent them.
+    public var versionCounts: [String: Int]?
 
     public init(folder: String, published: [ArtifactRailRow], unpublished: [ArtifactRailRow], isTruncated: Bool) {
         self.folder = folder
