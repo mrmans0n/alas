@@ -426,6 +426,8 @@ final class NativePeerSessions {
     var railFollowUps: [String: AgentSidebarFollowUpDraft] = [:]
     /// A host commit opened in the commit editor over the center pane.
     private(set) var openedCommitEditor: NativePeerCommitEditorSelection?
+    /// A host worktree's conflicted file opened in the merge editor over the center pane.
+    private(set) var openedMergeConflict: NativePeerMergeConflictSelection?
     /// A host file's history opened over the center pane, its selected row's diff the open document.
     private(set) var openedFileHistory: NativePeerFileHistory?
     /// A host commit opened as a tab, its selected file's diff the open document.
@@ -616,6 +618,7 @@ final class NativePeerSessions {
         guard let worktree = worktree(selection) else { return }
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
@@ -675,7 +678,7 @@ final class NativePeerSessions {
     /// The local tab on screen: the open review, history or document when it
     /// is one of the tabs, and no commit editor or preview covers it.
     var activeLocalTab: NativePeerCenterTab? {
-        guard openedCommitEditor == nil, openedWebPreview == nil else { return nil }
+        guard openedCommitEditor == nil, openedMergeConflict == nil, openedWebPreview == nil else { return nil }
         let shown: NativePeerCenterTab? = if let review = openedReview {
             .review(sessionID: review.sessionID)
         } else if let history = openedFileHistory {
@@ -746,6 +749,7 @@ final class NativePeerSessions {
         guard makeWorkspaceReadable(), let selection = selectedWorktree else { return }
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedWebPreview = nil
         if let title { commitTabTitles[CommitTabKey(worktree: selection, sha: sha)] = title }
@@ -1088,7 +1092,7 @@ final class NativePeerSessions {
 
     /// The open `.file` document on `hostFileTarget`, while documents show and no review or commit covers them.
     private var hostFileDocument: NativePeerHostFile? {
-        guard canReadWorkspace, openedReview == nil, openedCommitEditor == nil, openedFileHistory == nil, openedWebPreview == nil,
+        guard canReadWorkspace, openedReview == nil, openedCommitEditor == nil, openedMergeConflict == nil, openedFileHistory == nil, openedWebPreview == nil,
               let target = hostFileTarget,
               case .file(let path)? = workspace.document
         else { return nil }
@@ -1535,6 +1539,7 @@ final class NativePeerSessions {
         selectedWorktreeTabs = []
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
@@ -1666,6 +1671,7 @@ final class NativePeerSessions {
             workspace.closeDocument()
             openedReview = nil
             openedCommitEditor = nil
+            openedMergeConflict = nil
             openedFileHistory = nil
             openedCommit = nil
             openedWebPreview = nil
@@ -1710,6 +1716,7 @@ final class NativePeerSessions {
         selectedWorktree = nil
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
@@ -2372,6 +2379,7 @@ final class NativePeerSessions {
         guard canReadWorkspace else { return false }
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedWebPreview = nil
         // A refresh, or the history's own row, keeps the history open; any other document replaces it.
         if let history = openedFileHistory, document != workspace.document, document != history.selectedDocument {
@@ -2512,6 +2520,7 @@ final class NativePeerSessions {
     func openReview(_ sessionID: String, serverId: String, worktree: PeerHostWorktree) {
         workspace.closeDocument()
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
@@ -2537,6 +2546,7 @@ final class NativePeerSessions {
         openedFileHistory = nil
         openedCommit = nil
         openedWebPreview = nil
+        openedMergeConflict = nil
         openedCommitEditor = selection
     }
 
@@ -2544,11 +2554,27 @@ final class NativePeerSessions {
         openedCommitEditor = nil
     }
 
+    /// Opens `selection`'s conflicted file in the merge editor over the center pane.
+    func openMergeConflict(_ selection: NativePeerMergeConflictSelection) {
+        workspace.closeDocument()
+        openedReview = nil
+        openedFileHistory = nil
+        openedCommit = nil
+        openedWebPreview = nil
+        openedCommitEditor = nil
+        openedMergeConflict = selection
+    }
+
+    func closeMergeConflict() {
+        openedMergeConflict = nil
+    }
+
     /// Opens `path`'s history over the center pane, read over the selected worktree's host channel.
     func openFileHistory(path: String) {
         guard let target = hostHistoryTarget else { return }
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedCommit = nil
         openedWebPreview = nil
         openedFileHistory = NativePeerFileHistory(
@@ -2608,6 +2634,7 @@ final class NativePeerSessions {
         workspace.closeDocument()
         openedReview = nil
         openedCommitEditor = nil
+        openedMergeConflict = nil
         openedFileHistory = nil
         openedCommit = nil
         let pin = WebPreviewLoopbackPin(url)
@@ -3092,7 +3119,7 @@ final class NativePeerSessions {
     /// rows it had, before their refresh arrives.
     private func replanImageDiff() {
         guard let read = imageDiffRead, read.document == workspace.document, openedReview == nil,
-              openedCommitEditor == nil, openedWebPreview == nil,
+              openedCommitEditor == nil, openedMergeConflict == nil, openedWebPreview == nil,
               workspace.imageDiffPlan(for: read.document, comparisonMode: comparisonMode(), base: comparisonBase) != read.plan
         else { return }
         open(read.document)

@@ -600,6 +600,13 @@ struct NativePeerRightPaneView: View {
             onDropStash: { pendingStashDrop = PendingStashDrop(stash: $0) },
             servesOperations: servesOperations,
             editsFiles: client.hostFileTarget != nil,
+            onMerge: client.hosts?.servesMergeEditor(serverId: gitTarget.serverId) == true
+                ? { file in
+                    client.openMergeConflict(NativePeerMergeConflictSelection(
+                        serverId: gitTarget.serverId, worktree: gitTarget.worktree, path: file.path
+                    ))
+                }
+                : nil,
             onContinue: { runGit(.continueOperation(kind: HostOperationKind($0)), on: gitTarget) },
             onSkip: { runGit(.skipOperation(kind: HostOperationKind($0)), on: gitTarget) },
             onAbort: { runGit(.abortOperation(kind: HostOperationKind($0)), on: gitTarget) },

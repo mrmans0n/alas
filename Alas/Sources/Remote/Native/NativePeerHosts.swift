@@ -920,6 +920,33 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` serves the merge editor for its worktrees' conflicted files.
+    func servesMergeEditor(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesMergeEditorV1)
+    }
+
+    /// The merge editor's reads and writes of `path` in `worktree`, on its host.
+    func mergeConflictSource(_ path: String, in worktree: PeerHostWorktree, serverId: String) -> MergeConflictSource {
+        MergeConflictSource(
+            load: { [weak self] in
+                guard let self else { throw NativePeerReviewGitClientError.unavailable }
+                let file = try await answer(
+                    .conflictedFile(worktree: Self.ref(worktree), path: path),
+                    served: servesMergeEditor(serverId: serverId), serverId: serverId
+                ) { if case .conflictedFile(let file) = $0 { Optional(file) } else { nil } }.get()
+                guard let file else { throw ConflictedFileError.notConflicted(path: path) }
+                return file
+            },
+            resolve: { [weak self] text in
+                guard let self else { throw NativePeerReviewGitClientError.unavailable }
+                try await answer(
+                    .resolveConflict(worktree: Self.ref(worktree), path: path, content: text),
+                    served: servesMergeEditor(serverId: serverId), serverId: serverId
+                ) { if case .done = $0 { () } else { nil } }.get()
+            }
+        )
+    }
+
     /// Whether `serverId` reads, opens and publishes its worktrees' pull and merge request reviews.
     func servesProviderReviews(serverId: String) -> Bool {
         servesReviews(serverId: serverId) && supports(serverId, HostProtocolCapability.reviewsProviderV1)

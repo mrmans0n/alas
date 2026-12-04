@@ -169,6 +169,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
+    /// A conflicted file's three sides and its merged text, for the merge
+    /// editor; answered with nil once it is no longer conflicted
+    /// (`host.worktrees.mergeEditor.v1`).
+    case conflictedFile(worktree: WorktreeRef, path: String)
+    /// Writes `content`, the merge editor's result, over a conflicted file and
+    /// stages it; nil stages what is there, a binary or deleted side
+    /// (`host.worktrees.mergeEditor.v1`).
+    case resolveConflict(worktree: WorktreeRef, path: String, content: String?)
     /// A listed worktree's gg stack by the host's gg settings, its pull
     /// requests read again with `refresh` (`host.worktrees.ggStack.v1`).
     case ggStack(worktree: WorktreeRef, refresh: Bool)
@@ -861,6 +869,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case commitMessage(subject: String, body: String)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
+    /// The answer to `conflictedFile`.
+    case conflictedFile(file: ConflictedFile?)
     /// The answer to `ggStack`.
     case ggStack(read: HostGGStackRead)
     /// The answer to `listReviews`.

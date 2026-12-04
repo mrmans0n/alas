@@ -314,3 +314,133 @@ struct MergeConflictTabView: View {
         )
     }
 }
+
+/// The merge editor for a peer worktree's conflicted file: its sides read and
+/// its result written on the host. No agent resolve or explanation runs here.
+struct NativePeerMergeConflictView: View {
+    let relativePath: String
+    let codeFontFamily: String
+    let codeFontSize: CGFloat
+    let onOpenFile: () -> Void
+    /// After Mark Resolved went through: the Changes list is read again.
+    let onResolved: () -> Void
+    let onClose: () -> Void
+
+    @State private var model: MergeConflictTabModel
+    @State private var showBase = false
+    @State private var resolveError: String?
+    @Environment(\.designScale) private var scale
+    @Environment(\.theme) private var theme
+
+    init(
+        relativePath: String, source: MergeConflictSource, codeFontFamily: String, codeFontSize: CGFloat,
+        onOpenFile: @escaping () -> Void, onResolved: @escaping () -> Void, onClose: @escaping () -> Void
+    ) {
+        self.relativePath = relativePath
+        self.codeFontFamily = codeFontFamily
+        self.codeFontSize = codeFontSize
+        self.onOpenFile = onOpenFile
+        self.onResolved = onResolved
+        self.onClose = onClose
+        // The worktree is on the host: nothing here reads its path.
+        _model = State(initialValue: MergeConflictTabModel(
+            worktreePath: URL(fileURLWithPath: "/"), relativePath: relativePath, source: source
+        ))
+    }
+
+    var body: some View {
+        Group {
+            if model.notInConflictedState {
+                MergeConflictResolvedEmptyView(relativePath: relativePath, onOpenFile: onOpenFile, onCloseTab: onClose)
+            } else {
+                VStack(spacing: 0) {
+                    MergeConflictToolbar(
+                        conflictCount: model.conflictCount,
+                        currentConflictIndex: model.currentConflictIndex,
+                        isLoaded: model.conflictedFile != nil,
+                        canRunAgent: false,
+                        agentBusy: false,
+                        hasAgent: false,
+                        hasPendingProposal: false,
+                        showBase: $showBase,
+                        wordDiffMode: Binding(get: { model.wordDiffMode }, set: { model.wordDiffMode = $0 }),
+                        baseAvailable: model.hasBase,
+                        canUndo: model.canUndo,
+                        canRedo: model.canRedo,
+                        onUndo: { model.undo() },
+                        onRedo: { model.redo() },
+                        onPrevious: { model.previousConflict() },
+                        onNext: { model.nextConflict() },
+                        onAskAgentResolve: {},
+                        onMarkResolved: markResolved
+                    )
+                    if let message = resolveError ?? model.loadError {
+                        banner(message)
+                    }
+                    content
+                }
+            }
+        }
+        .task { await model.load() }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if model.loadError != nil {
+            Spacer()
+        } else if let file = model.conflictedFile {
+            if file.isBinary {
+                Text("A binary file can't be merged here. Use ours or Use theirs in the Conflicts list, then Mark Resolved.")
+                    .font(scale.metaFont)
+                    .foregroundColor(theme.color("fg-muted"))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                MergeView3Way(
+                    model: model,
+                    fileExtension: LanguageRegistry.highlighterExtension(forPath: relativePath),
+                    codeFontFamily: codeFontFamily,
+                    codeFontSize: codeFontSize,
+                    showBase: model.hasBase && showBase,
+                    onJumpToConflict: { index in
+                        while (model.currentConflictIndex ?? 0) < index { model.nextConflict() }
+                        while (model.currentConflictIndex ?? 0) > index { model.previousConflict() }
+                    }
+                )
+            }
+        } else {
+            Spinner()
+                .frame(width: 20, height: 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func banner(_ message: String) -> some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundColor(.orange)
+            Text(message)
+                .font(scale.metaFont)
+            Spacer()
+            Button("Reload") {
+                resolveError = nil
+                Task { await model.load() }
+            }
+            .buttonStyle(.bordered)
+        }
+        .padding(scale.space[2])
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.color("bg-2"))
+    }
+
+    private func markResolved() {
+        Task { @MainActor in
+            do {
+                try await model.markFileResolved()
+                onResolved()
+                onClose()
+            } catch {
+                resolveError = error.localizedDescription
+            }
+        }
+    }
+}

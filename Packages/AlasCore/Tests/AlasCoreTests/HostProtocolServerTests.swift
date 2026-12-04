@@ -2860,6 +2860,46 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// A peer's merge editor reads a conflicted file's sides, writes its result and stages it; a file
+    /// no longer conflicted reads as nil and is not written again.
+    @Test func aPeerResolvesAConflictInTheMergeEditor() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            _ = try await Process.git(arguments, cwd: repo)
+        }
+        let file = repo.appendingPathComponent("song.txt")
+        try Data("la\n".utf8).write(to: file)
+        try await git("add", "song.txt")
+        try await git("commit", "-q", "-m", "Base")
+        try await git("checkout", "-q", "-b", "other")
+        try Data("do\n".utf8).write(to: file)
+        try await git("commit", "-q", "-am", "Other")
+        try await git("checkout", "-q", "-")
+        try Data("re\n".utf8).write(to: file)
+        try await git("commit", "-q", "-am", "Ours")
+        try await git("merge", "-q", "other")
+
+        guard case .conflictedFile(let conflicted?) = try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) else {
+            Issue.record("expected the conflicted file")
+            return
+        }
+        #expect(conflicted.local == "re\n")
+        #expect(conflicted.remote == "do\n")
+        #expect(conflicted.merged.contains("<<<<<<<"))
+
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "mi\n")) == .done)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
+        #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
+        #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
+        guard case .failure(.invalidRequest) = try await fixture.request(.conflictedFile(worktree: ref, path: "../song.txt")) else {
+            Issue.record("expected a path outside the worktree refused")
+            return
+        }
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {

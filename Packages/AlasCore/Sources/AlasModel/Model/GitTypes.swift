@@ -255,7 +255,7 @@ public enum ConflictKind: String, Codable, Equatable, Sendable {
 
 /// The three sides of a conflicted file, plus the on-disk merged
 /// buffer with conflict markers. Loaded via `GitService.conflictedFile`.
-public struct ConflictedFile: Equatable, Sendable {
+public struct ConflictedFile: Codable, Equatable, Sendable {
     public let relativePath: String
     public let kind: ConflictKind
     public let base: String?      // nil for `bothAdded` (no common ancestor)

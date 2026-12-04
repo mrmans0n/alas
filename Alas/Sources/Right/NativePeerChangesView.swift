@@ -23,6 +23,8 @@ struct NativePeerChangesView: View {
         let servesOperations: Bool
         /// Whether a conflicted file opens for editing rather than as its diff.
         let editsFiles: Bool
+        /// Opens a conflicted file in the merge editor; nil opens it as above.
+        var onMerge: ((ChangedFile) -> Void)? = nil
         let onContinue: (MergeOperation) -> Void
         let onSkip: (MergeOperation) -> Void
         let onAbort: (MergeOperation) -> Void
@@ -106,7 +108,10 @@ struct NativePeerChangesView: View {
                             bulkInFlight: false,
                             hasAgent: false,
                             showsBulkResolve: false,
-                            onSelect: { onOpen(git.editsFiles ? .file(path: $0.path) : .diff(path: $0.path, stage: .unstaged)) },
+                            onSelect: { file in
+                                if let onMerge = git.onMerge { return onMerge(file) }
+                                onOpen(git.editsFiles ? .file(path: file.path) : .diff(path: file.path, stage: .unstaged))
+                            },
                             onUseOurs: git.onUseOurs,
                             onUseTheirs: git.onUseTheirs,
                             onKeepDeleted: git.onKeepDeleted,

@@ -534,6 +534,17 @@ struct RootView: View {
             } else {
                 Color.clear
             }
+        } else if let merge = client.openedMergeConflict, let hosts = client.hosts {
+            NativePeerMergeConflictView(
+                relativePath: merge.path,
+                source: hosts.mergeConflictSource(merge.path, in: merge.worktree, serverId: merge.serverId),
+                codeFontFamily: state.config.code.fontFamily,
+                codeFontSize: CGFloat(state.config.code.fontSize),
+                onOpenFile: { client.openDocumentTab(.file(path: merge.path)) },
+                onResolved: { client.reloadWorkspace() },
+                onClose: { client.closeMergeConflict() }
+            )
+            .id("\(merge.serverId)/\(merge.worktree.snapshot.worktree.id)/\(merge.path)")
         } else if let editor = client.openedCommitEditor, let hosts = client.hosts {
             let worktree = editor.worktree.snapshot.worktree
             CommitEditorTabView(
