@@ -1047,17 +1047,19 @@ final class NativePeerSessions {
         let epoch = workspaceEpoch
         let base = comparisonBase
         let load = (epoch: epoch, cursor: cursor)
-        // A list cut short leaves commits ahead to page in; the host says which are, while pages
-        // have only found such commits so far.
+        // A list cut short leaves commits ahead to page in, which the host lists on from the ones
+        // shown, as the list does, while pages have only found such commits so far.
         var aheadRef: String?
+        var skip: Int?
         if case .loaded(let changes) = workspace.changes, changes.commitsTruncated,
            loaded.map({ $0.aheadCount == $0.commits.count }) ?? true {
             aheadRef = changes.comparisonRef
+            skip = changes.commits.count + (loaded?.aheadCount ?? 0)
         }
         olderCommitsLoad = load
         Task { [weak self] in
             let page = await hosts.olderCommits(
-                before: cursor, count: Self.olderCommitsPageSize, comparisonRef: aheadRef,
+                before: cursor, count: Self.olderCommitsPageSize, comparisonRef: aheadRef, skip: skip,
                 in: target.worktree, serverId: target.serverId)
             guard let self else { return }
             if olderCommitsLoad?.epoch == load.epoch, olderCommitsLoad?.cursor == load.cursor { olderCommitsLoad = nil }

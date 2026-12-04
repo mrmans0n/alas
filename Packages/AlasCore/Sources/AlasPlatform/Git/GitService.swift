@@ -1869,11 +1869,26 @@ extension GitService {
     /// Same record format as `commitsAhead`, so callers can reuse the same
     /// `CommitInfo` shape and the divider/dimming lives in the view layer.
     public func commitsOlder(worktreePath: URL, beforeSha: String, count: Int) async throws -> [CommitInfo] {
-        let range = "\(beforeSha)^"
+        try await loggedCommits(["\(beforeSha)^", "-n", String(count), "--first-parent"], at: worktreePath)
+    }
+
+    /// Up to `count` commits from `sha` itself back, following first parents.
+    public func commitsFrom(worktreePath: URL, sha: String, count: Int) async throws -> [CommitInfo] {
+        try await loggedCommits([sha, "-n", String(count), "--first-parent"], at: worktreePath)
+    }
+
+    /// Up to `count` of the commits `comparisonRef..HEAD` lists, after the first `skip`, in the order
+    /// `commitsAhead` lists them, merges' second parents included.
+    public func commitsAhead(worktreePath: URL, comparisonRef: String, skip: Int, count: Int) async throws -> [CommitInfo] {
+        try await loggedCommits(
+            ["\(comparisonRef)..HEAD", "--skip", String(max(skip, 0)), "-n", String(count)], at: worktreePath)
+    }
+
+    /// The commits `git log` lists for `selection`, each with its numstat totals.
+    private func loggedCommits(_ selection: [String], at worktreePath: URL) async throws -> [CommitInfo] {
         let format = "%x1e%H%x1f%h%x1f%an%x1f%aI%x1f%s%x1f%b%x1d"
         let log = try await Process.git(
-            ["log", range, "-n", String(count), "--first-parent",
-             "--pretty=tformat:\(format)", "--numstat"],
+            ["log"] + selection + ["--pretty=tformat:\(format)", "--numstat"],
             cwd: worktreePath
         )
         guard log.exitCode == 0 else {

@@ -234,9 +234,11 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Up to `count` commits before `before` (a commit SHA, or `HEAD` for
     /// the branch's own), following first parents, as the Commits section's
     /// "Load older" pages them; answered as `.commits` (`host.worktrees.history.v1`).
-    /// With `comparisonRef`, the change list's commits were cut short, and the
-    /// answer says how many of the page are still ahead of it.
-    case olderCommits(worktree: WorktreeRef, before: String, count: Int, comparisonRef: String? = nil)
+    /// With `comparisonRef`, the change list's commits were cut short: the page
+    /// continues them instead, as the change list lists them, after the first
+    /// `skip`, then once they run out the history from where the branch left
+    /// `comparisonRef`. The answer says how many of the page are still ahead.
+    case olderCommits(worktree: WorktreeRef, before: String, count: Int, comparisonRef: String? = nil, skip: Int? = nil)
     /// The worktree's checkpoints, newest first (`host.worktrees.checkpoints.v1`).
     case listCheckpoints(worktree: WorktreeRef)
     /// One of them, as listed (`host.worktrees.checkpoints.v1`).

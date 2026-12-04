@@ -565,7 +565,7 @@ public final class HostProtocolConnection {
             let result = await search.value
             if contentSearch == search { contentSearch = nil }
             return result
-        case .olderCommits(let ref, let before, let count, let comparisonRef):
+        case .olderCommits(let ref, let before, let count, let comparisonRef, let skip):
             let worktree = try servedWorktree(ref, capability: HostProtocolCapability.worktreesHistoryV1)
             // Named by SHA, or HEAD: nothing a ref name could read as an option.
             guard before == "HEAD" || RemoteWorktreeFileAccess.isCommitSHA(before) else {
@@ -574,12 +574,22 @@ public final class HostProtocolConnection {
             if let comparisonRef, comparisonRef.hasPrefix("-") || comparisonRef.isEmpty {
                 throw HostError.invalidRequest(reason: "Not a ref: \(comparisonRef)")
             }
-            let commits = try await GitService().commitsOlder(
-                worktreePath: worktree.path, beforeSha: before, count: min(max(count, 1), Self.maxOlderCommits)
-            )
-            guard let comparisonRef else { return .commits(commits: commits) }
-            let ahead = try await Self.commitsAhead(of: comparisonRef, in: worktree.path)
-            return .commits(commits: commits, aheadCount: commits.prefix { ahead.contains($0.sha) }.count)
+            let git = GitService()
+            let count = min(max(count, 1), Self.maxOlderCommits)
+            guard let comparisonRef else {
+                return .commits(commits: try await git.commitsOlder(worktreePath: worktree.path, beforeSha: before, count: count))
+            }
+            // The rest of the commits ahead, as the change list lists them, then the history below them.
+            let ahead = try await git.commitsAhead(
+                worktreePath: worktree.path, comparisonRef: comparisonRef, skip: skip ?? 0, count: count)
+            guard ahead.count < count else { return .commits(commits: ahead, aheadCount: ahead.count) }
+            let base = try await Process.git(["merge-base", comparisonRef, "HEAD"], cwd: worktree.path)
+            let baseSHA = base.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard base.exitCode == 0, RemoteWorktreeFileAccess.isCommitSHA(baseSHA) else {
+                return .commits(commits: ahead, aheadCount: ahead.count)
+            }
+            let history = try await git.commitsFrom(worktreePath: worktree.path, sha: baseSHA, count: count - ahead.count)
+            return .commits(commits: ahead + history, aheadCount: ahead.count)
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):
@@ -659,12 +669,6 @@ public final class HostProtocolConnection {
     /// The most commits one `olderCommits` page holds.
     static let maxOlderCommits = 100
 
-    /// The first-parent commits of HEAD that `comparisonRef` does not have, as the change list counts them.
-    static func commitsAhead(of comparisonRef: String, in path: URL) async throws -> Set<String> {
-        let result = try await Process.git(["rev-list", "--first-parent", "\(comparisonRef)..HEAD"], cwd: path)
-        guard result.exitCode == 0 else { throw HostError.failed(message: "Could not compare with \(comparisonRef).") }
-        return Set(result.stdout.split(whereSeparator: \.isNewline).map(String.init))
-    }
     static let delegationOnlyRefusal = "This pairing only allows delegated work. Pair again from the app for more."
 
     /// What a delegation-only client may ask: enough to subscribe for

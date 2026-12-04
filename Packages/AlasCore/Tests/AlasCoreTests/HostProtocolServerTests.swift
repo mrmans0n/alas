@@ -668,16 +668,43 @@ struct HostProtocolServerTests {
             return
         }
         #expect(nextPage.map(\.rawSubject) == ["First"])
-        // Asked about a ref, it counts the page's commits still ahead of it.
-        let base = try await Process.git(["rev-parse", "HEAD~2"], cwd: repo).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2, comparisonRef: base))
-            == .commits(commits: firstPage, aheadCount: 1))
         guard case .failure(.invalidRequest) = try await fixture.request(
             .olderCommits(worktree: ref, before: "--output=/tmp/x", count: 1))
         else {
             Issue.record("expected an option refused")
             return
         }
+    }
+
+    /// Past a list of commits ahead cut short, "Load older" lists on as the list does, a merge's side
+    /// included, then the history from where the branch left its comparison ref.
+    @Test func olderCommitsPastACutShortListContinueItThenTheHistoryBelow() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws -> String {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+            return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Base")
+        let base = try await git("rev-parse", "HEAD")
+        _ = try await git("checkout", "-q", "-b", "side")
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Side")
+        _ = try await git("checkout", "-q", "-")
+        _ = try await git("commit", "-q", "--allow-empty", "-m", "Main")
+        _ = try await git("merge", "-q", "--no-ff", "side", "-m", "Merge")
+
+        // The list showed the merge; the page lists on from it.
+        guard case .commits(let page, let aheadCount) = try await fixture.request(
+            .olderCommits(worktree: ref, before: "HEAD", count: 4, comparisonRef: base, skip: 1))
+        else {
+            Issue.record("expected a page of commits")
+            return
+        }
+        #expect(aheadCount == 2)
+        #expect(Set(page.prefix(2).map(\.rawSubject)) == ["Main", "Side"])
+        #expect(page.dropFirst(2).first?.rawSubject == "Base")
     }
 
     /// A peer's search dialog finds a worktree's files by name and its lines

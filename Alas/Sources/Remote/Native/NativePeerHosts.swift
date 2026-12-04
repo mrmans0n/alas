@@ -580,11 +580,13 @@ final class NativePeerHosts {
     /// Up to `count` of `worktree`'s commits before `before`, newest first, and with `comparisonRef`
     /// how many of them, first, are still ahead of it. Nil for a refusal or no answer.
     func olderCommits(
-        before: String, count: Int, comparisonRef: String? = nil, in worktree: PeerHostWorktree, serverId: String
+        before: String, count: Int, comparisonRef: String? = nil, skip: Int? = nil,
+        in worktree: PeerHostWorktree, serverId: String
     ) async -> (commits: [CommitInfo], aheadCount: Int)? {
         guard servesCommitHistory(serverId: serverId), let channel = channels.channel(for: serverId),
               case .commits(let commits, let aheadCount) = await channel.request(
-                  .olderCommits(worktree: Self.ref(worktree), before: before, count: count, comparisonRef: comparisonRef))
+                  .olderCommits(
+                      worktree: Self.ref(worktree), before: before, count: count, comparisonRef: comparisonRef, skip: skip))
         else { return nil }
         return (commits, aheadCount ?? 0)
     }

@@ -1027,10 +1027,10 @@ struct NativePeerSessionsTests {
     private struct OlderCommitsHost {
         let host: HistoryHost
 
-        var olderReads: [(id: Int, before: String, comparisonRef: String?)] {
+        var olderReads: [(id: Int, before: String, comparisonRef: String?, skip: Int?)] {
             host.sent.all.compactMap { message in
-                guard case .olderCommits(_, let before, _, let ref) = message.request else { return nil }
-                return (message.id, before, ref)
+                guard case .olderCommits(_, let before, _, let ref, let skip) = message.request else { return nil }
+                return (message.id, before, ref, skip)
             }
         }
 
@@ -1106,8 +1106,8 @@ struct NativePeerSessionsTests {
         #expect(client.olderCommits?.commits.isEmpty == true)
     }
 
-    /// Past a list of commits ahead cut short, paged commits the host counts as still ahead stay the
-    /// branch's own; once a page reaches the comparison branch, later ones are not asked about.
+    /// Past a list of commits ahead cut short, the host lists on from the ones shown, and those still
+    /// ahead stay the branch's own; once a page reaches the comparison branch, history pages as usual.
     @Test func olderCommitsPastACutShortListKeepTheOnesStillAhead() async throws {
         let paging = OlderCommitsHost(host: try await historyHost())
         let client = paging.host.client
@@ -1118,10 +1118,12 @@ struct NativePeerSessionsTests {
         let page = (0..<NativePeerSessions.olderCommitsPageSize).map { "p\($0)" }
         try await paging.answerPage(0, page, aheadCount: 3)
         #expect(paging.olderReads[0].comparisonRef == "main")
+        #expect(paging.olderReads[0].skip == 1)
         #expect(client.olderCommits?.aheadCount == 3)
         client.olderCommits?.load()
         try await paging.answerPage(1, ["q0"])
         #expect(paging.olderReads[1].comparisonRef == nil)
+        #expect(paging.olderReads[1].before == page.last)
         #expect(client.olderCommits?.aheadCount == 3)
     }
 
