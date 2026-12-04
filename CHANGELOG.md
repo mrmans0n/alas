@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### ✨ Features
 
+- **Plugins for No project.** Plugins can now run in the **No project** entry when they ask to (plugin API 20): `noProject` adds an instance there beside the ones in your projects, and `requires.noProject` runs the plugin only there, one instance for the home folder instead of one per project. Plugins that don't ask stay out of it.
 - **Alas Lite's Changes panel and composer match the Mac app's.** Commit, Push, Pull, Fetch, Merge and Rebase sit in a Prepare card, Commit leading with what it would take ("2 staged · +40 −2"); Branch changes, Working tree, Commits, Stashes and Checkpoints head their lists with a band showing an icon, a count and the line totals; and the composer has model, thinking and mode pickers under the prompt. Phones keep their layout.
 
 ## [0.24.16] - 2026-12-03
