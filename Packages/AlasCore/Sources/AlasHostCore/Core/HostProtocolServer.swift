@@ -489,6 +489,14 @@ public final class HostProtocolConnection {
             caller.log("worktrees.changeArtifact", "\(listed.id) \(path) \(change.rawValue)")
             try await host.core.changeArtifact(path, change: change, in: listed)
             return .done
+        case .conflictedFile(let ref, let path):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesMergeEditorV1)
+            return .conflictedFile(file: try await host.core.conflictedFile(path, in: listed))
+        case .resolveConflict(let ref, let path, let content):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesMergeEditorV1)
+            caller.log("worktrees.resolveConflict", "\(listed.id) \(path)")
+            try await host.core.resolveConflict(path, content: content, in: listed)
+            return .done
         case .artifactRail(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
             return .artifactRail(rail: try await host.core.artifactRail(of: listed))

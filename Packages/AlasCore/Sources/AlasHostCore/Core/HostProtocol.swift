@@ -185,6 +185,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
+    /// A conflicted file's three sides and its merged text, for the merge
+    /// editor; answered with nil once it is no longer conflicted
+    /// (`host.worktrees.mergeEditor.v1`).
+    case conflictedFile(worktree: WorktreeRef, path: String)
+    /// Writes `content`, the merge editor's result, over a conflicted file and
+    /// stages it; nil stages what is there, a binary or deleted side
+    /// (`host.worktrees.mergeEditor.v1`).
+    case resolveConflict(worktree: WorktreeRef, path: String, content: String?)
     /// The Artifacts tab's lists for a listed worktree: its published
     /// artifacts and its folder's unpublished files, read again first
     /// (`host.worktrees.artifacts.v1`).
@@ -901,6 +909,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
+    /// The answer to `conflictedFile`.
+    case conflictedFile(file: ConflictedFile?)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
     /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
