@@ -329,6 +329,28 @@ public final class ReviewShepherd {
         })
     }
 
+    /// `record`'s pill state from what its last poll saw.
+    public func presentation(of record: ShepherdRecord) -> ShepherdPresentation {
+        // A snapshot of another request on the branch doesn't describe this record.
+        let request = snapshots[record.id]?.reviewRequest
+            .flatMap { ShepherdRecordID(worktreeID: record.id.worktreeID, request: $0) == record.id ? $0 : nil }
+        return ShepherdPresentation.make(
+            record: record, request: request, mergeGatePasses: gatePasses[record.id] ?? false,
+            heldSince: heldSince[record.id]
+        )
+    }
+
+    /// The worktree's live record that needs the user soonest, whichever
+    /// session owns it, with how many other live records the worktree has.
+    public func leadRecord(forWorktree worktreeID: String) -> (record: ShepherdRecord, others: Int)? {
+        let live = records.values.filter { $0.id.worktreeID == worktreeID && !$0.phase.isTerminal }
+        let lead = live.min { lhs, rhs in
+            let left = presentation(of: lhs).badge.urgency, right = presentation(of: rhs).badge.urgency
+            return left == right ? lhs.updatedAt > rhs.updatedAt : left < right
+        }
+        return lead.map { ($0, live.count - 1) }
+    }
+
     public func record(forWorktree worktreeID: String) -> ShepherdRecord? {
         Self.preferred(records.values.filter { $0.id.worktreeID == worktreeID })
     }

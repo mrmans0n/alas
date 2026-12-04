@@ -251,6 +251,12 @@ struct WorktreeRowPresentationTests {
         #expect(result?.replacesStackChip == false)
     }
 
+    @Test func aWorktreeShippingSeveralRequestsCountsTheOthers() {
+        let result = WorktreeRowPresentation.shepherdNote(pr: Self.prRecord(.paused), morePRs: 2, stack: nil)
+        #expect(result?.number == "#7 +2")
+        #expect(result?.tooltip.hasSuffix(" · 2 more shipping") == true)
+    }
+
     @Test(arguments: [
         (Self.prRecord(.merged), nil),
         (Self.prRecord(.closed), nil),

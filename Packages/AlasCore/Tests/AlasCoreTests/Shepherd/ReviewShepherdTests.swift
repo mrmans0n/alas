@@ -171,6 +171,24 @@ struct ReviewShepherdTests {
         #expect(shepherd.records(forSession: "session-1").map(\.id.requestNumber).sorted() == [8, 9])
     }
 
+    @Test func theWorktreesMostUrgentRequestLeads() async {
+        let clean = F.request()
+        let failing = F.request(checks: [F.failing], number: 8, branch: "next-slice")
+        let shepherd = makeShepherd(request: clean, others: [failing], deliverPrompt: { _, _ in .delivered })
+        // Auto-fix off leaves the failing request needing the user.
+        for (request, owner) in [(failing, "session-2"), (clean, "session-1")] {
+            let record = await shepherd.bind(
+                sessionID: owner, worktreeID: "wt-1", request: request, baseBranch: "main",
+                autoFix: false, autoMerge: false, contextRules: nil
+            )
+            await shepherd.evaluateNow(record.id)
+        }
+        let lead = shepherd.leadRecord(forWorktree: "wt-1")
+        #expect(lead?.record.id.requestNumber == 8)
+        #expect(lead?.others == 1)
+        #expect(shepherd.leadRecord(forWorktree: "wt-2") == nil)
+    }
+
     @Test func theCheckedOutBranchsShipIsFoundUnderItsLocalName() async {
         let request = F.request()
         let shepherd = makeShepherd(request: request, localName: "login-work", deliverPrompt: { _, _ in .delivered })
