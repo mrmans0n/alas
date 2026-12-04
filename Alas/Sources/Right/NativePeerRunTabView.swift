@@ -15,6 +15,8 @@ struct NativePeerRunTabView: View {
     let openConsole: (String) -> Void
     /// Opens a run's forwarded endpoint, by run id, in the in-app preview.
     let openPreview: (URL, String) -> Void
+    /// Opens a repository script's file to edit it; nil where the host edits no files.
+    var editScript: ((_ path: String) -> Void)? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -77,7 +79,8 @@ struct NativePeerRunTabView: View {
                             RunRowView(
                                 presentation: RunTabPresentation.peerRow(
                                     row, hostName: hostName, consoleIds: consoleIds,
-                                    servesForward: hosts.servesForward(serverId: serverId), now: now
+                                    servesForward: hosts.servesForward(serverId: serverId),
+                                    editsFiles: editScript != nil, now: now
                                 ),
                                 onAction: { perform($0, on: row) }
                             )
@@ -117,7 +120,9 @@ struct NativePeerRunTabView: View {
         case .openEndpoint(let endpoint):
             openEndpoint(endpoint, of: row)
             return
-        case .edit: return
+        case .edit:
+            editScript?("\(RunScriptStore.repoScriptsRelativeDir)/\(row.script.fileName)")
+            return
         }
         let key = "\(worktreeKey)|\(row.script.key)"
         guard inFlight.insert(key).inserted else { return }
