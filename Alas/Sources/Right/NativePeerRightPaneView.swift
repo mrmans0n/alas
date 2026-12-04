@@ -1223,6 +1223,9 @@ struct NativePeerRightPaneView: View {
                 if case .failure(let error) = result { return error.message }
                 return nil
             },
+            generate: hosts.servesReviewRequestMessage(serverId: target.serverId)
+                ? { await hosts.writeReviewRequestMessage(in: target.worktree, serverId: target.serverId) }
+                : nil,
             onDismiss: { reviewDraftTarget = nil }
         )
     }

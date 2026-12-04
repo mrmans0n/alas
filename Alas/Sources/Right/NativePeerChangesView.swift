@@ -627,6 +627,8 @@ struct NativePeerReviewRequestSheet: View {
     let blocker: (_ title: String, _ body: String) -> String?
     /// The error message to show, nil once created.
     let create: @MainActor (_ title: String, _ body: String, _ isDraft: Bool, _ draft: HostReviewRequestDraft) async -> String?
+    /// Writes a title and description on the host, as the local editor's Generate; nil hides it.
+    var generate: (@MainActor () async -> Result<(title: String, body: String), NativePeerReviewGitClientError>)? = nil
     let onDismiss: () -> Void
 
     @Environment(\.theme) private var theme
@@ -636,6 +638,7 @@ struct NativePeerReviewRequestSheet: View {
     @State private var bodyText = ""
     @State private var isDraft = false
     @State private var isCreating = false
+    @State private var isGenerating = false
     @State private var errorMessage: String?
 
     /// How many commit subjects the editor lists before summing up the rest.
@@ -645,10 +648,17 @@ struct NativePeerReviewRequestSheet: View {
         DialogContainer(
             title: kind.createReviewRequestTitle,
             subtitle: subtitle,
-            headerAccessory: { EmptyView() },
+            headerAccessory: {
+                if generate != nil {
+                    Button(isGenerating ? "Generating…" : "Generate", action: generateMessage)
+                        .disabled(isGenerating || isCreating || draft == nil)
+                        .help("Write the title and description with the AI tool picked on the host")
+                }
+            },
             content: {
                 DialogField(label: "Title") {
                     AlasField(text: $title, focusOnAppear: true, onSubmit: createRequest)
+                        .aiBeam(isActive: isGenerating)
                 }
                 DialogField(label: "Description") {
                     TextEditor(text: $bodyText)
@@ -659,6 +669,7 @@ struct NativePeerReviewRequestSheet: View {
                         .padding(scale.space[2])
                         .background(theme.color("bg-0"))
                         .overlay(RoundedRectangle(cornerRadius: scale.radius.medium).strokeBorder(theme.color("line"), lineWidth: 0.5))
+                        .aiBeam(isActive: isGenerating)
                 }
                 Toggle("Create as draft", isOn: $isDraft)
                     .font(scale.metaFont)
@@ -710,8 +721,25 @@ struct NativePeerReviewRequestSheet: View {
     }
 
     private var canCreate: Bool {
-        guard let draft, draft.headSHA != nil, !isCreating else { return false }
+        guard let draft, draft.headSHA != nil, !isCreating, !isGenerating else { return false }
         return blocker(title, bodyText) == nil
+    }
+
+    /// Replaces the title and description with the host's, as the local Generate does.
+    private func generateMessage() {
+        guard let generate, !isGenerating else { return }
+        isGenerating = true
+        errorMessage = nil
+        Task { @MainActor in
+            defer { isGenerating = false }
+            switch await generate() {
+            case .success(let message):
+                title = message.title
+                bodyText = message.body
+            case .failure(let error):
+                errorMessage = error.message
+            }
+        }
     }
 
     private func createRequest() {

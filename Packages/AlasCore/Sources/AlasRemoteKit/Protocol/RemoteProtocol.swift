@@ -2109,6 +2109,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve the Create PR editor (`reviewRequestDraft`,
     /// `createReviewRequest`), through their own code host login.
     public static let worktreesReviewCreateV1 = "host.worktrees.reviewCreate.v1"
+    /// Hosts that serve `writeReviewRequestMessage`: the Create PR editor's
+    /// Generate, run by the host's own AI tool.
+    public static let worktreesReviewCreateMessageV1 = "host.worktrees.reviewCreate.message.v1"
     /// Hosts that serve the review drawer's Merge and "Rerun failed checks"
     /// (`mergeReviewRequest`, `rerunFailedChecks`), through their own code host login.
     public static let worktreesReviewActionsV1 = "host.worktrees.reviewActions.v1"
