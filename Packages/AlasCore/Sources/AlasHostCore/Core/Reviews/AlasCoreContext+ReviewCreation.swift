@@ -2,6 +2,7 @@ import Foundation
 import AlasModel
 import AlasPlatform
 import AlasIntegrations
+import AlasAgentKit
 
 /// The Create PR editor, run on the host for a peer, through the host's own
 /// code host login, as the local editor creates the request.
@@ -9,17 +10,61 @@ extension AlasCoreContext {
     nonisolated static let reviewDraftMoved = "The branch moved since this draft was opened. Reopen it to review the new commits."
     nonisolated static let reviewDraftRebased = "The base branch changed since this draft was opened. Reopen it to review the commits against it."
 
-    /// The branch's commits since its base, read again first, as the editor opens on them.
-    func reviewRequestDraft(of worktree: Worktree) async throws -> HostReviewRequestDraft {
+    /// The branch's review state and its commits since its base, read again first.
+    private func reviewRequestDraftContext(
+        of worktree: Worktree
+    ) async throws -> (snapshot: ReviewLoopSnapshot, context: ReviewRequestDraftContext) {
         await refreshReviewStatus(worktree.id)
         let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
         guard let snapshot = loop.snapshot else { throw HostError.failed(message: "Review state is still loading.") }
-        let baseBranch = snapshot.local.baseBranch
         let git = AlasPlatform.GitService()
         // The ref the drawer counted the commits ahead against, remote first,
         // so a base with no local branch lists them too.
+        let baseBranch = snapshot.local.baseBranch
         let baseRef = try await git.resolveBaseRef(worktreePath: worktree.path, baseBranch: baseBranch)?.baseRef ?? baseBranch
-        let context = try await git.reviewRequestDraftContext(worktreePath: worktree.path, baseRef: baseRef)
+        return (snapshot, try await git.reviewRequestDraftContext(worktreePath: worktree.path, baseRef: baseRef))
+    }
+
+    /// A title and description for the branch's request, written by the AI
+    /// tool Settings → Changes picks, from the same commits and diff the local
+    /// editor's Generate sends it.
+    func writeReviewRequestMessage(in worktree: Worktree) async throws -> ReviewRequestDraft.GeneratedMessage {
+        let config = environment.configuration().changes
+        guard let agent = RepositoryAgentSelectionPolicy.selection(
+            selectedID: config.aiToolId,
+            availability: await environment.agentAvailability(in: worktree, core: self),
+            where: \.supportsTerminal
+        ).agent else {
+            throw HostError.failed(message: "Pick an AI tool in Alas Settings → Changes.")
+        }
+        let (snapshot, context) = try await reviewRequestDraftContext(of: worktree)
+        let payload = ReviewRequestContextBuilder.build(
+            provider: snapshot.remote?.kind.displayName ?? "",
+            repository: snapshot.remote?.repositorySlug ?? "",
+            branch: snapshot.local.branchName,
+            base: snapshot.local.baseBranch,
+            hasUncommittedChanges: context.hasUncommittedChanges,
+            commitSubjects: context.commitSubjects,
+            diff: context.diff
+        )
+        let message: ReviewRequestDraft.GeneratedMessage
+        do {
+            let raw = try await AgentRunner.runPromptRaw(
+                agent: agent, input: payload, prompt: config.reviewRequestPrompt,
+                target: executionTarget(of: worktree), workingDirectory: worktree.path.path
+            )
+            message = try ReviewRequestDraft.parseGeneratedMessage(raw)
+        } catch {
+            throw HostError.failed(message: error.localizedDescription)
+        }
+        guard !message.title.isEmpty else { throw HostError.failed(message: "\(agent.displayName) didn't write a title.") }
+        return message
+    }
+
+    /// The branch's commits since its base, read again first, as the editor opens on them.
+    func reviewRequestDraft(of worktree: Worktree) async throws -> HostReviewRequestDraft {
+        let (snapshot, context) = try await reviewRequestDraftContext(of: worktree)
+        let baseBranch = snapshot.local.baseBranch
         return HostReviewRequestDraft(
             baseBranch: baseBranch, headSHA: context.headSHA, commitSubjects: context.commitSubjects,
             singleCommitBody: context.singleCommitBody, hasUncommittedChanges: context.hasUncommittedChanges
