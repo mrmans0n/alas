@@ -117,10 +117,6 @@ struct DiffPaneTextDocumentView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: DiffPaneTextDocumentContainerView, context: Context) {
-        let visibleRows = DiffPaneRowProjection.visibleRows(
-            in: group,
-            expandedCollapsedRowIDs: expandedCollapsedRowIDs
-        )
         nsView.update(
             group: group,
             expandedCollapsedRowIDs: expandedCollapsedRowIDs,
@@ -133,9 +129,7 @@ struct DiffPaneTextDocumentView: NSViewRepresentable {
             lspContext: lspContext,
             activeCommentHighlight: activeCommentHighlight,
             allowsReviewLineSelection: allowsReviewLineSelection,
-            onReviewLineSelected: { anchor in
-                onReviewLineSelected(ReviewDraftCommentRowSegmentation.sourceIndexedAnchor(anchor, in: visibleRows))
-            },
+            onReviewLineSelected: onReviewLineSelected,
             onContextExpansion: onContextExpansion
         )
     }
@@ -204,9 +198,7 @@ struct DiffPaneSegmentView: NSViewRepresentable {
             lspContext: lspContext,
             activeCommentHighlight: activeCommentHighlight,
             allowsReviewLineSelection: allowsReviewLineSelection,
-            onReviewLineSelected: { anchor in
-                onReviewLineSelected(ReviewDraftCommentRowSegmentation.sourceIndexedAnchor(anchor, in: rowsSnapshot.rows))
-            },
+            onReviewLineSelected: onReviewLineSelected,
             onContextExpansion: onContextExpansion
         )
     }
@@ -1802,7 +1794,7 @@ final class DiffPaneCodeTextView: NSTextView {
 
     func reviewLineAnchor(atRow row: Int) -> DiffReviewLineAnchor? {
         guard lineMetadata.indices.contains(row) else { return nil }
-        return lineMetadata[row].reviewLineAnchor(rowIndex: row)
+        return lineMetadata[row].reviewLineAnchor
     }
 
     func reviewLineAnchor(fromRow startRow: Int, toRow endRow: Int) -> DiffReviewLineAnchor? {
@@ -2844,7 +2836,7 @@ extension DiffPaneTextDocumentBuilder.ContextExpansionAction {
 }
 
 private extension DiffPaneTextDocumentBuilder.LineMetadata {
-    func reviewLineAnchor(rowIndex: Int) -> DiffReviewLineAnchor? {
+    var reviewLineAnchor: DiffReviewLineAnchor? {
         guard let sourceLine,
               let lineNumber = sourceLine.lineNumber
         else {
@@ -2866,7 +2858,7 @@ private extension DiffPaneTextDocumentBuilder.LineMetadata {
             side: side,
             line: lineNumber,
             endLine: nil,
-            rowIndex: rowIndex,
+            rowIndex: sourceLine.anchor.rowIndex,
             selectedLines: [
                 DiffReviewLineAnchor.SelectedLine(
                     side: side,
@@ -2938,7 +2930,7 @@ extension Array where Element == DiffPaneTextDocumentBuilder.LineMetadata {
         var resolvedAnchors: [DiffReviewLineAnchor] = []
         for rowIndex in lowerRow...upperRow {
             let metadata = self[rowIndex]
-            if let anchor = metadata.reviewLineAnchor(rowIndex: rowIndex) {
+            if let anchor = metadata.reviewLineAnchor {
                 resolvedAnchors.append(anchor)
             } else if metadata.tone != .placeholder {
                 return nil
