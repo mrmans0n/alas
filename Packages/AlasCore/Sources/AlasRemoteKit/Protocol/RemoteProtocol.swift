@@ -2101,6 +2101,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve `olderCommits`, the Commits section's "Load older"
     /// pages, and date their change list's commits.
     public static let worktreesHistoryV1 = "host.worktrees.history.v1"
+    /// Hosts that serve the Create PR editor (`reviewRequestDraft`,
+    /// `createReviewRequest`), through their own code host login.
+    public static let worktreesReviewCreateV1 = "host.worktrees.reviewCreate.v1"
     /// Hosts that serve the operation and conflict changes of
     /// `mutateWorktree`: continue, skip, abort, use ours, use theirs, keep
     /// deleted and mark resolved. Only a headless host.

@@ -470,6 +470,15 @@ public final class HostProtocolConnection {
             guard callerIsPhone else { throw HostError.invalidRequest(reason: "Only the phone app reads this host's inbox.") }
             host.core.attention.store.acknowledge(eventIDs: eventIDs, at: Date())
             return .done
+        case .reviewRequestDraft(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
+            return .reviewRequestDraft(draft: try await host.core.reviewRequestDraft(of: listed))
+        case .createReviewRequest(let ref, let title, let body, let isDraft, let headSHA, let baseBranch):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewCreateV1)
+            caller.log("worktrees.createReviewRequest", "\(listed.id) at \(headSHA)")
+            return .reviewRequestCreated(url: try await host.core.createReviewRequest(
+                in: listed, title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: baseBranch
+            ))
         case .reviewStatus(let ref):
             let listed = try gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)

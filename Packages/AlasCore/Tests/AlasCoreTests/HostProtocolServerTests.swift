@@ -2860,6 +2860,44 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// The Create PR editor lists the branch's commits against the base the drawer counts them
+    /// against, which can exist only as its remote branch.
+    @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+        }
+        try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        try await git("checkout", "-q", "-b", "feature")
+        try await git("branch", "-D", "main")
+        try await git("commit", "-q", "--allow-empty", "-m", "Feature")
+
+        guard case .reviewRequestDraft(let draft) = try await fixture.request(.reviewRequestDraft(worktree: ref)) else {
+            Issue.record("expected the draft")
+            return
+        }
+        #expect(draft.commitSubjects == ["Feature"])
+    }
+
+    /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
+    @Test(arguments: [
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: String?.none),
+        (existing: false, draftedHead: ShepherdFixtures.newHead, draftedBase: "main", blocker: AlasCoreContext.reviewDraftMoved),
+        (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "develop", blocker: AlasCoreContext.reviewDraftRebased),
+        (existing: true, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: "A PR already exists for this branch."),
+    ])
+    func aPeersDraftedRequestIsCreatedOnlyOnTheHeadAndBaseItWasDraftedOn(
+        existing: Bool, draftedHead: String, draftedBase: String, blocker: String?
+    ) {
+        let snapshot = ShepherdFixtures.snapshot(existing ? ShepherdFixtures.request() : nil)
+        #expect(AlasCoreContext.reviewCreationBlocker(
+            snapshot, title: "Fix login", body: "Why", headSHA: draftedHead, baseBranch: draftedBase
+        ) == blocker)
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {
