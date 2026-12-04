@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Alas Lite's Changes panel and composer match the Mac app's.** Commit, Push, Pull, Fetch, Merge and Rebase sit in a Prepare card, Commit leading with what it would take ("2 staged · +40 −2"); Branch changes, Working tree, Commits, Stashes and Checkpoints head their lists with a band showing an icon, a count and the line totals; and the composer has model, thinking and mode pickers under the prompt. Phones keep their layout.
+
 ## [0.24.16] - 2026-12-03
 
 ### ✨ Features
