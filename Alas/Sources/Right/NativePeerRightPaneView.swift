@@ -629,7 +629,7 @@ struct NativePeerRightPaneView: View {
             onCopyMessage: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
                 ? { copyCommitMessage($0, on: gitTarget) }
                 : nil,
-            ggID: { [ggIDs = Self.ggIDs(in: ggStack)] commit in commit.sha.flatMap { ggIDs[$0] } },
+            ggID: { [stack = ggStack?.stack] commit in Self.ggID(of: commit, in: stack) },
             remoteURL: { [snapshot = reviewLoop.snapshot] commit, historical in
                 Self.remoteCommitURL(commit, historical: historical, snapshot: snapshot)
             },
@@ -639,13 +639,11 @@ struct NativePeerRightPaneView: View {
         )
     }
 
-    /// Each gg stack commit's GG-ID, by SHA, as the local rows read it from
-    /// the commit: only while the worktree is a stack.
-    static func ggIDs(in read: HostGGStackRead?) -> [String: String] {
-        Dictionary(
-            (read?.stack?.entries ?? []).compactMap { entry in entry.ggId.map { (entry.sha, $0) } },
-            uniquingKeysWith: { first, _ in first }
-        )
+    /// `commit`'s GG-ID, as the local rows read it from the commit: from its
+    /// entry in the worktree's gg stack, whose SHAs may be abbreviated.
+    static func ggID(of commit: RemoteCommit, in stack: GGStack?) -> String? {
+        guard let sha = commit.sha else { return nil }
+        return stack?.entry(matchingCommitSHA: sha)?.ggId
     }
 
     /// `commit` on the worktree's code host, as a local row links it: a
