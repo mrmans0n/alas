@@ -543,3 +543,113 @@ struct NativePeerCommitSheet: View {
         }
     }
 }
+
+/// The Create PR editor for a host worktree: its title, description and
+/// draft switch over the branch's commits, which the host reads and then
+/// opens the request with.
+struct NativePeerReviewRequestSheet: View {
+    let kind: CodeHostKind
+    let subtitle: String
+    let load: @MainActor () async -> Result<HostReviewRequestDraft, NativePeerReviewGitClientError>
+    /// Why the request cannot be created with this title and description, as the local editor says it.
+    let blocker: (_ title: String, _ body: String) -> String?
+    /// The error message to show, nil once created.
+    let create: @MainActor (_ title: String, _ body: String, _ isDraft: Bool, _ headSHA: String) async -> String?
+    let onDismiss: () -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+    @State private var draft: HostReviewRequestDraft?
+    @State private var title = ""
+    @State private var bodyText = ""
+    @State private var isDraft = false
+    @State private var isCreating = false
+    @State private var errorMessage: String?
+
+    /// How many commit subjects the editor lists before summing up the rest.
+    static let listedCommits = 8
+
+    var body: some View {
+        DialogContainer(
+            title: kind.createReviewRequestTitle,
+            subtitle: subtitle,
+            headerAccessory: { EmptyView() },
+            content: {
+                DialogField(label: "Title") {
+                    AlasField(text: $title, focusOnAppear: true, onSubmit: createRequest)
+                }
+                DialogField(label: "Description") {
+                    TextEditor(text: $bodyText)
+                        .font(scale.metaFont)
+                        .foregroundColor(theme.color("fg"))
+                        .scrollContentBackground(.hidden)
+                        .frame(minHeight: 120, maxHeight: 240)
+                        .padding(scale.space[2])
+                        .background(theme.color("bg-0"))
+                        .overlay(RoundedRectangle(cornerRadius: scale.radius.medium).strokeBorder(theme.color("line"), lineWidth: 0.5))
+                }
+                Toggle("Create as draft", isOn: $isDraft)
+                    .font(scale.metaFont)
+                    .toggleStyle(.checkbox)
+                if let draft {
+                    commits(draft)
+                }
+                if let message = errorMessage ?? (draft == nil ? nil : blocker(title, bodyText)) {
+                    Text(message).font(scale.metaFont).foregroundColor(errorMessage == nil ? theme.color("fg-dim") : .red)
+                } else if draft?.hasUncommittedChanges == true {
+                    Text("Uncommitted changes are present but excluded from this \(kind.reviewRequestLabel).")
+                        .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
+                }
+            },
+            cancelTitle: "Cancel",
+            confirmTitle: isCreating ? "Creating…" : kind.createReviewRequestTitle,
+            confirmStyle: .primary,
+            onCancel: onDismiss,
+            onConfirm: createRequest,
+            confirmEnabled: canCreate
+        )
+        .task {
+            switch await load() {
+            case .success(let loaded):
+                draft = loaded
+                // As the local editor: a single commit starts the title and description.
+                if loaded.commitSubjects.count == 1, title.isEmpty, bodyText.isEmpty, let subject = loaded.commitSubjects.first {
+                    title = subject
+                    bodyText = loaded.singleCommitBody ?? ""
+                }
+            case .failure(let error):
+                errorMessage = error.message
+            }
+        }
+    }
+
+    private func commits(_ draft: HostReviewRequestDraft) -> some View {
+        DialogField(label: "\(draft.commitSubjects.count) commit\(draft.commitSubjects.count == 1 ? "" : "s") into \(draft.baseBranch)") {
+            VStack(alignment: .leading, spacing: scale.space[1]) {
+                ForEach(Array(draft.commitSubjects.prefix(Self.listedCommits).enumerated()), id: \.offset) { _, subject in
+                    Text(subject).font(scale.metaFont).foregroundColor(theme.color("fg")).lineLimit(1).truncationMode(.tail)
+                }
+                if draft.commitSubjects.count > Self.listedCommits {
+                    Text("and \(draft.commitSubjects.count - Self.listedCommits) more")
+                        .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
+                }
+            }
+        }
+    }
+
+    private var canCreate: Bool {
+        guard let draft, draft.headSHA != nil, !isCreating else { return false }
+        return blocker(title, bodyText) == nil
+    }
+
+    private func createRequest() {
+        guard canCreate, let headSHA = draft?.headSHA else { return }
+        isCreating = true
+        errorMessage = nil
+        Task { @MainActor in
+            errorMessage = await create(title, bodyText, isDraft, headSHA)
+            isCreating = false
+            if errorMessage == nil { onDismiss() }
+        }
+    }
+}

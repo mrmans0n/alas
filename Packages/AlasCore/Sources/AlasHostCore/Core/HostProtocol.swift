@@ -166,6 +166,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A commit message for what is staged, written by the AI tool the
     /// host's Settings → Changes picks (`host.commitMessage.agent.phone.v1`).
     case writeCommitMessage(worktree: WorktreeRef)
+    /// What the Create PR editor starts from: the branch's commits since its
+    /// base (`host.worktrees.reviewCreate.v1`).
+    case reviewRequestDraft(worktree: WorktreeRef)
+    /// Opens the branch's pull or merge request, as the Create PR editor
+    /// does, while HEAD is still `headSHA`, the one the peer drafted it on;
+    /// answered with its URL (`host.worktrees.reviewCreate.v1`).
+    case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String)
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
@@ -848,6 +855,10 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case commitMessageInput(input: CommitMessageSuggestionInput)
     /// The answer to `writeCommitMessage`.
     case commitMessage(subject: String, body: String)
+    /// The answer to `reviewRequestDraft`.
+    case reviewRequestDraft(draft: HostReviewRequestDraft)
+    /// The answer to `createReviewRequest`.
+    case reviewRequestCreated(url: URL)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `ggStack`.
@@ -954,6 +965,27 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+}
+
+/// What the Create PR editor starts from for a peer: the branch's commits
+/// since `baseBranch`, as of `headSHA`.
+public struct HostReviewRequestDraft: Codable, Equatable, Sendable {
+    public let baseBranch: String
+    public let headSHA: String?
+    public let commitSubjects: [String]
+    /// The body of the only commit, which the editor starts from with its subject.
+    public let singleCommitBody: String?
+    public let hasUncommittedChanges: Bool
+
+    public init(
+        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool
+    ) {
+        self.baseBranch = baseBranch
+        self.headSHA = headSHA
+        self.commitSubjects = commitSubjects
+        self.singleCommitBody = singleCommitBody
+        self.hasUncommittedChanges = hasUncommittedChanges
+    }
 }
 
 /// How `searchContent` matches, as the search dialog's toggles set it.

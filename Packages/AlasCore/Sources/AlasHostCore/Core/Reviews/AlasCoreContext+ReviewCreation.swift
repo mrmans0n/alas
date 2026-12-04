@@ -1,0 +1,59 @@
+import Foundation
+import AlasModel
+import AlasPlatform
+import AlasIntegrations
+
+/// The Create PR editor, run on the host for a peer, through the host's own
+/// code host login, as the local editor creates the request.
+extension AlasCoreContext {
+    nonisolated static let reviewDraftMoved = "The branch moved since this draft was opened. Reopen it to review the new commits."
+
+    /// The branch's commits since its base, read again first, as the editor opens on them.
+    func reviewRequestDraft(of worktree: Worktree) async throws -> HostReviewRequestDraft {
+        await refreshReviewStatus(worktree.id)
+        let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
+        guard let snapshot = loop.snapshot else { throw HostError.failed(message: "Review state is still loading.") }
+        let baseBranch = snapshot.local.baseBranch
+        let context = try await AlasPlatform.GitService().reviewRequestDraftContext(
+            worktreePath: worktree.path, baseRef: baseBranch
+        )
+        return HostReviewRequestDraft(
+            baseBranch: baseBranch, headSHA: context.headSHA, commitSubjects: context.commitSubjects,
+            singleCommitBody: context.singleCommitBody, hasUncommittedChanges: context.hasUncommittedChanges
+        )
+    }
+
+    /// Opens `worktree`'s pull or merge request, read again first, and only
+    /// while the editor's checks pass and HEAD is still the drafted `headSHA`.
+    func createReviewRequest(
+        in worktree: Worktree, title: String, body: String, isDraft: Bool, headSHA: String
+    ) async throws -> URL {
+        await refreshReviewStatus(worktree.id)
+        let loop = reviewLoop(for: worktree, baseBranch: environment.configuration().worktrees.baseBranch)
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let blocker = Self.reviewCreationBlocker(loop.snapshot, title: title, body: body, headSHA: headSHA) {
+            throw HostError.failed(message: blocker)
+        }
+        guard let snapshot = loop.snapshot, let remote = snapshot.remote else {
+            throw HostError.failed(message: "Review state is still loading.")
+        }
+        let url: URL
+        do {
+            url = try await loop.createReviewRequest(snapshot: snapshot, title: title, body: body, isDraft: isDraft)
+        } catch let error as CodeHostProviderError {
+            throw HostError.failed(message: Self.prProviderErrorMessage(error, kind: remote.kind))
+        }
+        await refreshReviewStatus(worktree.id)
+        return url
+    }
+
+    /// Why the editor cannot create the request now: its own checks, or a HEAD
+    /// that moved past the one the peer drafted on.
+    static func reviewCreationBlocker(_ snapshot: ReviewLoopSnapshot?, title: String, body: String, headSHA: String) -> String? {
+        if let message = ReviewRequestDraft.validationMessage(for: .init(title: title, body: body, snapshot: snapshot)) {
+            return message
+        }
+        return snapshot?.local.headSHA == headSHA ? nil : reviewDraftMoved
+    }
+}

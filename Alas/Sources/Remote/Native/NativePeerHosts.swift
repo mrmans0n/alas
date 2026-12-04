@@ -901,6 +901,33 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` opens its worktrees' pull and merge requests from the Create PR editor.
+    func servesReviewCreation(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesReviewCreateV1)
+    }
+
+    /// What the Create PR editor starts from for `worktree`: its commits since its base.
+    func reviewRequestDraft(
+        in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<HostReviewRequestDraft, NativePeerReviewGitClientError> {
+        await answer(
+            .reviewRequestDraft(worktree: Self.ref(worktree)), served: servesReviewCreation(serverId: serverId),
+            serverId: serverId, timeout: .seconds(60)
+        ) { if case .reviewRequestDraft(let draft) = $0 { draft } else { nil } }
+    }
+
+    /// Opens `worktree`'s pull or merge request as the host's user, while HEAD is still `headSHA`.
+    func createReviewRequest(
+        title: String, body: String, isDraft: Bool, headSHA: String, in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<URL, NativePeerReviewGitClientError> {
+        let request = HostRequest.createReviewRequest(
+            worktree: Self.ref(worktree), title: title, body: body, isDraft: isDraft, headSHA: headSHA
+        )
+        return await answer(request, served: servesReviewCreation(serverId: serverId), serverId: serverId, timeout: .seconds(120)) {
+            if case .reviewRequestCreated(let url) = $0 { url } else { nil }
+        }
+    }
+
     /// Whether `serverId` reads, opens and publishes its worktrees' pull and merge request reviews.
     func servesProviderReviews(serverId: String) -> Bool {
         servesReviews(serverId: serverId) && supports(serverId, HostProtocolCapability.reviewsProviderV1)

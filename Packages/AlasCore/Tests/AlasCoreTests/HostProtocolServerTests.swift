@@ -2797,6 +2797,17 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// The host opens the request a peer drafted only on the head it drafted on, and never a second one.
+    @Test(arguments: [
+        (existing: false, draftedHead: ShepherdFixtures.head, blocker: String?.none),
+        (existing: false, draftedHead: ShepherdFixtures.newHead, blocker: AlasCoreContext.reviewDraftMoved),
+        (existing: true, draftedHead: ShepherdFixtures.head, blocker: "A PR already exists for this branch."),
+    ])
+    func aPeersDraftedRequestIsCreatedOnlyOnTheHeadItWasDraftedOn(existing: Bool, draftedHead: String, blocker: String?) {
+        let snapshot = ShepherdFixtures.snapshot(existing ? ShepherdFixtures.request() : nil)
+        #expect(AlasCoreContext.reviewCreationBlocker(snapshot, title: "Fix login", body: "Why", headSHA: draftedHead) == blocker)
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {
