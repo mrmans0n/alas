@@ -182,7 +182,7 @@ struct ShepherdSessionContext {
         record = own
         otherRecord = own != nil ? nil : shepherd.records.values
             .filter {
-                $0.id.worktreeID == worktree.id && $0.branch == worktree.branch
+                $0.id.worktreeID == worktree.id && shepherd.isRequest($0, onCheckedOut: worktree.branch)
                     && $0.sessionID != sessionID && !$0.phase.isTerminal
             }
             .max { $0.updatedAt < $1.updatedAt }

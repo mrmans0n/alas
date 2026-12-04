@@ -657,14 +657,14 @@ private let policyCases: [ShepherdPolicyCase] = [
         #expect(decision.record.fixAttempts == 1)
     }
 
-    @Test("a fix waits for the owner's other fix and for a clean tree on another branch", arguments: [
-        (ShepherdCheckout.onBranch, true, ShepherdHold.ownerBusy),
+    @Test("a fix waits for the worktree's other fix and for a clean tree on another branch", arguments: [
+        (ShepherdCheckout.onBranch, true, ShepherdHold.otherFix),
         (.elsewhere(isDirty: true), false, .dirtyCheckout),
         (.elsewhere(isDirty: false), false, nil),
     ] as [(ShepherdCheckout, Bool, ShepherdHold?)])
-    func fixWaitsItsTurn(checkout: ShepherdCheckout, ownerHasOtherFix: Bool, hold: ShepherdHold?) {
+    func fixWaitsItsTurn(checkout: ShepherdCheckout, worktreeHasOtherFix: Bool, hold: ShepherdHold?) {
         let decision = ShepherdPolicy.decide(F.record(), F.observation(
-            F.snapshot(F.request(checks: [F.failing])), checkout: checkout, ownerHasOtherFix: ownerHasOtherFix))
+            F.snapshot(F.request(checks: [F.failing])), checkout: checkout, worktreeHasOtherFix: worktreeHasOtherFix))
         #expect(decision.hold == hold)
         #expect(decision.record.fixAttempts == (hold == nil ? 1 : 0))
         if hold == nil {

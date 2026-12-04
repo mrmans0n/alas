@@ -87,9 +87,10 @@ public struct ShepherdObservation: Equatable, Sendable {
     /// Nil when review before push is off.
     public let reviewGate: ShepherdReviewGate?
     public let checkout: ShepherdCheckout
-    /// The owner has a fix turn out for another of its requests. A session
-    /// works one branch at a time, so this one's fix waits its turn.
-    public let ownerHasOtherFix: Bool
+    /// A fix turn is out for another request in the worktree, whoever owns
+    /// it. A worktree has one branch checked out at a time, so this one's
+    /// fix waits its turn.
+    public let worktreeHasOtherFix: Bool
 
     public init(
         snapshot: ReviewLoopSnapshot,
@@ -99,10 +100,10 @@ public struct ShepherdObservation: Equatable, Sendable {
         now: Date,
         reviewGate: ShepherdReviewGate? = nil,
         checkout: ShepherdCheckout = .onBranch,
-        ownerHasOtherFix: Bool = false
+        worktreeHasOtherFix: Bool = false
     ) {
         self.checkout = checkout
-        self.ownerHasOtherFix = ownerHasOtherFix
+        self.worktreeHasOtherFix = worktreeHasOtherFix
         self.snapshot = snapshot
         self.headReviewers = headReviewers
         self.session = session
@@ -137,6 +138,9 @@ public enum ShepherdHold: Equatable, Sendable {
     case incompleteData
     /// A fix turn ended without a push or a reply.
     case idleGrace(until: Date)
+    /// Problems are waiting behind a fix turn for another request in the
+    /// worktree.
+    case otherFix
     /// Problems are waiting, but another branch is checked out with
     /// uncommitted edits.
     case dirtyCheckout
@@ -449,9 +453,9 @@ public enum ShepherdPolicy {
             record.phase = .escalated(.attemptsExhausted)
             return .escalate(.attemptsExhausted)
         }
-        if observation.ownerHasOtherFix {
+        if observation.worktreeHasOtherFix {
             record.phase = .watching
-            hold = .ownerBusy
+            hold = .otherFix
             return .wait
         }
         if observation.checkout == .elsewhere(isDirty: true) {

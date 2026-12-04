@@ -305,12 +305,21 @@ public final class ReviewShepherd {
             .sorted { ($0.phase.isTerminal ? 1 : 0, $1.updatedAt) < ($1.phase.isTerminal ? 1 : 0, $0.updatedAt) }
     }
 
-    /// The session's record for `branch` in the worktree: the live one, else
-    /// the newest finished one.
+    /// The session's record for the worktree's checked-out `branch`: the
+    /// live one, else the newest finished one.
     public func record(forSession sessionID: String, worktreeID: String, branch: String) -> ShepherdRecord? {
         Self.preferred(records.values.filter {
-            $0.sessionID == sessionID && $0.id.worktreeID == worktreeID && $0.branch == branch
+            $0.sessionID == sessionID && $0.id.worktreeID == worktreeID && isRequest($0, onCheckedOut: branch)
         })
+    }
+
+    /// Whether `record`'s request is the one for the worktree's checked-out
+    /// `branch`: its head branch has that name, or the last poll found the
+    /// checkout, under that local name, tracking it.
+    public func isRequest(_ record: ShepherdRecord, onCheckedOut branch: String) -> Bool {
+        if record.branch == branch { return true }
+        guard let local = snapshots[record.id]?.local else { return false }
+        return local.branchName == branch && local.upstreamBranchName == record.branch
     }
 
     public func record(forWorktree worktreeID: String) -> ShepherdRecord? {
@@ -691,11 +700,12 @@ public final class ReviewShepherd {
         )
     }
 
-    /// Whether `sessionID` has a fix turn out, or on its way, for a record
-    /// other than `id`.
-    private func hasOtherFix(sessionID: String, besides id: ShepherdRecordID) -> Bool {
+    /// Whether a fix turn is out, or on its way, for another record in
+    /// `id`'s worktree. Other sessions' count too: their fix turns switch the
+    /// same checkout.
+    private func hasOtherFix(besides id: ShepherdRecordID) -> Bool {
         records.values.contains { other in
-            guard other.id != id, other.sessionID == sessionID else { return false }
+            guard other.id != id, other.id.worktreeID == id.worktreeID else { return false }
             if case .fixing = other.phase { return true }
             return deliveringFix[other.id] != nil
         }
@@ -778,7 +788,7 @@ public final class ReviewShepherd {
             now: now(),
             reviewGate: reviewGate,
             checkout: probed.checkout,
-            ownerHasOtherFix: hasOtherFix(sessionID: owner, besides: id)
+            worktreeHasOtherFix: hasOtherFix(besides: id)
         )
         let decision = ShepherdPolicy.decide(current, observation)
         // A fix turn is noted once its delivery is known.
@@ -1071,7 +1081,7 @@ public final class ReviewShepherd {
             now: now(),
             reviewGate: effects.reviewGate(record),
             checkout: fresh.checkout,
-            ownerHasOtherFix: hasOtherFix(sessionID: owner, besides: id)
+            worktreeHasOtherFix: hasOtherFix(besides: id)
         )
         let decision = ShepherdPolicy.decide(record, observation)
         gatePasses[id] = ShepherdPolicy.mergeGatePasses(decision.record, observation)

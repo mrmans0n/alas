@@ -135,11 +135,11 @@ enum ShepherdFixtures {
         now: Date = ShepherdFixtures.now,
         reviewGate: ShepherdReviewGate? = nil,
         checkout: ShepherdCheckout = .onBranch,
-        ownerHasOtherFix: Bool = false
+        worktreeHasOtherFix: Bool = false
     ) -> ShepherdObservation {
         ShepherdObservation(snapshot: snapshot, headReviewers: headReviewers,
                             session: session, rules: rules, now: now, reviewGate: reviewGate,
-                            checkout: checkout, ownerHasOtherFix: ownerHasOtherFix)
+                            checkout: checkout, worktreeHasOtherFix: worktreeHasOtherFix)
     }
 
     static func fingerprint(_ fix: ShepherdFixRequest, head: String = ShepherdFixtures.head) -> ShepherdFingerprint {
