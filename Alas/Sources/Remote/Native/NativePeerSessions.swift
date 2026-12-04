@@ -817,6 +817,14 @@ final class NativePeerSessions {
         noteLocalTab(.review(sessionID: sessionID))
     }
 
+    /// Closes `tab` in `selection`'s tabs: as `closeLocalTab` while it is
+    /// selected, else only from its list.
+    func closeLocalTab(_ tab: NativePeerCenterTab, in selection: NativePeerWorktreeSelection) {
+        guard selection != selectedWorktree else { return closeLocalTab(tab) }
+        let remaining = NativePeerCenterTab.closing(tab, in: localTabsByWorktree[selection] ?? []).remaining
+        localTabsByWorktree[selection] = remaining.isEmpty ? nil : remaining
+    }
+
     /// `tabs`, the host's tabs of `selection`, in the order dragged to here.
     func orderedHostTabs(_ tabs: [NativePeerTab], in selection: NativePeerWorktreeSelection) -> [NativePeerTab] {
         NativePeerCenterTab.ordered(tabs, by: hostTabOrders[selection])
@@ -1152,6 +1160,34 @@ final class NativePeerSessions {
         return file
     }
 
+    /// `file`'s editor buffer, while one is open.
+    func hostFileBuffer(_ file: NativePeerHostFile) -> EditorBuffer? {
+        hostFileBuffers[file]
+    }
+
+    /// Host files Rename File is moving; each keeps its locked buffer until the move answers.
+    @ObservationIgnored private var renamingHostFiles: Set<NativePeerHostFile> = []
+
+    /// Locks `file`'s editor for a rename: typing stops and its buffer is kept,
+    /// so switching away and back can't open an editable copy. False when it can't lock now.
+    func beginHostFileRename(_ file: NativePeerHostFile) -> Bool {
+        if let buffer = hostFileBuffers[file] {
+            guard (try? buffer.beginWorkspaceEditMutation()) != nil else { return false }
+        }
+        renamingHostFiles.insert(file)
+        return true
+    }
+
+    func endHostFileRename(_ file: NativePeerHostFile) {
+        renamingHostFiles.remove(file)
+        hostFileBuffers[file]?.endWorkspaceEditMutation()
+    }
+
+    /// Whether the open host file has edits not saved to the host.
+    var openedHostFileIsDirty: Bool {
+        openedHostFile.flatMap { hostFileBuffers[$0]?.dirty } == true
+    }
+
     /// Why the open `.file` document, loaded as text on a host that edits files, stays read-only.
     var hostFileReadOnlyNote: String? {
         guard let file = hostFileDocument, case .loaded(.text(_, _)) = workspace.documentContent else { return nil }
@@ -1178,7 +1214,8 @@ final class NativePeerSessions {
     /// Closes and forgets `file`'s buffer unless it is dirty.
     // ponytail: dirty host buffers live until the app quits (which asks about them), with no hot-exit.
     func releaseHostFileBuffer(_ file: NativePeerHostFile) {
-        guard let buffer = hostFileBuffers[file], !buffer.dirty else { return }
+        // A file being renamed keeps its locked buffer: a new one would take edits the rename leaves behind.
+        guard let buffer = hostFileBuffers[file], !buffer.dirty, !renamingHostFiles.contains(file) else { return }
         hostFileBuffers[file] = nil
         buffer.close(persistDirtySnapshot: false)
     }

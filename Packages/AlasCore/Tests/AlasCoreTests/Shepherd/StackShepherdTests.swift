@@ -1540,7 +1540,7 @@ struct StackShepherdTests {
         }
         let top = try #require(stack.entries.max { $0.position < $1.position })
         var effects = try #require(core.shipReviewer.effects)
-        effects.context = { _ in
+        effects.context = { _, _ in
             ShipReviewer.Context(
                 worktreePath: URL(fileURLWithPath: "/tmp/wt-1"), branch: "auth", baseBranch: "develop",
                 providerName: "GitHub", projectSettings: nil

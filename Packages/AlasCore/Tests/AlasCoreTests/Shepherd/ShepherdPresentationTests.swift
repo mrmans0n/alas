@@ -238,4 +238,44 @@ private let presentationCases: [ShepherdPresentationCase] = [
         #expect(outcome.card.action == .url(URL(string: "https://github.com/acme/app/pull/7")!))
         #expect(outcome.text == ShepherdNotification.review(for: event, host: { _ in nil }).body)
     }
+
+    @Test("a session's ships need a list beyond the checked-out branch's own", arguments: [
+        // Live request numbers, whether #7 (on the checked-out branch) is among them, expected list.
+        ([7], false), ([8], true), ([7, 8], true), ([], false),
+    ] as [([Int], Bool)])
+    func shipsNeedAList(numbers: [Int], isList: Bool) {
+        let records = numbers.map { shipRecord($0, branch: $0 == 7 ? "fix-login" : "slice-\($0)") }
+            + [shipRecord(9, branch: "done", phase: .merged)]
+        let list = ShepherdShipList.make(records: records, isCheckedOut: { $0.branch == "fix-login" }) { shipPresentation($0, .waiting) }
+        #expect(list.rows.map(\.id.requestNumber) == numbers)
+        #expect(list.isList == isList)
+    }
+
+    @Test func shipsAreOrderedByUrgencyThenTheCheckedOutBranch() {
+        let badges: [Int: ShepherdBadgeState] = [7: .waiting, 8: .ready, 9: .attention, 10: .waiting]
+        let records = [8, 10, 7, 9].map { shipRecord($0, branch: $0 == 10 ? "fix-login" : "slice-\($0)") }
+        let list = ShepherdShipList.make(records: records, isCheckedOut: { $0.branch == "fix-login" }) {
+            shipPresentation($0, badges[$0.id.requestNumber] ?? .waiting)
+        }
+        #expect(list.rows.map(\.id.requestNumber) == [9, 10, 7, 8])
+        #expect(list.badge == .attention)
+        #expect(list.tooltip == "4 ships · #9 · attention")
+    }
+
+    private func shipRecord(_ number: Int, branch: String, phase: ShepherdPhase = .watching) -> ShepherdRecord {
+        let host = F.remote()
+        var record = ShepherdRecord(
+            id: ShepherdRecordID(worktreeID: "wt-1", providerKind: .github, host: host.host,
+                                 repositorySlug: host.repositorySlug, requestNumber: number),
+            sessionID: "session-1", remote: host, branch: branch, baseBranch: "main",
+            autoFix: true, autoMerge: false, now: F.earlier
+        )
+        record.phase = phase
+        return record
+    }
+
+    private func shipPresentation(_ record: ShepherdRecord, _ badge: ShepherdBadgeState) -> ShepherdPresentation {
+        let number = "#\(record.id.requestNumber)"
+        return ShepherdPresentation(badge: badge, number: number, tooltip: "\(number) · \(badge.rawValue)", phaseLine: badge.rawValue)
+    }
 }

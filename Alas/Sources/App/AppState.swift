@@ -1547,6 +1547,54 @@ final class AppState {
         createPeerHostFile(at: path)
     }
 
+    /// Whether Rename File… applies to the open host file of a peer worktree.
+    var canRenamePeerHostFile: Bool {
+        guard let client = nativePeerSessions, let file = client.openedHostFile else { return false }
+        return client.hosts?.servesFileMove(serverId: file.serverId) == true
+    }
+
+    /// Rename File… for the open host file: it moves on the host, and its tab
+    /// follows it. Saved first, as the host moves what it has.
+    func renamePeerHostFile() {
+        guard canRenamePeerHostFile, let client = nativePeerSessions, let file = client.openedHostFile,
+              let hosts = client.hosts else { return }
+        guard !client.openedHostFileIsDirty else {
+            showFileActionError(title: "Rename File Failed", message: "Save \(file.path) before renaming it.")
+            return
+        }
+        guard let path = promptForRemoteRelativePath(
+            title: "Rename File",
+            message: "Enter a path relative to the host worktree.",
+            defaultValue: file.path,
+            confirmTitle: "Rename",
+            errorTitle: "Rename File Failed"
+        ), path != file.path, let source = client.selectedWorktree else { return }
+        // Nothing is typed into the file while the host moves it, even after switching away and
+        // back: those edits would be left behind.
+        guard client.beginHostFileRename(file) else {
+            showFileActionError(title: "Rename File Failed", message: "\(file.path) is busy. Try again once it has saved.")
+            return
+        }
+        guard client.hostFileBuffer(file)?.dirty != true else {
+            client.endHostFileRename(file)
+            showFileActionError(title: "Rename File Failed", message: "Save \(file.path) before renaming it.")
+            return
+        }
+        Task { @MainActor in
+            defer { client.endHostFileRename(file) }
+            if let message = await hosts.moveFile(file.path, to: path, in: file.worktree, serverId: file.serverId) {
+                showFileActionError(title: "Rename File Failed", message: message)
+                return
+            }
+            // The old tab closes in the worktree it was renamed in, whichever is selected now.
+            client.closeLocalTab(.document(.file(path: file.path)), in: source)
+            // Another worktree selected meanwhile: reloading or opening `path` there would show a different file.
+            guard client.selectedWorktree == source else { return }
+            client.reloadWorkspace()
+            client.openDocumentTab(.file(path: path))
+        }
+    }
+
     /// Makes an empty file at `path` on the covering peer worktree's host, then opens it.
     func createPeerHostFile(at path: String) {
         guard let client = nativePeerSessions, let target = client.hostFileTarget, let hosts = client.hosts else { return }

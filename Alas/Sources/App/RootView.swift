@@ -1574,7 +1574,9 @@ private struct RootBaseHandlers: ViewModifier {
             }
         let m = l
             .onReceive(NotificationCenter.default.publisher(for: .alasRenameActiveFile)) { _ in
-                if state.hasActiveEditorTab, let wt = selectedWorktree() {
+                if state.canRenamePeerHostFile {
+                    state.renamePeerHostFile()
+                } else if state.hasActiveEditorTab, let wt = selectedWorktree() {
                     state.renameActiveFile(worktreeId: wt.id)
                 }
             }

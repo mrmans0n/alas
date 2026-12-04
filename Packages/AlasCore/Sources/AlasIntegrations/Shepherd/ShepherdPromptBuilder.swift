@@ -70,7 +70,7 @@ public enum ShepherdPromptBuilder {
             instruction + "\nNever force-push or rewrite published history. When done, call pr_status to confirm.",
         ]
         if let checkedOutBranch {
-            sections.append(switchSection(to: request.headRefName, from: checkedOutBranch))
+            sections.append(switchSection(to: request.headRefName, from: checkedOutBranch, staysForReview: reviewBeforePush))
         }
         if fix.hasConflict { sections.append(conflictSection(request, reviewBeforePush: reviewBeforePush)) }
         if !fix.failingChecks.isEmpty { sections.append(checksSection(fix.failingChecks, logs: logs)) }
@@ -126,10 +126,16 @@ public enum ShepherdPromptBuilder {
 
     /// For a fix on a branch other than the one checked out; `current` is
     /// empty on a detached HEAD.
-    private static func switchSection(to branch: String, from current: String) -> String {
-        let back = current.isEmpty
-            ? "When the fix is pushed, return to the commit that was checked out."
-            : "When the fix is pushed, switch back to \(current)."
+    /// With `staysForReview` Alas reviews and pushes what is checked out, so
+    /// the agent leaves the request's branch checked out.
+    private static func switchSection(to branch: String, from current: String, staysForReview: Bool) -> String {
+        let back = if staysForReview {
+            "Stay on \(branch) when you are done: Alas reviews and pushes what is checked out."
+        } else if current.isEmpty {
+            "When the fix is pushed, return to the commit that was checked out."
+        } else {
+            "When the fix is pushed, switch back to \(current)."
+        }
         return "## Switch branches first\n"
             + "This worktree is \(current.isEmpty ? "on a detached HEAD" : "on \(current)"), not on this \(branch.isEmpty ? "branch" : "request's branch"). "
             + "Run `git switch \(branch)` before changing anything, and make the fix there. \(back)"
