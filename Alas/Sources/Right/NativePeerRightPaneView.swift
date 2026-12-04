@@ -677,10 +677,15 @@ struct NativePeerRightPaneView: View {
 
     /// `commit` on the worktree's code host, as a local row links it: a
     /// commit ahead only once it is pushed, an older one always.
+    ///
+    /// The snapshot's remote is the base's. A commit ahead lives where the
+    /// branch pushes, which the local rows resolve from its upstream remote;
+    /// the peer is sent only that remote's name, so a branch that pushes
+    /// elsewhere (a fork) gets no link rather than one to the wrong repository.
     static func remoteCommitURL(_ commit: RemoteCommit, historical: Bool, snapshot: ReviewLoopSnapshot?) -> URL? {
-        guard let sha = commit.sha, let snapshot, let remote = snapshot.remote,
-              historical || !snapshot.local.needsPush
-        else { return nil }
+        guard let sha = commit.sha, let snapshot, let remote = snapshot.remote else { return nil }
+        if historical { return remote.commitURL(sha: sha) }
+        guard !snapshot.local.needsPush, snapshot.local.upstreamRemoteName == remote.remoteName else { return nil }
         return remote.commitURL(sha: sha)
     }
 
