@@ -299,8 +299,9 @@ struct RunTabPresentationTests {
 
     // MARK: - Peer rows
 
-    /// A peer's row reads as the local one, without Edit or Terminal, and
-    /// names the host instead of this Mac.
+    /// A peer's row reads as the local one, without Terminal unless its console
+    /// is listed, Edit only for a repository script on a host that edits files,
+    /// and names the host instead of this Mac.
     @Test func peerRowsOfferTheHostsActionsAndItsListedConsole() {
         let script = HostRunScript(scope: .repo, fileName: "dev.sh", name: "Dev Server", cwd: nil, target: RunExecutionTarget(host: nil, workingDirectory: "/wt"))
         let finished = RunTabPresentation.peerRow(
@@ -314,6 +315,11 @@ struct RunTabPresentationTests {
         let hosted = PeerRuns.Row(script: script, record: record(status: .running, sessionID: "console-1"))
         #expect(RunTabPresentation.peerRow(hosted, hostName: "Studio", consoleIds: ["console-1"], now: epoch).actions == [.stop, .restart, .openTerminal])
         #expect(RunTabPresentation.peerRow(hosted, hostName: "Studio", consoleIds: ["other"], now: epoch).actions == [.stop, .restart])
+        #expect(RunTabPresentation.peerRow(hosted, hostName: "Studio", consoleIds: [], editsFiles: true, now: epoch).actions
+            == [.stop, .restart, .edit])
+        let global = HostRunScript(scope: .global, fileName: "lint.sh", name: "Lint", cwd: nil, target: script.target)
+        #expect(RunTabPresentation.peerRow(PeerRuns.Row(script: global, record: nil), hostName: "Studio", consoleIds: [], editsFiles: true, now: epoch)
+            .actions.contains(.edit) == false)
     }
 
     /// A loopback endpoint opens only through a host that forwards it, and

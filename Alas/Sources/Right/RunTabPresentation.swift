@@ -80,8 +80,11 @@ enum RunTabPresentation {
     /// Its endpoint is the run's: a loopback one only opens through a host
     /// that `servesForward`, for a run on the host itself (never one over
     /// SSH); another loopback spelling never; any other as declared.
+    /// `editsFiles`: whether the host edits this worktree's files, which a
+    /// repository script is one of; a global one lives outside it.
     static func peerRow(
-        _ row: PeerRuns.Row, hostName: String, consoleIds: Set<String>, servesForward: Bool = false, now: Date
+        _ row: PeerRuns.Row, hostName: String, consoleIds: Set<String>, servesForward: Bool = false,
+        editsFiles: Bool = false, now: Date
     ) -> RunRowPresentation {
         let forwardable = servesForward && row.record?.target.host == nil
         // Any other loopback spelling (127.0.0.2, 0.0.0.0, [0:0::1]) would reach the Mac's own services.
@@ -107,7 +110,7 @@ enum RunTabPresentation {
             hasTerminal: row.record?.sessionID.map(consoleIds.contains) ?? false,
             hasReport: hasReport,
             target: row.record?.target ?? row.script.target,
-            isEditable: false
+            isEditable: editsFiles && row.script.scope == .repo
         )
         return self.row(input, now: now, hostLabel: hostName)
     }
