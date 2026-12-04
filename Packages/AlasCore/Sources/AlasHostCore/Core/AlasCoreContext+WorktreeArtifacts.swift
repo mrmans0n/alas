@@ -34,8 +34,9 @@ extension AlasCoreContext {
     }
 
     /// Version `number` of the published artifact `path`, or its latest when
-    /// nil. Versions live in this host's store, a Machine worktree's too. A Version over `RemoteArtifactAccess.maxBytes` is refused, as a
-    /// session's artifact card is.
+    /// nil. Versions live in this host's store, a Machine worktree's too. A
+    /// Version over `RemoteArtifactAccess.maxBytes` comes without its bytes,
+    /// as a session's artifact card refuses it, but with the Versions listed.
     func artifactVersion(_ path: String, number: Int?, in worktree: Worktree) async throws -> HostArtifactVersionRead {
         let library = artifactLibrary(forOwnerKey: SessionOwnerID.worktree(worktree.id).storageKey)
         if !library.isLoaded { await library.load() }
@@ -45,11 +46,9 @@ extension AlasCoreContext {
         guard let version = number.map({ artifact.version($0) }) ?? artifact.latest else {
             throw HostError.notFound(what: "Alas keeps the newest versions of an artifact; this one is no longer kept.")
         }
-        guard version.byteSize <= RemoteArtifactAccess.maxBytes else {
-            let size = ByteCountFormatter.string(fromByteCount: Int64(version.byteSize), countStyle: .file)
-            throw HostError.failed(message: "This version is \(size), too large to open from another machine.")
-        }
-        let data = try await library.data(path: path, version: version.number)
+        let data = version.byteSize <= RemoteArtifactAccess.maxBytes
+            ? try await library.data(path: path, version: version.number)
+            : nil
         return HostArtifactVersionRead(kind: artifact.kind, versions: artifact.versions, number: version.number, data: data)
     }
 }

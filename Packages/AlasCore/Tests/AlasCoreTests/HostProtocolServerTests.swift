@@ -2964,6 +2964,17 @@ struct HostProtocolServerTests {
         #expect(latest.number == 2)
         #expect(latest.data == Data("# Plan v2\n".utf8))
         #expect(latest.versions.map(\.number) == [1, 2])
+        // A Version too large to relay comes without its bytes, still listing the others.
+        try Data(count: RemoteArtifactAccess.maxBytes + 1).write(to: folder.appendingPathComponent("plan.md"))
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactVersion(let large) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: nil))
+        else {
+            Issue.record("expected the oversized Version listed")
+            return
+        }
+        #expect(large.data == nil)
+        #expect(large.versions.map(\.number) == [1, 2, 3])
     }
 
     /// The Create PR editor lists the branch's commits against the base the drawer counts them

@@ -1053,9 +1053,11 @@ public struct HostArtifactVersionRead: Codable, Equatable, Sendable {
     public let versions: [ArtifactVersion]
     /// The Version `data` holds.
     public let number: Int
-    public let data: Data
+    /// Nil when the Version is over `RemoteArtifactAccess.maxBytes`: the
+    /// other Versions stay listed and readable.
+    public let data: Data?
 
-    public init(kind: ArtifactKind, versions: [ArtifactVersion], number: Int, data: Data) {
+    public init(kind: ArtifactKind, versions: [ArtifactVersion], number: Int, data: Data?) {
         self.kind = kind
         self.versions = versions
         self.number = number

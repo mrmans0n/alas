@@ -656,13 +656,25 @@ private struct NativePeerArtifactVersionsSheet: View {
         if let loadError {
             ContentUnavailableView("Artifact unavailable", systemImage: "doc.richtext", description: Text(loadError))
         } else if let shown, picked == nil || picked == shown.number {
-            ArtifactContentRenderer(
-                content: ArtifactContent(kind: shown.kind, data: shown.data), path: row.path, typography: typography)
+            if let data = shown.data {
+                ArtifactContentRenderer(
+                    content: ArtifactContent(kind: shown.kind, data: data), path: row.path, typography: typography)
+            } else {
+                ContentUnavailableView(
+                    "Version too large", systemImage: "doc.richtext",
+                    description: Text(Self.tooLargeMessage(shown)))
+            }
         } else {
             ProgressView()
                 .controlSize(.small)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private static func tooLargeMessage(_ read: HostArtifactVersionRead) -> String {
+        let size = read.versions.first { $0.number == read.number }?.byteSize
+        let shown = size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        return "This version is \(shown ?? "too large") and can't be opened from another machine. Pick another version."
     }
 
     private static func label(_ version: ArtifactVersion, latest: Int?) -> String {
