@@ -302,9 +302,12 @@ public enum PluginManifestError: Error, Equatable, CustomStringConvertible, Send
 public struct PluginRequirements: Equatable, Sendable {
     /// The project needs a recognized fetch remote on this code host.
     public var codeHost: CodeHostKind?
+    /// The plugin runs only in the built-in "No project" entry (API 20).
+    public var noProject: Bool
 
-    public init(codeHost: CodeHostKind? = nil) {
+    public init(codeHost: CodeHostKind? = nil, noProject: Bool = false) {
         self.codeHost = codeHost
+        self.noProject = noProject
     }
 
     /// Whether a project meets the requirement. `codeHosts` are the hosts of its recognized fetch remotes, nil when
@@ -318,7 +321,7 @@ public struct PluginRequirements: Equatable, Sendable {
 
 /// `plugin.json`. Unknown fields are ignored so newer manifests still load.
 public struct PluginManifest: Equatable, Sendable {
-    public static let supportedAPIVersions = 4...19
+    public static let supportedAPIVersions = 4...20
     public static let maxTabs = 4
     public static let maxTabTitleLength = 40
     public static let maxCommands = 16
@@ -483,6 +486,10 @@ public struct PluginManifest: Equatable, Sendable {
                     throw .invalidRequires("unknown codeHost \"\(host)\"; use \"github\" or \"gitlab\"")
                 }
                 requires.codeHost = kind
+            }
+            if let noProject = rawRequires.noProject {
+                guard api >= 20 else { throw .needsNewerAPI("\"requires.noProject\"", api: 20) }
+                requires.noProject = noProject
             }
         }
         return PluginManifest(
@@ -765,6 +772,7 @@ private struct Raw: Decodable {
     }
     struct RawRequires: Decodable {
         let codeHost: String?
+        let noProject: Bool?
         /// Sorted, so the error names the same key every time.
         let unknownKeys: [String]
 
@@ -779,7 +787,9 @@ private struct Raw: Decodable {
             let container = try decoder.container(keyedBy: AnyKey.self)
             codeHost = try container.contains(AnyKey(stringValue: "codeHost")!)
                 ? container.decode(String.self, forKey: AnyKey(stringValue: "codeHost")!) : nil
-            unknownKeys = container.allKeys.map(\.stringValue).filter { $0 != "codeHost" }.sorted()
+            noProject = try container.contains(AnyKey(stringValue: "noProject")!)
+                ? container.decode(Bool.self, forKey: AnyKey(stringValue: "noProject")!) : nil
+            unknownKeys = container.allKeys.map(\.stringValue).filter { !["codeHost", "noProject"].contains($0) }.sorted()
         }
     }
     struct RawContributes: Decodable {

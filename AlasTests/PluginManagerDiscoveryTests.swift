@@ -111,7 +111,7 @@ struct PluginManagerDiscoveryTests {
 
     @MainActor
     func approvedManager(
-        projects: ProjectList, api: Int = 4, requires codeHost: CodeHostKind? = nil,
+        projects: ProjectList, api: Int = 4, requires codeHost: CodeHostKind? = nil, noProject: Bool = false,
         codeHosts: CodeHostProbe = CodeHostProbe(nil)
     ) async throws -> (PluginManager, cleanup: () -> Void) {
         let root = FileManager.default.temporaryDirectory.appending(path: "PluginReconcile-\(UUID().uuidString)")
@@ -119,8 +119,8 @@ struct PluginManagerDiscoveryTests {
         let defaults = try #require(UserDefaults(suiteName: suite))
         let dir = root.appending(path: "p")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let requires = codeHost.map { #","requires":{"codeHost":"\#($0.rawValue)"}"# } ?? ""
-        try Data(#"{"id":"io.x.p","name":"P","version":"1","api":\#(codeHost == nil ? api : 17),"entry":"plugin.js"\#(requires)}"#.utf8)
+        let requires = noProject ? #","requires":{"noProject":true}"# : codeHost.map { #","requires":{"codeHost":"\#($0.rawValue)"}"# } ?? ""
+        try Data(#"{"id":"io.x.p","name":"P","version":"1","api":\#(noProject ? 20 : codeHost == nil ? api : 17),"entry":"plugin.js"\#(requires)}"#.utf8)
             .write(to: dir.appending(path: "plugin.json"))
         try PluginJSFixture.source([[.send(#"{"jsonrpc":"2.0","id":0,"result":{}}"#)]])
             .write(to: dir.appending(path: "plugin.js"))
@@ -256,6 +256,19 @@ struct PluginManagerDiscoveryTests {
         await manager.invalidateCodeHost(projectID: "a")
         #expect(manager.hostsByKey.keys.map(\.projectID) == ["a"])
         #expect(!probe.probed.contains("f"))
+        await manager.shutdown()
+    }
+
+    /// A plugin that requires No project runs only in that built-in entry, not in the user's projects or folders.
+    @MainActor
+    @Test func aNoProjectPluginRunsOnlyInNoProject() async throws {
+        var folder = Self.project("f")
+        folder.kind = .folder
+        var home = Self.project(ProjectConfig.noProjectID)
+        home.kind = .folder
+        let (manager, cleanup) = try await approvedManager(projects: ProjectList([Self.project("a"), folder, home]), noProject: true)
+        defer { cleanup() }
+        #expect(manager.hostsByKey.keys.map(\.projectID) == [ProjectConfig.noProjectID])
         await manager.shutdown()
     }
 

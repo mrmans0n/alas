@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### ✨ Features
+
+- **Plugins for No project.** Plugin API 20 adds `requires.noProject`: a plugin with it runs only in the **No project** entry, one instance for the home folder instead of one per project, for plugins about you rather than one repository.
+
 ## [0.24.16] - 2026-12-03
 
 ### ✨ Features
