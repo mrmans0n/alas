@@ -2949,6 +2949,21 @@ struct HostProtocolServerTests {
             }
         }
         #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
+        // A past Version reads back as it was published; none named is the latest.
+        try Data("# Plan v2\n".utf8).write(to: folder.appendingPathComponent("plan.md"))
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactVersion(let first) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: 1)),
+            case .artifactVersion(let latest) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: nil))
+        else {
+            Issue.record("expected the artifact's Versions")
+            return
+        }
+        #expect(first.data == Data("# Plan\n".utf8))
+        #expect(latest.number == 2)
+        #expect(latest.data == Data("# Plan v2\n".utf8))
+        #expect(latest.versions.map(\.number) == [1, 2])
     }
 
     /// The Create PR editor lists the branch's commits against the base the drawer counts them

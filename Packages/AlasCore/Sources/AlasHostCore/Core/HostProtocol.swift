@@ -200,6 +200,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Publishes `path`, as the Artifacts tab lists it, as a new Version
     /// (`host.worktrees.artifacts.v1`).
     case publishArtifact(worktree: WorktreeRef, path: String)
+    /// Version `version` of the published artifact `path`, its latest when
+    /// nil, with the Versions the host keeps; answered as `.artifactVersion`
+    /// (`host.worktrees.artifacts.versions.v1`).
+    case artifactVersion(worktree: WorktreeRef, path: String, version: Int?)
     /// Squash-merges the worktree's pull request and deletes its branch, as
     /// the review drawer's Merge does, while it is still `requestID` at
     /// `headSHA`, as the peer confirmed it; answered as `.reviewRequestMerged`
@@ -910,6 +914,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case conflictedFile(file: ConflictedFile?)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
+    /// The answer to `artifactVersion`.
+    case artifactVersion(read: HostArtifactVersionRead)
     /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
     case reviewRequestMerged(queued: Bool)
     /// The answer to `ggStack`.
@@ -1037,6 +1043,23 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
         self.published = published
         self.unpublished = unpublished
         self.isTruncated = isTruncated
+    }
+}
+
+/// One Version of a worktree's published artifact, read for a peer.
+public struct HostArtifactVersionRead: Codable, Equatable, Sendable {
+    public let kind: ArtifactKind
+    /// Every Version the host keeps, oldest first.
+    public let versions: [ArtifactVersion]
+    /// The Version `data` holds.
+    public let number: Int
+    public let data: Data
+
+    public init(kind: ArtifactKind, versions: [ArtifactVersion], number: Int, data: Data) {
+        self.kind = kind
+        self.versions = versions
+        self.number = number
+        self.data = data
     }
 }
 

@@ -1024,6 +1024,21 @@ final class NativePeerHosts {
         ) { if case .artifactRail(let rail) = $0 { rail } else { nil } }
     }
 
+    /// Whether `serverId` reads its worktrees' artifacts' past Versions.
+    func servesArtifactVersions(serverId: String) -> Bool {
+        servesWorktreeArtifacts(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesArtifactVersionsV1)
+    }
+
+    /// Version `number` of `worktree`'s published artifact `path`, its latest when nil.
+    func artifactVersion(
+        _ path: String, number: Int?, in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError> {
+        await answer(
+            .artifactVersion(worktree: Self.ref(worktree), path: path, version: number),
+            served: servesArtifactVersions(serverId: serverId), serverId: serverId
+        ) { if case .artifactVersion(let read) = $0 { read } else { nil } }
+    }
+
     /// Publishes `path` of `worktree`'s artifacts folder as a new Version; the error message, nil once published.
     func publishArtifact(_ path: String, in worktree: PeerHostWorktree, serverId: String) async -> String? {
         let result = await answer(

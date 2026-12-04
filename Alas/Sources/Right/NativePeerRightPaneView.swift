@@ -441,8 +441,13 @@ struct NativePeerRightPaneView: View {
             NativePeerArtifactsView(
                 load: { await hosts.artifactRail(in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
                 publish: { await hosts.publishArtifact($0, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
+                readVersion: hosts.servesArtifactVersions(serverId: artifactsTarget.serverId)
+                    ? { await hosts.artifactVersion($0, number: $1, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) }
+                    : nil,
                 onOpen: { client.openDocumentTab(.file(path: $0)) },
-                refreshGeneration: runRefreshGeneration
+                refreshGeneration: runRefreshGeneration,
+                typography: ACPChatTypography(
+                    fontFamily: state.config.agents.chatFontFamily, fontSize: state.config.agents.chatFontSize)
             )
             .id("\(artifactsTarget.serverId)\u{1F}\(artifactsTarget.worktree.snapshot.worktree.id)")
         } else if shownTab == .run, let runTarget, let hosts = client.hosts {

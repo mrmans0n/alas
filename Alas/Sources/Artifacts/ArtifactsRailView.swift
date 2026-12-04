@@ -244,6 +244,7 @@ private struct ArtifactRailRowView: View {
     var onToggleKeep: (() -> Void)? = nil
     var onReveal: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
+    var onShowVersions: (() -> Void)? = nil
     /// No Finder and no Trash: Delete deletes the file over SSH.
     let isOnMachine: Bool
     @State private var isConfirmingDelete = false
@@ -276,7 +277,7 @@ private struct ArtifactRailRowView: View {
                     .controlSize(.small)
                     .help("Publish \(row.title) as a new Version")
             }
-            if onToggleKeep != nil || onReveal != nil || onDelete != nil {
+            if onToggleKeep != nil || onReveal != nil || onDelete != nil || (onShowVersions != nil && !isUnpublished) {
                 actionMenu
             }
         }
@@ -344,6 +345,9 @@ private struct ArtifactRailRowView: View {
 
     private var actionMenu: some View {
         ArtifactRailRowMenu(title: row.title) {
+            if !isUnpublished, let onShowVersions {
+                Button("Versions…", action: onShowVersions)
+            }
             if !isUnpublished, let onToggleKeep {
                 Button(row.isKept ? "Remove from Kept" : "Keep", action: onToggleKeep)
             }
@@ -490,14 +494,20 @@ struct NativePeerArtifactsView: View {
     let load: @MainActor () async -> Result<HostArtifactRail, NativePeerReviewGitClientError>
     /// The error message to show, nil once published.
     let publish: @MainActor (_ path: String) async -> String?
+    /// Reads a published artifact's Version, its latest when nil; nil when
+    /// the host serves no past Versions.
+    let readVersion: (@MainActor (_ path: String, _ version: Int?) async
+        -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError>)?
     let onOpen: (_ worktreePath: String) -> Void
     /// Bumped by the pane's poll and Refresh: the host lists the folder again.
     var refreshGeneration = 0
+    let typography: ACPChatTypography
 
     @State private var rail: HostArtifactRail?
     @State private var loadError: String?
     @State private var publishGeneration = 0
     @State private var failure: String?
+    @State private var versionsShown: ArtifactRailRow?
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
@@ -536,6 +546,13 @@ struct NativePeerArtifactsView: View {
         } message: {
             Text(failure ?? "")
         }
+        .sheet(item: $versionsShown) { row in
+            if let readVersion {
+                NativePeerArtifactVersionsSheet(
+                    row: row, read: { await readVersion(row.path, $0) }, typography: typography,
+                    done: { versionsShown = nil })
+            }
+        }
     }
 
     private func list(_ rail: HostArtifactRail) -> some View {
@@ -565,8 +582,11 @@ struct NativePeerArtifactsView: View {
             row: row,
             versionCount: 0,
             onOpen: {
-                // A published artifact whose file is gone has nothing to open here.
-                if case .published(_, _, _, true) = row.status { return }
+                // A published artifact whose file is gone opens its Versions, when the host serves them.
+                if case .published(_, _, _, true) = row.status {
+                    if readVersion != nil { versionsShown = row }
+                    return
+                }
                 onOpen("\(rail.folder)/\(row.path)")
             },
             onPublish: {
@@ -575,7 +595,78 @@ struct NativePeerArtifactsView: View {
                     publishGeneration += 1
                 }
             },
+            onShowVersions: readVersion.map { _ in { versionsShown = row } },
             isOnMachine: false
         )
+    }
+}
+
+/// A host's published artifact, one Version at a time, as the local
+/// artifact tab's Version picker shows it.
+private struct NativePeerArtifactVersionsSheet: View {
+    let row: ArtifactRailRow
+    let read: @MainActor (_ version: Int?) async -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError>
+    let typography: ACPChatTypography
+    let done: () -> Void
+    /// Nil until the first read: the latest.
+    @State private var picked: Int?
+    @State private var shown: HostArtifactVersionRead?
+    @State private var loadError: String?
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: scale.space[3]) {
+                Text(row.title)
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+                Spacer()
+                if let shown {
+                    Picker("Version", selection: Binding(get: { picked ?? shown.number }, set: { picked = $0 })) {
+                        ForEach(shown.versions.reversed()) { version in
+                            Text(Self.label(version, latest: shown.versions.last?.number)).tag(version.number)
+                        }
+                    }
+                    .labelsHidden()
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal, scale.space[3])
+            .padding(.vertical, scale.space[2])
+            Divider()
+            content
+        }
+        .frame(minWidth: 640, minHeight: 480)
+        .toolbar { Button("Done", action: done) }
+        .task(id: picked) {
+            switch await read(picked) {
+            case .success(let read):
+                guard !Task.isCancelled else { return }
+                shown = read
+                loadError = nil
+            case .failure(let error):
+                guard !Task.isCancelled else { return }
+                loadError = error.message
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if let loadError {
+            ContentUnavailableView("Artifact unavailable", systemImage: "doc.richtext", description: Text(loadError))
+        } else if let shown, picked == nil || picked == shown.number {
+            ArtifactContentRenderer(
+                content: ArtifactContent(kind: shown.kind, data: shown.data), path: row.path, typography: typography)
+        } else {
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private static func label(_ version: ArtifactVersion, latest: Int?) -> String {
+        let date = version.publishedAt.formatted(date: .abbreviated, time: .shortened)
+        return version.number == latest ? "v\(version.number) (Latest) · \(date)" : "v\(version.number) · \(date)"
     }
 }
