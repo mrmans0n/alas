@@ -167,6 +167,12 @@ public final class PluginManager {
     /// Whether `manifest`'s requirement is met in `project` as far as is known now. Never runs git: a project whose
     /// hosts are unknown or stale gets a probe in the background, which reconciles when it returns.
     private func qualifies(_ manifest: PluginManifest, _ project: ProjectConfig) -> Bool {
+        // The built-in entry is not one of the user's projects: it gets only the plugins that ask to run there.
+        if project.isNoProject {
+            guard manifest.requires.noProject || manifest.runsInNoProject else { return false }
+        } else if manifest.requires.noProject {
+            return false
+        }
         guard manifest.requires.codeHost != nil else { return true }
         if !project.isFolder { probeCodeHostsIfDue(project) }
         return manifest.requires.isMet(codeHosts: codeHosts[project.id]?.kinds, isFolder: project.isFolder)
