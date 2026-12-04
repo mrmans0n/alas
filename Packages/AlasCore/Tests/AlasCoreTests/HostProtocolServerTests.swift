@@ -2860,6 +2860,33 @@ struct HostProtocolServerTests {
             == .failure(error: .notFound(what: "review other")))
     }
 
+    /// A peer's Artifacts tab lists a worktree's unpublished file, publishes it, and then lists it as published.
+    @Test func aPeerListsAndPublishesAWorktreesArtifacts() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        let folder = repo.appendingPathComponent(".alas/artifacts", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("# Plan\n".utf8).write(to: folder.appendingPathComponent("plan.md"))
+
+        guard case .artifactRail(let before) = try await fixture.request(.artifactRail(worktree: ref)) else {
+            Issue.record("expected the artifact rail")
+            return
+        }
+        #expect(before.folder == ".alas/artifacts")
+        #expect(before.published.isEmpty)
+        #expect(before.unpublished.map(\.path) == ["plan.md"])
+
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactRail(let after) = try await fixture.request(.artifactRail(worktree: ref)) else {
+            Issue.record("expected the artifact rail")
+            return
+        }
+        #expect(after.published.map(\.path) == ["plan.md"])
+        #expect(after.unpublished.isEmpty)
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
+    }
+
     /// A Mac opens a worktree's pull request review, reusing the open one,
     /// and reads it from the provider as the host's user.
     @Test func aMacOpensAndReadsAPullRequestReview() async throws {

@@ -169,6 +169,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
+    /// The Artifacts tab's lists for a listed worktree: its published
+    /// artifacts and its folder's unpublished files, read again first
+    /// (`host.worktrees.artifacts.v1`).
+    case artifactRail(worktree: WorktreeRef)
+    /// Publishes `path`, as the Artifacts tab lists it, as a new Version
+    /// (`host.worktrees.artifacts.v1`).
+    case publishArtifact(worktree: WorktreeRef, path: String)
     /// A listed worktree's gg stack by the host's gg settings, its pull
     /// requests read again with `refresh` (`host.worktrees.ggStack.v1`).
     case ggStack(worktree: WorktreeRef, refresh: Bool)
@@ -861,6 +868,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case commitMessage(subject: String, body: String)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
+    /// The answer to `artifactRail`.
+    case artifactRail(rail: HostArtifactRail)
     /// The answer to `ggStack`.
     case ggStack(read: HostGGStackRead)
     /// The answer to `listReviews`.
@@ -968,6 +977,25 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+}
+
+/// A worktree's Artifacts tab, as the host lists it.
+public struct HostArtifactRail: Codable, Equatable, Sendable {
+    /// The artifacts folder, relative to the worktree.
+    public let folder: String
+    /// Newest publish first.
+    public let published: [ArtifactRailRow]
+    /// Newest modification first.
+    public let unpublished: [ArtifactRailRow]
+    /// Whether the folder holds more files than it lists.
+    public let isTruncated: Bool
+
+    public init(folder: String, published: [ArtifactRailRow], unpublished: [ArtifactRailRow], isTruncated: Bool) {
+        self.folder = folder
+        self.published = published
+        self.unpublished = unpublished
+        self.isTruncated = isTruncated
+    }
 }
 
 /// How `searchContent` matches, as the search dialog's toggles set it.
