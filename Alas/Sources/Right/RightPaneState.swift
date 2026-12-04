@@ -19,8 +19,11 @@ enum RightPaneTab: String {
     /// schedules belong to this Mac; Run needs a host that serves
     /// `host.runs.scripts.v1`.
     /// Devices are shared by the host, independent of the selected session.
-    static func peerAvailable(isFolder: Bool = false, servesRuns: Bool = false, servesDevices: Bool = false) -> [Self] {
-        let tabs: [Self] = isFolder ? [.files, .agent] : [.changes, .files, .agent]
+    static func peerAvailable(
+        isFolder: Bool = false, servesRuns: Bool = false, servesDevices: Bool = false, servesArtifacts: Bool = false
+    ) -> [Self] {
+        // In the local order: Artifacts after Files.
+        let tabs: [Self] = (isFolder ? [.files] : [.changes, .files]) + (servesArtifacts ? [.artifacts] : []) + [.agent]
         return tabs + (servesRuns ? [.run] : []) + (servesDevices ? [.device] : [])
     }
 }

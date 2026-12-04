@@ -947,6 +947,28 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` lists and publishes its worktrees' artifacts.
+    func servesWorktreeArtifacts(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesArtifactsV1)
+    }
+
+    /// `worktree`'s Artifacts tab, its folder listed again.
+    func artifactRail(in worktree: PeerHostWorktree, serverId: String) async -> Result<HostArtifactRail, NativePeerReviewGitClientError> {
+        await answer(
+            .artifactRail(worktree: Self.ref(worktree)), served: servesWorktreeArtifacts(serverId: serverId), serverId: serverId
+        ) { if case .artifactRail(let rail) = $0 { rail } else { nil } }
+    }
+
+    /// Publishes `path` of `worktree`'s artifacts folder as a new Version; the error message, nil once published.
+    func publishArtifact(_ path: String, in worktree: PeerHostWorktree, serverId: String) async -> String? {
+        let result = await answer(
+            .publishArtifact(worktree: Self.ref(worktree), path: path), served: servesWorktreeArtifacts(serverId: serverId),
+            serverId: serverId
+        ) { if case .done = $0 { () } else { nil } }
+        if case .failure(let error) = result { return error.message }
+        return nil
+    }
+
     /// Whether `serverId` opens its worktrees' pull and merge requests from the Create PR editor.
     func servesReviewCreation(serverId: String) -> Bool {
         supports(serverId, HostProtocolCapability.worktreesReviewCreateV1)
