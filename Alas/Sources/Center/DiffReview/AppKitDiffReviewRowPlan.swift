@@ -608,9 +608,7 @@ enum AppKitDiffReviewRowPlanBuilder {
         let review = DiffSplitCoreTextRowView.ReviewLines(
             allowsSelection: input.allowsDraftCommentCreation,
             activeHighlight: input.activeHighlight(for: highlightRows),
-            onSelect: { anchor in
-                input.beginPendingDraft(at: ReviewDraftCommentRowSegmentation.sourceIndexedAnchor(anchor, in: visibleRows))
-            }
+            onSelect: input.beginPendingDraft
         )
         return AppKitDiffNativeRow(
             make: { DiffSplitCoreTextRowView(frame: .zero) },
