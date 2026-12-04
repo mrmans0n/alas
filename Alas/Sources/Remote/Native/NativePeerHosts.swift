@@ -398,6 +398,29 @@ final class NativePeerHosts {
         return project.ggMode ?? .auto
     }
 
+    /// Whether `worktree`'s creation failed on a host that retries it.
+    func canRetryCreate(_ worktree: PeerHostWorktree, serverId: String) -> Bool {
+        guard case .createFailed = worktree.snapshot.operation else { return false }
+        return channels.channel(for: serverId) != nil && supports(serverId, HostProtocolCapability.worktreesRetryCreateV1)
+    }
+
+    /// Creates `worktree` again from what it failed with; the host's worktree
+    /// events update its row, and only a refusal is shown here.
+    func retryCreate(_ worktree: PeerHostWorktree, serverId: String) {
+        guard let channel = channels.channel(for: serverId) else { return }
+        let showError = showError
+        Task {
+            switch await channel.request(.retryCreateWorktree(worktree: Self.ref(worktree)), timeout: .seconds(300)) {
+            case .worktree:
+                break
+            case .failure(let error):
+                showError("Worktree Not Created", PeerWorktreeRemoval.message(for: error))
+            default:
+                showError("Worktree Not Created", "The host sent an unexpected reply.")
+            }
+        }
+    }
+
     /// The host's next project event then updates the menu; only a refusal is shown here.
     func setGGMode(_ mode: GGProjectMode, projectId: String, serverId: String) {
         guard let channel = channels.channel(for: serverId) else { return }

@@ -221,6 +221,10 @@ struct NativePeerSidebarView: View {
     @ViewBuilder
     private func worktreeMenu(_ worktree: NativePeerWorktreeGroup, peer: NativePeerGroup) -> some View {
         let controls = worktree.host.flatMap { client.hosts?.controls(for: $0, serverId: peer.serverId) } ?? .hidden
+        // First, as on a local row whose creation failed.
+        if let host = worktree.host, let hosts = client.hosts, hosts.canRetryCreate(host, serverId: peer.serverId) {
+            Button("Retry Create") { hosts.retryCreate(host, serverId: peer.serverId) }
+        }
         // First, as on a local row whose create, launch or delete failed.
         if let error = worktree.operationError {
             Button("Copy Error") { Clipboard.copy(error) }

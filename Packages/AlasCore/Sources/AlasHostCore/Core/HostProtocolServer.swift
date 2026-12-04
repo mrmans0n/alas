@@ -238,6 +238,16 @@ public final class HostProtocolConnection {
             }
             try host.projects.setGGMode(projectID: projectID, mode: mode, caller: caller)
             return .done
+        case .retryCreateWorktree(let ref):
+            let listed = try worktree(ref)
+            guard var request = AlasCoreContext.retryCreateRequest(
+                for: listed,
+                state: host.core.projects.operationState(forWorktreeId: listed.id, projectId: listed.projectId),
+                project: host.core.projects.projects.first { $0.id == listed.projectId },
+                fetchesBaseFirst: host.core.environment.configuration().worktrees.fetchRemoteBeforeCreate
+            ) else { throw HostError.invalidRequest(reason: "This worktree's creation did not fail.") }
+            request.asksAboutRepoHooks = promptsForRepoHooks
+            return .worktree(worktree: try await host.worktrees.create(request, caller: caller))
         case .setWorktreeGGMode(let ref, let mode):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesGGModeV1)
             try host.projects.setGGMode(of: listed, mode: mode, caller: caller)

@@ -61,6 +61,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// (`host.worktrees.ggMode.v1`).
     case setWorktreeGGMode(worktree: WorktreeRef, mode: GGWorktreeMode)
     case createWorktree(projectID: String, base: String, branch: String, destination: String)
+    /// Creates a worktree whose creation failed again, from the base and
+    /// settings it failed with, as its row's Retry Create does
+    /// (`host.worktrees.retryCreate.v1`).
+    case retryCreateWorktree(worktree: WorktreeRef)
     /// `lineageID` and `branch` are the worktree's as the client last saw
     /// it: a checkout replaced or switched since is refused as changed.
     /// `discardUnsavedEdits`: whether the user agreed to discard unsaved

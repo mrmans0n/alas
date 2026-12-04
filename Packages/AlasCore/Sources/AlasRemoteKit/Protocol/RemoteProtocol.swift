@@ -1990,6 +1990,8 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts whose `deleteWorktree` and `archiveWorktree` take
     /// `discardUnsavedEdits` and answer typed unsaved-edits and Workspace refusals.
     public static let worktreesLifecycleV1 = "host.worktrees.lifecycle.v1"
+    /// Hosts that serve `retryCreateWorktree`, a failed creation's Retry Create.
+    public static let worktreesRetryCreateV1 = "host.worktrees.retryCreate.v1"
     /// Hosts that serve `readWorktree`.
     public static let worktreesReadV1 = "host.worktrees.read.v1"
     /// Hosts that serve transcript image files, including paths outside the worktree.

@@ -290,3 +290,24 @@ extension AlasCoreContext {
         }
     }
 }
+
+extension AlasCoreContext {
+    /// What a failed creation's Retry Create asks for, as the local retry
+    /// does: the base and settings it failed with, no startup scripts, and the
+    /// host's base-fetch policy. Its own surface stays on the host's screen,
+    /// so nothing opens there. Nil unless the creation failed.
+    nonisolated static func retryCreateRequest(
+        for worktree: Worktree, state: WorktreeOperationState?, project: ProjectConfig?, fetchesBaseFirst: Bool
+    ) -> WorktreeCreateRequest? {
+        guard case .createFailed(_, _, let base, let ggWorktreeMode, _, let issueAttachment, let namesBranchFromFirstPrompt) = state
+        else { return nil }
+        var request = WorktreeCreateRequest(projectID: worktree.projectId, base: base, branch: worktree.branch, destination: worktree.path)
+        request.ggWorktreeMode = ggWorktreeMode
+        request.issueAttachment = issueAttachment
+        request.namesBranchFromFirstPrompt = namesBranchFromFirstPrompt
+        request.runsStartupScripts = false
+        request.fetchesBaseFirst = fetchesBaseFirst
+        request.createsFromFetchedOrigin = project?.host != nil && project?.linkedProjectId != nil
+        return request
+    }
+}
