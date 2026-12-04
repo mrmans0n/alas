@@ -48,6 +48,9 @@ struct NativePeerRightPaneView: View {
     @State private var stashChangesTarget: (serverId: String, worktree: PeerHostWorktree)?
     /// The commit chosen to cherry-pick (`.cherryPick`) or revert (`.revert`), while its confirmation shows.
     @State private var pendingCommitAction: (kind: HostOperationKind, commit: RemoteCommit)?
+    /// The review drawer's Merge, waiting for its confirmation, and what the host answered.
+    @State private var pendingMerge: ReviewLoopSnapshot?
+    @State private var mergeQueued = false
     /// The git target's checkpoints, as the host lists them; nil while it serves none.
     @State private var checkpoints: CheckpointCatalogSnapshot?
     /// Whether a restore on the host was interrupted, and the last Recover's error.
@@ -530,10 +533,24 @@ struct NativePeerRightPaneView: View {
                         canOpenAgentHandoff: false,
                         onAction: { handleReviewAction($0) },
                         shepherd: shepherdDrawerModel(gitTarget),
-                        servedActions: client.hosts?.servesProviderReviews(serverId: gitTarget.serverId) == true
-                            ? ReviewReadinessActionKind.peerServed.union([.inspectReviewEvidence])
-                            : ReviewReadinessActionKind.peerServed
+                        servedActions: servedReviewActions(gitTarget)
                     )
+                    .confirmationDialog(
+                        "Merge review request?",
+                        isPresented: Binding(get: { pendingMerge != nil }, set: { if !$0 { pendingMerge = nil } }),
+                        titleVisibility: .visible,
+                        presenting: pendingMerge
+                    ) { snapshot in
+                        Button("Merge", role: .destructive) { confirmMerge(snapshot) }
+                        Button("Cancel", role: .cancel) { pendingMerge = nil }
+                    } message: { snapshot in
+                        Text(RightPaneState.mergeConfirmationMessage(for: snapshot.reviewRequest))
+                    }
+                    .alert("Added to merge queue", isPresented: $mergeQueued) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text("Added to merge queue.")
+                    }
                 }
             }
         }
@@ -819,8 +836,51 @@ struct NativePeerRightPaneView: View {
             if let url = reviewLoop.snapshot?.reviewRequest?.url { NSWorkspace.shared.open(url) }
         case .inspectReviewEvidence:
             if let number = reviewLoop.snapshot?.reviewRequest?.number { startProviderReview(number, on: gitTarget) }
+        case .merge:
+            guard let snapshot = reviewLoop.snapshot, ReviewReadinessModel.canMergeReviewRequest(snapshot: snapshot) else { return }
+            pendingMerge = snapshot
+        case .rerunFailedChecks:
+            guard let hosts = client.hosts, reviewLoop.beginAction(kind) else { return }
+            gitError = nil
+            let key = gitTargetKey
+            Task { @MainActor in
+                defer { reviewLoop.endAction(kind) }
+                let result = await hosts.rerunFailedChecks(in: gitTarget.worktree, serverId: gitTarget.serverId)
+                guard gitTargetKey == key else { return }
+                if case .failure(let error) = result { gitError = error.message }
+                await readReviewStatus()
+            }
         default:
-            break // `peerServed` offers no other action.
+            break // `servedReviewActions` offers no other action.
+        }
+    }
+
+    /// What the review drawer offers for `target`: what every host serves, and what this one adds.
+    private func servedReviewActions(_ target: (serverId: String, worktree: PeerHostWorktree)) -> Set<ReviewReadinessActionKind> {
+        var actions = ReviewReadinessActionKind.peerServed
+        if client.hosts?.servesProviderReviews(serverId: target.serverId) == true { actions.insert(.inspectReviewEvidence) }
+        if client.hosts?.servesReviewActions(serverId: target.serverId) == true { actions.formUnion([.merge, .rerunFailedChecks]) }
+        return actions
+    }
+
+    /// Merges the confirmed request on the host, which reads it again first and refuses it if it moved.
+    private func confirmMerge(_ snapshot: ReviewLoopSnapshot) {
+        pendingMerge = nil
+        guard let gitTarget, let hosts = client.hosts, let request = snapshot.reviewRequest, let headSHA = request.headSHA,
+              reviewLoop.beginAction(.merge)
+        else { return }
+        gitError = nil
+        let key = gitTargetKey
+        Task { @MainActor in
+            defer { reviewLoop.endAction(.merge) }
+            let result = await hosts.mergeReviewRequest(
+                request.id, headSHA: headSHA, in: gitTarget.worktree, serverId: gitTarget.serverId)
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let queued): mergeQueued = queued
+            case .failure(let error): gitError = error.message
+            }
+            await readReviewStatus()
         }
     }
 

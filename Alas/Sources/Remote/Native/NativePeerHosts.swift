@@ -918,6 +918,33 @@ final class NativePeerHosts {
         ) { if case .providerReview(let review) = $0 { review } else { nil } }
     }
 
+    /// Whether `serverId` merges a branch's pull request and reruns its failed checks.
+    func servesReviewActions(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesReviewActionsV1)
+    }
+
+    /// Squash-merges `worktree`'s pull request `requestID` at `headSHA`, as the host's user: true
+    /// when it went into a merge queue instead.
+    func mergeReviewRequest(
+        _ requestID: String, headSHA: String, in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<Bool, NativePeerReviewGitClientError> {
+        let request = HostRequest.mergeReviewRequest(worktree: Self.ref(worktree), requestID: requestID, headSHA: headSHA)
+        // The host reads the request and its checks again before merging.
+        return await answer(request, served: servesReviewActions(serverId: serverId), serverId: serverId, timeout: .seconds(180)) {
+            if case .reviewRequestMerged(let queued) = $0 { queued } else { nil }
+        }
+    }
+
+    /// Reruns `worktree`'s branch's failed checks, as the host's user.
+    func rerunFailedChecks(in worktree: PeerHostWorktree, serverId: String) async -> Result<Void, NativePeerReviewGitClientError> {
+        await answer(
+            .rerunFailedChecks(worktree: Self.ref(worktree)), served: servesReviewActions(serverId: serverId),
+            serverId: serverId, timeout: .seconds(120)
+        ) {
+            if case .done = $0 { () } else { nil }
+        }
+    }
+
     /// Opens, or reuses, the host's review of `worktree`'s pull or merge request `number`.
     func openProviderReview(
         number: Int, in worktree: PeerHostWorktree, serverId: String

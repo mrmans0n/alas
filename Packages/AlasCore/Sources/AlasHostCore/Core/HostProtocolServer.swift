@@ -474,6 +474,16 @@ public final class HostProtocolConnection {
             let listed = try gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)
             return .reviewStatus(snapshot: host.reviews.status(of: listed.id))
+        case .mergeReviewRequest(let ref, let requestID, let headSHA):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewActionsV1)
+            caller.log("worktrees.mergeReviewRequest", "\(listed.id) \(requestID) at \(headSHA)")
+            let outcome = try await host.core.mergeReviewRequest(in: listed, requestID: requestID, headSHA: headSHA)
+            return .reviewRequestMerged(queued: outcome == .queued)
+        case .rerunFailedChecks(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesReviewActionsV1)
+            caller.log("worktrees.rerunFailedChecks", listed.id)
+            try await host.core.rerunFailedChecks(in: listed)
+            return .done
         case .ggStack(let ref, let refresh):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesGGStackV1)
             return .ggStack(read: await host.core.ggStackRead(of: listed, refresh: refresh))
