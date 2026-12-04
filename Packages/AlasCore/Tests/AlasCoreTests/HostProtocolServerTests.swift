@@ -2989,6 +2989,60 @@ struct HostProtocolServerTests {
         ) == blocker)
     }
 
+    /// A peer's Retry Create creates a failed worktree again from the base it failed with; a worktree
+    /// whose creation did not fail is refused.
+    @Test func aPeerRetriesAFailedWorktreeCreation() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, _) = try await fixture.mainWorktree()
+        let destination = repo.deletingLastPathComponent().appendingPathComponent("retry")
+
+        let first = try await fixture.request(
+            .createWorktree(projectID: fixture.projectID, base: "later", branch: "feature", destination: destination.path)
+        )
+        guard case .failure = first else {
+            Issue.record("expected the creation from a missing base to fail: \(first)")
+            return
+        }
+        _ = try await Process.git(["branch", "later"], cwd: repo)
+        // As a peer names it: by the path the host lists the failed row at.
+        let failed = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first { $0.branch == "feature" })
+        let ref = WorktreeRef(projectID: fixture.projectID, path: failed.path.path)
+
+        let retried = try await fixture.request(.retryCreateWorktree(worktree: ref))
+        guard case .worktree(let created) = retried else {
+            Issue.record("expected the retry to create the worktree: \(retried)")
+            return
+        }
+        #expect(created.branch == "feature")
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".git").path))
+        #expect(try await fixture.request(.retryCreateWorktree(worktree: ref))
+            == .failure(error: .invalidRequest(reason: "This worktree's creation did not fail.")))
+    }
+
+    /// A retry asks for what the local Retry Create does: no startup scripts, and the host's fetch policy,
+    /// from the fetched origin for a Machine checkout.
+    @Test(arguments: [(machine: false, fetches: false), (machine: true, fetches: true)])
+    func aRetriedCreationFollowsTheLocalRetrysPolicy(machine: Bool, fetches: Bool) throws {
+        let worktree = Worktree(id: "w", projectId: "p", name: "feature", branch: "feature",
+                                path: URL(fileURLWithPath: "/srv/feature"), status: .clean, lastActivity: .distantPast)
+        var project = ProjectConfig(id: "p", name: "repo", path: "/srv/repo", color: "blue", addedAt: .distantPast)
+        if machine {
+            project.host = "mini"
+            project.linkedProjectId = "local"
+        }
+        let failed = WorktreeOperationState.createFailed(
+            projectId: "p", message: "x", base: "main", ggWorktreeMode: .on, launchSurface: .none, issueAttachment: nil
+        )
+        let request = try #require(AlasCoreContext.retryCreateRequest(
+            for: worktree, state: failed, project: project, fetchesBaseFirst: fetches))
+        #expect(request.base == "main" && request.branch == "feature" && request.ggWorktreeMode == .on)
+        #expect(!request.runsStartupScripts)
+        #expect(request.fetchesBaseFirst == fetches)
+        #expect(request.createsFromFetchedOrigin == machine)
+        #expect(AlasCoreContext.retryCreateRequest(for: worktree, state: nil, project: project, fetchesBaseFirst: fetches) == nil)
+    }
+
     /// A peer's merge editor reads a conflicted file's sides, writes its result and stages it; a file
     /// no longer conflicted reads as nil and is not written again.
     @Test func aPeerResolvesAConflictInTheMergeEditor() async throws {

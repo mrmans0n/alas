@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Working-tree changes and expandable commits for a peer session, read-only
@@ -39,6 +40,10 @@ struct NativePeerChangesView: View {
         /// Copies the commit's full message, read from the host; nil leaves
         /// Copy Commit Message out of the menu.
         var onCopyMessage: ((RemoteCommit) -> Void)? = nil
+        /// The commit's GG-ID, from the host's gg stack; nil leaves Copy GG-ID out.
+        var ggID: ((RemoteCommit) -> String?)? = nil
+        /// The commit on its code host; nil leaves Open Commit on Remote out.
+        var remoteURL: ((_ commit: RemoteCommit, _ historical: Bool) -> URL?)? = nil
         /// Opens the host's review of the commit; nil leaves Review Commit… out of the menu.
         var onReviewCommit: ((RemoteCommit) -> Void)? = nil
     }
@@ -389,6 +394,13 @@ struct NativePeerChangesView: View {
             Button("Copy Commit SHA") { Clipboard.copy(sha) }
             if let onCopyMessage = git?.onCopyMessage {
                 Button("Copy Commit Message") { onCopyMessage(commit) }
+            }
+            // As `CommitRow`'s copy items and remote link.
+            if let ggID = git?.ggID?(commit) {
+                Button("Copy GG-ID") { Clipboard.copy(ggID) }
+            }
+            if let url = git?.remoteURL?(commit, historical) {
+                Button("Open Commit on Remote") { NSWorkspace.shared.open(url) }
             }
             if let git {
                 if let onCherryPick = git.onCherryPick {
