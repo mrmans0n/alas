@@ -4,7 +4,7 @@ name: Build
 # builds, tests, or reads: docs, agent skill/config directories, marketing art,
 # and the other workflows. `paths` is used instead of `paths-ignore` because
 # only `paths` supports re-including a subtree after excluding its parent
-# (`.alas/scripts/**` and `.alas/hooks/**` are exercised by shell harnesses).
+# (`.alas/scripts/**`, `.alas/hooks/**` and `.alas/vm/**` are exercised by shell harnesses).
 # Keep both event lists identical; scripts/tests/ci-workflow enforces that. No branch protection
 # requires these checks, so a skipped run leaves PRs mergeable.
 on:
@@ -29,6 +29,7 @@ on:
       - "!.alas/**"
       - ".alas/scripts/**"
       - ".alas/hooks/**"
+      - ".alas/vm/**"
   pull_request:
     paths:
       - "**"
@@ -47,6 +48,7 @@ on:
       - "!.alas/**"
       - ".alas/scripts/**"
       - ".alas/hooks/**"
+      - ".alas/vm/**"
 
 # Cancel superseded runs on the same ref (e.g. force-push to a PR branch).
 # Saves CI minutes and frees the macos-26 queue when iterating fast.
@@ -638,6 +640,10 @@ jobs:
       - name: Test worktree create hook
         if: ${{ !cancelled() }}
         run: bash scripts/tests/worktree-create/run.sh
+
+      - name: Test Linux VM playbook scripts
+        if: ${{ !cancelled() }}
+        run: bash scripts/tests/vm-playbook/run.sh
 
       - name: Test release project preparation
         if: ${{ !cancelled() }}
