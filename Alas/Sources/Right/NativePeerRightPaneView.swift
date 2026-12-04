@@ -600,7 +600,9 @@ struct NativePeerRightPaneView: View {
             onDropStash: { pendingStashDrop = PendingStashDrop(stash: $0) },
             servesOperations: servesOperations,
             editsFiles: client.hostFileTarget != nil,
+            // Not an SSH project's file: the host reads and writes its files on its own disk.
             onMerge: client.hosts?.servesMergeEditor(serverId: gitTarget.serverId) == true
+                && gitTarget.worktree.project.host == nil
                 ? { file in
                     client.openMergeConflict(NativePeerMergeConflictSelection(
                         serverId: gitTarget.serverId, worktree: gitTarget.worktree, path: file.path

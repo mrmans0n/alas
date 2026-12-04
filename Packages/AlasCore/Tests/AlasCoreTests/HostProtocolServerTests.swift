@@ -2898,6 +2898,12 @@ struct HostProtocolServerTests {
             Issue.record("expected a path outside the worktree refused")
             return
         }
+        // An SSH project's files are not on this disk: the editor would read nothing and stage markers.
+        var remote = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        remote.path = URL(fileURLWithPath: RemotePath.virtual(host: "mini", realPath: "/home/me/wt"))
+        await #expect(throws: HostError.invalidRequest(reason: AlasCoreContext.mergeEditorRemoteRefusal)) {
+            try await fixture.core.resolveConflict("song.txt", content: "x\n", in: remote)
+        }
     }
 
     /// A Mac opens a worktree's pull request review, reusing the open one,

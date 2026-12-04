@@ -5,8 +5,14 @@ import AlasPlatform
 /// The merge editor for a peer: a conflicted file read and resolved on the
 /// host, as the local editor reads and resolves it.
 extension AlasCoreContext {
+    nonisolated static let mergeEditorRemoteRefusal = "The host does not merge files of remote projects."
+
     /// `path`'s three sides and merged text; nil once it is no longer conflicted.
+    /// Only a worktree on this machine: the editor reads and writes its files here.
     func conflictedFile(_ path: String, in worktree: Worktree) async throws -> ConflictedFile? {
+        guard !worktree.path.isRemoteAlasPath else {
+            throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
+        }
         try await Self.refuseOutside([path], of: worktree.path)
         do {
             return try await GitService().conflictedFile(worktreePath: worktree.path, relativePath: path)

@@ -542,7 +542,8 @@ struct RootView: View {
                 codeFontSize: CGFloat(state.config.code.fontSize),
                 onOpenFile: { client.openDocumentTab(.file(path: merge.path)) },
                 onResolved: { client.reloadWorkspace() },
-                onClose: { client.closeMergeConflict() }
+                // A resolve that answers after another file opened must not close that one.
+                onClose: { if client.openedMergeConflict == merge { client.closeMergeConflict() } }
             )
             .id("\(merge.serverId)/\(merge.worktree.snapshot.worktree.id)/\(merge.path)")
         } else if let editor = client.openedCommitEditor, let hosts = client.hosts {
