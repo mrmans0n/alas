@@ -1547,6 +1547,43 @@ final class AppState {
         createPeerHostFile(at: path)
     }
 
+    /// Whether Rename File… applies to the open host file of a peer worktree.
+    var canRenamePeerHostFile: Bool {
+        guard let client = nativePeerSessions, let file = client.openedHostFile else { return false }
+        return client.hosts?.servesFileMove(serverId: file.serverId) == true
+    }
+
+    /// Rename File… for the open host file: it moves on the host, and its tab
+    /// follows it. Saved first, as the host moves what it has.
+    func renamePeerHostFile() {
+        guard canRenamePeerHostFile, let client = nativePeerSessions, let file = client.openedHostFile,
+              let hosts = client.hosts else { return }
+        guard !client.openedHostFileIsDirty else {
+            showFileActionError(title: "Rename File Failed", message: "Save \(file.path) before renaming it.")
+            return
+        }
+        guard let path = promptForRemoteRelativePath(
+            title: "Rename File",
+            message: "Enter a path relative to the host worktree.",
+            defaultValue: file.path,
+            confirmTitle: "Rename",
+            errorTitle: "Rename File Failed"
+        ), path != file.path else { return }
+        Task { @MainActor in
+            if let message = await hosts.moveFile(file.path, to: path, in: file.worktree, serverId: file.serverId) {
+                showFileActionError(title: "Rename File Failed", message: message)
+                return
+            }
+            client.closeLocalTab(.document(.file(path: file.path)))
+            client.reloadWorkspace()
+            // Another worktree selected meanwhile: opening `path` there would show a different file.
+            guard let current = client.hostFileTarget, current.serverId == file.serverId,
+                  current.worktree.snapshot.worktree.id == file.worktree.snapshot.worktree.id
+            else { return }
+            client.openDocumentTab(.file(path: path))
+        }
+    }
+
     /// Makes an empty file at `path` on the covering peer worktree's host, then opens it.
     func createPeerHostFile(at path: String) {
         guard let client = nativePeerSessions, let target = client.hostFileTarget, let hosts = client.hosts else { return }

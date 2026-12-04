@@ -1104,6 +1104,11 @@ final class NativePeerSessions {
         return file
     }
 
+    /// Whether the open host file has edits not saved to the host.
+    var openedHostFileIsDirty: Bool {
+        openedHostFile.flatMap { hostFileBuffers[$0]?.dirty } == true
+    }
+
     /// Why the open `.file` document, loaded as text on a host that edits files, stays read-only.
     var hostFileReadOnlyNote: String? {
         guard let file = hostFileDocument, case .loaded(.text(_, _)) = workspace.documentContent else { return nil }
