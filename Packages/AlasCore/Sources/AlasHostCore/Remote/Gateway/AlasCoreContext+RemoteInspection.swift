@@ -359,7 +359,8 @@ extension AlasCoreContext {
                 commitsTruncated: commits.commits.count > 100,
                 workingTreeTruncated: cappedWorkingTree.truncated,
                 // A failed read leaves the list without an operation rather than failing it.
-                operation: try? await git.mergeState(worktreePath: worktree.path))
+                operation: try? await git.mergeState(worktreePath: worktree.path),
+                headSHA: try? await git.revParseHEAD(worktreePath: worktree.path))
         } catch {
             return .failure(reason: .gitFailed, message: error.localizedDescription)
         }

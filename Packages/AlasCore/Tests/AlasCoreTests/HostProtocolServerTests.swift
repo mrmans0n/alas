@@ -626,7 +626,7 @@ struct HostProtocolServerTests {
         _ = try await Process.git(["add", "later.txt"], cwd: repo)
         _ = try await Process.git(["commit", "-q", "-m", "Add later"], cwd: repo)
 
-        guard case .worktreeRead(.changeList(_, let ref1, _, let files, _, _, let commits, _, _, _, _)) =
+        guard case .worktreeRead(.changeList(_, let ref1, _, let files, _, _, let commits, _, _, _, _, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil, base: "picked")))
         else {
             Issue.record("expected a change list")
@@ -656,18 +656,22 @@ struct HostProtocolServerTests {
             #expect(result.exitCode == 0, "\(result.stderr)")
         }
 
-        guard case .commits(let firstPage) = try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2)) else {
+        guard case .commits(let firstPage, nil) = try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2)) else {
             Issue.record("expected a page of commits")
             return
         }
         #expect(firstPage.map(\.rawSubject) == ["Second", "First"])
-        guard case .commits(let nextPage) = try await fixture.request(
+        guard case .commits(let nextPage, _) = try await fixture.request(
             .olderCommits(worktree: ref, before: firstPage[0].sha, count: 1))
         else {
             Issue.record("expected the next page")
             return
         }
         #expect(nextPage.map(\.rawSubject) == ["First"])
+        // Asked about a ref, it counts the page's commits still ahead of it.
+        let base = try await Process.git(["rev-parse", "HEAD~2"], cwd: repo).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        #expect(try await fixture.request(.olderCommits(worktree: ref, before: "HEAD", count: 2, comparisonRef: base))
+            == .commits(commits: firstPage, aheadCount: 1))
         guard case .failure(.invalidRequest) = try await fixture.request(
             .olderCommits(worktree: ref, before: "--output=/tmp/x", count: 1))
         else {
@@ -1323,7 +1327,7 @@ struct HostProtocolServerTests {
             #expect(try await Process.git(["rev-parse", "HEAD"], cwd: repo).stdout == ours)
         }
         #expect(!FileManager.default.fileExists(atPath: repo.appendingPathComponent(".git/rebase-merge").path))
-        guard case .worktreeRead(.changeList(_, _, _, _, _, _, _, _, _, _, let operation)) =
+        guard case .worktreeRead(.changeList(_, _, _, _, _, _, _, _, _, _, let operation, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
         else {
             Issue.record("expected the changes")
@@ -1354,7 +1358,7 @@ struct HostProtocolServerTests {
             try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: change))
         }
         func changes() async throws -> (MergeOperation?, [RemoteChangedFile]) {
-            guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, let operation)) =
+            guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, let operation, _)) =
                 try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
             else { throw HostError.failed(message: "expected the changes") }
             return (operation, files + staged + unstaged)
@@ -1973,7 +1977,7 @@ struct HostProtocolServerTests {
             return
         }
         #expect(after.map(HostStashRef.init) == [stash])
-        guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, _)) =
+        guard case .worktreeRead(.changeList(_, _, _, let files, let staged, let unstaged, _, _, _, _, _, _)) =
             try await fixture.request(.readWorktree(worktree: ref, read: .changes(comparisonMode: nil)))
         else {
             Issue.record("expected the changes")

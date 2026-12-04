@@ -257,7 +257,10 @@ struct NativePeerChangesView: View {
 
     @ViewBuilder
     private func commitSection(_ commits: [RemoteCommit], truncated: Bool) -> some View {
-        let older = olderCommits?.commits ?? []
+        let paged = olderCommits?.commits ?? []
+        // Paged commits still ahead, past a list cut short, stay with the branch's own.
+        let pagedAhead = paged.prefix(olderCommits?.aheadCount ?? 0)
+        let older = paged.dropFirst(pagedAhead.count)
         if !commits.isEmpty || !older.isEmpty || commitsAccessory != nil || olderCommits != nil {
             let title = "Commits"
             let expanded = !collapsedSections.contains(title)
@@ -265,22 +268,23 @@ struct NativePeerChangesView: View {
             SectionHeader(
                 role: .commits,
                 title: title,
-                count: commits.count + older.count == 0 ? nil : commits.count + older.count,
+                count: commits.count + paged.count == 0 ? nil : commits.count + paged.count,
                 expanded: expanded,
                 onToggle: { toggle(title) }
             ) { commitsAccessory }
             if expanded {
-                ForEach(commits, id: \.revision) { commit in
+                ForEach(commits + pagedAhead, id: \.revision) { commit in
                     commitRow(commit, historical: false)
                 }
-                if truncated {
+                // "Load older" reaches the rest when the host pages them.
+                if truncated, olderCommits == nil {
                     NativePeerRailMessage(text: "Showing the latest \(commits.count) commits.")
                 }
                 // As locally: the comparison branch marks where the branch's own commits end.
                 if !older.isEmpty, let ref = comparisonRef {
                     CommitHistoryDividerRow(label: ref)
                 }
-                ForEach(older, id: \.revision) { commit in
+                ForEach(Array(older), id: \.revision) { commit in
                     commitRow(commit, historical: comparisonRef != nil)
                 }
                 if let olderCommits {

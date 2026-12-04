@@ -234,7 +234,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Up to `count` commits before `before` (a commit SHA, or `HEAD` for
     /// the branch's own), following first parents, as the Commits section's
     /// "Load older" pages them; answered as `.commits` (`host.worktrees.history.v1`).
-    case olderCommits(worktree: WorktreeRef, before: String, count: Int)
+    /// With `comparisonRef`, the change list's commits were cut short, and the
+    /// answer says how many of the page are still ahead of it.
+    case olderCommits(worktree: WorktreeRef, before: String, count: Int, comparisonRef: String? = nil)
     /// The worktree's checkpoints, newest first (`host.worktrees.checkpoints.v1`).
     case listCheckpoints(worktree: WorktreeRef)
     /// One of them, as listed (`host.worktrees.checkpoints.v1`).
@@ -888,7 +890,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     /// caps, and why the search stopped short, if it did.
     case contentMatches(matches: [HostContentMatch], failure: HostContentSearchFailure?)
     /// A page of commits, newest first; see `HostRequest.olderCommits`.
-    case commits(commits: [CommitInfo])
+    /// `aheadCount` of them, first, are still ahead of the comparison ref asked about.
+    case commits(commits: [CommitInfo], aheadCount: Int? = nil)
     /// The answer to an `editCommit` change.
     case commitEdited(result: CommitEditResult)
     /// The answer to `listCheckpoints`. `interruptedRestore` is nil from a

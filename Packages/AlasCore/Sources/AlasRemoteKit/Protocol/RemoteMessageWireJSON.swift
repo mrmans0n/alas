@@ -968,7 +968,7 @@ public enum RemoteChangeListResult: Equatable, Sendable {
         comparisonRef: String?, metricsAvailable: Bool,
         files: [RemoteChangedFile], staged: [RemoteChangedFile], unstaged: [RemoteChangedFile],
         commits: [RemoteCommit], truncated: Bool, commitsTruncated: Bool = false, workingTreeTruncated: Bool? = nil,
-        operation: MergeOperation? = nil)
+        operation: MergeOperation? = nil, headSHA: String? = nil)
     case failure(reason: RemoteFileAccessReason, message: String?)
 }
 

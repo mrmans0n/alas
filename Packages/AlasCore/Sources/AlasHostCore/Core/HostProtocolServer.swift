@@ -565,15 +565,21 @@ public final class HostProtocolConnection {
             let result = await search.value
             if contentSearch == search { contentSearch = nil }
             return result
-        case .olderCommits(let ref, let before, let count):
+        case .olderCommits(let ref, let before, let count, let comparisonRef):
             let worktree = try servedWorktree(ref, capability: HostProtocolCapability.worktreesHistoryV1)
             // Named by SHA, or HEAD: nothing a ref name could read as an option.
             guard before == "HEAD" || RemoteWorktreeFileAccess.isCommitSHA(before) else {
                 throw HostError.invalidRequest(reason: "Not a commit: \(before)")
             }
-            return .commits(commits: try await GitService().commitsOlder(
+            if let comparisonRef, comparisonRef.hasPrefix("-") || comparisonRef.isEmpty {
+                throw HostError.invalidRequest(reason: "Not a ref: \(comparisonRef)")
+            }
+            let commits = try await GitService().commitsOlder(
                 worktreePath: worktree.path, beforeSha: before, count: min(max(count, 1), Self.maxOlderCommits)
-            ))
+            )
+            guard let comparisonRef else { return .commits(commits: commits) }
+            let ahead = try await Self.commitsAhead(of: comparisonRef, in: worktree.path)
+            return .commits(commits: commits, aheadCount: commits.prefix { ahead.contains($0.sha) }.count)
         case .listCheckpoints(let ref):
             return try await host.core.checkpointCatalog(in: try checkpointWorktree(ref))
         case .checkpointManifest(let ref, let id):
@@ -652,6 +658,13 @@ public final class HostProtocolConnection {
 
     /// The most commits one `olderCommits` page holds.
     static let maxOlderCommits = 100
+
+    /// The first-parent commits of HEAD that `comparisonRef` does not have, as the change list counts them.
+    static func commitsAhead(of comparisonRef: String, in path: URL) async throws -> Set<String> {
+        let result = try await Process.git(["rev-list", "--first-parent", "\(comparisonRef)..HEAD"], cwd: path)
+        guard result.exitCode == 0 else { throw HostError.failed(message: "Could not compare with \(comparisonRef).") }
+        return Set(result.stdout.split(whereSeparator: \.isNewline).map(String.init))
+    }
     static let delegationOnlyRefusal = "This pairing only allows delegated work. Pair again from the app for more."
 
     /// What a delegation-only client may ask: enough to subscribe for

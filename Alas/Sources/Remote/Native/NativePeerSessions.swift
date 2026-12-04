@@ -1006,11 +1006,12 @@ final class NativePeerSessions {
 
     static let olderCommitsPageSize = 20
 
-    /// Where "Load older" pages from: the last commit ahead, or HEAD with none. Nil before the changes
-    /// are read, and for a commit without a full SHA, from an older host.
+    /// Where "Load older" pages from: the oldest commit ahead, or with none the commit checked out, so
+    /// a pull or reset there starts the pages over. Nil before the changes are read, and without a
+    /// full SHA, from an older host.
     private var olderCommitsAnchor: String? {
         guard case .loaded(let changes) = workspace.changes else { return nil }
-        guard let last = changes.commits.last else { return "HEAD" }
+        guard let last = changes.commits.last else { return changes.headSHA }
         return last.sha
     }
 
@@ -1029,6 +1030,7 @@ final class NativePeerSessions {
         let pages = currentOlderCommitPages
         return NativePeerOlderCommits(
             commits: pages?.commits ?? [],
+            aheadCount: pages?.aheadCount ?? 0,
             canLoadMore: pages?.exhausted != true,
             isLoading: olderCommitsLoad?.epoch == workspaceEpoch,
             load: { [weak self] in self?.loadOlderCommits() }
@@ -1045,10 +1047,18 @@ final class NativePeerSessions {
         let epoch = workspaceEpoch
         let base = comparisonBase
         let load = (epoch: epoch, cursor: cursor)
+        // A list cut short leaves commits ahead to page in; the host says which are, while pages
+        // have only found such commits so far.
+        var aheadRef: String?
+        if case .loaded(let changes) = workspace.changes, changes.commitsTruncated,
+           loaded.map({ $0.aheadCount == $0.commits.count }) ?? true {
+            aheadRef = changes.comparisonRef
+        }
         olderCommitsLoad = load
         Task { [weak self] in
             let page = await hosts.olderCommits(
-                before: cursor, count: Self.olderCommitsPageSize, in: target.worktree, serverId: target.serverId)
+                before: cursor, count: Self.olderCommitsPageSize, comparisonRef: aheadRef,
+                in: target.worktree, serverId: target.serverId)
             guard let self else { return }
             if olderCommitsLoad?.epoch == load.epoch, olderCommitsLoad?.cursor == load.cursor { olderCommitsLoad = nil }
             // Shown commits moved on since it was asked for: the page no longer follows them.
@@ -1056,9 +1066,12 @@ final class NativePeerSessions {
             guard let page, workspaceEpoch == epoch, comparisonBase == base, olderCommitsAnchor == anchor,
                   (current?.commits.last?.sha ?? anchor) == cursor
             else { return }
+            let previous = current?.commits ?? []
+            let allAhead = (current?.aheadCount ?? 0) == previous.count
             olderCommitPages = OlderCommitPages(
-                commits: (current?.commits ?? []) + page.map(RemoteCommit.init),
-                exhausted: page.count < Self.olderCommitsPageSize,
+                commits: previous + page.commits.map(RemoteCommit.init),
+                aheadCount: (current?.aheadCount ?? 0) + (allAhead ? page.aheadCount : 0),
+                exhausted: page.commits.count < Self.olderCommitsPageSize,
                 anchor: anchor, epoch: epoch, base: base)
         }
     }
@@ -3125,6 +3138,8 @@ struct NativePeerWebPreview {
 /// The Commits section's "Load older": the commits it paged in below the branch's own.
 struct NativePeerOlderCommits {
     var commits: [RemoteCommit]
+    /// The first `aheadCount` of `commits` are still the branch's own, past a list cut short.
+    var aheadCount: Int
     var canLoadMore: Bool
     var isLoading: Bool
     var load: () -> Void
@@ -3133,6 +3148,7 @@ struct NativePeerOlderCommits {
 /// Older commits a peer paged in after `anchor`, for the worktree, base and workspace they were read for.
 private struct OlderCommitPages {
     var commits: [RemoteCommit]
+    var aheadCount: Int
     var exhausted: Bool
     var anchor: String
     var epoch: Int
