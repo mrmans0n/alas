@@ -861,17 +861,20 @@ private struct ShepherdPopover: View {
     private func footer(record: ShepherdRecord) -> some View {
         let label = record.id.providerKind.reviewRequestLabel
         return HStack(spacing: scale.space[2]) {
-            Button("Open in Changes") {
-                onClose()
-                Task {
-                    let revealed = await state.rightPaneStore.revealAttentionTarget(
-                        .reviewRequest(number: record.id.requestNumber),
-                        for: worktree
-                    )
-                    if !revealed { state.config.rightPaneVisible = true }
+            // The Changes pane shows the checked-out branch's request only.
+            if state.reviewShepherd.isRequest(record, onCheckedOut: worktree.branch) {
+                Button("Open in Changes") {
+                    onClose()
+                    Task {
+                        let revealed = await state.rightPaneStore.revealAttentionTarget(
+                            .reviewRequest(number: record.id.requestNumber),
+                            for: worktree
+                        )
+                        if !revealed { state.config.rightPaneVisible = true }
+                    }
                 }
+                .help("Show this \(label) in the Changes review drawer")
             }
-            .help("Show this \(label) in the Changes review drawer")
             if record.phase.isResumable {
                 Button("Resume") {
                     state.reviewShepherd.resume(record.id)
