@@ -2908,6 +2908,37 @@ struct HostProtocolServerTests {
             == .failure(error: .failed(message: "Authentication is required for github.com.")))
     }
 
+    /// A Mac's Review Commit… opens one review of the commit, named by its
+    /// subject, and reuses it; a ref or an unknown commit opens none.
+    @Test func aMacOpensACommitsReviewOnce() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        let head = try await GitService().revParseHEAD(worktreePath: repo)
+
+        var sessionIDs: Set<String> = []
+        for _ in 0..<2 {
+            guard case .review(let review) = try await fixture.request(
+                .openCommitReview(worktree: ref, sha: head, subject: " Add a ")
+            ) else {
+                Issue.record("expected the review")
+                return
+            }
+            sessionIDs.insert(review.summary.sessionID)
+            #expect(review.summary.record.target.payload == .commit(sha: head))
+            #expect(review.summary.record.target.title == "Review Add a")
+        }
+        #expect(sessionIDs.count == 1)
+        #expect(try fixture.core.reviewSessions.list(worktreeID: worktree.id).count == 1)
+
+        #expect(try await fixture.request(.openCommitReview(worktree: ref, sha: "HEAD", subject: ""))
+            == .failure(error: .invalidRequest(reason: "The commit must be a commit SHA.")))
+        let unknown = String(repeating: "0", count: 40)
+        #expect(try await fixture.request(.openCommitReview(worktree: ref, sha: unknown, subject: ""))
+            == .failure(error: .notFound(what: "commit \(unknown)")))
+    }
+
     /// A Mac acts only on the threads of the review's own pull request, and
     /// the host tells subscribers the reviews changed.
     @Test func threadActionsActOnlyOnTheirPullRequestsThreads() async throws {

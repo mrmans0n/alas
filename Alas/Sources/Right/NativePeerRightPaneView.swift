@@ -620,6 +620,9 @@ struct NativePeerRightPaneView: View {
                 : nil,
             onCopyMessage: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
                 ? { copyCommitMessage($0, on: gitTarget) }
+                : nil,
+            onReviewCommit: client.hosts?.servesCommitReviews(serverId: gitTarget.serverId) == true
+                ? { startCommitReview($0, on: gitTarget) }
                 : nil
         )
     }
@@ -822,6 +825,26 @@ struct NativePeerRightPaneView: View {
             if let number = reviewLoop.snapshot?.reviewRequest?.number { startProviderReview(number, on: gitTarget) }
         default:
             break // `peerServed` offers no other action.
+        }
+    }
+
+    /// Opens or reuses the host's review of `commit` and shows it; an error lands in `gitError`.
+    private func startCommitReview(_ commit: RemoteCommit, on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let sha = commit.sha, let hosts = client.hosts else { return }
+        gitError = nil
+        let key = gitTargetKey
+        Task { @MainActor in
+            let result = await hosts.openCommitReview(sha, subject: commit.subject, in: target.worktree, serverId: target.serverId)
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let review):
+                client.openReviewTab(
+                    review.summary.sessionID, title: review.summary.record.target.title,
+                    serverId: target.serverId, worktree: target.worktree
+                )
+            case .failure(let error):
+                gitError = error.message
+            }
         }
     }
 

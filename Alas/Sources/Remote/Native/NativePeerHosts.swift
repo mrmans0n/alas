@@ -937,6 +937,21 @@ final class NativePeerHosts {
         ) { if case .providerReview(let review) = $0 { review } else { nil } }
     }
 
+    /// Whether `serverId` opens its worktrees' commits as reviews.
+    func servesCommitReviews(serverId: String) -> Bool {
+        servesReviews(serverId: serverId) && supports(serverId, HostProtocolCapability.reviewsCommitV1)
+    }
+
+    /// Opens, or reuses, the host's review of commit `sha`, titled by its `subject`.
+    func openCommitReview(
+        _ sha: String, subject: String, in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<HostReview, NativePeerReviewGitClientError> {
+        await answer(
+            .openCommitReview(worktree: Self.ref(worktree), sha: sha, subject: subject),
+            served: servesCommitReviews(serverId: serverId), serverId: serverId
+        ) { if case .review(let review) = $0 { review } else { nil } }
+    }
+
     /// Opens, or reuses, the host's review of `worktree`'s pull or merge request `number`.
     func openProviderReview(
         number: Int, in worktree: PeerHostWorktree, serverId: String
