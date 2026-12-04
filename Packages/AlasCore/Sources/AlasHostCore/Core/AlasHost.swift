@@ -178,6 +178,9 @@ public struct ProjectSnapshot: Codable, Equatable, Identifiable, Sendable {
     /// Whether its worktrees are gg stacks; nil from a host before
     /// `host.projects.ggMode.v1`.
     public var ggMode: GGProjectMode?
+    /// Its worktrees that do not follow `ggMode`, by worktree id; nil from a
+    /// host before `host.worktrees.ggMode.v1`.
+    public var ggWorktreeModes: [String: GGWorktreeMode]?
     /// The local Project this one is listed under; nil from a host before
     /// linked Projects, and for a Project of its own.
     public var linkedProjectId: String?
@@ -190,6 +193,7 @@ public struct ProjectSnapshot: Codable, Equatable, Identifiable, Sendable {
         kind = project.kind
         addedAt = project.addedAt
         ggMode = project.ggMode
+        ggWorktreeModes = project.ggWorktreeModes.filter { $0.value != .inherit }
         linkedProjectId = project.linkedProjectId
     }
 }
@@ -275,6 +279,12 @@ public struct ProjectsAPI {
     public func setGGMode(projectID: String, mode: GGProjectMode, caller: HostCaller) throws {
         caller.log("projects.setGGMode", "\(projectID) \(mode.rawValue)")
         try core.setProjectGGMode(id: projectID, mode: mode)
+    }
+
+    /// Sets whether `worktree` is a gg stack, or follows its project.
+    public func setGGMode(of worktree: Worktree, mode: GGWorktreeMode, caller: HostCaller) throws {
+        caller.log("worktrees.setGGMode", "\(worktree.id) \(mode.rawValue)")
+        try core.setWorktreeGGMode(of: worktree, mode: mode)
     }
 }
 

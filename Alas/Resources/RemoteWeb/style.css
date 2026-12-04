@@ -494,6 +494,8 @@ button.create-row.is-selected { background: color-mix(in oklab, var(--accent) 15
 .change-row:active, .file-row:active { background: var(--fill); }
 .changes-section-title { margin: 14px 4px 4px; color: var(--fg-faint); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
 .changes-section-title:first-child { margin-top: 4px; }
+.section-icon, .section-count, .section-stats { display: none; }
+@media (min-width: 900px) { .section-icon, .section-count { display: inline-flex; } .section-stats { display: inline-flex; } }
 .change-directory { padding: 8px 6px 4px; color: var(--fg-faint); font-size: 12px; font-family: var(--font-mono); letter-spacing: -0.02em; }
 .change-row-nested { padding-left: 18px; }
 /* Stage, Unstage and Discard: on hover where there is one, always on touch. */
@@ -698,6 +700,21 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
     --bg: oklch(0.245 0.018 220); --bg-2: oklch(0.22 0.018 220); --bg-3: oklch(0.305 0.022 220); --bg-4: oklch(0.345 0.024 220);
     --bg-bar: oklch(0.22 0.018 220 / 0.94); --term-bg: #172326; }
   .changes-section-title { margin: 12px 4px 2px; font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--fg-muted); }
+  /* The Mac's right pane: the git actions in a Prepare card, Commit leading with what it would take,
+     and each section's header a rounded band with its icon, count and line totals. */
+  #git-bar { margin: 4px 0 8px; padding: 10px; gap: 9px; border-radius: 10px; background: var(--fill); }
+  #prepare-title { margin: 0; color: var(--fg); font-size: 13px; font-weight: 600; }
+  #git-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #git-actions > :not(.review-btn) { grid-column: 1 / -1; }
+  #git-actions > .review-btn { padding: 7px 10px; border: 0.75px solid var(--line); border-radius: 7px; background: var(--fill); font-size: 12px; font-weight: 600; text-align: left; }
+  #git-actions > .review-btn.is-primary { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-color: transparent; background: var(--accent); font-size: 13px; }
+  .btn-sub { font-family: var(--font-mono); font-size: 11px; font-weight: 400; opacity: 0.72; }
+  .changes-section-title.is-band { margin: 8px 0 2px; padding: 6px 8px; gap: 6px; border-radius: 6px; background: var(--fill); color: var(--fg); font-size: 13px; }
+  .changes-section-title.is-band:first-child { margin-top: 4px; }
+  .section-icon { display: inline-flex; color: var(--fg-faint); }
+  .section-icon svg { width: 12px; height: 12px; }
+  .section-count { padding: 0 6px; border-radius: 999px; background: var(--fill-strong); color: var(--fg-muted); font-size: 11px; font-weight: 600; }
+  .section-stats + .change-actions.is-section { margin-left: 0; }
   /* An always-visible bar, so a clipped long line reads as scrollable. */
   .md pre::-webkit-scrollbar { height: 8px; }
   .md pre::-webkit-scrollbar-thumb { background: oklch(1 0 0 / 0.16); border-radius: 4px; }
@@ -815,6 +832,11 @@ button.commit-row { width: 100%; border: none; border-bottom: 0.5px solid var(--
   #prompt { order: -1; flex: 1 0 100%; margin: 4px 6px 2px; font-size: 14px; }
   #attach, #config, #usage { height: 30px; }
   #usage, #usage.hidden + #config { margin-left: auto; }
+  #composer-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+  .composer-chip { max-width: 160px; height: 24px; padding: 0 20px 0 8px; border: 0.75px solid var(--line); border-radius: 7px; appearance: none;
+    background: var(--fill) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23999' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 6.5l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 4px center / 12px;
+    color: var(--fg-muted); font: inherit; font-size: 12px; text-overflow: ellipsis; cursor: pointer; }
+  .composer-chip:hover { color: var(--fg); background-color: var(--fill-strong); }
   .action-btn { width: 30px; height: 30px; border-radius: 8px; }
   #send svg { width: 15px; height: 15px; }
   #takeover { padding: 5px 14px; font-size: 12px; }

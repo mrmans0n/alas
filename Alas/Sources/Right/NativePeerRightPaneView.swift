@@ -33,6 +33,8 @@ struct NativePeerRightPaneView: View {
     @State private var gitError: String?
     @State private var pendingDiscard: PendingDiscard?
     @State private var commitTarget: (serverId: String, worktree: PeerHostWorktree)?
+    /// The worktree the Create PR editor is open for.
+    @State private var reviewDraftTarget: (serverId: String, worktree: PeerHostWorktree)?
     @State private var pullInFlight = false
     /// The git target's draft reviews, as the host lists them.
     @State private var reviews: [HostReviewSummary] = []
@@ -281,9 +283,17 @@ struct NativePeerRightPaneView: View {
         )
     }
 
-    /// The commit and stash sheets.
+    /// The commit, Create PR and stash sheets.
     private func prompts(_ content: some View) -> some View {
         content
+        .sheet(isPresented: Binding(
+            get: { reviewDraftTarget != nil },
+            set: { if !$0 { reviewDraftTarget = nil } }
+        )) {
+            if let reviewDraftTarget, let hosts = client.hosts, let kind = reviewLoop.snapshot?.remote?.kind {
+                reviewRequestSheet(reviewDraftTarget, kind: kind, hosts: hosts)
+            }
+        }
         .sheet(isPresented: Binding(
             get: { commitTarget != nil },
             set: { if !$0 { commitTarget = nil } }
@@ -531,9 +541,7 @@ struct NativePeerRightPaneView: View {
                         canOpenAgentHandoff: false,
                         onAction: { handleReviewAction($0) },
                         shepherd: shepherdDrawerModel(gitTarget),
-                        servedActions: client.hosts?.servesProviderReviews(serverId: gitTarget.serverId) == true
-                            ? ReviewReadinessActionKind.peerServed.union([.inspectReviewEvidence])
-                            : ReviewReadinessActionKind.peerServed
+                        servedActions: servedReviewActions(gitTarget.serverId)
                     )
                 }
             }
@@ -832,6 +840,9 @@ struct NativePeerRightPaneView: View {
             if let url = reviewLoop.snapshot?.reviewRequest?.url { NSWorkspace.shared.open(url) }
         case .inspectReviewEvidence:
             if let number = reviewLoop.snapshot?.reviewRequest?.number { startProviderReview(number, on: gitTarget) }
+        case .createReviewRequest:
+            guard reviewLoop.snapshot?.remote != nil else { return }
+            reviewDraftTarget = gitTarget
         default:
             break // `peerServed` offers no other action.
         }
@@ -1093,6 +1104,39 @@ struct NativePeerRightPaneView: View {
         // A manual refresh is unstructured: a late reply must not land on another worktree.
         guard !Task.isCancelled, gitTargetKey == key else { return }
         reviewLoop.showHostSnapshot(status)
+    }
+
+    /// What the review drawer offers for a worktree on `serverId`: what its host serves.
+    private func servedReviewActions(_ serverId: String) -> Set<ReviewReadinessActionKind> {
+        var served = ReviewReadinessActionKind.peerServed
+        if client.hosts?.servesProviderReviews(serverId: serverId) == true { served.insert(.inspectReviewEvidence) }
+        if client.hosts?.servesReviewCreation(serverId: serverId) == true { served.insert(.createReviewRequest) }
+        return served
+    }
+
+    private func reviewRequestSheet(
+        _ target: (serverId: String, worktree: PeerHostWorktree), kind: CodeHostKind, hosts: NativePeerHosts
+    ) -> some View {
+        let worktree = target.worktree.snapshot.worktree
+        return NativePeerReviewRequestSheet(
+            kind: kind,
+            subtitle: "\(worktree.branch) on \(client.selectedWorktreePeer?.name ?? "the host")",
+            load: { await hosts.reviewRequestDraft(in: target.worktree, serverId: target.serverId) },
+            blocker: { title, body in
+                ReviewRequestDraft.validationMessage(for: .init(title: title, body: body, snapshot: reviewLoop.snapshot))
+            },
+            create: { title, body, isDraft, draft in
+                guard let headSHA = draft.headSHA else { return "Review state is still loading." }
+                let result = await hosts.createReviewRequest(
+                    title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: draft.baseBranch,
+                    in: target.worktree, serverId: target.serverId
+                )
+                await readReviewStatus()
+                if case .failure(let error) = result { return error.message }
+                return nil
+            },
+            onDismiss: { reviewDraftTarget = nil }
+        )
     }
 
     private func commitSheet(

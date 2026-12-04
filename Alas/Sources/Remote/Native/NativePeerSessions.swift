@@ -523,6 +523,23 @@ final class NativePeerSessions {
         }
     }
 
+    /// Each peer's git metrics of its worktrees, by worktree id, as its
+    /// worktree list last carried them: an idle row's diff stats and commits.
+    @ObservationIgnored private var worktreeMetrics: [String: [String: RemoteWorktreeOption]] = [:]
+
+    /// Reads `serverId`'s worktree list again for its idle rows' metrics.
+    /// A peer that does not answer keeps the metrics it sent before.
+    func readWorktreeMetrics(serverId: String) {
+        guard let downstream else { return }
+        _ = federation.request(.listWorktrees, toPeer: serverId, from: downstream) { [weak self] reply in
+            guard let self, case .worktreeList(let options) = reply else { return }
+            let metrics = Dictionary(options.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            guard worktreeMetrics[serverId] != metrics else { return }
+            worktreeMetrics[serverId] = metrics
+            rebuildSnapshot()
+        }
+    }
+
     /// Only the sidebar model: console lists change nothing a selected
     /// session depends on, so the rest of `refresh()` is not needed.
     private func rebuildSnapshot() {
@@ -530,7 +547,7 @@ final class NativePeerSessions {
         snapshot = .build(
             peers: peers(), rows: federation.peerSessionSummaries,
             consoles: consoles?.consoles ?? [:], projects: federation.peerProjects,
-            hostWorktrees: hosts?.worktrees ?? [:]
+            hostWorktrees: hosts?.worktrees ?? [:], worktreeMetrics: worktreeMetrics
         )
         let openSessionIds = Set(snapshot.groups.flatMap(\.sessions).filter(\.isActive).map(\.id))
         closingSessionIds.formIntersection(openSessionIds)

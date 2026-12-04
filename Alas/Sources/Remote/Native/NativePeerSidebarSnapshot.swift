@@ -76,6 +76,9 @@ struct NativePeerGroup: Identifiable, Equatable {
     /// The host's visible worktrees, or nil for a peer without the host
     /// channel, whose worktrees are only those its rows name.
     var hostWorktrees: [PeerHostWorktree]?
+    /// The host's git metrics of its worktrees, by worktree id, for rows no
+    /// session or console summarizes.
+    var worktreeMetrics: [String: RemoteWorktreeOption] = [:]
     let attentionCount: Int
 
     var id: String { serverId }
@@ -83,7 +86,8 @@ struct NativePeerGroup: Identifiable, Equatable {
     /// All peer projects, with sessions and consoles folded into worktrees.
     func repos(ordering: AppConfig.WorktreeSortMode) -> [NativePeerRepoGroup] {
         NativePeerRepoGroup.build(
-            sessions: sessions, consoles: consoles, projects: projects, hostWorktrees: hostWorktrees, ordering: ordering
+            sessions: sessions, consoles: consoles, projects: projects, hostWorktrees: hostWorktrees,
+            worktreeMetrics: worktreeMetrics, ordering: ordering
         )
     }
 }
@@ -171,6 +175,7 @@ struct NativePeerRepoGroup: Identifiable, Equatable {
         consoles: [PeerConsoleSummary] = [],
         projects: [RemoteProjectOption] = [],
         hostWorktrees: [PeerHostWorktree]? = nil,
+        worktreeMetrics: [String: RemoteWorktreeOption] = [:],
         ordering: AppConfig.WorktreeSortMode = .lastUpdateDesc
     ) -> [NativePeerRepoGroup] {
         var repoOrder: [String] = []
@@ -236,7 +241,8 @@ struct NativePeerRepoGroup: Identifiable, Equatable {
                             id: key,
                             sessions: sessionBuckets[key] ?? [],
                             consoles: consoleBuckets[key] ?? [],
-                            host: hostBuckets[key]
+                            host: hostBuckets[key],
+                            metrics: hostBuckets[key].flatMap { worktreeMetrics[$0.snapshot.worktree.id] }
                         )
                     },
                     ordering: ordering
@@ -451,6 +457,8 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
     var consoles: [PeerConsoleSummary] = []
     /// The host's own record of the worktree, for a peer serving the host channel.
     var host: PeerHostWorktree?
+    /// The host's git metrics of `host`, read with its worktree list.
+    var metrics: RemoteWorktreeOption?
 
     static let running = WorktreeRowView.StatusPresentation(note: "running", colorToken: "add", pulses: true)
     static let waitingStatuses: Set<String> = ["awaitingPermission", "awaitingInput"]
@@ -469,15 +477,32 @@ struct NativePeerWorktreeGroup: Identifiable, Equatable {
         return "console:\(console.consoleId)"
     }
 
-    /// Sessions' summaries come first: only they carry git metrics. An idle
-    /// host worktree gets one built from the host's record.
+    /// Sessions' summaries come first. An idle host worktree gets one built
+    /// from the host's record, with the metrics its worktree list carries.
     var worktree: RemoteWorktreeSummary? {
         sessions.lazy.compactMap(\.worktree).first ?? consoles.lazy.compactMap(\.worktree).first ?? host.map {
-            RemoteWorktreeSummaryBuilder.make(
-                projectName: $0.project.name, worktree: $0.snapshot.worktree, isMain: $0.isMain,
-                isFolder: $0.project.kind == .folder, metrics: .unavailable
-            )
+            Self.summary(of: $0, metrics: metrics)
         }
+    }
+
+    /// `host` as its row summarizes it: its git metrics when `metrics` carries them.
+    static func summary(of host: PeerHostWorktree, metrics: RemoteWorktreeOption?) -> RemoteWorktreeSummary {
+        let base = RemoteWorktreeSummaryBuilder.make(
+            projectName: host.project.name, worktree: host.snapshot.worktree, isMain: host.isMain,
+            isFolder: host.project.kind == .folder, metrics: .unavailable
+        )
+        guard let metrics, metrics.metricsAvailable else { return base }
+        var summary = RemoteWorktreeSummary(
+            projectName: base.projectName, worktreeName: base.worktreeName, branch: base.branch, path: base.path,
+            metricsAvailable: true, comparisonRef: metrics.comparisonRef, commitCount: metrics.commitCount,
+            changedFileCount: metrics.changedFileCount, addedLines: metrics.addedLines, deletedLines: metrics.deletedLines,
+            conflictCount: metrics.conflictCount, isMain: base.isMain, createdAt: base.createdAt,
+            lastActivity: base.lastActivity, isFolder: base.isFolder
+        )
+        summary.linkedProjectId = base.linkedProjectId
+        summary.lineageID = base.lineageID
+        summary.repositoryKey = base.repositoryKey
+        return summary
     }
     var isMain: Bool { worktree?.isMain == true }
     var isFolder: Bool { worktree?.isFolder == true }
@@ -663,7 +688,8 @@ struct NativePeerSidebarSnapshot: Equatable {
         rows: [RemoteSessionSummary],
         consoles: [String: [PeerConsoleSummary]] = [:],
         projects: [String: [RemoteProjectOption]] = [:],
-        hostWorktrees: [String: [PeerHostWorktree]] = [:]
+        hostWorktrees: [String: [PeerHostWorktree]] = [:],
+        worktreeMetrics: [String: [String: RemoteWorktreeOption]] = [:]
     ) -> Self {
         var uniqueRows: [String: [String: RemoteSessionSummary]] = [:]
         for row in rows {
@@ -695,6 +721,7 @@ struct NativePeerSidebarSnapshot: Equatable {
                 consoles: state.carriesSessions ? consoles[peer.serverId] ?? [] : [],
                 projects: state.carriesSessions ? projects[peer.serverId] ?? [] : [],
                 hostWorktrees: state.carriesSessions ? hostWorktrees[peer.serverId] : nil,
+                worktreeMetrics: state.carriesSessions ? worktreeMetrics[peer.serverId] ?? [:] : [:],
                 attentionCount: sessions.count { waitingStatuses.contains($0.status) }
             )
         }
