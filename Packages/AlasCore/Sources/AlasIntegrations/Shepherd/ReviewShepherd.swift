@@ -297,6 +297,22 @@ public final class ReviewShepherd {
         Self.preferred(records.values.filter { $0.sessionID == sessionID })
     }
 
+    /// Every record the session owns, those still being shepherded first,
+    /// newest first within each.
+    public func records(forSession sessionID: String) -> [ShepherdRecord] {
+        records.values
+            .filter { $0.sessionID == sessionID }
+            .sorted { ($0.phase.isTerminal ? 1 : 0, $1.updatedAt) < ($1.phase.isTerminal ? 1 : 0, $0.updatedAt) }
+    }
+
+    /// The session's record for `branch` in the worktree: the live one, else
+    /// the newest finished one.
+    public func record(forSession sessionID: String, worktreeID: String, branch: String) -> ShepherdRecord? {
+        Self.preferred(records.values.filter {
+            $0.sessionID == sessionID && $0.id.worktreeID == worktreeID && $0.branch == branch
+        })
+    }
+
     public func record(forWorktree worktreeID: String) -> ShepherdRecord? {
         Self.preferred(records.values.filter { $0.id.worktreeID == worktreeID })
     }
@@ -310,9 +326,10 @@ public final class ReviewShepherd {
 
     /// Binds `request` to `sessionID`, creating the record or moving an
     /// existing one. A new owner starts fresh; republishing from the current
-    /// owner preserves its outstanding fix and retry allowance. A session works on the branch its worktree
-    /// has checked out, so it owns at most one live record: its others are
-    /// deleted (their requests are untouched). No other session's record moves.
+    /// owner preserves its outstanding fix and retry allowance. A session can
+    /// ship several branches of its worktree, one live record each: only its
+    /// other records for this request's branch are deleted (their requests
+    /// are untouched). No other session's record moves.
     /// With `contextRules`, the session is also sent the context prompt built
     /// with them; the caller reads them first, so an unreadable rules file
     /// stops the bind before anything changes.
@@ -330,7 +347,8 @@ public final class ReviewShepherd {
         let id = ShepherdRecordID(worktreeID: worktreeID, request: request)
         let now = self.now()
         for other in records.values
-            where other.id != id && other.sessionID == sessionID && !other.phase.isTerminal && isServedHere(other.id.worktreeID) {
+            where other.id != id && other.sessionID == sessionID && other.id.worktreeID == worktreeID
+            && other.branch == request.headRefName && !other.phase.isTerminal && isServedHere(worktreeID) {
             remove(other.id)
         }
         let existing = records[id].flatMap { $0.phase.isTerminal ? nil : $0 }
@@ -635,6 +653,54 @@ public final class ReviewShepherd {
 
     // MARK: - Evaluation
 
+    /// Git state for one record's decision.
+    private struct Probed {
+        /// The record's branch: the checkout when it is on that branch, else
+        /// the branch's own ref.
+        let local: ReviewLoopLocalState
+        let remotes: [GitRemote]
+        let checkout: ShepherdCheckout
+        /// The branch the worktree is on; empty on a detached HEAD.
+        let checkedOutBranch: String
+
+        /// The branch a fix turn has to leave, when it isn't the record's.
+        var branchToSwitchFrom: String? { checkout == .onBranch ? nil : checkedOutBranch }
+    }
+
+    /// Reads the worktree and, when it has another branch checked out, the
+    /// record's branch from its own ref, so a session's other requests are
+    /// still decided. That is skipped, and the record waits for its branch
+    /// to be checked out again, when the probe can't read a branch, the
+    /// local branch is gone, or review before push is on: a review reads
+    /// the checkout, so it can't cover a branch that isn't checked out.
+    private func probe(_ record: ShepherdRecord, path: URL) async throws -> Probed {
+        let probed = try await localProbe.probe(path, record.baseBranch)
+        let checkout = probed.local
+        let onBranch = checkout.branchName == record.branch || checkout.upstreamBranchName == record.branch
+        var branch: ReviewLoopLocalState?
+        if !onBranch, effects?.reviewGate(record) == nil, let branchProbe = localProbe.branchProbe {
+            branch = try await branchProbe(path, record.branch, record.baseBranch)
+        }
+        return Probed(
+            local: branch ?? checkout,
+            remotes: probed.remotes,
+            checkout: onBranch
+                ? .onBranch
+                : .elsewhere(isDirty: checkout.hasWorkingTreeChanges || checkout.hasStagedChanges),
+            checkedOutBranch: checkout.branchName
+        )
+    }
+
+    /// Whether `sessionID` has a fix turn out, or on its way, for a record
+    /// other than `id`.
+    private func hasOtherFix(sessionID: String, besides id: ShepherdRecordID) -> Bool {
+        records.values.contains { other in
+            guard other.id != id, other.sessionID == sessionID else { return false }
+            if case .fixing = other.phase { return true }
+            return deliveringFix[other.id] != nil
+        }
+    }
+
     private func evaluate(_ id: ShepherdRecordID) async {
         guard let effects, let record = records[id], !record.phase.isTerminal else { return }
         guard effects.servesWorktree(id.worktreeID) else {
@@ -649,9 +715,9 @@ public final class ReviewShepherd {
             remove(id)
             return
         }
-        let probed: (local: ReviewLoopLocalState, remotes: [GitRemote])
+        let probed: Probed
         do {
-            probed = try await localProbe.probe(context.path, record.baseBranch)
+            probed = try await probe(record, path: context.path)
         } catch {
             noteFailure(id, String(describing: error))
             return
@@ -710,7 +776,9 @@ public final class ReviewShepherd {
             session: session,
             rules: rules,
             now: now(),
-            reviewGate: reviewGate
+            reviewGate: reviewGate,
+            checkout: probed.checkout,
+            ownerHasOtherFix: hasOtherFix(sessionID: owner, besides: id)
         )
         let decision = ShepherdPolicy.decide(current, observation)
         // A fix turn is noted once its delivery is known.
@@ -732,7 +800,10 @@ public final class ReviewShepherd {
             effects.unreviewedHead(current, head)
         }
         let generation = bumpGeneration(id)
-        await execute(decision.action, for: id, generation: generation, before: current, snapshot: observed, rules: rules, context: context)
+        await execute(
+            decision.action, for: id, generation: generation, before: current,
+            snapshot: observed, rules: rules, context: context, probed: probed
+        )
         if let pending = records[id]?.pendingBindDelivery, pending.retryAt <= now(),
            let request = observed.reviewRequest {
             await deliverBindPrompt(id, generation: generation, request: request, rules: rules)
@@ -800,7 +871,8 @@ public final class ReviewShepherd {
         before: ShepherdRecord,
         snapshot: ReviewLoopSnapshot,
         rules: ShepherdRules,
-        context: WorktreeContext
+        context: WorktreeContext,
+        probed: Probed
     ) async {
         guard let effects, let record = records[id], let request = snapshot.reviewRequest else { return }
         switch action {
@@ -818,7 +890,8 @@ public final class ReviewShepherd {
             }
             let prompt = ShepherdPromptBuilder.fixPrompt(
                 request: request, fix: fix, logs: logs, rules: rules,
-                reviewBeforePush: effects.reviewGate(record) != nil)
+                reviewBeforePush: effects.reviewGate(record) != nil,
+                checkedOutBranch: probed.branchToSwitchFrom)
             let delivery = await effects.deliverPrompt(record.sessionID, id.worktreeID, prompt) { [weak self] in
                 self?.isCurrent(id, generation, before: "fix delivery") ?? false
             }
@@ -850,7 +923,7 @@ public final class ReviewShepherd {
             switch attempt {
             case .abandoned:
                 return
-            case .redecided(let decision, let previous, let fresh, let freshRules):
+            case .redecided(let decision, let previous, let fresh, let freshRules, let freshProbe):
                 // The fresh observation no longer says merge. Commit what the
                 // policy said instead and act on it like any poll's decision.
                 var next = decision.record
@@ -865,7 +938,7 @@ public final class ReviewShepherd {
                 let redecided = bumpGeneration(id)
                 await execute(
                     decision.action, for: id, generation: redecided, before: previous,
-                    snapshot: fresh, rules: freshRules, context: context
+                    snapshot: fresh, rules: freshRules, context: context, probed: freshProbe
                 )
                 return
             case .finished(let result):
@@ -900,7 +973,7 @@ public final class ReviewShepherd {
             case .merged:
                 effects.notify(.merged(next, title: request.title))
                 loops[id] = nil
-                await archiveAfterMerge(id)
+                if probed.checkout == .onBranch { await archiveAfterMerge(id) }
             case .queued:
                 effects.notify(.queued(next, title: request.title))
             default:
@@ -914,7 +987,7 @@ public final class ReviewShepherd {
             switch outcome {
             case .merged:
                 effects.notify(.merged(record, title: request.title))
-                await archiveAfterMerge(id)
+                if probed.checkout == .onBranch { await archiveAfterMerge(id) }
             case .closed:
                 effects.notify(.closed(record, title: request.title))
             }
@@ -935,7 +1008,9 @@ public final class ReviewShepherd {
         /// The policy, run again on fresh data, decided something other than
         /// merging. Nothing was merged; the decision is still to be committed.
         /// Never carries `.merge`.
-        case redecided(ShepherdDecision, before: ShepherdRecord, snapshot: ReviewLoopSnapshot, rules: ShepherdRules)
+        case redecided(
+            ShepherdDecision, before: ShepherdRecord, snapshot: ReviewLoopSnapshot, rules: ShepherdRules, probed: Probed
+        )
         /// Nil when the final checks or the provider declined the merge.
         case finished(ReviewMergeOutcome?)
     }
@@ -953,8 +1028,10 @@ public final class ReviewShepherd {
         snapshot: ReviewLoopSnapshot,
         worktreePath: URL
     ) async -> MergeAttempt {
-        guard let loop = loops[id], let reviewedHead = snapshot.reviewRequest?.headSHA else { return .finished(nil) }
-        let fresh = try? await localProbe.probe(worktreePath, snapshot.local.baseBranch)
+        guard let loop = loops[id], let reviewedHead = snapshot.reviewRequest?.headSHA,
+              let probing = records[id]
+        else { return .finished(nil) }
+        let fresh = try? await probe(probing, path: worktreePath)
         guard mayStillMerge(id, generation) else { return .abandoned }
         guard let fresh,
               fresh.local.branchName == snapshot.local.branchName,
@@ -992,12 +1069,14 @@ public final class ReviewShepherd {
             session: session,
             rules: rules,
             now: now(),
-            reviewGate: effects.reviewGate(record)
+            reviewGate: effects.reviewGate(record),
+            checkout: fresh.checkout,
+            ownerHasOtherFix: hasOtherFix(sessionID: owner, besides: id)
         )
         let decision = ShepherdPolicy.decide(record, observation)
         gatePasses[id] = ShepherdPolicy.mergeGatePasses(decision.record, observation)
         guard decision.action == .merge else {
-            return .redecided(decision, before: record, snapshot: latest, rules: rules)
+            return .redecided(decision, before: record, snapshot: latest, rules: rules, probed: fresh)
         }
         if decision.record != record {
             put(decision.record)
@@ -1059,14 +1138,18 @@ public final class ReviewShepherd {
 
     // MARK: - Transitions outside the policy
 
-    /// Runs the archive-after-merge step for a merged record. A busy owner
+    /// Runs the archive-after-merge step for a merged record, unless the
+    /// worktree still carries a request being shipped. Callers skip it when
+    /// the merged branch is not the one checked out. A busy owner
     /// marks it pending so `turnCompleted` or the next `start()` tries again;
     /// archiving or any other answer (setting off, worktree gone) clears it.
     /// The app re-checks that the record is still this merged one right
     /// before archiving, since the owner's state is read asynchronously.
     private func archiveAfterMerge(_ id: ShepherdRecordID) async {
         guard let effects, let record = records[id], record.phase == .merged,
-              !archivesInFlight.contains(id), effects.servesWorktree(id.worktreeID)
+              !archivesInFlight.contains(id), effects.servesWorktree(id.worktreeID),
+              // The worktree still carries another request being shipped.
+              !records.values.contains(where: { $0.id.worktreeID == id.worktreeID && !$0.phase.isTerminal })
         else { return }
         archivesInFlight.insert(id)
         defer { archivesInFlight.remove(id) }

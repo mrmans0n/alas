@@ -162,7 +162,8 @@ struct ACPShepherdButton: View {
 @MainActor
 struct ShepherdSessionContext {
     let record: ShepherdRecord?
-    /// A non-terminal record owned by a different session in this worktree.
+    /// A non-terminal record a different session owns for the branch this
+    /// worktree has checked out.
     let otherRecord: ShepherdRecord?
     let snapshot: ReviewLoopSnapshot?
     /// The shepherd's own merge gate from its latest decision on the bound
@@ -175,14 +176,16 @@ struct ShepherdSessionContext {
 
     init(sessionID: String, worktree: Worktree, state: AppState, fetched: ReviewLoopSnapshot? = nil) {
         let shepherd = state.reviewShepherd
-        let own = shepherd.record(forSession: sessionID)
-        let worktreeRecord = shepherd.record(forWorktree: worktree.id)
+        // A session can ship several branches of its worktree; the pill and
+        // `/ship` are about the one checked out.
+        let own = shepherd.record(forSession: sessionID, worktreeID: worktree.id, branch: worktree.branch)
         record = own
-        if own == nil, let worktreeRecord, worktreeRecord.sessionID != sessionID, !worktreeRecord.phase.isTerminal {
-            otherRecord = worktreeRecord
-        } else {
-            otherRecord = nil
-        }
+        otherRecord = own != nil ? nil : shepherd.records.values
+            .filter {
+                $0.id.worktreeID == worktree.id && $0.branch == worktree.branch
+                    && $0.sessionID != sessionID && !$0.phase.isTerminal
+            }
+            .max { $0.updatedAt < $1.updatedAt }
         let pane = state.rightPaneStore.activeState(worktreeId: worktree.id)?.reviewLoop.snapshot
         if let bound = own ?? otherRecord {
             // The pane may cache another PR, or none, for this worktree.

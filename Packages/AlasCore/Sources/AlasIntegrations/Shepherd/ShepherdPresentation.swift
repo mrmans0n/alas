@@ -170,6 +170,7 @@ public struct ShepherdPresentation: Equatable, Sendable {
         case .checksRunning: return "fix turn ended; waiting for checks"
         case .incompleteData: return "fix turn ended; the provider's answer is incomplete"
         case .idleGrace(let until): return "fix turn ended with no push or reply; follow-up at \(retryTime(until))"
+        case .dirtyCheckout: return "held: another branch has uncommitted changes, \(waiting()) not sent yet"
         case nil: break
         }
         if case .escalated(let reason) = record.phase, before.phase == record.phase {
