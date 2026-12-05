@@ -2103,6 +2103,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve a worktree's Artifacts tab: `artifactRail` and
     /// `publishArtifact`.
     public static let worktreesArtifactsV1 = "host.worktrees.artifacts.v1"
+    /// Hosts that serve `artifactVersion`: a published artifact's past
+    /// Versions.
+    public static let worktreesArtifactVersionsV1 = "host.worktrees.artifacts.versions.v1"
     /// Hosts that serve `changeArtifact`: Keep, Unkeep and Delete in a
     /// worktree's Artifacts tab.
     public static let worktreesArtifactsEditV1 = "host.worktrees.artifacts.edit.v1"

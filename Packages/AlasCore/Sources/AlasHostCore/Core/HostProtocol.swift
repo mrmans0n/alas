@@ -205,6 +205,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Publishes `path`, as the Artifacts tab lists it, as a new Version
     /// (`host.worktrees.artifacts.v1`).
     case publishArtifact(worktree: WorktreeRef, path: String)
+    /// Version `version` of the published artifact `path`, its latest when
+    /// nil, with the Versions the host keeps; answered as `.artifactVersion`
+    /// (`host.worktrees.artifacts.versions.v1`).
+    case artifactVersion(worktree: WorktreeRef, path: String, version: Int?)
     /// Keeps, unkeeps or deletes `path`, as the Artifacts tab's row menu does
     /// (`host.worktrees.artifacts.edit.v1`).
     case changeArtifact(worktree: WorktreeRef, path: String, change: HostArtifactChange)
@@ -920,6 +924,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case conflictedFile(file: ConflictedFile?)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
+    /// The answer to `artifactVersion`.
+    case artifactVersion(read: HostArtifactVersionRead)
     /// The answer to `mergeReviewRequest`: merged, or added to a merge queue.
     case reviewRequestMerged(queued: Bool)
     /// The answer to `ggStack`.
@@ -1058,6 +1064,25 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
         self.published = published
         self.unpublished = unpublished
         self.isTruncated = isTruncated
+    }
+}
+
+/// One Version of a worktree's published artifact, read for a peer.
+public struct HostArtifactVersionRead: Codable, Equatable, Sendable {
+    public let kind: ArtifactKind
+    /// Every Version the host keeps, oldest first.
+    public let versions: [ArtifactVersion]
+    /// The Version `data` holds.
+    public let number: Int
+    /// Nil when the Version is over `RemoteArtifactAccess.maxBytes`: the
+    /// other Versions stay listed and readable.
+    public let data: Data?
+
+    public init(kind: ArtifactKind, versions: [ArtifactVersion], number: Int, data: Data?) {
+        self.kind = kind
+        self.versions = versions
+        self.number = number
+        self.data = data
     }
 }
 

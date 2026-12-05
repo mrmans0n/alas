@@ -2949,6 +2949,32 @@ struct HostProtocolServerTests {
             }
         }
         #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "../escape.md")) != .done)
+        // A past Version reads back as it was published; none named is the latest.
+        try Data("# Plan v2\n".utf8).write(to: folder.appendingPathComponent("plan.md"))
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactVersion(let first) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: 1)),
+            case .artifactVersion(let latest) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: nil))
+        else {
+            Issue.record("expected the artifact's Versions")
+            return
+        }
+        #expect(first.data == Data("# Plan\n".utf8))
+        #expect(latest.number == 2)
+        #expect(latest.data == Data("# Plan v2\n".utf8))
+        #expect(latest.versions.map(\.number) == [1, 2])
+        // A Version too large to relay comes without its bytes, still listing the others.
+        try Data(count: RemoteArtifactAccess.maxBytes + 1).write(to: folder.appendingPathComponent("plan.md"))
+        #expect(try await fixture.request(.publishArtifact(worktree: ref, path: "plan.md")) == .done)
+        guard case .artifactVersion(let large) =
+            try await fixture.request(.artifactVersion(worktree: ref, path: "plan.md", version: nil))
+        else {
+            Issue.record("expected the oversized Version listed")
+            return
+        }
+        #expect(large.data == nil)
+        #expect(large.versions.map(\.number) == [1, 2, 3])
 
         func rail() async throws -> HostArtifactRail? {
             guard case .artifactRail(let rail) = try await fixture.request(.artifactRail(worktree: ref)) else { return nil }
@@ -2957,7 +2983,7 @@ struct HostProtocolServerTests {
         // Keep and Unkeep mark the published artifact; Delete removes its Versions once its file is gone.
         #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .keep)) == .done)
         #expect(try await rail()?.published.map(\.isKept) == [true])
-        #expect(try await rail()?.versionCounts == ["plan.md": 1])
+        #expect(try await rail()?.versionCounts == ["plan.md": 3])
         #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "plan.md", change: .unkeep)) == .done)
         #expect(try await rail()?.published.map(\.isKept) == [false])
         try FileManager.default.removeItem(at: folder.appendingPathComponent("plan.md"))

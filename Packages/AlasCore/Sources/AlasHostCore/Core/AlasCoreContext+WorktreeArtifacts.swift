@@ -1,6 +1,7 @@
 import Foundation
 import AlasModel
 import AlasFeatures
+import AlasRemoteKit
 
 /// A worktree's Artifacts tab, served to a peer from the host's own
 /// artifact library, as the local tab reads it.
@@ -81,5 +82,24 @@ extension AlasCoreContext {
             library.artifacts.map { ($0.path, $0.versions.count) }, uniquingKeysWith: { first, _ in first }
         )
         return rail
+    }
+
+    /// Version `number` of the published artifact `path`, or its latest when
+    /// nil. Versions live in this host's store, a Machine worktree's too. A
+    /// Version over `RemoteArtifactAccess.maxBytes` comes without its bytes,
+    /// as a session's artifact card refuses it, but with the Versions listed.
+    func artifactVersion(_ path: String, number: Int?, in worktree: Worktree) async throws -> HostArtifactVersionRead {
+        let library = artifactLibrary(forOwnerKey: SessionOwnerID.worktree(worktree.id).storageKey)
+        if !library.isLoaded { await library.load() }
+        guard let artifact = library.artifact(path: path) else {
+            throw HostError.notFound(what: "No artifact is published at \(path).")
+        }
+        guard let version = number.map({ artifact.version($0) }) ?? artifact.latest else {
+            throw HostError.notFound(what: "Alas keeps the newest versions of an artifact; this one is no longer kept.")
+        }
+        let data = version.byteSize <= RemoteArtifactAccess.maxBytes
+            ? try await library.data(path: path, version: version.number)
+            : nil
+        return HostArtifactVersionRead(kind: artifact.kind, versions: artifact.versions, number: version.number, data: data)
     }
 }
