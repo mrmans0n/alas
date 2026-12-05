@@ -154,13 +154,7 @@ extension AlasCoreContext {
             glance.upstream = .init(ahead: upstream.ahead, behind: upstream.behind)
         }
         glance.explanation = environment.worktreeExplanation(for: worktree, in: project)
-        let shepherds = sessionManagers.filter { $0.key.worktreeID == worktree.id }.flatMap { _, manager in
-            manager.sessionRows.filter { !$0.archived }.compactMap { row in
-                HostSessionShepherd.make(sessionID: row.id, review: reviewShepherd, stack: stackShepherd)
-                    .map { (sessionID: row.id, shepherd: $0) }
-            }
-        }
-        if let note = HostSessionShepherd.rowNote(shepherds) {
+        if let note = HostSessionShepherd.rowNote(forWorktree: worktree.id, review: reviewShepherd, stack: stackShepherd) {
             glance.shepherd = .init(number: note.number, note: note.note, isLoud: note.isLoud, replacesStack: note.replacesStackChip)
         }
         return glance.isEmpty ? nil : glance
