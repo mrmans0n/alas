@@ -221,3 +221,79 @@ extension HostSessionShepherd {
         }
     }
 }
+
+extension HostSessionShepherd {
+    /// A worktree row's shepherd note, from the shepherds of its sessions.
+    public struct RowNote: Equatable, Sendable {
+        /// "#2041", or "4 PRs" for a stack.
+        public let number: String
+        public let note: String?
+        /// Needs the user.
+        public let isLoud: Bool
+        public let tooltip: String
+        public let sessionID: String
+        /// A stack shepherd stands in for the gg stack chip.
+        public let replacesStackChip: Bool
+    }
+
+    /// The note of the worktree's own row, as its sidebar words it: its live
+    /// stack, else the request that needs the user soonest, counting the
+    /// others it ships. Finished and idle shepherds say nothing.
+    @MainActor
+    public static func rowNote(forWorktree worktreeID: String, review: ReviewShepherd, stack: StackShepherd) -> RowNote? {
+        if let record = stack.activeRecord(forWorktree: worktreeID) {
+            let presentation = stackPresentation(record, stack)
+            guard let (note, isLoud) = presentation.badge.rowWording(loud: "need you") else { return nil }
+            let count = record.entries.count
+            let merged = record.entries.filter { $0.shepherd.phase == .merged }.count
+            let label = record.remote.kind == .gitlab ? "MR" : "PR"
+            return RowNote(
+                number: "\(count) \(label)\(count == 1 ? "" : "s")",
+                note: note ?? (merged > 0 ? "\(merged) merged" : nil), isLoud: isLoud,
+                tooltip: presentation.tooltip, sessionID: record.sessionID, replacesStackChip: true
+            )
+        }
+        let lead = review.leadRecord(forWorktree: worktreeID)
+        guard let record = lead?.record ?? review.record(forWorktree: worktreeID) else { return nil }
+        // A snapshot of another request on the worktree's branch doesn't describe this record.
+        let request = review.snapshots[record.id]?.reviewRequest
+            .flatMap { ShepherdRecordID(worktreeID: record.id.worktreeID, request: $0) == record.id ? $0 : nil }
+        let presentation = ShepherdPresentation.make(
+            record: record, request: request, mergeGatePasses: review.gatePasses[record.id] ?? false
+        )
+        guard let (note, isLoud) = presentation.badge.rowWording(loud: "needs you") else { return nil }
+        let number = presentation.number ?? ""
+        let others = lead?.others ?? 0
+        return RowNote(
+            number: others > 0 ? "\(number) +\(others)" : number, note: note, isLoud: isLoud,
+            tooltip: presentation.tooltip, sessionID: record.sessionID, replacesStackChip: false
+        )
+    }
+
+    /// A stack wins, then a single request; finished and idle ones say nothing.
+    public static func rowNote(_ shepherds: [(sessionID: String, shepherd: HostSessionShepherd)]) -> RowNote? {
+        let stacks = shepherds.filter { $0.shepherd.detail?.stackEntries != nil }
+        let requests = shepherds.filter { $0.shepherd.detail?.stackEntries == nil }
+        for (sessionID, shepherd) in stacks {
+            guard let badge = shepherd.badgeState, let entries = shepherd.detail?.stackEntries,
+                  let (note, isLoud) = badge.rowWording(loud: "need you")
+            else { continue }
+            let label = shepherd.detail?.requestLabel ?? "PR"
+            let merged = entries.count { $0.badge == ShepherdBadgeState.merged.rawValue }
+            return RowNote(
+                number: "\(entries.count) \(label)\(entries.count == 1 ? "" : "s")",
+                note: note ?? (merged > 0 ? "\(merged) merged" : nil), isLoud: isLoud,
+                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: true
+            )
+        }
+        for (sessionID, shepherd) in requests {
+            guard let badge = shepherd.badgeState, let (note, isLoud) = badge.rowWording(loud: "needs you")
+            else { continue }
+            return RowNote(
+                number: shepherd.number ?? "", note: note, isLoud: isLoud,
+                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: false
+            )
+        }
+        return nil
+    }
+}

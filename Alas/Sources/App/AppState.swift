@@ -16102,6 +16102,11 @@ class AppHostEnvironment: AlasHostEnvironment {
 
     func workspaceName(id: UUID) -> String? { app?.workspacesManager.workspaces.first { $0.id == id }?.name }
 
+    func worktreeExplanation(for worktree: Worktree, in project: ProjectConfig) -> String? {
+        guard let app, let evidence = app.worktreeExplainerEvidence(for: worktree, in: project) else { return nil }
+        return app.worktreeExplainerStore.explanation(for: worktree.id, evidence: evidence)
+    }
+
     var workspaceRemoteTransport: WorkspaceRemoteTransport { app?.workspaceRemoteTransport ?? WorkspaceRemoteTransport() }
 
     var instanceID: String { app?.instanceId ?? "" }

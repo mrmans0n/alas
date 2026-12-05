@@ -187,6 +187,11 @@ struct ReviewShepherdTests {
         #expect(lead?.record.id.requestNumber == 8)
         #expect(lead?.others == 1)
         #expect(shepherd.leadRecord(forWorktree: "wt-2") == nil)
+        // A Remote list words the row from that request, not from a session's newest one.
+        let stack = StackShepherd(store: MemoryStore(), fileURL: URL(fileURLWithPath: "/memory/stack-shepherds.json"))
+        let note = HostSessionShepherd.rowNote(forWorktree: "wt-1", review: shepherd, stack: stack)
+        #expect(note?.number == "#8 +1")
+        #expect(note?.isLoud == true)
     }
 
     @Test func theCheckedOutBranchsShipIsFoundUnderItsLocalName() async {

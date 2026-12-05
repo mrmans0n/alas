@@ -6,6 +6,7 @@ import AlasFeatures
 import AlasCode
 import AlasAgents
 import AlasACP
+import AlasIntegrations
 
 private let logger = Logger(subsystem: "io.nlopez.alas", category: "RemoteLists")
 
@@ -127,15 +128,36 @@ extension AlasCoreContext {
                 resolution: GitService.BaseResolution.forCommits(mode: config.changes.comparisonMode, userOverrodeBaseBranch: false)
             )
             let (changes, commitResult) = try await (status, commits)
-            return listed(RemoteWorktreeSummaryBuilder.make(
+            var summary = RemoteWorktreeSummaryBuilder.make(
                 projectName: project.name,
                 worktree: worktree,
                 isMain: projects.isMain(worktree, in: project),
                 metrics: .available(comparisonRef: commitResult.comparisonRef, commitCount: commitResult.commits.count, changes: changes)
-            ), project: project)
+            )
+            summary.glance = await remoteWorktreeGlance(project: project, worktree: worktree)
+            return listed(summary, project: project)
         } catch {
             return remoteWorktreeSummaryWithoutMetrics(project: project, worktree: worktree)
         }
+    }
+
+    /// What the sidebar says under the worktree's branch, from what the host
+    /// already holds: nothing here asks gg, a forge or a model.
+    private func remoteWorktreeGlance(project: ProjectConfig, worktree: Worktree) async -> RemoteWorktreeGlance? {
+        var glance = RemoteWorktreeGlance()
+        if let stack = GGStackSummaryStore.shared.summary(forPath: worktree.path.path) {
+            glance.stack = .init(merged: stack.isRemoteStateKnown ? stack.merged : nil, total: stack.total)
+        }
+        // The sidebar counts only a main worktree against its upstream.
+        if projects.isMain(worktree, in: project), let upstream = try? await upstreamStatus(in: worktree),
+           upstream.ahead > 0 || upstream.behind > 0 {
+            glance.upstream = .init(ahead: upstream.ahead, behind: upstream.behind)
+        }
+        glance.explanation = environment.worktreeExplanation(for: worktree, in: project)
+        if let note = HostSessionShepherd.rowNote(forWorktree: worktree.id, review: reviewShepherd, stack: stackShepherd) {
+            glance.shepherd = .init(number: note.number, note: note.note, isLoud: note.isLoud, replacesStack: note.replacesStackChip)
+        }
+        return glance.isEmpty ? nil : glance
     }
 
     @_spi(AppHost) public func remoteWorktreeSummaryWithoutMetrics(project: ProjectConfig, worktree: Worktree) -> RemoteWorktreeSummary {
@@ -177,6 +199,7 @@ extension AlasCoreContext {
         listed.linkedProjectId = primaryId
         listed.repositoryKey = summary.repositoryKey
         listed.lineageID = summary.lineageID
+        listed.glance = summary.glance
         return listed
     }
 

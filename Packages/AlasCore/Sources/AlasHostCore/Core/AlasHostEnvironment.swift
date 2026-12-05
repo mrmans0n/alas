@@ -80,6 +80,9 @@ public protocol AlasHostEnvironment: AnyObject {
     /// The name of Workspace `id` as the host has it loaded; nil where it
     /// keeps none loaded.
     func workspaceName(id: UUID) -> String?
+    /// The line the host has already worked out on what `worktree` is for;
+    /// nil without one. Reads only: it never starts working one out.
+    func worktreeExplanation(for worktree: Worktree, in project: ProjectConfig) -> String?
     /// How commands reach a remote checkout's host.
     var workspaceRemoteTransport: WorkspaceRemoteTransport { get }
     /// Which instance of the host this is: session leases and delegations
@@ -183,6 +186,8 @@ extension AlasHostEnvironment {
     public func workspaceCheckout(id: UUID) -> WorkspaceCheckout? { nil }
 
     public func workspaceName(id: UUID) -> String? { nil }
+
+    public func worktreeExplanation(for worktree: Worktree, in project: ProjectConfig) -> String? { nil }
 
     public var workspaceRemoteTransport: WorkspaceRemoteTransport { WorkspaceRemoteTransport() }
 

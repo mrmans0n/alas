@@ -31,6 +31,22 @@ public enum ShepherdBadgeState: String, Equatable, Sendable {
         default: false
         }
     }
+
+    /// What a worktree row says after the request's number. Nil hides the
+    /// shepherd; a nil note shows the number alone. `loud` words a shepherd
+    /// that needs the user.
+    public func rowWording(loud: String) -> (note: String?, isLoud: Bool)? {
+        switch self {
+        case .waiting: (nil, false)
+        case .fixing: ("agent fixing", false)
+        case .reviewing: ("reviewing", false)
+        case .ready: ("ready to merge", false)
+        case .merging: ("merging", false)
+        case .queued: ("in merge queue", false)
+        case .attention: (loud, true)
+        case .merged, .closed, .noRequest, .unshepherded: nil
+        }
+    }
 }
 
 public struct ShepherdPresentation: Equatable, Sendable {
