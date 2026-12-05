@@ -629,6 +629,9 @@ struct NativePeerReviewRequestSheet: View {
     let create: @MainActor (_ title: String, _ body: String, _ isDraft: Bool, _ draft: HostReviewRequestDraft) async -> String?
     /// Writes a title and description on the host, as the local editor's Generate; nil hides it.
     var generate: (@MainActor () async -> Result<(title: String, body: String), NativePeerReviewGitClientError>)? = nil
+    /// Opens the branch's diff in a review, as the local editor's Review Branch Diff; the error
+    /// message, nil once it shows. Nil hides it.
+    var reviewDiff: (@MainActor (_ draft: HostReviewRequestDraft) async -> String?)? = nil
     let onDismiss: () -> Void
 
     @Environment(\.theme) private var theme
@@ -639,6 +642,7 @@ struct NativePeerReviewRequestSheet: View {
     @State private var isDraft = false
     @State private var isCreating = false
     @State private var isGenerating = false
+    @State private var isOpeningDiff = false
     @State private var errorMessage: String?
 
     /// How many commit subjects the editor lists before summing up the rest.
@@ -716,7 +720,24 @@ struct NativePeerReviewRequestSheet: View {
                     Text("and \(draft.commitSubjects.count - Self.listedCommits) more")
                         .font(scale.metaFont).foregroundColor(theme.color("fg-dim"))
                 }
+                if reviewDiff != nil {
+                    Button(isOpeningDiff ? "Opening…" : "Review Branch Diff") { openDiff(draft) }
+                        .disabled(isOpeningDiff || isCreating || draft.headSHA == nil)
+                        .help("Open the branch's changes against \(draft.baseBranch) in a review")
+                }
             }
+        }
+    }
+
+    /// Opens the branch's review and closes the editor, as the local Review Branch Diff opens a tab.
+    private func openDiff(_ draft: HostReviewRequestDraft) {
+        guard let reviewDiff, !isOpeningDiff else { return }
+        isOpeningDiff = true
+        errorMessage = nil
+        Task { @MainActor in
+            errorMessage = await reviewDiff(draft)
+            isOpeningDiff = false
+            if errorMessage == nil { onDismiss() }
         }
     }
 

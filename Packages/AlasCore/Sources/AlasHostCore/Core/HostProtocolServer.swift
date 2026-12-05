@@ -589,6 +589,13 @@ public final class HostProtocolConnection {
             return .review(review: try await host.reviews.openCommitReview(
                 sha: sha, subject: subject, in: try reviewWorktree(ref), caller: caller
             ))
+        case .openReviewRequestDiff(let ref, let headSHA, let baseBranch):
+            guard host.servedCapabilities.contains(HostProtocolCapability.reviewsReviewRequestDiffV1) else {
+                throw HostError.invalidRequest(reason: "This host does not serve branch reviews.")
+            }
+            return .review(review: try await host.reviews.openReviewRequestDiff(
+                headSHA: headSHA, baseBranch: baseBranch, in: try reviewWorktree(ref), caller: caller
+            ))
         case .mutateReviewThread(let ref, let sessionID, let threadID, let kind, let body):
             return .reviewThreadMutated(result: try await host.reviews.mutateThread(
                 threadID, kind: kind, body: body, sessionID: sessionID, in: try providerReviewWorktree(ref, servesUserClients: true), caller: caller
