@@ -169,6 +169,24 @@ import Testing
         #expect(RemoteSessionDirectory.sorted(worktrees, by: sort).map(\.id) == expected)
     }
 
+    @Test(arguments: [
+        (1500, 516, 3), (10, 0, 4), (0, 10, 0), (0, 0, 0),
+        // A side with any lines keeps one mark, however lopsided the diff.
+        (1000, 1, 3), (1, 1000, 1),
+    ])
+    func diffMarksSplitByTheShareOfAddedLines(added: Int, deleted: Int, marks: Int) {
+        let summary = RemoteWorktreeSummary(projectName: "p", worktreeName: "w", branch: "b", path: "/p", metricsAvailable: true,
+                                            comparisonRef: nil, commitCount: 0, changedFileCount: 1,
+                                            addedLines: added, deletedLines: deleted, conflictCount: 0)
+        #expect(summary.addedMarks() == marks)
+    }
+
+    @Test func aMachineIsNamedOnlyWhenItsIconIsShared() {
+        #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop]) == nil)
+        #expect(RemoteMachineMark.mark(icon: .office, name: "work", among: [.laptop, .office, .laptop])?.showsName == false)
+        #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop, .office, .laptop])?.showsName == true)
+    }
+
     @Test func closedSessionsNeverCountAsRunning() {
         let s = sections([session("a", status: "streaming", active: false)])
         #expect(RemoteSessionDirectory.filter(s, by: .running, query: "").isEmpty)

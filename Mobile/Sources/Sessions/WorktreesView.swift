@@ -334,13 +334,15 @@ struct WorktreesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .contentMargins(.bottom, 56, for: .scrollContent)
     }
 
     private func projectList(_ groups: [RemoteSessionCatalog.ProjectGroup],
                              hosts: [RemoteSessionCatalog.HostID: RemoteSessionCatalog.Host]) -> some View {
         let down = offline(besides: [])
+        // Every paired machine's icon, scoped or not: a row's mark must mean the same under any filter.
+        let icons = allHosts.map(\.icon)
         return List {
             if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(groups) { group in
@@ -351,8 +353,8 @@ struct WorktreesView: View {
                     ForEach(RemoteSessionDirectory.attentionFirst(RemoteSessionDirectory.sorted(group.rows, by: model.sort))) { row in
                         let host = hosts[row.hostID]
                         WorktreeRow(entry: row.worktree,
-                                    machine: spansMachines ? row.hostName : nil,
-                                    machineIcon: row.hostIcon,
+                                    machine: spansMachines
+                                        ? RemoteMachineMark.mark(icon: row.hostIcon, name: row.hostName, among: icons) : nil,
                                     selectedSessionId: host.flatMap { selectedSessionID(in: row.worktree, on: $0) },
                                     showsAllSessions: !query.trimmingCharacters(in: .whitespaces).isEmpty,
                                     caption: { WorktreeRow.delegationCaption($0, in: host) }) { session in
@@ -373,7 +375,7 @@ struct WorktreesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .contentMargins(.bottom, 56, for: .scrollContent)
     }
 
