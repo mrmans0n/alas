@@ -364,7 +364,8 @@ struct WorktreesView: View {
                         .opacity(hosts[row.hostID].map(isOffline) == true ? 0.5 : 1)
                     }
                 } header: {
-                    repoHeader(group.title, count: group.rows.count,
+                    repoHeader(group.title, icon: group.rows.lazy.compactMap { $0.worktree.summary?.projectIcon }.first,
+                               count: group.rows.count,
                                detail: spansMachines ? "\(group.hostIDs.count) machines" : group.rows.first?.hostName,
                                presets: presets(group.placements.map { placement in
                                    (hostID: placement.hostID, projectId: Optional(placement.projectId),
@@ -380,7 +381,15 @@ struct WorktreesView: View {
     }
 
     private func repoHeader(_ section: RemoteRepoSection, presets: [NewSessionPreset]) -> some View {
-        repoHeader(section.title, count: section.worktrees.count, detail: nil, presets: presets)
+        repoHeader(section.title, icon: section.worktrees.lazy.compactMap { $0.summary?.projectIcon }.first,
+                   count: section.worktrees.count, detail: nil, presets: presets)
+    }
+
+    /// Every icon image the lists carry. A list sends each once, on one
+    /// session, which need not be the one its worktree's summary came from.
+    private var iconImages: [String: Data] {
+        RemoteProjectIcon.images(in: allHosts.lazy.flatMap(\.sections).flatMap(\.worktrees)
+            .flatMap { $0.activeSessions + $0.closedSessions }.compactMap(\.worktree))
     }
 
     private func startNewSession(in presets: [NewSessionPreset]) {
@@ -406,9 +415,10 @@ struct WorktreesView: View {
         }
     }
 
-    private func repoHeader(_ title: String, count: Int, detail: String?, presets: [NewSessionPreset]) -> some View {
+    private func repoHeader(_ title: String, icon: RemoteProjectIcon?, count: Int, detail: String?,
+                            presets: [NewSessionPreset]) -> some View {
         HStack(spacing: 8) {
-            RepoTile(name: title, size: 22)
+            ProjectTile(icon: icon, name: title, images: iconImages, size: 22)
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)

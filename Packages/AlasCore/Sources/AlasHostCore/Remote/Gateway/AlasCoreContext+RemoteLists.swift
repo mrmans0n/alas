@@ -160,6 +160,38 @@ extension AlasCoreContext {
         return glance.isEmpty ? nil : glance
     }
 
+    /// The project's icon as the sidebar draws it, an image as a small PNG.
+    func remoteProjectIcon(of project: ProjectConfig) -> RemoteProjectIcon {
+        let icon = project.icon
+        var remote = RemoteProjectIcon(
+            mode: .letter, color: icon.color,
+            label: ProjectIcon.sanitizedLabel(icon.label) ?? ProjectIcon.fallbackLabel(projectName: project.name),
+            gradient: icon.gradient?.stops, gradientDirection: icon.gradient?.direction.rawValue,
+            transparentBackground: icon.transparentBackground ? true : nil
+        )
+        switch icon.mode {
+        case .letter:
+            break
+        case .symbol:
+            if let symbol = icon.symbolName.flatMap(environment.projectIconSystemSymbol(named:)) {
+                remote.mode = RemoteProjectIcon.Mode.symbol.rawValue
+                remote.symbol = symbol
+            }
+        case .emoji:
+            if let emoji = icon.emoji {
+                remote.mode = RemoteProjectIcon.Mode.emoji.rawValue
+                remote.emoji = emoji
+            }
+        case .image:
+            if let path = icon.imagePath, let data = RemoteProjectIconImages.thumbnail(imagePath: path) {
+                remote.mode = RemoteProjectIcon.Mode.image.rawValue
+                remote.imageKey = path
+                remote.imageData = data
+            }
+        }
+        return remote
+    }
+
     @_spi(AppHost) public func remoteWorktreeSummaryWithoutMetrics(project: ProjectConfig, worktree: Worktree) -> RemoteWorktreeSummary {
         listed(RemoteWorktreeSummaryBuilder.make(
             projectName: project.name,
@@ -178,7 +210,10 @@ extension AlasCoreContext {
         summary.repositoryKey = repositoryKey(of: project)
         guard let primaryId = project.linkedProjectId,
               let primary = projects.projects.first(where: { $0.id == primaryId })
-        else { return summary }
+        else {
+            if !project.isNoProject { summary.projectIcon = remoteProjectIcon(of: project) }
+            return summary
+        }
         var listed = RemoteWorktreeSummary(
             projectName: primary.name,
             worktreeName: summary.worktreeName,
@@ -200,6 +235,7 @@ extension AlasCoreContext {
         listed.repositoryKey = summary.repositoryKey
         listed.lineageID = summary.lineageID
         listed.glance = summary.glance
+        listed.projectIcon = remoteProjectIcon(of: primary)
         return listed
     }
 

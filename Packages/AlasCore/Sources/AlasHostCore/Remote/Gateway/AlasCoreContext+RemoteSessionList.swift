@@ -25,6 +25,8 @@ extension AlasCoreContext {
             return state
         }
 
+        // An icon's image rides the first worktree that shows it.
+        var sentImages: Set<String> = []
         for (owner, mgr) in sessionManagers {
             let resolved = owner.worktreeID.flatMap(projectAndWorktree(withWorktreeId:))
             let worktreeSummary = if let resolved {
@@ -44,6 +46,10 @@ extension AlasCoreContext {
                     effectiveRow.remoteSessionId = liveRemoteId
                 }
                 let state = reportedStreamingState(of: row.id, live: mgr.runners[row.id]?.session.transcript.streamingState)
+                var worktreeSummary = worktreeSummary
+                if let key = worktreeSummary?.projectIcon?.imageKey, !sentImages.insert(key).inserted {
+                    worktreeSummary?.projectIcon?.imageData = nil
+                }
                 let candidate = RemoteSessionSummaryCandidate(
                     row: effectiveRow,
                     status: state.map(RemoteSessionGateway.stateString) ?? "idle",
