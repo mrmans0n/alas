@@ -63,6 +63,89 @@ struct RepoTile: View {
     }
 }
 
+/// A project's icon as its Mac draws it, or the initials tile when the Mac sent none.
+struct ProjectTile: View {
+    let icon: RemoteProjectIcon?
+    let name: String
+    /// Icon images by key, for an icon sent without its own.
+    var images: [String: Data] = [:]
+    var size: CGFloat = 28
+
+    private static let decoded = NSCache<NSString, UIImage>()
+
+    var body: some View {
+        if let icon {
+            content(icon)
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.29, style: .continuous))
+                .accessibilityHidden(true)
+        } else {
+            RepoTile(name: name, size: size)
+        }
+    }
+
+    @ViewBuilder private func content(_ icon: RemoteProjectIcon) -> some View {
+        let clear = icon.transparentBackground == true
+        let tint = clear ? Self.color(icon.color) : Color.white
+        switch icon.glyph(images: images, hasSymbol: { UIImage(systemName: $0) != nil }) {
+        case .image(let data):
+            if let image = Self.image(data, key: icon.imageKey) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                glyph(Text(icon.label).font(.system(size: size * 0.43, weight: .bold)), tint: tint, icon: icon)
+            }
+        case .symbol(let name):
+            glyph(Image(systemName: name).font(.system(size: size * 0.5, weight: .medium)), tint: tint, icon: icon)
+        case .emoji(let emoji):
+            glyph(Text(emoji).font(.system(size: size * 0.55)), tint: tint, icon: icon)
+        case .label(let label):
+            glyph(Text(label).font(.system(size: size * 0.43, weight: .bold)), tint: tint, icon: icon)
+        }
+    }
+
+    private func glyph(_ glyph: some View, tint: Color, icon: RemoteProjectIcon) -> some View {
+        glyph
+            .foregroundStyle(tint)
+            .minimumScaleFactor(0.6)
+            .lineLimit(1)
+            .frame(width: size, height: size)
+            .background { if icon.transparentBackground != true { Self.fill(icon) } }
+    }
+
+    /// The Mac's fills: `ProjectIconGradientFill`'s directions, else the colour.
+    @ViewBuilder private static func fill(_ icon: RemoteProjectIcon) -> some View {
+        if let stops = icon.gradient, stops.count > 1 {
+            let colors = stops.map(color)
+            switch icon.gradientDirection {
+            case "radial":
+                GeometryReader { proxy in
+                    RadialGradient(colors: colors, center: UnitPoint(x: 0.3, y: 0.3), startRadius: 0,
+                                   endRadius: max(proxy.size.width, proxy.size.height))
+                }
+            case "down": LinearGradient(colors: colors, startPoint: .top, endPoint: .bottom)
+            case "right": LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing)
+            case "upRight": LinearGradient(colors: colors, startPoint: .bottomLeading, endPoint: .topTrailing)
+            default: LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
+            }
+        } else {
+            color(icon.color)
+        }
+    }
+
+    private static func color(_ hex: String) -> Color {
+        let value = UInt32(hex.dropFirst(hex.hasPrefix("#") ? 1 : 0), radix: 16) ?? 0x5fb7c4
+        return Color(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255, blue: Double(value & 0xff) / 255)
+    }
+
+    private static func image(_ data: Data, key: String?) -> UIImage? {
+        guard let key else { return UIImage(data: data) }
+        if let cached = decoded.object(forKey: key as NSString) { return cached }
+        guard let image = UIImage(data: data) else { return nil }
+        decoded.setObject(image, forKey: key as NSString)
+        return image
+    }
+}
+
 /// One worktree in three lines sharing a text edge: the branch with its line
 /// counts, the session a tap opens with what it needs from you, then the
 /// quiet facts (machine, changes, commits, age). With several sessions, each

@@ -33,6 +33,9 @@ public struct RemoteWorktreeSummary: Codable, Equatable, Sendable {
     /// What the host's sidebar says under the branch beyond its changes. Nil
     /// with nothing to say, and from an older host.
     public var glance: RemoteWorktreeGlance? = nil
+    /// The icon of the project it is listed under, as its host draws it.
+    /// Nil from an older host, where a client draws one from the name.
+    public var projectIcon: RemoteProjectIcon? = nil
 
     public init(projectName: String, worktreeName: String, branch: String, path: String, metricsAvailable: Bool, comparisonRef: String?, commitCount: Int, changedFileCount: Int, addedLines: Int, deletedLines: Int, conflictCount: Int, isMain: Bool? = nil, createdAt: Double? = nil, lastActivity: Double? = nil, isFolder: Bool? = nil) {
         self.projectName = projectName
@@ -134,4 +137,81 @@ public struct RemoteWorktreeGlance: Codable, Equatable, Sendable {
 
     /// The stack count, unless a stack's shepherd already counts it.
     public var shownStack: Stack? { shepherd?.replacesStack == true ? nil : stack }
+}
+
+/// A project's icon as its host's sidebar draws it: letters, a symbol, an
+/// emoji or an image, on a colour or a gradient.
+public struct RemoteProjectIcon: Codable, Equatable, Sendable {
+    public enum Mode: String, Codable, Sendable {
+        case letter, symbol, emoji, image
+    }
+
+    /// A `Mode` raw value; one this client doesn't know draws the label.
+    public var mode: String
+    /// "#rrggbb": the fill, or the glyph's tint without a background.
+    public var color: String
+    /// The letters, which every other mode falls back to.
+    public var label: String
+    /// An SF Symbol name.
+    public var symbol: String?
+    public var emoji: String?
+    /// Two or three "#rrggbb" stops filling the tile instead of `color`.
+    public var gradient: [String]?
+    /// down, right, downRight, upRight or radial.
+    public var gradientDirection: String?
+    /// No fill: the glyph carries the colour.
+    public var transparentBackground: Bool?
+    /// Names the image by its content, so a client keeps what it has seen.
+    public var imageKey: String?
+    /// A small PNG of the image. A list sends it once per `imageKey`, on
+    /// the first worktree that shows it.
+    public var imageData: Data?
+
+    public init(mode: Mode, color: String, label: String, symbol: String? = nil, emoji: String? = nil,
+                gradient: [String]? = nil, gradientDirection: String? = nil, transparentBackground: Bool? = nil,
+                imageKey: String? = nil, imageData: Data? = nil) {
+        self.mode = mode.rawValue
+        self.color = color
+        self.label = label
+        self.symbol = symbol
+        self.emoji = emoji
+        self.gradient = gradient
+        self.gradientDirection = gradientDirection
+        self.transparentBackground = transparentBackground
+        self.imageKey = imageKey
+        self.imageData = imageData
+    }
+
+    /// What a client holding `images` draws in the tile.
+    public enum Glyph: Equatable, Sendable {
+        case label(String)
+        case symbol(String)
+        case emoji(String)
+        case image(Data)
+    }
+
+    /// The mode's glyph when the client can draw it, else the letters:
+    /// a symbol it lacks, an image it has not been sent, a mode it doesn't know.
+    public func glyph(images: [String: Data], hasSymbol: (String) -> Bool) -> Glyph {
+        switch Mode(rawValue: mode) {
+        case .symbol:
+            if let symbol, hasSymbol(symbol) { return .symbol(symbol) }
+        case .emoji:
+            if let emoji, !emoji.isEmpty { return .emoji(emoji) }
+        case .image:
+            if let data = imageData ?? imageKey.flatMap({ images[$0] }) { return .image(data) }
+        case .letter, nil:
+            break
+        }
+        return .label(label)
+    }
+
+    /// Every image the summaries carry, by key, for the ones sent without it.
+    public static func images(in summaries: some Sequence<RemoteWorktreeSummary>) -> [String: Data] {
+        var images: [String: Data] = [:]
+        for icon in summaries.lazy.compactMap(\.projectIcon) {
+            if let key = icon.imageKey, let data = icon.imageData { images[key] = data }
+        }
+        return images
+    }
 }

@@ -193,6 +193,29 @@ import Testing
         #expect(stackShepherd.text == "5 PRs")
     }
 
+    @Test func aProjectIconFallsBackToItsLettersWhenItsGlyphCannotBeDrawn() {
+        let pixels = Data([1, 2, 3])
+        func glyph(_ icon: RemoteProjectIcon, images: [String: Data] = [:]) -> RemoteProjectIcon.Glyph {
+            icon.glyph(images: images, hasSymbol: { $0 == "house" })
+        }
+        #expect(glyph(.init(mode: .symbol, color: "#000000", label: "AL", symbol: "house")) == .symbol("house"))
+        #expect(glyph(.init(mode: .symbol, color: "#000000", label: "AL", symbol: "macos.only")) == .label("AL"))
+        #expect(glyph(.init(mode: .emoji, color: "#000000", label: "AL", emoji: "🦉")) == .emoji("🦉"))
+        // A list sends an image once; the other worktrees of the project name it by key.
+        let keyed = RemoteProjectIcon(mode: .image, color: "#000000", label: "AL", imageKey: "p/abc.png")
+        #expect(glyph(keyed) == .label("AL"))
+        #expect(glyph(keyed, images: ["p/abc.png": pixels]) == .image(pixels))
+        var unknown = keyed
+        unknown.mode = "hologram"
+        #expect(glyph(unknown, images: ["p/abc.png": pixels]) == .label("AL"))
+
+        var first = wt("alas", "main", branch: "main", path: "/alas")
+        first.projectIcon = RemoteProjectIcon(mode: .image, color: "#000000", label: "AL", imageKey: "p/abc.png", imageData: pixels)
+        var second = wt("alas", "feature", branch: "feature", path: "/alas-feature")
+        second.projectIcon = keyed
+        #expect(RemoteProjectIcon.images(in: [second, first]) == ["p/abc.png": pixels])
+    }
+
     @Test func aMachineIsNamedOnlyWhenItsIconIsShared() {
         #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop]) == nil)
         #expect(RemoteMachineMark.mark(icon: .office, name: "work", among: [.laptop, .office, .laptop])?.showsName == false)

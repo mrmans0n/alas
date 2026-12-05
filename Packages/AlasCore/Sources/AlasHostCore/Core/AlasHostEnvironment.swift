@@ -83,6 +83,9 @@ public protocol AlasHostEnvironment: AnyObject {
     /// The line the host has already worked out on what `worktree` is for;
     /// nil without one. Reads only: it never starts working one out.
     func worktreeExplanation(for worktree: Worktree, in project: ProjectConfig) -> String?
+    /// The SF Symbol a project icon's symbol `name` draws as; nil where the
+    /// host draws it from its own artwork, or draws none.
+    func projectIconSystemSymbol(named name: String) -> String?
     /// How commands reach a remote checkout's host.
     var workspaceRemoteTransport: WorkspaceRemoteTransport { get }
     /// Which instance of the host this is: session leases and delegations
@@ -188,6 +191,8 @@ extension AlasHostEnvironment {
     public func workspaceName(id: UUID) -> String? { nil }
 
     public func worktreeExplanation(for worktree: Worktree, in project: ProjectConfig) -> String? { nil }
+
+    public func projectIconSystemSymbol(named name: String) -> String? { nil }
 
     public var workspaceRemoteTransport: WorkspaceRemoteTransport { WorkspaceRemoteTransport() }
 
