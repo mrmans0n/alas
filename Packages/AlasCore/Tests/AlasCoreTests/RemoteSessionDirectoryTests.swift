@@ -181,6 +181,18 @@ import Testing
         #expect(summary.addedMarks() == marks)
     }
 
+    @Test func aStackShepherdStandsInForTheStackCount() {
+        let stack = RemoteWorktreeGlance.Stack(merged: 2, total: 5)
+        let request = RemoteWorktreeGlance.Shepherd(number: "#12", note: "ready to merge", isLoud: false, replacesStack: false)
+        let stackShepherd = RemoteWorktreeGlance.Shepherd(number: "5 PRs", note: nil, isLoud: false, replacesStack: true)
+        #expect(RemoteWorktreeGlance(stack: stack, shepherd: request).shownStack == stack)
+        #expect(RemoteWorktreeGlance(stack: stack, shepherd: stackShepherd).shownStack == nil)
+        #expect(stack.text == "2/5")
+        #expect(RemoteWorktreeGlance.Stack(merged: nil, total: 5).text == "5")
+        #expect(request.text == "#12 ready to merge")
+        #expect(stackShepherd.text == "5 PRs")
+    }
+
     @Test func aMachineIsNamedOnlyWhenItsIconIsShared() {
         #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop]) == nil)
         #expect(RemoteMachineMark.mark(icon: .office, name: "work", among: [.laptop, .office, .laptop])?.showsName == false)

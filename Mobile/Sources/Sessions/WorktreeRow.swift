@@ -134,8 +134,9 @@ struct WorktreeRow: View {
                 VStack(alignment: .leading, spacing: 3) {
                     nameLine
                     HStack(spacing: 6) {
-                        Text(lead?.title ?? statusText)
+                        Text(lead?.title ?? explanation ?? statusText)
                             .font(.subheadline)
+                            .italic(lead == nil && explanation != nil)
                             .foregroundStyle(lead == nil ? .secondary : .primary)
                             .opacity(lead == nil ? 1 : 0.8)
                             .lineLimit(1)
@@ -144,6 +145,8 @@ struct WorktreeRow: View {
                     }
                     if let caption = lead.flatMap(caption) {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    } else if lead != nil, let explanation {
+                        Text(explanation).font(.caption).italic().foregroundStyle(.secondary).lineLimit(1)
                     }
                     factsLine(updatedAt: lead?.updatedAt, namesChanges: lead != nil)
                 }
@@ -289,19 +292,11 @@ struct WorktreeRow: View {
     @ViewBuilder private func factsLine(updatedAt: Int64?, namesChanges: Bool) -> some View {
         let facts = facts(namesChanges: namesChanges)
         if machine != nil || !facts.isEmpty || updatedAt != nil {
-            HStack(spacing: 6) {
-                ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
-                    if index > 0 { Text("·").foregroundStyle(.tertiary).accessibilityHidden(true) }
-                    Text(fact.text)
-                        .fontWeight(fact.color == nil ? .regular : .semibold)
-                        .foregroundStyle(fact.color ?? .secondary)
-                        .lineLimit(1)
-                        .layoutPriority(index == 0 ? 0 : 1)
-                }
-                Spacer(minLength: 6)
-                if let updatedAt {
-                    Text(RepoDisplay.relativeTime(updatedAt)).foregroundStyle(.secondary).fixedSize()
-                }
+            // A crowded line gives up its counts before it squeezes the machine's name.
+            ViewThatFits(in: .horizontal) {
+                factsRow(facts, updatedAt: updatedAt)
+                factsRow(facts.filter { $0.keep > 0 }, updatedAt: updatedAt)
+                factsRow(facts.filter { $0.keep > 1 }, updatedAt: updatedAt)
             }
             .font(.caption)
             // In the gutter under the logo, so this line starts where the others do with or without a name.
@@ -317,19 +312,69 @@ struct WorktreeRow: View {
         }
     }
 
-    private func facts(namesChanges: Bool) -> [(text: String, color: Color?)] {
-        var facts: [(text: String, color: Color?)] = []
-        if let machine, machine.showsName { facts.append((machine.name, nil)) }
+    private func factsRow(_ facts: [Fact], updatedAt: Int64?) -> some View {
+        HStack(spacing: 6) {
+            ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                if index > 0 { Text("·").foregroundStyle(.tertiary).accessibilityHidden(true) }
+                HStack(spacing: 3) {
+                    if let symbol = fact.symbol { Image(systemName: symbol).imageScale(.small) }
+                    Text(fact.text)
+                }
+                .fontWeight(fact.color == nil ? .regular : .semibold)
+                .foregroundStyle(fact.color ?? .secondary)
+                .lineLimit(1)
+                .layoutPriority(index == 0 ? 0 : 1)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(fact.label ?? fact.text)
+            }
+            Spacer(minLength: 6)
+            if let updatedAt {
+                Text(RepoDisplay.relativeTime(updatedAt)).foregroundStyle(.secondary).fixedSize()
+            }
+        }
+    }
+
+    private struct Fact {
+        var symbol: String? = nil
+        let text: String
+        var color: Color? = nil
+        /// What VoiceOver says where the text is a count or an arrow.
+        var label: String? = nil
+        /// How long a crowded line keeps it: 0 goes first, 2 stays.
+        var keep = 2
+    }
+
+    /// What the host worked out the worktree is for, shown while no session is open in it.
+    private var explanation: String? {
+        entry.activeSessions.isEmpty ? entry.summary?.glance?.explanation : nil
+    }
+
+    /// The Mac sidebar's subtitle order: what needs you, the request, the stack, then the counts.
+    private func facts(namesChanges: Bool) -> [Fact] {
+        var facts: [Fact] = []
+        if let machine, machine.showsName { facts.append(Fact(text: machine.name)) }
         guard let s = entry.summary else { return facts }
         // A worktree with several sessions has no title line to carry its conflicts.
         if entry.activeSessions.count > 1, s.conflictCount > 0 {
-            facts.append((conflicts(s.conflictCount), .red))
+            facts.append(Fact(text: conflicts(s.conflictCount), color: .red))
+        }
+        if let shepherd = s.glance?.shepherd {
+            facts.append(Fact(symbol: "arrow.triangle.pull", text: shepherd.text, color: shepherd.isLoud ? .orange : nil,
+                              label: "Pull request \(shepherd.text)"))
+        }
+        if let stack = s.glance?.shownStack {
+            facts.append(Fact(symbol: "square.stack.3d.up", text: stack.text, label: stack.accessibilityLabel, keep: 1))
         }
         if namesChanges, s.changedFileCount > 0, s.addedLines + s.deletedLines == 0 {
-            facts.append(("\(s.changedFileCount) file\(s.changedFileCount == 1 ? "" : "s") changed", nil))
+            facts.append(Fact(text: "\(s.changedFileCount) file\(s.changedFileCount == 1 ? "" : "s") changed"))
         }
         if s.commitCount > 0 {
-            facts.append(("\(s.commitCount) commit\(s.commitCount == 1 ? "" : "s")", nil))
+            facts.append(Fact(text: "\(s.commitCount) commit\(s.commitCount == 1 ? "" : "s")", keep: 0))
+        }
+        if let upstream = s.glance?.upstream {
+            let sides = [(upstream.ahead, "\u{2191}", "ahead of"), (upstream.behind, "\u{2193}", "behind")].filter { $0.0 > 0 }
+            facts.append(Fact(text: sides.map { "\($0.1)\($0.0)" }.joined(separator: " "),
+                              label: sides.map { "\($0.0) \($0.2) upstream" }.joined(separator: ", ")))
         }
         return facts
     }

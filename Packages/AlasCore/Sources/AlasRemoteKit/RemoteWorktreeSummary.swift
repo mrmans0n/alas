@@ -30,6 +30,9 @@ public struct RemoteWorktreeSummary: Codable, Equatable, Sendable {
     /// The checkout's lineage marker, which an archive or delete names so a
     /// checkout replaced since is refused. Nil without one and from an older host.
     public var lineageID: String? = nil
+    /// What the host's sidebar says under the branch beyond its changes. Nil
+    /// with nothing to say, and from an older host.
+    public var glance: RemoteWorktreeGlance? = nil
 
     public init(projectName: String, worktreeName: String, branch: String, path: String, metricsAvailable: Bool, comparisonRef: String?, commitCount: Int, changedFileCount: Int, addedLines: Int, deletedLines: Int, conflictCount: Int, isMain: Bool? = nil, createdAt: Double? = nil, lastActivity: Double? = nil, isFolder: Bool? = nil) {
         self.projectName = projectName
@@ -61,4 +64,74 @@ extension RemoteWorktreeSummary {
         let share = (Double(addedLines) / Double(total) * Double(count)).rounded()
         return min(count - 1, max(1, Int(share)))
     }
+}
+
+/// A worktree's sidebar subtitle on its host, beyond the git metrics: its gg
+/// stack, its branch against upstream, what it is for, and its pull request.
+public struct RemoteWorktreeGlance: Codable, Equatable, Sendable {
+    public struct Stack: Codable, Equatable, Sendable {
+        /// Nil while the host has not learned which commits merged.
+        public var merged: Int?
+        public var total: Int
+
+        public init(merged: Int?, total: Int) {
+            self.merged = merged
+            self.total = total
+        }
+
+        public var text: String { merged.map { "\($0)/\(total)" } ?? "\(total)" }
+        public var accessibilityLabel: String {
+            let commits = "\(total) commit\(total == 1 ? "" : "s")"
+            return merged.map { "gg stack, \($0) of \(commits) merged" } ?? "gg stack, \(commits)"
+        }
+    }
+
+    public struct Upstream: Codable, Equatable, Sendable {
+        public var ahead: Int
+        public var behind: Int
+
+        public init(ahead: Int, behind: Int) {
+            self.ahead = ahead
+            self.behind = behind
+        }
+    }
+
+    /// The pull request or stack a shepherd watches, worded by the host.
+    public struct Shepherd: Codable, Equatable, Sendable {
+        /// "#2041", or "4 PRs" for a stack.
+        public var number: String
+        /// "ready to merge", "agent fixing"; nil while it only waits.
+        public var note: String?
+        /// Needs the user.
+        public var isLoud: Bool
+        /// A stack's shepherd, which stands in for the stack count.
+        public var replacesStack: Bool
+
+        public init(number: String, note: String?, isLoud: Bool, replacesStack: Bool) {
+            self.number = number
+            self.note = note
+            self.isLoud = isLoud
+            self.replacesStack = replacesStack
+        }
+
+        public var text: String { [number, note ?? ""].filter { !$0.isEmpty }.joined(separator: " ") }
+    }
+
+    public var stack: Stack?
+    public var upstream: Upstream?
+    /// One line on what the worktree is for, when the host has worked it out.
+    public var explanation: String?
+    public var shepherd: Shepherd?
+
+    public init(stack: Stack? = nil, upstream: Upstream? = nil, explanation: String? = nil, shepherd: Shepherd? = nil) {
+        self.stack = stack
+        self.upstream = upstream
+        self.explanation = explanation
+        self.shepherd = shepherd
+    }
+
+    public var isEmpty: Bool { self == RemoteWorktreeGlance() }
+
+    /// The stack count, unless a stack's shepherd already counts it.
+    public var shownStack: Stack? { shepherd?.replacesStack == true ? nil : stack }
 }

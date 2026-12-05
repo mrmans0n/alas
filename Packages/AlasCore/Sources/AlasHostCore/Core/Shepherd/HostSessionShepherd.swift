@@ -221,3 +221,45 @@ extension HostSessionShepherd {
         }
     }
 }
+
+extension HostSessionShepherd {
+    /// A worktree row's shepherd note, from the shepherds of its sessions.
+    public struct RowNote: Equatable, Sendable {
+        /// "#2041", or "4 PRs" for a stack.
+        public let number: String
+        public let note: String?
+        /// Needs the user.
+        public let isLoud: Bool
+        public let tooltip: String
+        public let sessionID: String
+        /// A stack shepherd stands in for the gg stack chip.
+        public let replacesStackChip: Bool
+    }
+
+    /// A stack wins, then a single request; finished and idle ones say nothing.
+    public static func rowNote(_ shepherds: [(sessionID: String, shepherd: HostSessionShepherd)]) -> RowNote? {
+        let stacks = shepherds.filter { $0.shepherd.detail?.stackEntries != nil }
+        let requests = shepherds.filter { $0.shepherd.detail?.stackEntries == nil }
+        for (sessionID, shepherd) in stacks {
+            guard let badge = shepherd.badgeState, let entries = shepherd.detail?.stackEntries,
+                  let (note, isLoud) = badge.rowWording(loud: "need you")
+            else { continue }
+            let label = shepherd.detail?.requestLabel ?? "PR"
+            let merged = entries.count { $0.badge == ShepherdBadgeState.merged.rawValue }
+            return RowNote(
+                number: "\(entries.count) \(label)\(entries.count == 1 ? "" : "s")",
+                note: note ?? (merged > 0 ? "\(merged) merged" : nil), isLoud: isLoud,
+                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: true
+            )
+        }
+        for (sessionID, shepherd) in requests {
+            guard let badge = shepherd.badgeState, let (note, isLoud) = badge.rowWording(loud: "needs you")
+            else { continue }
+            return RowNote(
+                number: shepherd.number ?? "", note: note, isLoud: isLoud,
+                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: false
+            )
+        }
+        return nil
+    }
+}
