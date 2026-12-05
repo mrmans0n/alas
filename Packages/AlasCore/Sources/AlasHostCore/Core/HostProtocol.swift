@@ -248,6 +248,11 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Opens, or reuses, the review of commit `sha`, as Review Commit… does,
     /// titled by its `subject`; answered as `.review` (`host.reviews.commit.v1`).
     case openCommitReview(worktree: WorktreeRef, sha: String, subject: String)
+    /// Opens, or reuses, the review of the branch's commits since
+    /// `baseBranch`, as the Create PR editor's Review Branch Diff does, while
+    /// HEAD is still the drafted `headSHA`; answered as `.review`
+    /// (`host.reviews.reviewRequestDiff.v1`).
+    case openReviewRequestDiff(worktree: WorktreeRef, headSHA: String, baseBranch: String)
     /// Replies to, resolves or unresolves thread `threadID` of pull or merge
     /// request review `sessionID` on its provider, as the host's user
     /// (`host.reviews.provider.v1`).

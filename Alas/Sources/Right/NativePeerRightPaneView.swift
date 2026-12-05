@@ -1234,6 +1234,23 @@ struct NativePeerRightPaneView: View {
             generate: hosts.servesReviewRequestMessage(serverId: target.serverId)
                 ? { await hosts.writeReviewRequestMessage(in: target.worktree, serverId: target.serverId) }
                 : nil,
+            reviewDiff: hosts.servesReviewRequestDiff(serverId: target.serverId)
+                ? { draft in
+                    guard let headSHA = draft.headSHA else { return "Review state is still loading." }
+                    switch await hosts.openReviewRequestDiff(
+                        headSHA: headSHA, baseBranch: draft.baseBranch, in: target.worktree, serverId: target.serverId
+                    ) {
+                    case .success(let review):
+                        client.openReviewTab(
+                            review.summary.sessionID, title: review.summary.record.target.title,
+                            serverId: target.serverId, worktree: target.worktree
+                        )
+                        return nil
+                    case .failure(let error):
+                        return error.message
+                    }
+                }
+                : nil,
             onDismiss: { reviewDraftTarget = nil }
         )
     }

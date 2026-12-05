@@ -1169,6 +1169,21 @@ final class NativePeerHosts {
         ) { if case .review(let review) = $0 { review } else { nil } }
     }
 
+    /// Whether `serverId` opens a draft's branch review, the Create PR editor's Review Branch Diff.
+    func servesReviewRequestDiff(serverId: String) -> Bool {
+        servesReviews(serverId: serverId) && supports(serverId, HostProtocolCapability.reviewsReviewRequestDiffV1)
+    }
+
+    /// Opens, or reuses, the host's review of `worktree`'s branch since `baseBranch`, at the drafted `headSHA`.
+    func openReviewRequestDiff(
+        headSHA: String, baseBranch: String, in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<HostReview, NativePeerReviewGitClientError> {
+        await answer(
+            .openReviewRequestDiff(worktree: Self.ref(worktree), headSHA: headSHA, baseBranch: baseBranch),
+            served: servesReviewRequestDiff(serverId: serverId), serverId: serverId
+        ) { if case .review(let review) = $0 { review } else { nil } }
+    }
+
     /// Opens, or reuses, the host's review of `worktree`'s pull or merge request `number`.
     func openProviderReview(
         number: Int, in worktree: PeerHostWorktree, serverId: String

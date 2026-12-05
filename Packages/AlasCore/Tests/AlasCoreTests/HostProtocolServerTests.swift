@@ -3014,6 +3014,35 @@ struct HostProtocolServerTests {
         #expect(draft.commitSubjects == ["Feature"])
     }
 
+    /// Review Branch Diff opens the branch's review against the base the draft counted its commits
+    /// against, which can exist only as its remote branch, and only on the drafted HEAD.
+    @Test func aPeersDraftOpensTheBranchReviewOfItsHead() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        func git(_ arguments: String...) async throws {
+            let result = try await Process.git(arguments, cwd: repo)
+            #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
+        }
+        try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        let base = try await GitService().revParseHEAD(worktreePath: repo)
+        try await git("checkout", "-q", "-b", "feature")
+        try await git("branch", "-D", "main")
+        try await git("commit", "-q", "--allow-empty", "-m", "Feature")
+
+        guard case .reviewRequestDraft(let draft) = try await fixture.request(.reviewRequestDraft(worktree: ref)),
+              let head = draft.headSHA,
+              case .review(let review) = try await fixture.request(
+                  .openReviewRequestDiff(worktree: ref, headSHA: head, baseBranch: draft.baseBranch))
+        else {
+            Issue.record("expected the draft's branch review")
+            return
+        }
+        #expect(review.summary.record.target.payload == .branch(base: base, head: head))
+        #expect(try await fixture.request(.openReviewRequestDiff(worktree: ref, headSHA: base, baseBranch: draft.baseBranch))
+            == .failure(error: .failed(message: AlasCoreContext.reviewDraftMoved)))
+    }
+
     /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
     @Test(arguments: [
         (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: String?.none),

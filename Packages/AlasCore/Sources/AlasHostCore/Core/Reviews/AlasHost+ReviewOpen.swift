@@ -64,6 +64,35 @@ extension ReviewsAPI {
         }
     }
 
+    /// Opens the review of the branch's commits since its base, reusing the
+    /// open one, as the Create PR editor's Review Branch Diff does: diffed
+    /// from their merge base, pinned to the drafted `headSHA`, and only while
+    /// HEAD and the base are still the ones the peer drafted on.
+    public func openReviewRequestDiff(
+        headSHA: String, baseBranch: String, in worktree: Worktree, caller: HostCaller
+    ) async throws -> HostReview {
+        caller.log("reviews.openReviewRequestDiff", headSHA)
+        await core.refreshReviewStatus(worktree.id)
+        let loop = core.reviewLoop(for: worktree, baseBranch: core.environment.configuration().worktrees.baseBranch)
+        guard let snapshot = loop.snapshot else { throw HostError.failed(message: "Review state is still loading.") }
+        guard snapshot.local.headSHA == headSHA else { throw HostError.failed(message: AlasCoreContext.reviewDraftMoved) }
+        guard snapshot.local.baseBranch == baseBranch else { throw HostError.failed(message: AlasCoreContext.reviewDraftRebased) }
+        let git = AlasPlatform.GitService()
+        // The ref the editor counted the commits against, remote first, as its draft reads them.
+        let baseRef = try await git.resolveBaseRef(worktreePath: worktree.path, baseBranch: baseBranch)?.baseRef ?? baseBranch
+        guard let baseSHA = try? await git.resolveRevision(at: worktree.path, ref: baseRef) else {
+            throw HostError.notFound(what: "base branch \(baseBranch)")
+        }
+        let title = "Review \(snapshot.local.branchName) against \(baseBranch)"
+        let target = ReviewSessionTarget.branch(
+            worktreeID: worktree.id, repositoryPath: worktree.path, base: baseSHA, head: headSHA, title: title
+        )
+        switch save(target, label: title, in: worktree) {
+        case .failure(let failure): throw HostError.failed(message: failure.message)
+        case .success(let opened): return try read(opened.record.target.draftSessionID.rawValue, in: worktree)
+        }
+    }
+
     /// A commit review's title, as the local Review Commit… names it.
     nonisolated static func commitReviewTitle(sha: String, subject: String) -> String {
         let subject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
