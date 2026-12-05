@@ -207,8 +207,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case publishArtifact(worktree: WorktreeRef, path: String)
     /// Version `version` of the published artifact `path`, its latest when
     /// nil, with the Versions the host keeps; answered as `.artifactVersion`
-    /// (`host.worktrees.artifacts.versions.v1`).
-    case artifactVersion(worktree: WorktreeRef, path: String, version: Int?)
+    /// (`host.worktrees.artifacts.versions.v1`). `kept` reads it from another
+    /// owner's store, as the worktree's Kept list names it
+    /// (`host.worktrees.artifacts.kept.v1`).
+    case artifactVersion(worktree: WorktreeRef, path: String, version: Int?, kept: ArtifactKeptItem.Source? = nil)
+    /// Removes `path` of another owner from the worktree's Kept list: a live
+    /// owner's loses its Keep, a gone owner's is deleted
+    /// (`host.worktrees.artifacts.kept.v1`).
+    case removeKeptArtifact(worktree: WorktreeRef, kept: ArtifactKeptItem.Source, path: String)
     /// Keeps, unkeeps or deletes `path`, as the Artifacts tab's row menu does
     /// (`host.worktrees.artifacts.edit.v1`).
     case changeArtifact(worktree: WorktreeRef, path: String, change: HostArtifactChange)
@@ -1058,6 +1064,9 @@ public struct HostArtifactRail: Codable, Equatable, Sendable {
     /// How many Versions each published artifact keeps, by path, for the
     /// delete confirmation; nil from a host before it sent them.
     public var versionCounts: [String: Int]?
+    /// Kept artifacts of the scope's other owners, live or gone, newest
+    /// publish first; nil from a host before it sent them.
+    public var kept: [ArtifactKeptItem]?
 
     public init(folder: String, published: [ArtifactRailRow], unpublished: [ArtifactRailRow], isTruncated: Bool) {
         self.folder = folder

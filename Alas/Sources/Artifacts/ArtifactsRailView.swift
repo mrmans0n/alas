@@ -373,7 +373,8 @@ private struct ArtifactRailRowView: View {
 private struct ArtifactKeptRowView: View {
     let item: ArtifactKeptItem
     let onOpen: () -> Void
-    let onRemove: () -> Void
+    /// Nil leaves Remove from Kept out: a peer's host may not serve it.
+    let onRemove: (() -> Void)?
     @State private var isConfirmingRemoval = false
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -394,12 +395,14 @@ private struct ArtifactKeptRowView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 8)
-            ArtifactRailRowMenu(title: item.artifact.title) {
-                Button("Remove from Kept", role: isRemoved ? .destructive : nil) {
-                    if isRemoved {
-                        isConfirmingRemoval = true
-                    } else {
-                        onRemove()
+            if let onRemove {
+                ArtifactRailRowMenu(title: item.artifact.title) {
+                    Button("Remove from Kept", role: isRemoved ? .destructive : nil) {
+                        if isRemoved {
+                            isConfirmingRemoval = true
+                        } else {
+                            onRemove()
+                        }
                     }
                 }
             }
@@ -410,7 +413,7 @@ private struct ArtifactKeptRowView: View {
         .confirmationDialog(
             "Remove \(item.artifact.title) from Kept?", isPresented: $isConfirmingRemoval, titleVisibility: .visible
         ) {
-            Button("Remove from Kept", role: .destructive, action: onRemove)
+            Button("Remove from Kept", role: .destructive) { onRemove?() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Its versions are deleted.")
@@ -503,8 +506,12 @@ struct NativePeerArtifactsView: View {
     let publish: @MainActor (_ path: String) async -> String?
     /// Reads a published artifact's Version, its latest when nil; nil when
     /// the host serves no past Versions.
-    let readVersion: (@MainActor (_ path: String, _ version: Int?) async
+    /// `kept` reads it from another owner's store, as the Kept list names it.
+    let readVersion: (@MainActor (_ path: String, _ version: Int?, _ kept: ArtifactKeptItem.Source?) async
         -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError>)?
+    /// Removes another owner's artifact from Kept; the error message, nil
+    /// once done. Nil leaves it out, and the Kept list too when nothing reads it.
+    var removeKept: (@MainActor (_ item: ArtifactKeptItem) async -> String?)? = nil
     /// Keep, Unkeep and Delete on the host; the error message, nil once done. Nil leaves them out.
     var change: (@MainActor (_ path: String, _ change: HostArtifactChange) async -> String?)? = nil
     let onOpen: (_ worktreePath: String) -> Void
@@ -516,14 +523,35 @@ struct NativePeerArtifactsView: View {
     @State private var loadError: String?
     @State private var publishGeneration = 0
     @State private var failure: String?
-    @State private var versionsShown: ArtifactRailRow?
+    @State private var versionsShown: VersionsTarget?
+
+    /// The artifact a Versions sheet shows: one of the worktree's, or a Kept one of another owner.
+    private struct VersionsTarget: Identifiable {
+        let id: String
+        let title: String
+        let path: String
+        let kept: ArtifactKeptItem.Source?
+
+        init(_ row: ArtifactRailRow) {
+            (id, title, path, kept) = ("own\u{0}\(row.path)", row.title, row.path, nil)
+        }
+
+        init(_ item: ArtifactKeptItem) {
+            (id, title, path, kept) = (item.id, item.artifact.title, item.artifact.path, item.source)
+        }
+    }
+
+    /// The Kept list, when the host sends it and it can be opened or removed from.
+    private func kept(_ rail: HostArtifactRail) -> [ArtifactKeptItem] {
+        readVersion == nil && removeKept == nil ? [] : rail.kept ?? []
+    }
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
     var body: some View {
         Group {
             if let rail {
-                if rail.published.isEmpty && rail.unpublished.isEmpty {
+                if rail.published.isEmpty && rail.unpublished.isEmpty && kept(rail).isEmpty {
                     ContentUnavailableView(
                         "No artifacts yet", systemImage: "doc.richtext",
                         description: Text("Files an agent writes to .alas/artifacts show up here."))
@@ -555,11 +583,11 @@ struct NativePeerArtifactsView: View {
         } message: {
             Text(failure ?? "")
         }
-        .sheet(item: $versionsShown) { row in
+        .sheet(item: $versionsShown) { target in
             if let readVersion {
                 NativePeerArtifactVersionsSheet(
-                    row: row, read: { await readVersion(row.path, $0) }, typography: typography,
-                    done: { versionsShown = nil })
+                    title: target.title, path: target.path, read: { await readVersion(target.path, $0, target.kept) },
+                    typography: typography, done: { versionsShown = nil })
             }
         }
     }
@@ -582,6 +610,18 @@ struct NativePeerArtifactsView: View {
                         .padding(.horizontal, scale.space[3])
                         .padding(.vertical, scale.space[2])
                 }
+                let kept = kept(rail)
+                if !kept.isEmpty {
+                    RunScopeHeader(title: "Kept", count: kept.count)
+                    ForEach(kept) { item in
+                        ArtifactKeptRowView(
+                            item: item,
+                            onOpen: { if readVersion != nil { versionsShown = VersionsTarget(item) } },
+                            onRemove: removeKept.map { removeKept in { run { await removeKept(item) } } }
+                        )
+                        .id("kept:\(item.id)")
+                    }
+                }
             }
         }
     }
@@ -595,7 +635,7 @@ struct NativePeerArtifactsView: View {
             onOpen: {
                 // A published artifact whose file is gone opens its Versions, when the host serves them.
                 if case .published(_, _, _, true) = row.status {
-                    if readVersion != nil { versionsShown = row }
+                    if readVersion != nil { versionsShown = VersionsTarget(row) }
                     return
                 }
                 onOpen("\(rail.folder)/\(row.path)")
@@ -612,7 +652,7 @@ struct NativePeerArtifactsView: View {
             onDelete: change.map { change in {
                 run { await change(row.path, .delete) }
             } },
-            onShowVersions: readVersion.map { _ in { versionsShown = row } },
+            onShowVersions: readVersion.map { _ in { versionsShown = VersionsTarget(row) } },
             // A Linux host has no Trash: no promise one takes the file.
             permanentDeleteLocation: "the host"
         )
@@ -630,7 +670,8 @@ struct NativePeerArtifactsView: View {
 /// A host's published artifact, one Version at a time, as the local
 /// artifact tab's Version picker shows it.
 private struct NativePeerArtifactVersionsSheet: View {
-    let row: ArtifactRailRow
+    let title: String
+    let path: String
     let read: @MainActor (_ version: Int?) async -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError>
     let typography: ACPChatTypography
     let done: () -> Void
@@ -644,7 +685,7 @@ private struct NativePeerArtifactVersionsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: scale.space[3]) {
-                Text(row.title)
+                Text(title)
                     .fontWeight(.semibold)
                     .lineLimit(1)
                 Spacer()
@@ -684,7 +725,7 @@ private struct NativePeerArtifactVersionsSheet: View {
         } else if let shown, picked == nil || picked == shown.number {
             if let data = shown.data {
                 ArtifactContentRenderer(
-                    content: ArtifactContent(kind: shown.kind, data: data), path: row.path, typography: typography)
+                    content: ArtifactContent(kind: shown.kind, data: data), path: path, typography: typography)
             } else {
                 ContentUnavailableView(
                     "Version too large", systemImage: "doc.richtext",

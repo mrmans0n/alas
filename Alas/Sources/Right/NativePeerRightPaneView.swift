@@ -442,7 +442,13 @@ struct NativePeerRightPaneView: View {
                 load: { await hosts.artifactRail(in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
                 publish: { await hosts.publishArtifact($0, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) },
                 readVersion: hosts.servesArtifactVersions(serverId: artifactsTarget.serverId)
-                    ? { await hosts.artifactVersion($0, number: $1, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) }
+                    ? { path, number, kept in
+                        await hosts.artifactVersion(
+                            path, number: number, kept: kept, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId)
+                    }
+                    : nil,
+                removeKept: hosts.servesKeptArtifacts(serverId: artifactsTarget.serverId)
+                    ? { await hosts.removeKeptArtifact($0, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) }
                     : nil,
                 change: hosts.servesArtifactChanges(serverId: artifactsTarget.serverId)
                     ? { await hosts.changeArtifact($0, change: $1, in: artifactsTarget.worktree, serverId: artifactsTarget.serverId) }

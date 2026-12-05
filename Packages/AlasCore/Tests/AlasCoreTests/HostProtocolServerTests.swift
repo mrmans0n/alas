@@ -2992,6 +2992,47 @@ struct HostProtocolServerTests {
         #expect(try await fixture.request(.changeArtifact(worktree: ref, path: "../escape.md", change: .delete)) != .done)
     }
 
+    /// A gone worktree's Kept artifact lists in its project's other worktrees: a peer reads
+    /// it and removes it, and reaches no store that list does not name.
+    @Test func aPeerReadsAndRemovesAnotherOwnersKeptArtifact() async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (_, ref) = try await fixture.mainWorktree()
+        let artifacts = fixture.host.artifacts
+        let gone = SessionOwnerID.worktree("gone")
+        let library = artifacts.library(forOwnerKey: gone.storageKey)
+        await library.load()
+        _ = try await library.publish(
+            relativePath: "notes.md", bytes: Data("# Notes\n".utf8), title: nil, note: nil, sessionId: nil)
+        try await artifacts.setKept(ownerKey: gone.storageKey, path: "notes.md", kept: true)
+        await artifacts.removeOwner(gone, scope: .project(fixture.projectID), displayName: "Gone")
+
+        guard case .artifactRail(let rail) = try await fixture.request(.artifactRail(worktree: ref)),
+              let item = rail.kept?.first
+        else {
+            Issue.record("expected the gone worktree's Kept artifact")
+            return
+        }
+        #expect(rail.kept?.count == 1)
+        guard case .artifactVersion(let read) = try await fixture.request(
+            .artifactVersion(worktree: ref, path: "notes.md", version: nil, kept: item.source))
+        else {
+            Issue.record("expected the Kept artifact's Version")
+            return
+        }
+        #expect(read.data == Data("# Notes\n".utf8))
+        // A store the list does not name is refused, even one the host has.
+        let forged = ArtifactKeptItem.Source.owner(key: gone.storageKey, displayName: "Gone")
+        #expect(try await fixture.request(
+            .artifactVersion(worktree: ref, path: "notes.md", version: nil, kept: forged)) != .artifactVersion(read: read))
+        #expect(try await fixture.request(.removeKeptArtifact(worktree: ref, kept: item.source, path: "notes.md")) == .done)
+        guard case .artifactRail(let after) = try await fixture.request(.artifactRail(worktree: ref)) else {
+            Issue.record("expected the artifact rail")
+            return
+        }
+        #expect(after.kept == [])
+    }
+
     /// The Create PR editor lists the branch's commits against the base the drawer counts them
     /// against, which can exist only as its remote branch.
     @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {

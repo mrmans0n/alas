@@ -500,9 +500,16 @@ public final class HostProtocolConnection {
         case .artifactRail(let ref):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
             return .artifactRail(rail: try await host.core.artifactRail(of: listed))
-        case .artifactVersion(let ref, let path, let version):
-            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactVersionsV1)
-            return .artifactVersion(read: try await host.core.artifactVersion(path, number: version, in: listed))
+        case .artifactVersion(let ref, let path, let version, let kept):
+            let listed = try servedWorktree(
+                ref, capability: kept == nil
+                    ? HostProtocolCapability.worktreesArtifactVersionsV1 : HostProtocolCapability.worktreesArtifactsKeptV1)
+            return .artifactVersion(read: try await host.core.artifactVersion(path, number: version, kept: kept, in: listed))
+        case .removeKeptArtifact(let ref, let kept, let path):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsKeptV1)
+            caller.log("worktrees.removeKeptArtifact", "\(listed.id) \(path)")
+            try await host.core.removeKeptArtifact(path, kept: kept, in: listed)
+            return .done
         case .publishArtifact(let ref, let path):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesArtifactsV1)
             caller.log("worktrees.publishArtifact", "\(listed.id) \(path)")
