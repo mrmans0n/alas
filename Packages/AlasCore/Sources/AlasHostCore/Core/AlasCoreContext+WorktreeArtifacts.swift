@@ -67,8 +67,7 @@ extension AlasCoreContext {
         #endif
     }
 
-    /// The tab's Published and Unpublished lists. Kept artifacts of other
-    /// owners are not listed.
+    /// The tab's Published, Unpublished and Kept lists.
     func artifactRail(of worktree: Worktree) async throws -> HostArtifactRail {
         let library = try await artifactLibrary(of: worktree)
         let model = ArtifactRailModel.make(
@@ -78,6 +77,7 @@ extension AlasCoreContext {
             folder: ArtifactFolderGitExclusion.entryPath, published: model.published,
             unpublished: model.unpublished, isTruncated: model.isTruncated
         )
+        rail.kept = await keptArtifacts(of: worktree)
         rail.versionCounts = Dictionary(
             library.artifacts.map { ($0.path, $0.versions.count) }, uniquingKeysWith: { first, _ in first }
         )
@@ -88,8 +88,14 @@ extension AlasCoreContext {
     /// nil. Versions live in this host's store, a Machine worktree's too. A
     /// Version over `RemoteArtifactAccess.maxBytes` comes without its bytes,
     /// as a session's artifact card refuses it, but with the Versions listed.
-    func artifactVersion(_ path: String, number: Int?, in worktree: Worktree) async throws -> HostArtifactVersionRead {
-        let library = artifactLibrary(forOwnerKey: SessionOwnerID.worktree(worktree.id).storageKey)
+    func artifactVersion(
+        _ path: String, number: Int?, kept: ArtifactKeptItem.Source?, in worktree: Worktree
+    ) async throws -> HostArtifactVersionRead {
+        let library = if let kept {
+            try await keptLibrary(kept, path: path, of: worktree)
+        } else {
+            artifactLibrary(forOwnerKey: SessionOwnerID.worktree(worktree.id).storageKey)
+        }
         if !library.isLoaded { await library.load() }
         guard let artifact = library.artifact(path: path) else {
             throw HostError.notFound(what: "No artifact is published at \(path).")
@@ -101,5 +107,47 @@ extension AlasCoreContext {
             ? try await library.data(path: path, version: version.number)
             : nil
         return HostArtifactVersionRead(kind: artifact.kind, versions: artifact.versions, number: version.number, data: data)
+    }
+
+    /// Kept artifacts of the other owners of `worktree`'s scope, as the local
+    /// tab's Kept list shows them.
+    func keptArtifacts(of worktree: Worktree) async -> [ArtifactKeptItem] {
+        let api = ArtifactsAPI(core: self)
+        let owner = SessionOwnerID.worktree(worktree.id)
+        guard let scope = api.scope(of: owner) else { return [] }
+        return await api.keptArtifacts(in: scope, excludingOwnerKey: owner.storageKey)
+    }
+
+    /// Removes `path` of `kept` from Kept, as the local tab's Kept row does: a
+    /// live owner's artifact loses its Keep, a gone owner's is deleted.
+    func removeKeptArtifact(_ path: String, kept: ArtifactKeptItem.Source, in worktree: Worktree) async throws {
+        _ = try await keptLibrary(kept, path: path, of: worktree)
+        let api = ArtifactsAPI(core: self)
+        do {
+            switch kept {
+            case .owner(let key, _):
+                try await api.setKept(ownerKey: key, path: path, kept: false)
+            case .removed(let scope, let origin):
+                try await api.deleteKept(scope: scope, ownerKey: origin.ownerKey, path: path)
+            }
+        } catch let error as ArtifactPublishError {
+            throw HostError.failed(message: error.message)
+        }
+    }
+
+    /// The store `kept` names, once `worktree`'s Kept list holds `path` from
+    /// it: a peer reaches only what that list shows, never another scope's
+    /// owner or an artifact that is not Kept.
+    private func keptLibrary(
+        _ kept: ArtifactKeptItem.Source, path: String, of worktree: Worktree
+    ) async throws -> ArtifactLibrary {
+        let listed = await keptArtifacts(of: worktree)
+        guard listed.contains(where: { $0.artifact.path == path && $0.isSameStore(as: kept) }) else {
+            throw HostError.notFound(what: "\(path) is no longer kept.")
+        }
+        switch kept {
+        case .owner(let key, _): return artifactLibrary(forOwnerKey: key)
+        case .removed(let scope, let origin): return keptArtifactLibrary(scope: scope, ownerKey: origin.ownerKey)
+        }
     }
 }

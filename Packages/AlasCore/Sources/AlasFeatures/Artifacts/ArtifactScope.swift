@@ -32,8 +32,8 @@ public enum ArtifactScope: Hashable, Sendable {
 }
 
 /// A Kept artifact of a scope: one of a live owner, or one whose owner is gone.
-public struct ArtifactKeptItem: Equatable, Sendable, Identifiable {
-    public enum Source: Equatable, Sendable {
+public struct ArtifactKeptItem: Codable, Equatable, Sendable, Identifiable {
+    public enum Source: Codable, Equatable, Sendable {
         /// A live owner of the scope.
         case owner(key: String, displayName: String)
         /// The scope's kept area; `scope` is its directory name.
@@ -52,6 +52,17 @@ public struct ArtifactKeptItem: Equatable, Sendable, Identifiable {
         switch source {
         case .owner(let key, _): key
         case .removed(_, let origin): origin.ownerKey
+        }
+    }
+
+    /// Whether `other` names the same store: a live owner's key, or a gone
+    /// owner's kept store in its scope. Its display name may have changed.
+    public func isSameStore(as other: Source) -> Bool {
+        switch (source, other) {
+        case (.owner(let key, _), .owner(let otherKey, _)): key == otherKey
+        case (.removed(let scope, let origin), .removed(let otherScope, let otherOrigin)):
+            scope == otherScope && origin.ownerKey == otherOrigin.ownerKey
+        default: false
         }
     }
 

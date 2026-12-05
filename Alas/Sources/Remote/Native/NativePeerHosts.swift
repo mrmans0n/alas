@@ -1046,14 +1046,31 @@ final class NativePeerHosts {
         servesWorktreeArtifacts(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesArtifactVersionsV1)
     }
 
-    /// Version `number` of `worktree`'s published artifact `path`, its latest when nil.
+    /// Version `number` of `worktree`'s published artifact `path`, its latest
+    /// when nil; from `kept`'s store, as the worktree's Kept list names it.
     func artifactVersion(
-        _ path: String, number: Int?, in worktree: PeerHostWorktree, serverId: String
+        _ path: String, number: Int?, kept: ArtifactKeptItem.Source?, in worktree: PeerHostWorktree, serverId: String
     ) async -> Result<HostArtifactVersionRead, NativePeerReviewGitClientError> {
         await answer(
-            .artifactVersion(worktree: Self.ref(worktree), path: path, version: number),
-            served: servesArtifactVersions(serverId: serverId), serverId: serverId
+            .artifactVersion(worktree: Self.ref(worktree), path: path, version: number, kept: kept),
+            served: kept == nil ? servesArtifactVersions(serverId: serverId) : servesKeptArtifacts(serverId: serverId),
+            serverId: serverId
         ) { if case .artifactVersion(let read) = $0 { read } else { nil } }
+    }
+
+    /// Whether `serverId` lists, reads and removes its worktrees' Kept artifacts of other owners.
+    func servesKeptArtifacts(serverId: String) -> Bool {
+        servesArtifactVersions(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesArtifactsKeptV1)
+    }
+
+    /// Removes `item`, another owner's, from `worktree`'s Kept list; the error message, nil once done.
+    func removeKeptArtifact(_ item: ArtifactKeptItem, in worktree: PeerHostWorktree, serverId: String) async -> String? {
+        let result = await answer(
+            .removeKeptArtifact(worktree: Self.ref(worktree), kept: item.source, path: item.artifact.path),
+            served: servesKeptArtifacts(serverId: serverId), serverId: serverId
+        ) { if case .done = $0 { () } else { nil } }
+        if case .failure(let error) = result { return error.message }
+        return nil
     }
 
     /// Publishes `path` of `worktree`'s artifacts folder as a new Version; the error message, nil once published.
