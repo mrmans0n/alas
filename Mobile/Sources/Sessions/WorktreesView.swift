@@ -385,9 +385,11 @@ struct WorktreesView: View {
                    count: section.worktrees.count, detail: nil, presets: presets)
     }
 
-    /// Every icon image the lists carry: a list sends each once, on one worktree.
+    /// Every icon image the lists carry. A list sends each once, on one
+    /// session, which need not be the one its worktree's summary came from.
     private var iconImages: [String: Data] {
-        RemoteProjectIcon.images(in: allHosts.lazy.flatMap(\.sections).flatMap(\.worktrees).compactMap(\.summary))
+        RemoteProjectIcon.images(in: allHosts.lazy.flatMap(\.sections).flatMap(\.worktrees)
+            .flatMap { $0.activeSessions + $0.closedSessions }.compactMap(\.worktree))
     }
 
     private func startNewSession(in presets: [NewSessionPreset]) {
