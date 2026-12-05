@@ -294,29 +294,12 @@ extension WorktreeRowPresentation {
     /// a click opens. Worded as `shepherdNote(pr:stack:seen:)`: a stack wins,
     /// then a single request, and finished or idle ones say nothing.
     nonisolated static func shepherdNote(host shepherds: [(sessionID: String, shepherd: HostSessionShepherd)]) -> ShepherdNote? {
-        let stacks = shepherds.filter { $0.shepherd.detail?.stackEntries != nil }
-        let requests = shepherds.filter { $0.shepherd.detail?.stackEntries == nil }
-        for (sessionID, shepherd) in stacks {
-            guard let badge = shepherd.badgeState, let entries = shepherd.detail?.stackEntries,
-                  let (note, isLoud) = shepherdWording(badge, loud: "need you")
-            else { continue }
-            let label = shepherd.detail?.requestLabel ?? "PR"
-            let merged = entries.count { $0.badge == ShepherdBadgeState.merged.rawValue }
-            return ShepherdNote(
-                number: "\(entries.count) \(label)\(entries.count == 1 ? "" : "s")",
-                note: note ?? (merged > 0 ? "\(merged) merged" : nil), isLoud: isLoud,
-                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: true
+        HostSessionShepherd.rowNote(shepherds).map {
+            ShepherdNote(
+                number: $0.number, note: $0.note, isLoud: $0.isLoud,
+                tooltip: $0.tooltip, sessionID: $0.sessionID, replacesStackChip: $0.replacesStackChip
             )
         }
-        for (sessionID, shepherd) in requests {
-            guard let badge = shepherd.badgeState, let (note, isLoud) = shepherdWording(badge, loud: "needs you")
-            else { continue }
-            return ShepherdNote(
-                number: shepherd.number ?? "", note: note, isLoud: isLoud,
-                tooltip: shepherd.tooltip, sessionID: sessionID, replacesStackChip: false
-            )
-        }
-        return nil
     }
 
     /// Nil hides the shepherd; a nil note shows the number alone.
@@ -324,16 +307,7 @@ extension WorktreeRowPresentation {
         _ badge: ShepherdBadgeState,
         loud: String
     ) -> (note: String?, isLoud: Bool)? {
-        switch badge {
-        case .waiting: (nil, false)
-        case .fixing: ("agent fixing", false)
-        case .reviewing: ("reviewing", false)
-        case .ready: ("ready to merge", false)
-        case .merging: ("merging", false)
-        case .queued: ("in merge queue", false)
-        case .attention: (loud, true)
-        case .merged, .closed, .noRequest, .unshepherded: nil
-        }
+        badge.rowWording(loud: loud)
     }
 
     // MARK: Bundle

@@ -334,13 +334,15 @@ struct WorktreesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .contentMargins(.bottom, 56, for: .scrollContent)
     }
 
     private func projectList(_ groups: [RemoteSessionCatalog.ProjectGroup],
                              hosts: [RemoteSessionCatalog.HostID: RemoteSessionCatalog.Host]) -> some View {
         let down = offline(besides: [])
+        // Every paired machine's icon, scoped or not: a row's mark must mean the same under any filter.
+        let icons = allHosts.map(\.icon)
         return List {
             if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(groups) { group in
@@ -351,8 +353,8 @@ struct WorktreesView: View {
                     ForEach(RemoteSessionDirectory.attentionFirst(RemoteSessionDirectory.sorted(group.rows, by: model.sort))) { row in
                         let host = hosts[row.hostID]
                         WorktreeRow(entry: row.worktree,
-                                    machine: spansMachines ? row.hostName : nil,
-                                    machineIcon: row.hostIcon,
+                                    machine: spansMachines
+                                        ? RemoteMachineMark.mark(icon: row.hostIcon, name: row.hostName, among: icons) : nil,
                                     selectedSessionId: host.flatMap { selectedSessionID(in: row.worktree, on: $0) },
                                     showsAllSessions: !query.trimmingCharacters(in: .whitespaces).isEmpty,
                                     caption: { WorktreeRow.delegationCaption($0, in: host) }) { session in
@@ -362,7 +364,8 @@ struct WorktreesView: View {
                         .opacity(hosts[row.hostID].map(isOffline) == true ? 0.5 : 1)
                     }
                 } header: {
-                    repoHeader(group.title, count: group.rows.count,
+                    repoHeader(group.title, icon: group.rows.lazy.compactMap { $0.worktree.summary?.projectIcon }.first,
+                               count: group.rows.count,
                                detail: spansMachines ? "\(group.hostIDs.count) machines" : group.rows.first?.hostName,
                                presets: presets(group.placements.map { placement in
                                    (hostID: placement.hostID, projectId: Optional(placement.projectId),
@@ -373,12 +376,20 @@ struct WorktreesView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
+        .listStyle(.plain)
         .contentMargins(.bottom, 56, for: .scrollContent)
     }
 
     private func repoHeader(_ section: RemoteRepoSection, presets: [NewSessionPreset]) -> some View {
-        repoHeader(section.title, count: section.worktrees.count, detail: nil, presets: presets)
+        repoHeader(section.title, icon: section.worktrees.lazy.compactMap { $0.summary?.projectIcon }.first,
+                   count: section.worktrees.count, detail: nil, presets: presets)
+    }
+
+    /// Every icon image the lists carry. A list sends each once, on one
+    /// session, which need not be the one its worktree's summary came from.
+    private var iconImages: [String: Data] {
+        RemoteProjectIcon.images(in: allHosts.lazy.flatMap(\.sections).flatMap(\.worktrees)
+            .flatMap { $0.activeSessions + $0.closedSessions }.compactMap(\.worktree))
     }
 
     private func startNewSession(in presets: [NewSessionPreset]) {
@@ -404,9 +415,10 @@ struct WorktreesView: View {
         }
     }
 
-    private func repoHeader(_ title: String, count: Int, detail: String?, presets: [NewSessionPreset]) -> some View {
+    private func repoHeader(_ title: String, icon: RemoteProjectIcon?, count: Int, detail: String?,
+                            presets: [NewSessionPreset]) -> some View {
         HStack(spacing: 8) {
-            RepoTile(name: title, size: 22)
+            ProjectTile(icon: icon, name: title, images: iconImages, size: 22)
             Text(title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.primary)

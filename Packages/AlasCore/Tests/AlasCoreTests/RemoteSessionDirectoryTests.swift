@@ -169,6 +169,59 @@ import Testing
         #expect(RemoteSessionDirectory.sorted(worktrees, by: sort).map(\.id) == expected)
     }
 
+    @Test(arguments: [
+        (1500, 516, 3), (10, 0, 4), (0, 10, 0), (0, 0, 0),
+        // A side with any lines keeps one mark, however lopsided the diff.
+        (1000, 1, 3), (1, 1000, 1),
+    ])
+    func diffMarksSplitByTheShareOfAddedLines(added: Int, deleted: Int, marks: Int) {
+        let summary = RemoteWorktreeSummary(projectName: "p", worktreeName: "w", branch: "b", path: "/p", metricsAvailable: true,
+                                            comparisonRef: nil, commitCount: 0, changedFileCount: 1,
+                                            addedLines: added, deletedLines: deleted, conflictCount: 0)
+        #expect(summary.addedMarks() == marks)
+    }
+
+    @Test func aStackShepherdStandsInForTheStackCount() {
+        let stack = RemoteWorktreeGlance.Stack(merged: 2, total: 5)
+        let request = RemoteWorktreeGlance.Shepherd(number: "#12", note: "ready to merge", isLoud: false, replacesStack: false)
+        let stackShepherd = RemoteWorktreeGlance.Shepherd(number: "5 PRs", note: nil, isLoud: false, replacesStack: true)
+        #expect(RemoteWorktreeGlance(stack: stack, shepherd: request).shownStack == stack)
+        #expect(RemoteWorktreeGlance(stack: stack, shepherd: stackShepherd).shownStack == nil)
+        #expect(stack.text == "2/5")
+        #expect(RemoteWorktreeGlance.Stack(merged: nil, total: 5).text == "5")
+        #expect(request.text == "#12 ready to merge")
+        #expect(stackShepherd.text == "5 PRs")
+    }
+
+    @Test func aProjectIconFallsBackToItsLettersWhenItsGlyphCannotBeDrawn() {
+        let pixels = Data([1, 2, 3])
+        func glyph(_ icon: RemoteProjectIcon, images: [String: Data] = [:]) -> RemoteProjectIcon.Glyph {
+            icon.glyph(images: images, hasSymbol: { $0 == "house" })
+        }
+        #expect(glyph(.init(mode: .symbol, color: "#000000", label: "AL", symbol: "house")) == .symbol("house"))
+        #expect(glyph(.init(mode: .symbol, color: "#000000", label: "AL", symbol: "macos.only")) == .label("AL"))
+        #expect(glyph(.init(mode: .emoji, color: "#000000", label: "AL", emoji: "🦉")) == .emoji("🦉"))
+        // A list sends an image once; the other worktrees of the project name it by key.
+        let keyed = RemoteProjectIcon(mode: .image, color: "#000000", label: "AL", imageKey: "p/abc.png")
+        #expect(glyph(keyed) == .label("AL"))
+        #expect(glyph(keyed, images: ["p/abc.png": pixels]) == .image(pixels))
+        var unknown = keyed
+        unknown.mode = "hologram"
+        #expect(glyph(unknown, images: ["p/abc.png": pixels]) == .label("AL"))
+
+        var first = wt("alas", "main", branch: "main", path: "/alas")
+        first.projectIcon = RemoteProjectIcon(mode: .image, color: "#000000", label: "AL", imageKey: "p/abc.png", imageData: pixels)
+        var second = wt("alas", "feature", branch: "feature", path: "/alas-feature")
+        second.projectIcon = keyed
+        #expect(RemoteProjectIcon.images(in: [second, first]) == ["p/abc.png": pixels])
+    }
+
+    @Test func aMachineIsNamedOnlyWhenItsIconIsShared() {
+        #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop]) == nil)
+        #expect(RemoteMachineMark.mark(icon: .office, name: "work", among: [.laptop, .office, .laptop])?.showsName == false)
+        #expect(RemoteMachineMark.mark(icon: .laptop, name: "air", among: [.laptop, .office, .laptop])?.showsName == true)
+    }
+
     @Test func closedSessionsNeverCountAsRunning() {
         let s = sections([session("a", status: "streaming", active: false)])
         #expect(RemoteSessionDirectory.filter(s, by: .running, query: "").isEmpty)

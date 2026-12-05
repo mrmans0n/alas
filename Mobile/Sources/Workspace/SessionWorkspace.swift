@@ -81,7 +81,7 @@ final class SessionWorkspace {
     }
     /// Counts the host coming back online; an open review refreshes on it, since what it loaded may be stale.
     private(set) var reconnects = 0
-    /// The review pushed from the Changes tab, a commit's files or a file's history.
+    /// The review pushed from the Changes page, a commit's files or a file's history.
     private(set) var review: (source: ReviewSource, focus: ReviewEntryID?)?
     @ObservationIgnored private var diffWaiters: Waiters<DiffKey, DiffReply> = [:]
     @ObservationIgnored private var commitFilesWaiters: Waiters<String, CommitFilesReply> = [:]

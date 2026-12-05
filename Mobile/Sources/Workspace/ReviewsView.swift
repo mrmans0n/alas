@@ -1,7 +1,7 @@
 import AlasRemoteKit
 import SwiftUI
 
-/// The worktree's draft reviews on the Mac, pushed from the Changes tab.
+/// The worktree's draft reviews on the Mac, pushed from the Changes page.
 struct ReviewsView: View {
     let workspace: SessionWorkspace
     @State private var reviews: Load<[RemoteReviewSummary]> = .loading
@@ -107,7 +107,7 @@ private struct ReviewDetailView: View {
                 ContentUnavailableView(message, systemImage: "exclamationmark.triangle")
             case .loaded(let review) where review.comments.isEmpty && !readsThreads:
                 ContentUnavailableView("No comments yet", systemImage: "text.bubble",
-                                       description: Text("Comment on a file's diff from the Changes tab."))
+                                       description: Text("Comment on a file's diff from the Changes page."))
             case .loaded(let review):
                 list(review)
             }

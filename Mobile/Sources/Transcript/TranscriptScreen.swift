@@ -14,7 +14,10 @@ struct TranscriptScreen: View {
     /// Owns this screen's pushed diff or file: the same session may be open in another tab too.
     @State private var screenID = UUID()
     @State private var visible = false
-    @State private var mode = SessionMode.transcript
+    /// Changes or Files, pushed over the transcript.
+    @State private var pane: Pane?
+    /// Owns the diff or file pushed from a pane, so the transcript's own destinations stay out of it.
+    @State private var paneID = UUID()
     @State private var showSettings = false
     @State private var summarizing = false
     @State private var renaming = false
@@ -74,6 +77,9 @@ struct TranscriptScreen: View {
         .navigationDestination(item: $delegated) { id in
             TranscriptScreen(hostID: hostID, sessionId: id)
         }
+        .navigationDestination(item: $pane) { pane in
+            if let session = held?.session, let workspace { paneScreen(pane, session, workspace) }
+        }
         .sheet(item: $preview) { RunPreviewView(session: $0) }
         .onAppear {
             visible = true
@@ -89,15 +95,15 @@ struct TranscriptScreen: View {
             // back keeps what it holds.
             Task { @MainActor in
                 if visible || terminalsWorktree != nil || runTerminal != nil || openedSubagent != nil || delegated != nil
-                    || preview != nil || workspace?.hasPushedChild(screenID) == true { return }
+                    || preview != nil || pane != nil || workspace?.hasPushedChild(screenID) == true { return }
                 held = nil
                 workspaceToken = nil
             }
         }
     }
 
-    private enum SessionMode: String, CaseIterable {
-        case transcript = "Transcript", changes = "Changes", files = "Files"
+    private enum Pane: Hashable {
+        case changes, files
     }
 
     private func openPreview(_ url: URL, in session: TranscriptSession) -> OpenURLAction.Result? {
@@ -114,8 +120,9 @@ struct TranscriptScreen: View {
         return .handled
     }
 
-    private func modes(_ session: TranscriptSession) -> [SessionMode] {
-        session.summary?.worktree?.isFolder == true ? [.transcript, .files] : SessionMode.allCases
+    /// A plain folder has no git changes to show.
+    private func hasChanges(_ session: TranscriptSession) -> Bool {
+        session.summary?.worktree?.isFolder != true
     }
 
     private func acquire() {
@@ -129,48 +136,9 @@ struct TranscriptScreen: View {
     }
 
     private func content(_ session: TranscriptSession, _ workspace: SessionWorkspace) -> some View {
-        let available = modes(session)
-        let openChanges: (() -> Void)? = available.contains(.changes) ? { mode = .changes } : nil
-        let base = TranscriptContent(session: session, openSubagent: { openedSubagent = $0 })
-            // Kept alive under the other tabs so the scroll position survives a switch.
-            .opacity(mode == .transcript ? 1 : 0)
-            .allowsHitTesting(mode == .transcript)
-            .accessibilityHidden(mode != .transcript)
-            .overlay {
-                switch mode {
-                case .transcript: EmptyView()
-                case .changes: ChangesView(workspace: workspace, owner: screenID).background(Color(.systemBackground))
-                case .files: FilesView(workspace: workspace, session: session, owner: screenID).background(Color(.systemBackground))
-                }
-            }
-            .safeAreaInset(edge: .top) {
-                VStack(spacing: 0) {
-                    Picker("View", selection: $mode) {
-                        ForEach(available, id: \.self) { Text(label($0, session, workspace)) }
-                    }
-                    .pickerStyle(.segmented)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 4)
-                }
-            }
-            // Destinations for views pushed from the tabs live here, on a view that stays mounted.
-            .navigationDestination(isPresented: Binding(
-                get: { workspace.pushedBy == screenID && workspace.review?.source.isCommit == false },
-                set: { if !$0 { workspace.closeReview() } })) {
-                if let review = workspace.review { ReviewScreen(workspace: workspace, source: review.source, focus: review.focus) }
-            }
-            // A commit's own review pushes from its file list.
-            .navigationDestination(isPresented: Binding(
-                get: { workspace.commit != nil && workspace.pushedBy == screenID },
-                set: { if !$0 { workspace.closeCommit() } })) {
-                CommitFilesView(workspace: workspace)
-            }
-            .navigationDestination(isPresented: Binding(
-                get: { workspace.file != nil && workspace.pushedBy == screenID },
-                set: { if !$0 { workspace.closeFile() } })) {
-                FileViewer(workspace: workspace, session: session, openPreview: { openPreview($0, in: session) })
-            }
+        let openChanges: (() -> Void)? = hasChanges(session) ? { pane = .changes } : nil
+        let base = workspaceDestinations(
+            TranscriptContent(session: session, openSubagent: { openedSubagent = $0 }), session, workspace, owner: screenID)
             .onChange(of: session.streamingState, initial: true) { workspace.noteStreaming(session.streamingState) }
             .sheet(isPresented: Binding(
                 get: { session.sideQuestion.map { !$0.kept } ?? false },
@@ -183,44 +151,29 @@ struct TranscriptScreen: View {
                 session.dismissSideQuestion()
                 delegated = side
             }
-            .onChange(of: available) { if !available.contains(mode) { mode = .transcript } }
             .safeAreaInset(edge: .bottom) {
                 if !session.hasEnded {
                     // One container, so the floating glass layers composite together over the stream.
                     GlassEffectContainer {
                         VStack(spacing: 0) {
-                            // On every tab, so a request that arrives while reading a diff isn't missed.
+                            changesPill(session, workspace)
                             RequestCard(session: session).environment(\.cardFloats, true).padding(.horizontal, 12).padding(.bottom, 4)
-                            if mode == .transcript {
-                                ComposerBar(session: session, onOpenSettings: { showSettings = true },
-                                            onShip: session.canDrive && workspace.canShepherd ? { ship(workspace) } : nil,
-                                            actions: chipActions)
-                            }
+                            ComposerBar(session: session, onOpenSettings: { showSettings = true },
+                                        onShip: session.canDrive && workspace.canShepherd ? { ship(workspace) } : nil,
+                                        actions: chipActions)
                         }
                     }
-                } else if mode == .transcript {
-                    EndedBar(session: session)
+                } else {
+                    VStack(spacing: 0) {
+                        changesPill(session, workspace)
+                        EndedBar(session: session)
+                    }
                 }
             }
-            // Below the request cards, so links in a plan under review route too. A file link opens in the
-            // file viewer; one outside the worktree opens nothing.
-            .environment(\.openURL, OpenURLAction { url in
-                if let result = openPreview(url, in: session) { return result }
-                switch RemoteTranscriptLink.route(url, worktreeRoot: session.worktreeRoot) {
-                case .file(let path):
-                    // A checkout's relative links start at its root: open the one in the member that holds it.
-                    if workspace.checkout != nil {
-                        if !workspace.openCheckoutLink(rootRelative: path, by: screenID) { actionError = SessionWorkspace.linkOutsideMembers }
-                        return .handled
-                    }
-                    workspace.openFile(path, by: screenID)
-                    return .handled
-                case .system: return .systemAction
-                case .discard: return .discarded
-                }
-            })
+            // Below the request cards, so links in a plan under review route too.
+            .environment(\.openURL, linkRouter(session, workspace, owner: screenID))
             .environment(\.chipActions, chipActions)
-            // A Ship or review card's "Review changes" jumps to the Changes tab.
+            // A Ship or review card's "Review changes" pushes Changes.
             .environment(\.openSessionChanges, openChanges)
             .background(Color(.systemBackground))
             .navigationTitle(session.summary?.title ?? "Session")
@@ -272,6 +225,14 @@ struct TranscriptScreen: View {
                 }
             }
             .toolbar {
+                if hasChanges(session) {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Changes", systemImage: "plusminus") { pane = .changes }
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Files", systemImage: "folder") { pane = .files }
+                }
                 if !session.hasEnded, workspace.canShepherd, workspace.shepherdLoaded {
                     ToolbarItem(placement: .primaryAction) { ShepherdPill(workspace: workspace, isBusy: session.streamingState != "idle") }
                 }
@@ -415,14 +376,94 @@ struct TranscriptScreen: View {
         }
     }
 
-    /// Changes carries the web's tab badge: the loaded count, else the worktree summary's.
-    private func label(_ mode: SessionMode, _ session: TranscriptSession, _ workspace: SessionWorkspace) -> String {
-        guard mode == .changes else { return mode.rawValue }
+    /// The web's Changes badge: the loaded count, else the worktree summary's; nil when clean.
+    private func changesBadge(_ session: TranscriptSession, _ workspace: SessionWorkspace) -> String? {
         let loaded: ChangeListReply? = if case .loaded(let reply) = workspace.changes, reply.metricsAvailable { reply } else { nil }
-        let badge = RemoteChangesRules.badge(
+        return RemoteChangesRules.badge(
             loaded: loaded?.changedFiles.count, truncated: loaded?.truncated ?? false,
             fallback: session.summary?.worktree?.changedFileCount ?? 0)
-        return badge.map { "\(mode.rawValue) \($0)" } ?? mode.rawValue
+    }
+
+    /// The changed-file count over the composer, so a dirty worktree reads at a glance. Not in the nav
+    /// bar: on a phone the title and subtitle take it, and every button there folds into the ⋯ menu.
+    @ViewBuilder
+    private func changesPill(_ session: TranscriptSession, _ workspace: SessionWorkspace) -> some View {
+        if hasChanges(session), let badge = changesBadge(session, workspace) {
+            Button { pane = .changes } label: {
+                Label(badge == "1" ? "1 file changed" : "\(badge) files changed", systemImage: "plusminus")
+                    .font(.footnote.weight(.medium))
+                    .monospacedDigit()
+            }
+            .buttonStyle(.glass)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 6)
+        }
+    }
+
+    /// Changes or Files as a page of its own. It routes what it opens through its own owner, so the
+    /// review or file pushes above it rather than from the transcript beneath.
+    private func paneScreen(_ pane: Pane, _ session: TranscriptSession, _ workspace: SessionWorkspace) -> some View {
+        workspaceDestinations(
+            Group {
+                switch pane {
+                case .changes: ChangesView(workspace: workspace, owner: paneID)
+                case .files: FilesView(workspace: workspace, session: session, owner: paneID)
+                }
+            }, session, workspace, owner: paneID)
+            .background(Color(.systemBackground))
+            .navigationTitle(pane == .changes ? "Changes" : "Files")
+            .navigationBarTitleDisplayMode(.inline)
+            .sessionTabBar()
+            // So a request that arrives while reading a diff isn't missed.
+            .safeAreaInset(edge: .bottom) {
+                if !session.hasEnded {
+                    RequestCard(session: session).environment(\.cardFloats, true).padding(.horizontal, 12).padding(.bottom, 4)
+                }
+            }
+            .environment(\.openURL, linkRouter(session, workspace, owner: paneID))
+            .environment(\.chipActions, chipActions)
+    }
+
+    /// The review, commit and file `owner` pushes; each lives on a view that stays mounted beneath it.
+    private func workspaceDestinations(_ view: some View, _ session: TranscriptSession, _ workspace: SessionWorkspace,
+                                       owner: UUID) -> some View {
+        view
+            .navigationDestination(isPresented: Binding(
+                get: { workspace.pushedBy == owner && workspace.review?.source.isCommit == false },
+                set: { if !$0 { workspace.closeReview() } })) {
+                if let review = workspace.review { ReviewScreen(workspace: workspace, source: review.source, focus: review.focus) }
+            }
+            // A commit's own review pushes from its file list.
+            .navigationDestination(isPresented: Binding(
+                get: { workspace.commit != nil && workspace.pushedBy == owner },
+                set: { if !$0 { workspace.closeCommit() } })) {
+                CommitFilesView(workspace: workspace)
+            }
+            .navigationDestination(isPresented: Binding(
+                get: { workspace.file != nil && workspace.pushedBy == owner },
+                set: { if !$0 { workspace.closeFile() } })) {
+                FileViewer(workspace: workspace, session: session, openPreview: { openPreview($0, in: session) })
+            }
+    }
+
+    /// A file link opens in the file viewer pushed by `owner`; one outside the worktree opens nothing.
+    private func linkRouter(_ session: TranscriptSession, _ workspace: SessionWorkspace, owner: UUID) -> OpenURLAction {
+        OpenURLAction { url in
+            if let result = openPreview(url, in: session) { return result }
+            switch RemoteTranscriptLink.route(url, worktreeRoot: session.worktreeRoot) {
+            case .file(let path):
+                // A checkout's relative links start at its root: open the one in the member that holds it.
+                if workspace.checkout != nil {
+                    if !workspace.openCheckoutLink(rootRelative: path, by: owner) { actionError = SessionWorkspace.linkOutsideMembers }
+                    return .handled
+                }
+                workspace.openFile(path, by: owner)
+                return .handled
+            case .system: return .systemAction
+            case .discard: return .discarded
+            }
+        }
     }
 
     private func subtitle(_ session: TranscriptSession) -> String {

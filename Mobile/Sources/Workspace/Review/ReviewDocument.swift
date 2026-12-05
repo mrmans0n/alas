@@ -7,7 +7,7 @@ import Observation
 enum ReviewSource: Equatable {
     /// The working tree: staged files, then unstaged ones.
     case localChanges
-    /// The branch's files against the comparison ref, the Changes tab's Branch Changes.
+    /// The branch's files against the comparison ref, the Changes page's Branch Changes.
     case branchChanges
     case commit(sha: String)
     /// A pull or merge request review's diff, read whole from its provider, with its threads.
