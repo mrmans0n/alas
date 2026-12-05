@@ -140,7 +140,7 @@ struct FailureIncidentCard: View {
 }
 
 extension EnvironmentValues {
-    /// Opens the session's Changes tab; nil where the session has none. Hosted transcript cells re-inject it.
+    /// Opens the session's Changes page; nil where the session has none. Hosted transcript cells re-inject it.
     @Entry var openSessionChanges: (() -> Void)? = nil
 }
 
@@ -196,7 +196,7 @@ struct TurnChangesCard: View {
 }
 
 /// The phone's `PromptCardRow`: origin, title, facts and sections. A `.url` action goes to the system and
-/// `.reviewChanges` opens the session's Changes tab. A turn Alas sent also discloses its exact instruction.
+/// `.reviewChanges` opens the session's Changes page. A turn Alas sent also discloses its exact instruction.
 struct OutcomeCard: View {
     let id: String
     let card: RemotePromptCard

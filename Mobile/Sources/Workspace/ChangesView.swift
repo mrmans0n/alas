@@ -2,7 +2,7 @@ import AlasRemoteKit
 import FoundationModels
 import SwiftUI
 
-/// The Changes tab: the working tree, branch changes and commits, files as folder trees; a file opens the review at it.
+/// The Changes page: the working tree, branch changes and commits, files as folder trees; a file opens the review at it.
 struct ChangesView: View {
     let workspace: SessionWorkspace
     let owner: UUID
