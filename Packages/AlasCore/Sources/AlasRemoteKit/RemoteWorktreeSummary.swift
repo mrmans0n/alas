@@ -49,3 +49,16 @@ public struct RemoteWorktreeSummary: Codable, Equatable, Sendable {
         self.isFolder = isFolder
     }
 }
+
+extension RemoteWorktreeSummary {
+    /// How many of `count` diff marks read as added, the rest as deleted.
+    /// A side with any lines keeps at least one mark.
+    public func addedMarks(of count: Int = 4) -> Int {
+        let total = addedLines + deletedLines
+        guard total > 0, count > 0 else { return 0 }
+        if deletedLines == 0 { return count }
+        if addedLines == 0 { return 0 }
+        let share = (Double(addedLines) / Double(total) * Double(count)).rounded()
+        return min(count - 1, max(1, Int(share)))
+    }
+}

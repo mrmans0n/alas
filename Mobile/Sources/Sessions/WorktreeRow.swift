@@ -63,10 +63,10 @@ struct RepoTile: View {
     }
 }
 
-/// One worktree, read like a row of the Mac sidebar: the branch with its
-/// prefix faint, then what needs you (or what runs), the session it opens and
-/// its line counts. With one session, a tap opens it; with several, each gets
-/// its own row under the branch.
+/// One worktree in three lines sharing a text edge: the branch with its line
+/// counts, the session a tap opens with what it needs from you, then the
+/// quiet facts (machine, changes, commits, age). With several sessions, each
+/// gets its own row under the branch.
 struct WorktreeRow: View {
     /// "Delegated by <parent>" for a delegated session, or "Delegated" when its parent is not listed.
     static func delegationCaption(_ session: RemoteSessionSummary, in host: RemoteSessionCatalog.Host?) -> String? {
@@ -79,11 +79,13 @@ struct WorktreeRow: View {
 
     /// Session rows shown before "N more sessions" reveals the rest.
     private static let collapsedRowLimit = 3
+    /// The leading column: the agent logo, with the machine icon under it.
+    private static let gutter: CGFloat = 24
+    private static let gutterSpacing: CGFloat = 10
 
     let entry: RemoteWorktreeEntry
-    /// The machine holding it, named when its list mixes machines.
-    var machine: String? = nil
-    var machineIcon: PeerIcon = .laptop
+    /// The machine holding it, marked when its list mixes machines.
+    var machine: RemoteMachineMark? = nil
     /// The session shown beside the list (iPad), when this worktree holds it.
     var selectedSessionId: String? = nil
     /// Lists every session, as a search does so the one it matched is in view.
@@ -102,6 +104,7 @@ struct WorktreeRow: View {
                 sessionsBody
             }
         }
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .contextMenu { worktreeMenu }
     }
 
@@ -126,26 +129,26 @@ struct WorktreeRow: View {
     private var compactBody: some View {
         let lead = entry.leadSession
         return Button { if let lead { open(lead) } } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Circle().fill(dotColor).frame(width: 8, height: 8).padding(.top, 7)
-                    .accessibilityHidden(true)
+            HStack(alignment: .top, spacing: Self.gutterSpacing) {
+                leadingMark(agentId: lead?.agentId)
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline) {
-                        branchName
+                    nameLine
+                    HStack(spacing: 6) {
+                        Text(lead?.title ?? statusText)
+                            .font(.subheadline)
+                            .foregroundStyle(lead == nil ? .secondary : .primary)
+                            .opacity(lead == nil ? 1 : 0.8)
+                            .lineLimit(1)
                         Spacer(minLength: 6)
-                        if let lead {
-                            Text(RepoDisplay.relativeTime(lead.updatedAt))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                        if let chip = chip(lead) { StateChip(text: chip.text, color: chip.color) }
                     }
-                    detailLine(lead)
                     if let caption = lead.flatMap(caption) {
                         Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    machineLine
+                    factsLine(updatedAt: lead?.updatedAt, namesChanges: lead != nil)
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -162,32 +165,29 @@ struct WorktreeRow: View {
         let selectedHidden = rows.dropFirst(Self.collapsedRowLimit).contains { $0.id == selectedSessionId }
         let all = expanded || showsAllSessions || selectedHidden
         let shown = all ? rows : Array(rows.prefix(Self.collapsedRowLimit))
-        return HStack(alignment: .top, spacing: 10) {
-            Circle().fill(dotColor).frame(width: 8, height: 8).padding(.top, 7)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .firstTextBaseline) {
-                    branchName
-                    Spacer(minLength: 6)
-                    if let s = entry.summary, s.conflictCount > 0 {
-                        Text("\(s.conflictCount) conflict\(s.conflictCount == 1 ? "" : "s")")
-                            .font(.footnote.weight(.semibold)).foregroundStyle(.red)
-                            .lineLimit(1).fixedSize()
+        return HStack(alignment: .top, spacing: Self.gutterSpacing) {
+            leadingMark(agentId: nil)
+            VStack(alignment: .leading, spacing: 3) {
+                nameLine
+                factsLine(updatedAt: entry.activeSessions.map(\.updatedAt).max(), namesChanges: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(shown) { row in sessionRow(row) }
+                    if !all, rows.count > Self.collapsedRowLimit {
+                        Button(rows.count - Self.collapsedRowLimit == 1 ? "1 more session" : "\(rows.count - Self.collapsedRowLimit) more sessions") { expanded = true }
+                            .buttonStyle(.borderless)
+                            .font(.caption)
+                            .foregroundStyle(.tint)
+                            .padding(.leading, 4).padding(.vertical, 2)
                     }
-                    lineCounts.font(.footnote.monospacedDigit())
                 }
-                machineLine
-                ForEach(shown) { row in sessionRow(row) }
-                if !all, rows.count > Self.collapsedRowLimit {
-                    Button(rows.count - Self.collapsedRowLimit == 1 ? "1 more session" : "\(rows.count - Self.collapsedRowLimit) more sessions") { expanded = true }
-                        .buttonStyle(.borderless)
-                        .font(.caption)
-                        .foregroundStyle(.tint)
-                        .padding(.leading, 22)
+                .padding(.leading, 8)
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(Color.secondary.opacity(0.25)).frame(width: 2)
                 }
+                .padding(.top, 3)
             }
         }
-        .padding(.vertical, 2)
+        .padding(.vertical, 3)
     }
 
     private func sessionRow(_ row: RemoteSessionRow) -> some View {
@@ -239,31 +239,102 @@ struct WorktreeRow: View {
         }
     }
 
-    /// Its own quiet line, so the full name fits and the branch keeps the first line.
-    @ViewBuilder private var machineLine: some View {
-        if let machine {
-            // Same 16pt slot and spacing as the agent logo above, so the name lines up with the session title.
-            HStack(spacing: 6) {
-                PeerIconView(icon: machineIcon).frame(width: 16)
-                Text(machine)
+    /// The agent's logo, or a branch mark for a worktree no single agent stands for.
+    private func leadingMark(agentId: String?) -> some View {
+        Group {
+            if let agentId {
+                AgentLogo(agentId: agentId, size: 22)
+            } else {
+                Image(systemName: "arrow.triangle.branch").font(.subheadline).foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .foregroundStyle(.tertiary)
-            .lineLimit(1)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("on \(machine)")
+        }
+        .frame(width: Self.gutter, height: 22)
+        .accessibilityHidden(true)
+    }
+
+    private var nameLine: some View {
+        HStack(alignment: .firstTextBaseline) {
+            branchName
+            Spacer(minLength: 6)
+            lineCounts
         }
     }
 
+    /// The counts, then how they split, as the Mac sidebar draws them.
     @ViewBuilder private var lineCounts: some View {
         if let s = entry.summary, s.addedLines + s.deletedLines > 0 {
+            let added = s.addedMarks()
             HStack(spacing: 4) {
                 Text("+\(RepoDisplay.shortCount(s.addedLines))").foregroundStyle(.green)
                 Text("\u{2212}\(RepoDisplay.shortCount(s.deletedLines))").foregroundStyle(.red)
+                HStack(spacing: 2) {
+                    ForEach(0..<4, id: \.self) { index in
+                        RoundedRectangle(cornerRadius: 1, style: .continuous)
+                            .fill(index < added ? Color.green : Color.red)
+                            .frame(width: 3.5, height: 10)
+                    }
+                }
+                .padding(.leading, 2)
+                .accessibilityHidden(true)
             }
+            .font(.footnote.monospacedDigit())
             .fixedSize()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(s.addedLines) lines added, \(s.deletedLines) lines deleted")
         }
     }
+
+    /// The quiet last line. `namesChanges` adds the changed files where no
+    /// line counts already say the worktree is dirty.
+    @ViewBuilder private func factsLine(updatedAt: Int64?, namesChanges: Bool) -> some View {
+        let facts = facts(namesChanges: namesChanges)
+        if machine != nil || !facts.isEmpty || updatedAt != nil {
+            HStack(spacing: 6) {
+                ForEach(Array(facts.enumerated()), id: \.offset) { index, fact in
+                    if index > 0 { Text("·").foregroundStyle(.tertiary).accessibilityHidden(true) }
+                    Text(fact.text)
+                        .fontWeight(fact.color == nil ? .regular : .semibold)
+                        .foregroundStyle(fact.color ?? .secondary)
+                        .lineLimit(1)
+                        .layoutPriority(index == 0 ? 0 : 1)
+                }
+                Spacer(minLength: 6)
+                if let updatedAt {
+                    Text(RepoDisplay.relativeTime(updatedAt)).foregroundStyle(.secondary).fixedSize()
+                }
+            }
+            .font(.caption)
+            // In the gutter under the logo, so this line starts where the others do with or without a name.
+            .overlay(alignment: .leading) {
+                if let machine {
+                    PeerIconView(icon: machine.icon)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.gutter)
+                        .offset(x: -(Self.gutter + Self.gutterSpacing))
+                }
+            }
+        }
+    }
+
+    private func facts(namesChanges: Bool) -> [(text: String, color: Color?)] {
+        var facts: [(text: String, color: Color?)] = []
+        if let machine, machine.showsName { facts.append((machine.name, nil)) }
+        guard let s = entry.summary else { return facts }
+        // A worktree with several sessions has no title line to carry its conflicts.
+        if entry.activeSessions.count > 1, s.conflictCount > 0 {
+            facts.append((conflicts(s.conflictCount), .red))
+        }
+        if namesChanges, s.changedFileCount > 0, s.addedLines + s.deletedLines == 0 {
+            facts.append(("\(s.changedFileCount) file\(s.changedFileCount == 1 ? "" : "s") changed", nil))
+        }
+        if s.commitCount > 0 {
+            facts.append(("\(s.commitCount) commit\(s.commitCount == 1 ? "" : "s")", nil))
+        }
+        return facts
+    }
+
+    private func conflicts(_ count: Int) -> String { "\(count) conflict\(count == 1 ? "" : "s")" }
 
     /// Folder projects and detached checkouts report no branch; name the
     /// worktree instead.
@@ -283,36 +354,18 @@ struct WorktreeRow: View {
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Text(leaf).fontWeight(.semibold).lineLimit(1).truncationMode(.middle)
         }
-        .accessibilityLabel(name)
+        // An icon alone says nothing to VoiceOver, so the machine is spoken either way.
+        .accessibilityLabel(machine.map { "\(name), on \($0.name)" } ?? name)
     }
 
-    private func detailLine(_ lead: RemoteSessionSummary?) -> some View {
-        HStack(spacing: 6) {
-            if let lead { AgentLogo(agentId: lead.agentId, size: 16).accessibilityHidden(true) }
-            if let note = note(lead) {
-                Text(note.text)
-                    .fontWeight(note.leads ? .semibold : .regular)
-                    .foregroundStyle(note.color)
-                    .lineLimit(1).fixedSize()
-                Text("·").foregroundStyle(.tertiary).accessibilityHidden(true)
-            }
-            Text(lead?.title ?? statusText)
-                .foregroundStyle(.secondary).lineLimit(1)
-            Spacer(minLength: 6)
-            lineCounts
-        }
-        .font(.footnote.monospacedDigit())
-    }
-
-    private func note(_ lead: RemoteSessionSummary?) -> (text: String, color: Color, leads: Bool)? {
-        if let s = entry.summary, s.conflictCount > 0 {
-            return ("\(s.conflictCount) conflict\(s.conflictCount == 1 ? "" : "s")", .red, true)
-        }
+    /// What the worktree needs from you, or that it is working.
+    private func chip(_ lead: RemoteSessionSummary?) -> (text: String, color: Color)? {
+        if let s = entry.summary, s.conflictCount > 0 { return (conflicts(s.conflictCount), .red) }
         switch lead?.status {
-        case "awaitingPermission": return ("Needs approval", .orange, true)
-        case "awaitingInput": return ("Waiting for you", .orange, true)
+        case "awaitingPermission": return ("Approval", .orange)
+        case "awaitingInput": return ("Input", .orange)
         case "idle", nil: return nil
-        default: return ("Working", .blue, false)
+        default: return ("Working", .blue)
         }
     }
 
@@ -322,11 +375,21 @@ struct WorktreeRow: View {
         if !s.metricsAvailable { return "Changes unavailable" }
         return s.changedFileCount > 0 ? "\(s.changedFileCount) file\(s.changedFileCount == 1 ? "" : "s") changed" : "Clean"
     }
+}
 
-    private var dotColor: Color {
-        if entry.needsAttention { return .orange }
-        if entry.isRunning { return .blue }
-        return Color.secondary.opacity(entry.isDirty ? 0.8 : 0.35)
+/// A state in its own colour on a tint of it.
+private struct StateChip: View {
+    let text: String
+    let color: Color
+
+    var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(color.opacity(0.16), in: Capsule())
     }
 }
 

@@ -159,3 +159,17 @@ extension RemoteSessionCatalog.HostID {
         }
     }
 }
+
+/// How a worktree row names the machine holding it.
+public struct RemoteMachineMark: Equatable, Sendable {
+    public let icon: PeerIcon
+    public let name: String
+    /// False when no other machine uses the icon, which then says which one alone.
+    public let showsName: Bool
+
+    /// Nil with a single machine, which needs no telling apart.
+    public static func mark(icon: PeerIcon, name: String, among icons: [PeerIcon]) -> RemoteMachineMark? {
+        guard icons.count > 1 else { return nil }
+        return RemoteMachineMark(icon: icon, name: name, showsName: icons.filter { $0 == icon }.count > 1)
+    }
+}
