@@ -1,0 +1,16 @@
+{
+  "version": "0.24.17",
+  "headline": {
+    "title": "Ship Several Branches from One Session",
+    "body": "A session can now ship one pull request per branch of its worktree, and Alas keeps watching each of them even when its branch isn't checked out. With more than one, the toolbar pill reads Ship · N and lists them most urgent first, each opening its own Ship.",
+    "media": "media/0.24.17-ship-several-branches.png"
+  },
+  "also": [
+    {
+      "title": "Full-Height Chat on iPhone"
+    },
+    {
+      "title": "Create, Merge and Rerun Checks on a Peer's Pull Request"
+    }
+  ]
+}
