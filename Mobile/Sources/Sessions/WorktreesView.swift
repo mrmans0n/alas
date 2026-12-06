@@ -365,7 +365,7 @@ struct WorktreesView: View {
                     }
                 } header: {
                     repoHeader(group.title, icon: group.rows.lazy.compactMap { $0.worktree.summary?.projectIcon }.first,
-                               count: group.rows.count,
+                               worktrees: group.rows.map(\.worktree),
                                detail: spansMachines ? "\(group.hostIDs.count) machines" : group.rows.first?.hostName,
                                presets: presets(group.placements.map { placement in
                                    (hostID: placement.hostID, projectId: Optional(placement.projectId),
@@ -382,7 +382,7 @@ struct WorktreesView: View {
 
     private func repoHeader(_ section: RemoteRepoSection, presets: [NewSessionPreset]) -> some View {
         repoHeader(section.title, icon: section.worktrees.lazy.compactMap { $0.summary?.projectIcon }.first,
-                   count: section.worktrees.count, detail: nil, presets: presets)
+                   worktrees: section.worktrees, detail: nil, presets: presets)
     }
 
     /// Every icon image the lists carry. A list sends each once, on one
@@ -415,44 +415,10 @@ struct WorktreesView: View {
         }
     }
 
-    private func repoHeader(_ title: String, icon: RemoteProjectIcon?, count: Int, detail: String?,
+    private func repoHeader(_ title: String, icon: RemoteProjectIcon?, worktrees: [RemoteWorktreeEntry], detail: String?,
                             presets: [NewSessionPreset]) -> some View {
-        HStack(spacing: 8) {
-            ProjectTile(icon: icon, name: title, images: iconImages, size: 22)
-            Text(title)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if let detail {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text("·").font(.caption).foregroundStyle(.tertiary).accessibilityHidden(true)
-            }
-            Text("\(count)")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("\(count) worktrees")
-            if !presets.isEmpty {
-                Button("New session in \(title)", systemImage: "plus.circle") { startNewSession(in: presets) }
-                    .labelStyle(.iconOnly)
-                    .font(.subheadline)
-                    .foregroundStyle(.tint)
-                    .buttonStyle(.borderless)
-                    // Offered as the header's action instead, since the header reads as one element.
-                    .accessibilityHidden(true)
-            }
-        }
-        .textCase(nil)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isHeader)
-        .accessibilityActions {
-            if !presets.isEmpty {
-                Button("New session in \(title)") { startNewSession(in: presets) }
-            }
-        }
+        ProjectSectionHeader(title: title, icon: icon, images: iconImages, glance: RemoteProjectGlance(worktrees),
+                             detail: detail, onNewSession: presets.isEmpty ? nil : { startNewSession(in: presets) })
     }
 
     /// The catalog's id for a paired machine: its server id once known.
@@ -599,5 +565,122 @@ private struct SearchField: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// A project's section header: its icon and name over a roll-up of its
+/// worktrees, on a wash of the project's colour.
+struct ProjectSectionHeader: View {
+    let title: String
+    let icon: RemoteProjectIcon?
+    let images: [String: Data]
+    let glance: RemoteProjectGlance
+    /// The machine holding it, or how many do.
+    let detail: String?
+    let onNewSession: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ProjectTile(icon: icon, name: title, images: images, size: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                // Concrete colours, not hierarchical styles: a section header dims those a level.
+                Text(title)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Color.primary)
+                    .lineLimit(1)
+                // A crowded line gives up the machine, then the review count, before it truncates.
+                ViewThatFits(in: .horizontal) {
+                    glanceLine(detail: detail, showsReview: true)
+                    glanceLine(detail: nil, showsReview: true)
+                    glanceLine(detail: nil, showsReview: false)
+                }
+                .font(.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let onNewSession {
+                Button("New session in \(title)", systemImage: "plus.circle", action: onNewSession)
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(.tint)
+                    .buttonStyle(.borderless)
+                    .padding(.top, 3)
+                    // Offered as the header's action instead, since the header reads as one element.
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 8)
+        .background { ProjectHeaderWash(tint: ProjectTile.washColor(icon: icon, name: title, images: images)) }
+        .listRowInsets(EdgeInsets())
+        .textCase(nil)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityActions {
+            if let onNewSession {
+                Button("New session in \(title)", action: onNewSession)
+            }
+        }
+    }
+
+    /// "3 worktrees · 1 working · 1 needs you · 1 in review · mini.local".
+    private func glanceLine(detail: String?, showsReview: Bool) -> some View {
+        HStack(spacing: 5) {
+            Text(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
+                .foregroundStyle(Color.secondary)
+            if glance.isIdle {
+                separator
+                Text("idle").foregroundStyle(Color.secondary)
+            }
+            if glance.working > 0 {
+                separator
+                term("\(glance.working) working", dot: .blue, color: Color.secondary)
+            }
+            if glance.needsYou > 0 {
+                separator
+                term("\(glance.needsYou) needs you", dot: .orange, color: .orange).fontWeight(.semibold)
+            }
+            if showsReview, glance.inReview > 0 {
+                separator
+                Text("\(glance.inReview) in review").foregroundStyle(Color.secondary)
+            }
+            if let detail {
+                separator
+                Text(detail).foregroundStyle(Color.secondary)
+            }
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var separator: some View {
+        Text("·").foregroundStyle(Color(uiColor: .tertiaryLabel)).accessibilityHidden(true)
+    }
+
+    private func term(_ text: String, dot: Color, color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(dot).frame(width: 6, height: 6).accessibilityHidden(true)
+            Text(text).foregroundStyle(color)
+        }
+    }
+}
+
+/// A project header's wash: its colour behind the icon, fading out by
+/// mid-row. Opaque underneath, since a pinned header floats over the rows.
+private struct ProjectHeaderWash: View {
+    let tint: Color
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        // A colour reads stronger on white than on black, so light mode takes less.
+        let strength = colorScheme == .dark ? 0.26 : 0.16
+        Rectangle()
+            .fill(Color(uiColor: .systemBackground))
+            .overlay {
+                LinearGradient(stops: [.init(color: tint.opacity(strength), location: 0),
+                                       .init(color: tint.opacity(0), location: 0.7)],
+                               startPoint: .leading, endPoint: .trailing)
+            }
+            .accessibilityHidden(true)
     }
 }

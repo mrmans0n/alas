@@ -193,6 +193,50 @@ import Testing
         #expect(stackShepherd.text == "5 PRs")
     }
 
+    @Test func aProjectGlanceCountsEachWorktreeOnceUnderItsNeediestState() {
+        var shepherded = wt("alas", "review", path: "/r/review")
+        shepherded.glance = RemoteWorktreeGlance(shepherd: .init(number: "#12", note: nil, isLoud: false, replacesStack: false))
+        let list = [
+            // Waiting on you while another session in it streams: counted as needing you, not working.
+            session("ask", status: "awaitingPermission", worktreeId: "w1"),
+            session("run", status: "streaming", worktreeId: "w1"),
+            session("busy", status: "streaming", worktreeId: "w2", worktree: wt("alas", "busy", path: "/r/busy")),
+            session("idle", worktreeId: "w3", worktree: shepherded),
+            session("calm", worktreeId: "w4", worktree: wt("alas", "calm", path: "/r/calm")),
+        ]
+        let glance = RemoteProjectGlance(sections(list).flatMap(\.worktrees))
+        #expect(glance == RemoteProjectGlance(worktrees: 4, working: 1, needsYou: 1, inReview: 1))
+        #expect(!glance.isIdle)
+    }
+
+    /// RGBA pixels, premultiplied: `count` copies of each colour.
+    private static func pixels(_ colors: [(r: UInt8, g: UInt8, b: UInt8, a: UInt8, count: Int)]) -> [UInt8] {
+        colors.flatMap { c in (0..<c.count).flatMap { _ in [c.r, c.g, c.b, c.a] } }
+    }
+
+    @Test(arguments: [
+        // A red mark on a white tile with a black outline: the white and black are ignored.
+        (pixels([(255, 255, 255, 255, 60), (0, 0, 0, 255, 20), (220, 30, 30, 255, 10)]), "red"),
+        // The larger vivid area wins over a smaller one.
+        (pixels([(30, 60, 220, 255, 30), (220, 30, 30, 255, 10)]), "blue"),
+        // Transparent pixels don't count, whatever their colour.
+        (pixels([(0, 200, 0, 0, 80), (30, 60, 220, 255, 5)]), "blue"),
+        // Half-transparent red, premultiplied, still reads as red.
+        (pixels([(110, 15, 15, 160, 10)]), "red"),
+        // Nothing vivid: a grey glyph on white.
+        (pixels([(255, 255, 255, 255, 50), (128, 128, 128, 255, 50)]), "none"),
+    ] as [([UInt8], String)])
+    func anIconImagesWashTakesItsDominantVividColour(rgba: [UInt8], expected: String) {
+        let rgb = RemoteProjectIconPalette.dominant(rgba: rgba)
+        let name: String = switch rgb {
+        case nil: "none"
+        case let c? where c.red > c.green && c.red > c.blue: "red"
+        case let c? where c.blue > c.red && c.blue > c.green: "blue"
+        default: "other"
+        }
+        #expect(name == expected)
+    }
+
     @Test func aProjectIconFallsBackToItsLettersWhenItsGlyphCannotBeDrawn() {
         let pixels = Data([1, 2, 3])
         func glyph(_ icon: RemoteProjectIcon, images: [String: Data] = [:]) -> RemoteProjectIcon.Glyph {
