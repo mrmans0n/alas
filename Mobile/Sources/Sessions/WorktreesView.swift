@@ -310,10 +310,13 @@ struct WorktreesView: View {
         return List {
             if !down.isEmpty { Section { OfflineRow(hub: hub, down: down) } }
             ForEach(visible) { group in
-                if showsHosts {
+                let expanded = !showsHosts || revealingMatches || !model.collapsedHosts.contains(group.id)
+                // The bar shares its first project's header, so the list leaves
+                // no section gap between them; with no project shown it stands alone.
+                if showsHosts, !expanded || group.sections.isEmpty {
                     Section { EmptyView() } header: { hostHeader(group) }
                 }
-                if !showsHosts || revealingMatches || !model.collapsedHosts.contains(group.id) {
+                if expanded {
                     ForEach(group.sections) { section in
                         Section {
                             ForEach(RemoteSessionDirectory.attentionFirst(RemoteSessionDirectory.sorted(section.worktrees, by: model.sort))) { entry in
@@ -327,8 +330,12 @@ struct WorktreesView: View {
                                 .opacity(isOffline(group.host) ? 0.5 : 1)
                             }
                         } header: {
-                            repoHeader(section, presets: presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
-                                                                    projectName: section.title, worktreeId: section.worktrees.first?.id)]))
+                            VStack(spacing: 0) {
+                                if showsHosts, section.id == group.sections.first?.id { hostHeader(group) }
+                                repoHeader(section, presets: presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
+                                                                        projectName: section.title, worktreeId: section.worktrees.first?.id)]))
+                            }
+                            .listRowInsets(EdgeInsets())
                         }
                     }
                 }
@@ -443,42 +450,18 @@ struct WorktreesView: View {
     }
 
     private func hostHeader(_ group: HostGroup) -> some View {
-        let offline = isOffline(group.host)
-        return HStack(spacing: 8) {
-            Button {
+        let collapsed = model.collapsedHosts.contains(group.id) && !revealingMatches
+        return MachineSectionHeader(
+            icon: group.host.icon, name: group.host.name, offline: isOffline(group.host),
+            // Every worktree on the machine, as its count is, whatever the filter shows.
+            glance: RemoteProjectGlance(group.host.sections.flatMap(\.worktrees)),
+            collapsed: collapsed, togglesDisabled: revealingMatches,
+            onToggle: {
                 if !model.collapsedHosts.insert(group.id).inserted {
                     model.collapsedHosts.remove(group.id)
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    PeerIconView(icon: group.host.icon)
-                    Text(group.host.name).lineLimit(1)
-                    if offline {
-                        Text("Offline").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 8)
-                    if !offline {
-                        Text("\(group.host.worktreeCount) worktrees")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Image(systemName: model.collapsedHosts.contains(group.id) && !revealingMatches
-                          ? "chevron.right" : "chevron.down")
-                        .font(.caption.weight(.semibold))
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.primary)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(revealingMatches)
-            .accessibilityValue(model.collapsedHosts.contains(group.id) && !revealingMatches ? "Collapsed" : "Expanded")
-            if offline {
-                Button("Reconnect") { hub.connectAll() }
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
-            }
-        }
-        .textCase(nil)
+            },
+            onReconnect: { hub.connectAll() })
     }
 
     /// How to sort and group, and which machines to show. One machine has
@@ -665,6 +648,97 @@ struct ProjectSectionHeader: View {
             Circle().fill(dot).frame(width: 6, height: 6).accessibilityHidden(true)
             Text(text).foregroundStyle(color)
         }
+    }
+}
+
+/// A machine's section header in Machine grouping: a neutral full-width
+/// bar, the list's top level, with what needs you as counts on the right.
+/// It takes no colour, so the project washes under it stay the colour.
+struct MachineSectionHeader: View {
+    let icon: PeerIcon
+    let name: String
+    let offline: Bool
+    let glance: RemoteProjectGlance
+    let collapsed: Bool
+    let togglesDisabled: Bool
+    let onToggle: () -> Void
+    let onReconnect: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onToggle) {
+                HStack(spacing: 8) {
+                    PeerIconView(icon: icon)
+                        .font(.title3)
+                    Text(name)
+                        .font(.title2.weight(.bold))
+                        .lineLimit(1)
+                    Spacer(minLength: 8)
+                    if offline {
+                        Text("Offline").font(.caption).foregroundStyle(Color.secondary)
+                    } else if glance.working == 0 && glance.needsYou == 0 {
+                        Text(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
+                            .font(.caption).foregroundStyle(Color.secondary)
+                    } else {
+                        if glance.working > 0 { chip(glance.working, color: .blue) }
+                        if glance.needsYou > 0 { chip(glance.needsYou, color: .orange) }
+                    }
+                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.secondary)
+                }
+                // Concrete colours: a section header dims hierarchical styles a level.
+                .foregroundStyle(Color.primary)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(togglesDisabled)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            if offline {
+                Button("Reconnect", action: onReconnect)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.borderless)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background {
+            // Opaque under the grey, since a pinned header floats over the rows.
+            Rectangle().fill(Color(uiColor: .systemBackground))
+                .overlay { Color(uiColor: .tertiarySystemFill) }
+                .overlay(alignment: .top) { hairline }
+                .overlay(alignment: .bottom) { hairline }
+                .accessibilityHidden(true)
+        }
+        .listRowInsets(EdgeInsets())
+        .textCase(nil)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var hairline: some View {
+        Rectangle().fill(Color(uiColor: .separator)).frame(height: 1 / 3)
+    }
+
+    private func chip(_ count: Int, color: Color) -> some View {
+        HStack(spacing: 3) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text("\(count)").monospacedDigit()
+        }
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(color)
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .background(color.opacity(0.16), in: Capsule())
+        .accessibilityHidden(true)
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [name]
+        if offline { parts.append("Offline") }
+        parts.append(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
+        if glance.working > 0 { parts.append("\(glance.working) working") }
+        if glance.needsYou > 0 { parts.append("\(glance.needsYou) needs you") }
+        return parts.joined(separator: ", ")
     }
 }
 
