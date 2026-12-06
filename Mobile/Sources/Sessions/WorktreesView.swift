@@ -592,7 +592,8 @@ struct ProjectSectionHeader: View {
                 ViewThatFits(in: .horizontal) {
                     glanceLine(detail: detail, showsReview: true)
                     glanceLine(detail: nil, showsReview: true)
-                    glanceLine(detail: nil, showsReview: false)
+                    // The last resort truncates rather than spill over the button.
+                    glanceLine(detail: nil, showsReview: false, fixed: false)
                 }
                 .font(.caption)
             }
@@ -624,7 +625,7 @@ struct ProjectSectionHeader: View {
     }
 
     /// "3 worktrees · 1 working · 1 needs you · 1 in review · mini.local".
-    private func glanceLine(detail: String?, showsReview: Bool) -> some View {
+    private func glanceLine(detail: String?, showsReview: Bool, fixed: Bool = true) -> some View {
         HStack(spacing: 5) {
             Text(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
                 .foregroundStyle(Color.secondary)
@@ -639,6 +640,8 @@ struct ProjectSectionHeader: View {
             if glance.needsYou > 0 {
                 separator
                 term("\(glance.needsYou) needs you", dot: .orange, color: .orange).fontWeight(.semibold)
+                    // Kept whole longest: it's the term that asks for you.
+                    .layoutPriority(1)
             }
             if showsReview, glance.inReview > 0 {
                 separator
@@ -650,7 +653,7 @@ struct ProjectSectionHeader: View {
             }
         }
         .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
+        .fixedSize(horizontal: fixed, vertical: false)
     }
 
     private var separator: some View {
