@@ -19,9 +19,13 @@ public struct RemoteProjectGlance: Equatable, Sendable {
     }
 
     public init(_ entries: some Collection<RemoteWorktreeEntry>) {
+        // A session waiting on you, or a shepherd that is: what the row itself calls out.
+        func needsYou(_ entry: RemoteWorktreeEntry) -> Bool {
+            entry.needsAttention || entry.summary?.glance?.shepherd?.isLoud == true
+        }
         self.init(worktrees: entries.count,
-                  working: entries.count { $0.isRunning && !$0.needsAttention },
-                  needsYou: entries.count { $0.needsAttention },
+                  working: entries.count { $0.isRunning && !needsYou($0) },
+                  needsYou: entries.count(where: needsYou),
                   inReview: entries.count { $0.summary?.glance?.shepherd != nil })
     }
 

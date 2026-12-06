@@ -196,6 +196,8 @@ import Testing
     @Test func aProjectGlanceCountsEachWorktreeOnceUnderItsNeediestState() {
         var shepherded = wt("alas", "review", path: "/r/review")
         shepherded.glance = RemoteWorktreeGlance(shepherd: .init(number: "#12", note: nil, isLoud: false, replacesStack: false))
+        var loud = wt("alas", "failing", path: "/r/failing")
+        loud.glance = RemoteWorktreeGlance(shepherd: .init(number: "#13", note: "needs you", isLoud: true, replacesStack: false))
         let list = [
             // Waiting on you while another session in it streams: counted as needing you, not working.
             session("ask", status: "awaitingPermission", worktreeId: "w1"),
@@ -203,9 +205,11 @@ import Testing
             session("busy", status: "streaming", worktreeId: "w2", worktree: wt("alas", "busy", path: "/r/busy")),
             session("idle", worktreeId: "w3", worktree: shepherded),
             session("calm", worktreeId: "w4", worktree: wt("alas", "calm", path: "/r/calm")),
+            // A shepherd asking for you counts as needing you even while its agent streams.
+            session("loud", status: "streaming", worktreeId: "w5", worktree: loud),
         ]
         let glance = RemoteProjectGlance(sections(list).flatMap(\.worktrees))
-        #expect(glance == RemoteProjectGlance(worktrees: 4, working: 1, needsYou: 1, inReview: 1))
+        #expect(glance == RemoteProjectGlance(worktrees: 5, working: 1, needsYou: 2, inReview: 2))
         #expect(!glance.isIdle)
     }
 
