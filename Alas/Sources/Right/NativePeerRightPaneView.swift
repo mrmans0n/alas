@@ -596,10 +596,14 @@ struct NativePeerRightPaneView: View {
     private var preparationCard: AnyView? {
         guard let gitTarget, reviewsKey != nil, case .loaded(let changes) = client.workspace.changes else { return nil }
         let worktree = gitTarget.worktree.snapshot.worktree
+        let branchSnapshot = reviewLoop.snapshot
+        // As the local card for a remote worktree: no scope that snapshots the working tree here.
         let options = ChangesReviewScopeOption.options(
-            changes: [],
-            commitCount: 0,
-            comparisonRef: nil,
+            changes: changes.staged + changes.unstaged,
+            commitCount: client.hosts?.servesReviewRequestDiff(serverId: gitTarget.serverId) == true
+                ? branchSnapshot?.local.aheadCommitCount ?? 0 : 0,
+            comparisonRef: branchSnapshot?.local.baseBranch,
+            canSnapshotWorkingTree: false,
             hostedReviews: ChangesReviewScopeOption.hostedReviews(
                 stack: nil, stackRemote: nil, branchRequest: unlistedReviewRequest(serverId: gitTarget.serverId)
             )
@@ -621,7 +625,19 @@ struct NativePeerRightPaneView: View {
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
             onReviewScopeOption: { option in
-                if case .hostedReview(let review) = option { startProviderReview(review.number, on: gitTarget) }
+                switch option {
+                case .hostedReview(let review): startProviderReview(review.number, on: gitTarget)
+                case .branchCommits: startBranchReview(on: gitTarget)
+                case .stagedOnly:
+                    let target = ReviewSessionTarget.localChanges(
+                        worktreeID: worktree.id, repositoryPath: worktree.path, scope: .staged
+                    )
+                    let session = ReviewDraftSessionID.localChanges(
+                        worktreeID: worktree.id, worktreePath: worktree.path, scope: .staged
+                    ).rawValue
+                    client.openReviewTab(session, title: target.title, serverId: gitTarget.serverId, worktree: gitTarget.worktree)
+                case .branchWithLocalChanges, .sinceLastReview: break // Not offered: they snapshot the working tree here.
+                }
             },
             reviewScopeShortcut: nil,
             onDraftCommit: { commitTarget = gitTarget },
@@ -970,6 +986,29 @@ struct NativePeerRightPaneView: View {
     }
 
     /// Opens or reuses the host's review of `number` and shows it; an error lands in `gitError`.
+    /// The branch's commits since its base as one review, as the local card's
+    /// scope opens it: on the host, pinned to the HEAD and base this Mac saw.
+    private func startBranchReview(on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let hosts = client.hosts, let local = reviewLoop.snapshot?.local else { return }
+        gitError = nil
+        let key = gitTargetKey
+        Task { @MainActor in
+            let result = await hosts.openReviewRequestDiff(
+                headSHA: local.headSHA, baseBranch: local.baseBranch, in: target.worktree, serverId: target.serverId
+            )
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let review):
+                client.openReviewTab(
+                    review.summary.sessionID, title: review.summary.record.target.title,
+                    serverId: target.serverId, worktree: target.worktree
+                )
+            case .failure(let error):
+                gitError = error.message
+            }
+        }
+    }
+
     private func startProviderReview(_ number: Int, on target: (serverId: String, worktree: PeerHostWorktree)) {
         guard let hosts = client.hosts else { return }
         gitError = nil
