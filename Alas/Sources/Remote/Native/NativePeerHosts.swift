@@ -1147,6 +1147,33 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` serves the commit editor's Commit & push.
+    func servesCommitPublish(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesCommitPublishV1)
+    }
+
+    /// Commits, pushes and opens the branch's request on the host, as the
+    /// local Commit & push, while HEAD is still `headSHA`; the request's URL,
+    /// nil when the host could not read it back.
+    func publishCommit(
+        subject: String, body: String, amend: Bool, isDraft: Bool, headSHA: String,
+        in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<URL?, NativePeerReviewGitClientError> {
+        let request = HostRequest.publishCommit(
+            worktree: Self.ref(worktree), branch: worktree.snapshot.worktree.branch,
+            subject: subject, body: body, amend: amend, isDraft: isDraft, headSHA: headSHA
+        )
+        let reply: (HostResponse) -> URL?? = { response in
+            guard case .commitPublished(let url) = response else { return nil }
+            return .some(url)
+        }
+        // A push and the code host's request, each as slow as they are locally.
+        return await answer(
+            request, served: servesCommitPublish(serverId: serverId), serverId: serverId, timeout: .seconds(300),
+            showsInvalidRequest: true, reply: reply
+        )
+    }
+
     /// Whether `serverId` reads, opens and publishes its worktrees' pull and merge request reviews.
     func servesProviderReviews(serverId: String) -> Bool {
         servesReviews(serverId: serverId) && supports(serverId, HostProtocolCapability.reviewsProviderV1)
