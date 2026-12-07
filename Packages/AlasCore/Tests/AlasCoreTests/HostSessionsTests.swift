@@ -1370,6 +1370,31 @@ struct HostSessionsTests {
         }
     }
 
+    /// The worktree list still names the branch the session ships, but git
+    /// has an unshipped one checked out: Ship is about that one, so it gets
+    /// as far as the driver check instead of "already shepherds".
+    @Test func aPeerShipsTheBranchGitHasCheckedOut() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let sessions = fixture.host.sessions
+        let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
+        try await eventually { await sessions.list().first { $0.id == id }?.streamingState == .idle }
+        await fixture.core.reviewShepherd.bind(
+            sessionID: id, worktreeID: fixture.worktree.id,
+            request: ShepherdFixtures.request(branch: fixture.worktree.branch), baseBranch: "main",
+            autoFix: true, autoMerge: false, contextRules: nil
+        )
+        try FileManager.default.createDirectory(at: fixture.worktree.path, withIntermediateDirectories: true)
+        let initialized = try await Process.git(["init", "-q", "-b", "next-slice"], cwd: fixture.worktree.path)
+        try #require(initialized.exitCode == 0)
+        let manager = try #require(fixture.core.sessionManagers.values.first)
+        await manager.releaseWriterLease(sessionId: id)
+
+        await #expect(throws: SessionRefusal.notWriter) {
+            try await sessions.shepherd(id, action: .ship, caller: .remotePeer(deviceID: "d"))
+        }
+    }
+
     /// An attention badge with auto-fix off is not escalated: Resume would do nothing.
     @Test(arguments: [
         (badge: nil as ShepherdBadgeState?, resumable: false, offered: [HostShepherdAction.ship]),

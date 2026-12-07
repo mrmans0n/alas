@@ -61,27 +61,22 @@ extension SessionsAPI {
                 throw SessionRefusal.notFound
             }
             // A session ships one request per branch, so Ship is about the
-            // checked-out one: the session can't ship that one twice.
-            func shipOfCheckedOut(_ branch: String) throws -> ShepherdRecord? {
-                let current = core.reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: branch)
-                if let current, current.sessionID == sessionID {
-                    let number = "\(current.id.providerKind.reviewRequestNumberPrefix)\(current.id.requestNumber)"
-                    throw HostError.failed(message: "This session already shepherds \(number).")
-                }
-                return current
+            // checked-out one, which the session can't ship twice. The
+            // worktree list may not have caught up with a branch the agent
+            // switched to, so git has the last word.
+            let listed = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree
+            let read = if let path = listed?.path { try? await GitService().currentBranch(worktreePath: path) } else { nil as String? }
+            let checkedOut = read.flatMap { $0.isEmpty ? nil : $0 } ?? listed?.branch ?? ""
+            let current = core.reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: checkedOut)
+            if let current, current.sessionID == sessionID {
+                let number = "\(current.id.providerKind.reviewRequestNumberPrefix)\(current.id.requestNumber)"
+                throw HostError.failed(message: "This session already shepherds \(number).")
             }
-            let listed = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch ?? ""
-            _ = try shipOfCheckedOut(listed)
             // Adopting rebinds the shepherd, which only the session's driver may do.
             guard manager.isWriter(for: sessionID) else { throw SessionRefusal.notWriter }
             guard let context = core.reviewShepherd.effects?.worktreeContext(worktreeID), context.isEligible else {
                 throw HostError.failed(message: "The shepherd works on git worktrees only.")
             }
-            // The worktree list may not have caught up with a branch the
-            // agent switched to, so git has the last word.
-            let checkedOut = (try? await GitService().currentBranch(worktreePath: context.path))
-                .flatMap { $0.isEmpty ? nil : $0 } ?? listed
-            let current = try shipOfCheckedOut(checkedOut)
             if let stackName = core.stackShepherd.effects?.worktreeContext(worktreeID)?.stackName {
                 let remotes = (try? await GitService().remotes(worktreePath: context.path)) ?? []
                 guard let kind = CodeHostRemoteDetector.detect(from: remotes)?.kind else {
