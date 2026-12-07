@@ -356,7 +356,7 @@ public struct GGStackReadinessModel: Equatable, Sendable {
             if entry.prState == .merged { continue }
             return entry.prState == .open
                 && entry.approved
-                && (entry.ciStatus == nil || entry.ciStatus == .success)
+                && (entry.ciStatus?.passed ?? true)
         }
         return false
     }
