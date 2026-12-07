@@ -538,6 +538,7 @@ struct RootView: View {
             NativePeerMergeConflictView(
                 relativePath: merge.path,
                 source: hosts.mergeConflictSource(merge.path, in: merge.worktree, serverId: merge.serverId),
+                explainer: state.makeMergeConflictExplainer(),
                 codeFontFamily: state.config.code.fontFamily,
                 codeFontSize: CGFloat(state.config.code.fontSize),
                 onOpenFile: { client.openDocumentTab(.file(path: merge.path)) },

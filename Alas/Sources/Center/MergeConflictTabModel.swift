@@ -56,6 +56,8 @@ final class MergeConflictTabModel {
     /// Nil when no proposal is pending. Cleared by `applyAgentProposal` /
     /// `discardAgentProposal`.
     private(set) var agentProposal: String?
+    /// Why the last proposal from the source failed; nil once another starts or the file reloads.
+    private(set) var agentError: String?
 
     /// Per-tab session preference for word-level diff inside conflict
     /// hunks. Drives the highlight inside `MergeResultPane`. Not
@@ -174,6 +176,7 @@ final class MergeConflictTabModel {
             self.explanations = [:]
             self.failedExplanationKeys = []
             self.agentProposal = nil
+            self.agentError = nil
             self.agentBusy = false
             self.loadError = nil
             self.notInConflictedState = false
@@ -186,6 +189,7 @@ final class MergeConflictTabModel {
             self.explanations = [:]
             self.failedExplanationKeys = []
             self.agentProposal = nil
+            self.agentError = nil
             self.agentBusy = false
             self.loadError = (error as? LocalizedError)?.errorDescription
                 ?? error.localizedDescription
@@ -1058,6 +1062,15 @@ final class MergeConflictTabModel {
         "\(block.local)\n<<<<<<<<\n\(block.base ?? "")\n========\n\(block.remote)"
     }
 
+    /// The current unresolved conflict's hunk, if any.
+    var currentConflictBlock: ConflictBlock? {
+        guard let ordinal = currentConflictIndex,
+              let index = conflictRegionIndex(forConflictOrdinal: ordinal),
+              case .conflict(let block) = regions[index]
+        else { return nil }
+        return block
+    }
+
     func explanation(for block: ConflictBlock) -> MergeConflictExplanation? {
         explanations[Self.conflictKey(for: block)]
     }
@@ -1132,15 +1145,8 @@ final class MergeConflictTabModel {
         target: AgentExecutionTarget
     ) async {
         guard let file = conflictedFile else { return }
-        let startGeneration = loadGeneration
-        agentBusy = true
-        defer {
-            if loadGeneration == startGeneration {
-                agentBusy = false
-            }
-        }
-        do {
-            let proposal = try await MergeAgent.resolveFile(
+        await requestAgentProposal { [relativePath, resultText, worktreePath] in
+            try await MergeAgent.resolveFile(
                 agent: agent,
                 template: template,
                 filePath: relativePath,
@@ -1152,20 +1158,50 @@ final class MergeConflictTabModel {
                 target: target,
                 workingDirectory: worktreePath.path
             )
-            guard loadGeneration == startGeneration else { return }
-            agentProposal = proposal
-        } catch let runError as AgentRunError {
-            guard loadGeneration == startGeneration else { return }
-            if case .binaryNotFound = runError,
-               case .ssh = target {
+        } failed: { [agentBinaryUnavailable] error in
+            if case .binaryNotFound = error as? AgentRunError, case .ssh = target {
                 await agentBinaryUnavailable(target)
             }
-            agentProposal = nil
-            logger.error("resolveFile failed: \(runError.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Whether the source proposes resolutions itself: a peer worktree's host.
+    var sourceProposes: Bool { source.propose != nil }
+
+    /// Asks the source for a whole-file proposal of the result so far, as
+    /// `requestAgentResolveFile` asks a local agent. A failure is kept in
+    /// `agentError` for the view to show.
+    func requestSourceProposal() async {
+        guard conflictedFile != nil, let propose = source.propose else { return }
+        await requestAgentProposal { [resultText] in try await propose(resultText) } failed: { error in
+            self.agentError = error.localizedDescription
+        }
+    }
+
+    /// Runs `propose` and stashes its result in `agentProposal`. A `load()`
+    /// while it runs drops the late answer: applying it would clobber the
+    /// freshly loaded buffer with stale content.
+    private func requestAgentProposal(
+        _ propose: @MainActor () async throws -> String,
+        failed: @MainActor (Error) async -> Void
+    ) async {
+        let startGeneration = loadGeneration
+        agentBusy = true
+        agentError = nil
+        defer {
+            if loadGeneration == startGeneration {
+                agentBusy = false
+            }
+        }
+        do {
+            let proposal = try await propose()
+            guard loadGeneration == startGeneration else { return }
+            agentProposal = proposal
         } catch {
             guard loadGeneration == startGeneration else { return }
             agentProposal = nil
             logger.error("resolveFile failed: \(error.localizedDescription, privacy: .public)")
+            await failed(error)
         }
     }
 
@@ -1199,6 +1235,9 @@ struct MergeConflictSource {
     let load: @MainActor () async throws -> ConflictedFile
     /// Writes `text` and stages the file; nil stages what is there.
     let resolve: @MainActor (_ text: String?) async throws -> Void
+    /// A whole-file resolution proposed from `merged`, the result so far;
+    /// nil when the editor runs the agent itself.
+    var propose: (@MainActor (_ merged: String) async throws -> String)?
 
     /// The worktree on this Mac. A missing file (a deleted side) is not
     /// written: that would stage it back as an addition.

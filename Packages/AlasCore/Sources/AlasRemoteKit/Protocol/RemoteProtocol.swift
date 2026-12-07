@@ -2134,6 +2134,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve the merge editor's `conflictedFile` and
     /// `resolveConflict`. Only a headless host.
     public static let worktreesMergeEditorV1 = "host.worktrees.mergeEditor.v1"
+    /// Hosts that serve the merge editor's `proposeConflictResolution`.
+    /// Only a headless host.
+    public static let worktreesMergeEditorAgentV1 = "host.worktrees.mergeEditor.agent.v1"
     /// Hosts that serve `commitDetails` and the `editCommit` change of
     /// `mutateWorktree`. Only a headless host.
     public static let worktreesCommitEditV1 = "host.worktrees.commitEdit.v1"

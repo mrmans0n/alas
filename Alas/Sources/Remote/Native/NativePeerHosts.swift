@@ -1008,8 +1008,28 @@ final class NativePeerHosts {
                     .resolveConflict(worktree: Self.ref(worktree), path: path, content: text),
                     served: servesMergeEditor(serverId: serverId), serverId: serverId
                 ) { if case .done = $0 { () } else { nil } }.get()
-            }
+            },
+            propose: conflictProposal(path, in: worktree, serverId: serverId)
         )
+    }
+
+    /// The merge editor's Ask Agent, answered by the host's AI tool; nil when
+    /// the host can't run it for the editor.
+    private func conflictProposal(
+        _ path: String, in worktree: PeerHostWorktree, serverId: String
+    ) -> (@MainActor (String) async throws -> String)? {
+        guard supports(serverId, HostProtocolCapability.worktreesMergeEditorAgentV1) else { return nil }
+        return { [weak self] merged in
+            guard let self else { throw NativePeerReviewGitClientError.unavailable }
+            let result: Result<String, NativePeerReviewGitClientError> = await answer(
+                .proposeConflictResolution(worktree: Self.ref(worktree), path: path, merged: merged),
+                served: true, serverId: serverId, timeout: .seconds(120), showsInvalidRequest: true
+            ) { response in
+                guard case .conflictResolution(let text) = response else { return nil }
+                return text
+            }
+            return try result.get()
+        }
     }
 
     /// Whether `serverId` lists and publishes its worktrees' artifacts.

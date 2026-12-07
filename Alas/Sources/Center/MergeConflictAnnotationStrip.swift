@@ -147,3 +147,61 @@ struct MergeConflictAnnotationStrip: View {
         }
     }
 }
+
+/// The explanation bar for the merge editor's current hunk, on this Mac's
+/// on-device model whichever machine holds the file: it reads only the hunk.
+/// Explains each hunk as it becomes current, and stops when the editor goes.
+struct MergeConflictExplanationBar: View {
+    let model: MergeConflictTabModel
+    let explainer: MergeConflictExplainer
+    @Binding var isExpanded: Bool
+
+    var body: some View {
+        Group {
+            if let block = model.currentConflictBlock,
+               let ordinal = model.currentConflictIndex,
+               let status = status(for: block) {
+                MergeConflictAnnotationStrip(
+                    status: status,
+                    citation: MergeConflictExplanationPolicy.citation(
+                        conflictNumber: ordinal + 1,
+                        conflictCount: model.conflictCount,
+                        lineRange: block.lineRangeInMerged
+                    ),
+                    localLabel: block.localLabel,
+                    remoteLabel: block.remoteLabel,
+                    onRetry: {
+                        Task { await model.explainCurrentConflict(using: explainer, retry: true) }
+                    },
+                    isExpanded: $isExpanded
+                )
+            }
+        }
+        // Changes whenever a different hunk becomes current or the model becomes available.
+        .task(id: "\(model.currentConflictBlock.map(MergeConflictTabModel.conflictKey(for:)) ?? "")\u{0000}\(explainer.isAvailable)") {
+            await explainAutomatically()
+        }
+        .onDisappear { model.cancelExplanation() }
+    }
+
+    private func explainAutomatically() async {
+        guard model.conflictedFile?.isBinary == false,
+              model.currentConflictBlock != nil,
+              explainer.isAvailable
+        else { return }
+        // Let quick prev/next navigation settle before spending a model run.
+        try? await Task.sleep(for: .milliseconds(250))
+        guard !Task.isCancelled else { return }
+        await model.explainCurrentConflict(using: explainer)
+    }
+
+    /// Nil hides the bar: no on-device model, or nothing requested yet.
+    private func status(for block: ConflictBlock) -> MergeConflictAnnotationStrip.Status? {
+        if let explanation = model.explanation(for: block) {
+            return .explained(explanation)
+        }
+        guard explainer.isAvailable, model.conflictedFile?.isBinary == false else { return nil }
+        if model.failedExplanationKeys.contains(MergeConflictTabModel.conflictKey(for: block)) { return .failed }
+        return .explaining
+    }
+}

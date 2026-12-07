@@ -1,11 +1,12 @@
 import Foundation
+import AlasModel
 
 /// Thin domain-facing wrapper over `AgentRunner.runPrompt` for the merge
 /// editor. Owns the prompt assembly + post-parsing of agent output.
 /// Stateless — every call is independent. Prompt templates come from
 /// the caller (typically `AppConfig.changes.merge*Prompt`) so the user
 /// can customize them in Settings without having to redeploy.
-enum MergeAgent {
+public enum MergeAgent {
     /// Full-file resolution proposal. Returns the proposed file contents
     /// (without conflict markers). Caller is responsible for presenting
     /// a diff against the current `resultText` before applying.
@@ -21,7 +22,7 @@ enum MergeAgent {
     /// workspace mutation. Giving the agent skip-permissions would let
     /// it write/stage files behind the user's back, breaking the
     /// review boundary that the proposal overlay exists to enforce.
-    static func resolveFile(
+    public static func resolveFile(
         agent: AgentDefinition,
         template: String,
         filePath: String,
@@ -68,7 +69,7 @@ enum MergeAgent {
     /// non-interactively. Without the bypass flag, claude/cursor/etc.
     /// stop on the first write and ask for approval the user can't
     /// answer (we're not running the agent in a TTY).
-    static func resolveAllInWorkspace(
+    public static func resolveAllInWorkspace(
         agent: AgentDefinition,
         prompt: String,
         worktreePath: URL,
@@ -99,7 +100,7 @@ enum MergeAgent {
     /// three-side dump. Unknown `{x}` placeholders pass through
     /// untouched so a user's custom template that uses other tokens
     /// (e.g. for their own bookkeeping) isn't silently mangled.
-    static func resolveFilePrompt(
+    public static func resolveFilePrompt(
         template: String,
         filePath: String,
         local: String,
@@ -127,7 +128,7 @@ enum MergeAgent {
 
     // MARK: - Output parsing (pulled out for testability)
 
-    static func parseResolveOutput(_ raw: String) -> String {
+    public static func parseResolveOutput(_ raw: String) -> String {
         // Many agents wrap output in ```lang ... ``` fences. Strip them only
         // when they're the entire wrapper — i.e., the FIRST and LAST non-empty
         // lines are both fence markers. A file whose own content starts with
