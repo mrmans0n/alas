@@ -42,8 +42,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
     var commands: [ACPPromptSuggestion] = []
     /// Looks up the `#N`/`!N` references user messages name, through the peer.
     var upstreamReferences: ACPUpstreamReferenceStore? = nil
-    /// Opens a skill command's file and shows `/ship`'s state, for command chips.
-    /// Only user messages get it: its no-op `perform` must not show a prompt card's action.
+    /// Opens a skill command's file and shows `/ship`'s state, for command
+    /// chips, and runs an outcome card's action.
     var promptCardContext: ACPPromptCardContext? = nil
     /// The session's worktree on its host, so tool-call patches list worktree-relative paths.
     var worktreeRoot: String? = nil
@@ -675,6 +675,7 @@ private struct NativePeerRowView: View {
         case .outcomeCard(let card):
             PromptCardRow(card: ACPPromptCard(card), text: "", contentMaxWidth: contentMaxWidth, typography: typography)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.acpPromptCardContext, promptCardContext)
         case .failureIncident(let incident):
             ACPFailureIncidentCard(
                 incident: ACPFailureIncident(record: .init(remote: incident), endedTurn: incident.endedTurn),
