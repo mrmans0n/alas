@@ -1,6 +1,8 @@
 import Foundation
 import AlasModel
 import AlasPlatform
+import AlasAgentKit
+import AlasHighlight
 
 /// The merge editor for a peer: a conflicted file read and resolved on the
 /// host, as the local editor reads and resolves it.
@@ -59,6 +61,45 @@ extension AlasCoreContext {
             } catch {
                 throw HostError.failed(message: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
+        }
+    }
+
+    /// The merge editor's Ask Agent for a peer: the AI tool Settings → Changes
+    /// picks proposes the whole file, in the worktree, from the host's own
+    /// read of its sides and `merged`, the peer's result so far, with the
+    /// prompt the local editor sends. Nothing is written: the peer reviews
+    /// the proposal and applies it to its result.
+    func proposeConflictResolution(_ path: String, merged: String, in worktree: Worktree) async throws -> String {
+        guard let file = try await conflictedFile(path, in: worktree) else {
+            throw HostError.failed(message: "\(path) is no longer conflicted.")
+        }
+        guard !file.isBinary else {
+            throw HostError.invalidRequest(reason: "An agent can't merge a binary file.")
+        }
+        let config = environment.configuration().changes
+        guard let agent = RepositoryAgentSelectionPolicy.selection(
+            selectedID: config.aiToolId,
+            availability: await environment.agentAvailability(in: worktree, core: self),
+            where: \.supportsTerminal
+        ).agent else {
+            throw HostError.failed(message: "Pick an AI tool in Alas Settings → Changes.")
+        }
+        let language = LanguageRegistry.highlighterExtension(forPath: path)
+        do {
+            return try await MergeAgent.resolveFile(
+                agent: agent,
+                template: config.mergeSingleResolvePrompt,
+                filePath: path,
+                local: file.local ?? "",
+                base: file.base,
+                remote: file.remote ?? "",
+                mergedWithMarkers: merged,
+                language: language.isEmpty ? nil : language,
+                target: executionTarget(of: worktree),
+                workingDirectory: worktree.path.path
+            )
+        } catch {
+            throw HostError.failed(message: error.localizedDescription)
         }
     }
 }

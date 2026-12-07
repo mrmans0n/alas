@@ -112,25 +112,7 @@ struct MergeConflictTabView: View {
                         }
                     }
                 )
-                if let block = currentBlock,
-                   let ordinal = model.currentConflictIndex,
-                   let status = explanationStatus(for: block) {
-                    MergeConflictAnnotationStrip(
-                        status: status,
-                        citation: MergeConflictExplanationPolicy.citation(
-                            conflictNumber: ordinal + 1,
-                            conflictCount: model.conflictCount,
-                            lineRange: block.lineRangeInMerged
-                        ),
-                        localLabel: block.localLabel,
-                        remoteLabel: block.remoteLabel,
-                        onRetry: {
-                            let explainer = explainer
-                            Task { await model.explainCurrentConflict(using: explainer, retry: true) }
-                        },
-                        isExpanded: $explanationExpanded
-                    )
-                }
+                MergeConflictExplanationBar(model: model, explainer: explainer, isExpanded: $explanationExpanded)
                 content
             }
             }
@@ -159,38 +141,6 @@ struct MergeConflictTabView: View {
             await model.load()
             onStartupRecoveryReady()
         }
-        .task(id: autoExplainID) {
-            await explainCurrentConflictAutomatically()
-        }
-        .onDisappear { model.cancelExplanation() }
-    }
-
-    /// Changes whenever a different hunk becomes current (or the model
-    /// becomes available), restarting the automatic explanation.
-    private var autoExplainID: String {
-        "\(currentBlockKey ?? "")\u{0000}\(explainer.isAvailable)"
-    }
-
-    private func explainCurrentConflictAutomatically() async {
-        guard model.conflictedFile?.isBinary == false,
-              currentBlockKey != nil,
-              explainer.isAvailable
-        else { return }
-        // Let quick prev/next navigation settle before spending a model run.
-        try? await Task.sleep(for: .milliseconds(250))
-        guard !Task.isCancelled else { return }
-        await model.explainCurrentConflict(using: explainer)
-    }
-
-    /// Nil hides the bar: no on-device model, or nothing requested yet.
-    private func explanationStatus(for block: ConflictBlock) -> MergeConflictAnnotationStrip.Status? {
-        if let explanation = model.explanation(for: block) {
-            return .explained(explanation)
-        }
-        guard explainer.isAvailable, model.conflictedFile?.isBinary == false else { return nil }
-        let key = MergeConflictTabModel.conflictKey(for: block)
-        if model.failedExplanationKeys.contains(key) { return .failed }
-        return .explaining
     }
 
     @ViewBuilder
@@ -278,26 +228,6 @@ struct MergeConflictTabView: View {
         state.makeMergeConflictExplainer()
     }
 
-    private var currentBlock: ConflictBlock? {
-        model.currentConflictIndex.flatMap(currentConflictBlock(at:))
-    }
-
-    private var currentBlockKey: String? {
-        currentBlock.map(MergeConflictTabModel.conflictKey(for:))
-    }
-
-    /// Returns the `ConflictBlock` for the Nth unresolved conflict, or nil.
-    private func currentConflictBlock(at ordinal: Int) -> ConflictBlock? {
-        var seen = 0
-        for region in model.regions {
-            if case .conflict(let block) = region {
-                if seen == ordinal { return block }
-                seen += 1
-            }
-        }
-        return nil
-    }
-
     /// Writes the BASE-toggle back through TabsManager so the preference
     /// persists per-tab across app restarts.
     private var showBaseBinding: Binding<Bool> {
@@ -316,9 +246,11 @@ struct MergeConflictTabView: View {
 }
 
 /// The merge editor for a peer worktree's conflicted file: its sides read and
-/// its result written on the host. No agent resolve or explanation runs here.
+/// its result written on the host, and Ask Agent answered there by the host's
+/// AI tool. Hunks are explained on this Mac's on-device model.
 struct NativePeerMergeConflictView: View {
     let relativePath: String
+    let explainer: MergeConflictExplainer
     let codeFontFamily: String
     let codeFontSize: CGFloat
     let onOpenFile: () -> Void
@@ -328,15 +260,18 @@ struct NativePeerMergeConflictView: View {
 
     @State private var model: MergeConflictTabModel
     @State private var showBase = false
+    @State private var explanationExpanded = true
     @State private var resolveError: String?
     @Environment(\.designScale) private var scale
     @Environment(\.theme) private var theme
 
     init(
-        relativePath: String, source: MergeConflictSource, codeFontFamily: String, codeFontSize: CGFloat,
+        relativePath: String, source: MergeConflictSource, explainer: MergeConflictExplainer,
+        codeFontFamily: String, codeFontSize: CGFloat,
         onOpenFile: @escaping () -> Void, onResolved: @escaping () -> Void, onClose: @escaping () -> Void
     ) {
         self.relativePath = relativePath
+        self.explainer = explainer
         self.codeFontFamily = codeFontFamily
         self.codeFontSize = codeFontSize
         self.onOpenFile = onOpenFile
@@ -349,7 +284,7 @@ struct NativePeerMergeConflictView: View {
     }
 
     var body: some View {
-        Group {
+        ZStack {
             if model.notInConflictedState {
                 MergeConflictResolvedEmptyView(relativePath: relativePath, onOpenFile: onOpenFile, onCloseTab: onClose)
             } else {
@@ -358,10 +293,11 @@ struct NativePeerMergeConflictView: View {
                         conflictCount: model.conflictCount,
                         currentConflictIndex: model.currentConflictIndex,
                         isLoaded: model.conflictedFile != nil,
-                        canRunAgent: false,
-                        agentBusy: false,
-                        hasAgent: false,
-                        hasPendingProposal: false,
+                        canRunAgent: model.conflictedFile?.isBinary == false,
+                        agentBusy: model.agentBusy,
+                        // An older host can't run its AI tool for the editor.
+                        hasAgent: model.sourceProposes,
+                        hasPendingProposal: model.agentProposal != nil,
                         showBase: $showBase,
                         wordDiffMode: Binding(get: { model.wordDiffMode }, set: { model.wordDiffMode = $0 }),
                         baseAvailable: model.hasBase,
@@ -371,14 +307,30 @@ struct NativePeerMergeConflictView: View {
                         onRedo: { model.redo() },
                         onPrevious: { model.previousConflict() },
                         onNext: { model.nextConflict() },
-                        onAskAgentResolve: {},
+                        onAskAgentResolve: {
+                            resolveError = nil
+                            Task { await model.requestSourceProposal() }
+                        },
                         onMarkResolved: markResolved
                     )
-                    if let message = resolveError ?? model.loadError {
+                    if let message = resolveError ?? model.agentError ?? model.loadError {
                         banner(message)
                     }
+                    MergeConflictExplanationBar(model: model, explainer: explainer, isExpanded: $explanationExpanded)
                     content
                 }
+            }
+            if let proposal = model.agentProposal {
+                MergeConflictAgentProposalView(
+                    currentText: model.resultText,
+                    proposedText: proposal,
+                    fileExtension: LanguageRegistry.highlighterExtension(forPath: relativePath),
+                    codeFontFamily: codeFontFamily,
+                    codeFontSize: codeFontSize,
+                    onApply: { model.applyAgentProposal() },
+                    onCancel: { model.discardAgentProposal() }
+                )
+                .transition(.opacity)
             }
         }
         .task { await model.load() }

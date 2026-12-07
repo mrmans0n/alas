@@ -198,6 +198,12 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// stages it; nil stages what is there, a binary or deleted side
     /// (`host.worktrees.mergeEditor.v1`).
     case resolveConflict(worktree: WorktreeRef, path: String, content: String?)
+    /// The merge editor's Ask Agent: a whole-file resolution of a conflicted
+    /// file proposed by the AI tool the host's Settings → Changes picks, from
+    /// its three sides and `merged`, the editor's result so far; answered
+    /// with the proposal, which nothing writes until the peer applies it and
+    /// marks the file resolved (`host.worktrees.mergeEditor.agent.v1`).
+    case proposeConflictResolution(worktree: WorktreeRef, path: String, merged: String)
     /// The Artifacts tab's lists for a listed worktree: its published
     /// artifacts and its folder's unpublished files, read again first
     /// (`host.worktrees.artifacts.v1`).
@@ -933,6 +939,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `conflictedFile`.
     case conflictedFile(file: ConflictedFile?)
+    /// The answer to `proposeConflictResolution`.
+    case conflictResolution(text: String)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
     /// The answer to `artifactVersion`.
