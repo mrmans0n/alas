@@ -1032,6 +1032,29 @@ final class NativePeerHosts {
         }
     }
 
+    /// Whether `serverId` runs the Conflicts list's Resolve all with agent.
+    func servesResolveAll(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesResolveAllV1)
+    }
+
+    /// Has the host's AI tool resolve and stage every conflict in `worktree`; what it printed.
+    func resolveAllConflicts(in worktree: PeerHostWorktree, serverId: String) async -> Result<String, NativePeerReviewGitClientError> {
+        let request = HostRequest.resolveAllConflicts(worktree: Self.ref(worktree), branch: worktree.snapshot.worktree.branch)
+        // The agent's own limit is 600 s.
+        return await answer(
+            request, served: servesResolveAll(serverId: serverId), serverId: serverId, timeout: .seconds(660),
+            showsInvalidRequest: true
+        ) { if case .conflictsResolvedByAgent(let output) = $0 { output } else { nil } }
+    }
+
+    /// Stops `worktree`'s Resolve all with agent on the host.
+    func cancelResolveAllConflicts(in worktree: PeerHostWorktree, serverId: String) async {
+        _ = await answer(
+            .cancelResolveAllConflicts(worktree: Self.ref(worktree)),
+            served: servesResolveAll(serverId: serverId), serverId: serverId
+        ) { if case .done = $0 { () } else { nil } }
+    }
+
     /// Whether `serverId` lists and publishes its worktrees' artifacts.
     func servesWorktreeArtifacts(serverId: String) -> Bool {
         supports(serverId, HostProtocolCapability.worktreesArtifactsV1)

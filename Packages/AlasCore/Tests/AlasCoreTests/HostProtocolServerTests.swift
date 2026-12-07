@@ -3187,6 +3187,10 @@ struct HostProtocolServerTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
         #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
+        // Resolve all runs no agent once nothing is left to resolve.
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "There are no conflicts to resolve.")))
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         guard case .failure(.invalidRequest) = try await fixture.request(.conflictedFile(worktree: ref, path: "../song.txt")) else {
             Issue.record("expected a path outside the worktree refused")

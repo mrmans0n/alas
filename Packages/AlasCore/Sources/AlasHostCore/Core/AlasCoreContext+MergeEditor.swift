@@ -102,4 +102,57 @@ extension AlasCoreContext {
             throw HostError.failed(message: error.localizedDescription)
         }
     }
+
+    nonisolated static let resolveAllRunning = "The agent is already resolving this worktree's conflicts."
+
+    /// The Conflicts list's Resolve all with agent for a peer: the AI tool
+    /// Settings → Changes picks resolves and stages every conflicted file in
+    /// the worktree, with the host's bulk resolve prompt, as the local button
+    /// runs it; answered with what the agent printed. Refused when the
+    /// worktree moved off `branch` or has no conflicts. `cancelResolveAllConflicts`
+    /// stops it.
+    func resolveAllConflicts(in worktree: Worktree, branch: String) async throws -> String {
+        guard !worktree.path.isRemoteAlasPath else {
+            throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
+        }
+        guard bulkConflictResolves[worktree.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        guard let listed = projects.worktrees(projectId: worktree.projectId).first(where: { $0.id == worktree.id }),
+              listed.branch == branch
+        else { throw HostError.failed(message: "The worktree changed since it was listed.") }
+        guard isWorktreeIdle(listed) else { throw WorktreeBusyError() }
+        let unmerged = try await Process.git(["diff", "--name-only", "--diff-filter=U"], cwd: listed.path)
+        guard !unmerged.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw HostError.failed(message: "There are no conflicts to resolve.")
+        }
+        let config = environment.configuration().changes
+        guard let agent = RepositoryAgentSelectionPolicy.selection(
+            selectedID: config.aiToolId,
+            availability: await environment.agentAvailability(in: listed, core: self),
+            where: \.supportsTerminal
+        ).agent else {
+            throw HostError.failed(message: "Pick an AI tool in Alas Settings → Changes.")
+        }
+        // Checked again: another request may have started one while this one looked.
+        guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        let target = executionTarget(of: listed)
+        let task = Task {
+            try await MergeAgent.resolveAllInWorkspace(
+                agent: agent, prompt: config.mergeBulkResolvePrompt, worktreePath: listed.path, target: target
+            )
+        }
+        bulkConflictResolves[listed.id] = task
+        defer { bulkConflictResolves[listed.id] = nil }
+        do {
+            return try await task.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch is CancellationError {
+            throw HostError.failed(message: "Stopped.")
+        } catch {
+            throw HostError.failed(message: error.localizedDescription)
+        }
+    }
+
+    /// Stops `worktree`'s Resolve all with agent, if one is running.
+    func cancelResolveAllConflicts(in worktree: Worktree) {
+        bulkConflictResolves[worktree.id]?.cancel()
+    }
 }
