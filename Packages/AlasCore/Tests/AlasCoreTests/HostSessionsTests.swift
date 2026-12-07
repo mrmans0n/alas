@@ -1323,19 +1323,20 @@ struct HostSessionsTests {
 
     /// A paired Mac sets a session's shepherd switches and stops it; a
     /// session that shepherds nothing has nothing to stop or switch, and one
-    /// that does can't ship again.
+    /// that ships the checked-out branch can't ship it again.
     @Test func aPeerSwitchesAndStopsTheSessionsShepherdOnce() async throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
         let sessions = fixture.host.sessions
         let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
         await fixture.core.reviewShepherd.bind(
-            sessionID: id, worktreeID: fixture.worktree.id, request: ShepherdFixtures.request(), baseBranch: "main",
+            sessionID: id, worktreeID: fixture.worktree.id,
+            request: ShepherdFixtures.request(branch: fixture.worktree.branch), baseBranch: "main",
             autoFix: true, autoMerge: false, contextRules: nil
         )
         let peer = HostCaller.remotePeer(deviceID: "d")
 
-        await #expect(throws: HostError.failed(message: "This session already shepherds a pull request.")) {
+        await #expect(throws: HostError.failed(message: "This session already shepherds #7.")) {
             try await sessions.shepherd(id, action: .ship, caller: peer)
         }
         try await sessions.shepherd(id, action: .disableAutoFix, caller: peer)
