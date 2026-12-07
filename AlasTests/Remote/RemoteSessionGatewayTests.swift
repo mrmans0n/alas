@@ -545,6 +545,13 @@ struct RemoteSessionGatewayTests {
         try await fixture.until { fixture.prompts.last?.hasSuffix("redirect") == true }
         #expect(fixture.prompts.count == 2)
         #expect(!sent.contains(.promptRejected(sessionId: id)))
+        // A scheduled prompt waits in the queue for its time, whatever its intent.
+        let later = Date(timeIntervalSince1970: (Date().timeIntervalSince1970 + 3_600).rounded())
+        await gw.handle(.sendPrompt(sessionId: id, text: "later", attachments: [], intent: "steer", scheduledAt: later))
+        let session = try #require(fixture.manager?.liveSession(for: id))
+        try await fixture.until { session.queue.contains { $0.scheduledAt == later } }
+        #expect(fixture.prompts.count == 2)
+        #expect(!sent.contains(.promptRejected(sessionId: id)))
 
         await gw.handle(.renameSession(sessionId: id, title: "  Renamed  "))
         #expect(sent.contains(.sessionRenamed(sessionId: id, title: "Renamed")))

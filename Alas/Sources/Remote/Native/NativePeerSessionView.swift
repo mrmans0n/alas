@@ -1058,10 +1058,14 @@ private struct NativePeerComposer: View {
                 case .stop: client.stopSelected()
                 }
             },
-            onSchedule: { _ in },
+            onSchedule: { date in
+                guard !client.isPromptPending else { return }
+                send(.schedule(date))
+            },
             queueBadgeCount: queueCount,
             nativeSteering: config?.supportsSteering == true,
-            showsSchedule: false
+            // An older host would send a scheduled prompt at once.
+            showsSchedule: config?.supportsScheduledPrompts == true
         )
         .fixedSize(horizontal: true, vertical: false)
         .layoutPriority(1)

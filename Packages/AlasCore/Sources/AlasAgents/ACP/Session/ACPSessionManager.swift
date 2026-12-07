@@ -490,7 +490,7 @@ public final class ACPSessionManager: ChangeTracking {
     /// waiting on a model switch); `onResult` still reports how it ended.
     public func sendPrompt(
         for id: ACPSession.ID, text: String, attachments: [ACPMessage.Attachment], draft: ACPComposerDraft? = nil,
-        delegatedSource: ACPDelegatedPromptSource? = nil, normalUserTurn: Bool = true,
+        scheduledAt: Date? = nil, delegatedSource: ACPDelegatedPromptSource? = nil, normalUserTurn: Bool = true,
         isStillWanted: (@MainActor () -> Bool)? = nil, onAccepted: (@MainActor () -> Void)? = nil,
         onResult: @escaping @MainActor (Bool) -> Void
     ) async {
@@ -506,7 +506,8 @@ public final class ACPSessionManager: ChangeTracking {
             onResult(false)
             return
         }
-        let accepted = submit(sessionId: id, text: text, attachments: attachments, intent: .auto,
+        let accepted = submit(sessionId: id, text: text, attachments: attachments,
+                              intent: scheduledAt.map { .schedule($0) } ?? .auto,
                               draft: draft, waitForModelModeSelections: true,
                               delegatedSource: delegatedSource, normalUserTurn: normalUserTurn,
                               onCompleted: { ok in onResult(ok) })

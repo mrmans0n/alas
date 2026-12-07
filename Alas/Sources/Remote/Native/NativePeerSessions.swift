@@ -1868,7 +1868,8 @@ final class NativePeerSessions {
             text: text, attachments: attachments, composerDraft: composerDraft,
             composerRevision: selectedSessionId.map { composerState(for: $0).revision } ?? 0,
             epoch: transcript?.epoch, mentions: mentions, pastedSpans: pastedSpans,
-            showsInTranscript: transcript?.streamingState == "idle")
+            // A scheduled prompt waits in the queue, which shows it.
+            showsInTranscript: transcript?.streamingState == "idle" && intent.scheduledAt == nil)
         pendingPrompt = pending
         pendingPromptExpectedIndex = transcript?.totalCount ?? 0
         pendingPromptPriorQueueIds = Set((transcript?.queue ?? []).filter(pending.matches).map(\.id))
@@ -1876,7 +1877,7 @@ final class NativePeerSessions {
         let wireAttachments = attachments.map(\.wire)
         if drive({
             .sendPrompt(sessionId: $0, text: text, attachments: wireAttachments, intent: wireIntent, mentions: mentions,
-                        pastedSpans: pastedSpans)
+                        pastedSpans: pastedSpans, scheduledAt: intent.scheduledAt)
         }) {
             deliveryError = nil
         } else {
