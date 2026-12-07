@@ -549,10 +549,17 @@ final class NativePeerHosts {
         case .rebase: "Rebase Failed"
         case .continueOperation: "Continue Failed"
         case .abortOperation: "Abort Failed"
+        case .amendCurrent: "Amend Failed"
+        case .absorbStaged: "Absorb Failed"
         }
         return await runGGStackRequest(
             .ggStackAction(worktree: Self.ref(worktree), stackName: stackName, action: action), title: title, serverId: serverId
         )
+    }
+
+    /// Whether `serverId` amends and absorbs staged changes into its worktrees' gg stacks.
+    func servesGGStackStaged(serverId: String) -> Bool {
+        servesGGStackActions(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesGGStackStagedV1)
     }
 
     /// Whether `serverId` lands and reorders its worktrees' gg stacks.

@@ -36,12 +36,23 @@ extension AlasCoreContext {
     }
 
     /// Runs `action` on `worktree`'s stack, in turn with the host's other gg
-    /// work on it. Sync and Rebase need the stack the Mac saw; Continue and
-    /// Abort, a paused operation.
+    /// work on it. Sync, Rebase, Amend and Absorb need the stack the Mac saw,
+    /// and the last two staged changes; Continue and Abort, a paused operation.
     func runGGStackAction(_ action: HostGGStackAction, stackName: String, in worktree: Worktree) async throws {
         switch action {
         case .sync: try await runCheckedGGStackMutation(.sync, stackName: stackName, in: worktree)
         case .rebase: try await runCheckedGGStackMutation(.rebase(target: nil), stackName: stackName, in: worktree)
+        case .amendCurrent, .absorbStaged:
+            // As the local card: an older gg would amend unstaged changes too.
+            if action == .amendCurrent, !GGAvailability.shared.capabilities.stagedOnlyAmend {
+                throw HostError.failed(message: Self.ggAmendNeedsNewerGG)
+            }
+            if try await Process.git(["diff", "--cached", "--quiet"], cwd: worktree.path).exitCode == 0 {
+                throw HostError.failed(message: "Stage changes first.")
+            }
+            try await runCheckedGGStackMutation(
+                action == .amendCurrent ? .amendCurrent : .absorbStaged, stackName: stackName, in: worktree
+            )
         case .continueOperation, .abortOperation:
             guard Self.ggOperationPaused(worktree) else {
                 throw HostError.failed(message: "No gg operation is paused on the host.")
@@ -50,6 +61,8 @@ extension AlasCoreContext {
                                          stackName: nil, in: worktree)
         }
     }
+
+    nonisolated static let ggAmendNeedsNewerGG = "Update gg on the host to amend staged changes safely."
 
     /// Runs `request` on `worktree`'s stack only while it is still the one
     /// named `stackName`, the stack the Mac saw, and `stillHolds` accepts it.
