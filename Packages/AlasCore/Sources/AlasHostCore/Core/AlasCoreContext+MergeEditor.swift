@@ -112,12 +112,26 @@ extension AlasCoreContext {
     /// the worktree, with the host's bulk resolve prompt, as the local button
     /// runs it; answered with what the agent printed. Refused when the
     /// worktree moved off `branch` or has no conflicts. `cancelResolveAllConflicts`
-    /// stops it.
+    /// stops it, its checks included.
     func resolveAllConflicts(in worktree: Worktree, branch: String) async throws -> String {
         guard !worktree.path.isRemoteAlasPath else {
             throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
         }
         guard bulkConflictResolves[worktree.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        // Registered before its first suspension, so a Cancel sent while it
+        // waits on the project's gate or its checks stops it before the agent starts.
+        let task = Task { try await runResolveAllConflicts(in: worktree, branch: branch) }
+        bulkConflictResolves[worktree.id] = task
+        defer { bulkConflictResolves[worktree.id] = nil }
+        do {
+            return try await task.value
+        } catch {
+            if task.isCancelled || error is CancellationError { throw HostError.failed(message: "Stopped.") }
+            throw error
+        }
+    }
+
+    private func runResolveAllConflicts(in worktree: Worktree, branch: String) async throws -> String {
         // Checked as the host's other file changes are, under the project's gate: listed,
         // idle, and no checkpoint restore running or interrupted. Run once before the
         // agent starts, as the local button checks; the gate isn't held for its run.
@@ -150,11 +164,10 @@ extension AlasCoreContext {
         ).agent else {
             throw HostError.failed(message: Self.resolveAllNeedsBypassAgent)
         }
-        // Checked again: another request may have started one while this one looked.
-        guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
         // Shutdown, archive and delete cancel the agents they find running, and a
         // checkpoint restore waits for them; one that starts after them would
         // outlive the host or the checkout, or write under the restore.
+        try Task.checkCancellation()
         try refuseIfStopping()
         guard isWorktreeIdle(listed), !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
             throw WorktreeBusyError()
@@ -162,18 +175,12 @@ extension AlasCoreContext {
         guard !isHeldByCheckpointRestore(.worktree(listed.id)) else {
             throw HostError.failed(message: "A checkpoint restore is running on the host; try again once it finishes.")
         }
-        let target = executionTarget(of: listed)
-        let task = Task {
-            try await MergeAgent.resolveAllInWorkspace(
-                agent: agent, prompt: config.mergeBulkResolvePrompt, worktreePath: listed.path, target: target
-            )
-        }
-        bulkConflictResolves[listed.id] = task
-        defer { bulkConflictResolves[listed.id] = nil }
         do {
-            return try await task.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            return try await MergeAgent.resolveAllInWorkspace(
+                agent: agent, prompt: config.mergeBulkResolvePrompt, worktreePath: listed.path, target: executionTarget(of: listed)
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch is CancellationError {
-            throw HostError.failed(message: "Stopped.")
+            throw CancellationError()
         } catch {
             throw HostError.failed(message: error.localizedDescription)
         }

@@ -3186,7 +3186,8 @@ struct HostProtocolServerTests {
     /// A peer's merge editor reads a conflicted file's sides, writes its result and stages it; a file
     /// no longer conflicted reads as nil and is not written again.
     @Test func aPeerResolvesAConflictInTheMergeEditor() async throws {
-        let fixture = try await RepoFixture()
+        // No agents, so nothing Resolve all reaches can launch one.
+        let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: true, offersAgents: false))
         defer { fixture.tearDown() }
         let (repo, ref) = try await fixture.mainWorktree()
         func git(_ arguments: String...) async throws {
@@ -3214,6 +3215,24 @@ struct HostProtocolServerTests {
         #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
             == .failure(error: .failed(message: "The worktree changed since it was listed.")))
         try await git("symbolic-ref", "HEAD", "refs/heads/\(branch)")
+        // Cancel stops a run still waiting on the project's gate, before any agent starts.
+        let (acquired, gateAcquired) = AsyncStream<Void>.makeStream()
+        let (released, releaseGate) = AsyncStream<Void>.makeStream()
+        let gate = Task {
+            await ProjectMutationGate.shared.withMutation(projectID: fixture.projectID) {
+                gateAcquired.yield()
+                for await _ in released {}
+            }
+        }
+        for await _ in acquired { break }
+        let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        let core = fixture.core
+        let run = Task { try await core.resolveAllConflicts(in: worktree, branch: branch) }
+        try await eventually { @MainActor in core.bulkConflictResolves[worktree.id] != nil }
+        core.cancelResolveAllConflicts(in: worktree)
+        releaseGate.finish()
+        await gate.value
+        await #expect(throws: HostError.failed(message: "Stopped.")) { try await run.value }
         #expect(conflicted.local == "re\n")
         #expect(conflicted.remote == "do\n")
         #expect(conflicted.merged.contains("<<<<<<<"))
@@ -5266,10 +5285,15 @@ private struct PausingCheckpointGit: CheckpointGitRunning {
     var openConsoleIsHidden: Bool?
     var servesWorktreeGit = false
     var blocksForCheckpoint = false
+    var offersAgents = true
     var runLauncher: any RunLauncher { launcher }
-    init(servesWorktreeGit: Bool = false, blocksForCheckpoint: Bool = false) {
+    init(servesWorktreeGit: Bool = false, blocksForCheckpoint: Bool = false, offersAgents: Bool = true) {
         self.servesWorktreeGit = servesWorktreeGit
         self.blocksForCheckpoint = blocksForCheckpoint
+        self.offersAgents = offersAgents
+    }
+    func agentAvailability(in worktree: Worktree, core: AlasCoreContext) async -> AgentAvailabilityState {
+        .available(offersAgents ? enabledAgents() : [])
     }
     func runConsoleIsHidden(scriptKey: String, worktreeID: String) -> Bool? { openConsoleIsHidden }
     func checkpointRecoveryBlocksRemoval(_ worktree: Worktree, in core: AlasCoreContext) async -> Bool { blocksForCheckpoint }
