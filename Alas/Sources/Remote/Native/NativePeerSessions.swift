@@ -808,6 +808,19 @@ final class NativePeerSessions {
     }
 
     /// Opens host review `sessionID` as a tab, read again from the host.
+    /// Opens the selected host worktree's Review Changes tab, as the local
+    /// Prepare card and prompt cards do; nothing when `worktreeID` names
+    /// another worktree or the host reviews none.
+    func openReviewChangesTab(worktreeID: String? = nil) {
+        guard let target = hostGitTarget, hosts?.servesReviews(serverId: target.serverId) == true else { return }
+        let worktree = target.worktree.snapshot.worktree
+        guard worktreeID.map({ $0 == worktree.id }) ?? true else { return }
+        let session = ReviewDraftSessionID.localChanges(
+            worktreeID: worktree.id, worktreePath: worktree.path, scope: .all
+        ).rawValue
+        openReviewTab(session, title: "Review Changes", serverId: target.serverId, worktree: target.worktree)
+    }
+
     func openReviewTab(_ sessionID: String, title: String? = nil, serverId: String, worktree: PeerHostWorktree) {
         openReview(sessionID, serverId: serverId, worktree: worktree)
         guard let selection = selectedWorktree else { return }
