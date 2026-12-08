@@ -16,12 +16,24 @@ mkdir -p "$WORK/Casks"
     python3 "$ROOT/.github/workflows/update-cask.py"
 )
 
+# `! cmd` never trips `set -e`, so negative checks fail explicitly.
+refute() {
+  if "$@"; then
+    printf 'unexpected match: %s\n' "$*" >&2
+    exit 1
+  fi
+}
+
 for cask in alas alas-host; do
   file="$WORK/Casks/$cask.rb"
   test -s "$file"
   test "$(grep -Fxc '  depends_on macos: :sequoia' "$file")" = 1
-  ! grep -Fq 'depends_on macos: :sonoma' "$file"
+  refute grep -Fq 'depends_on macos: :sonoma' "$file"
   grep -Fq 'version "9.8.7"' "$file"
+  # Homebrew's Cask/ArrayAlphabetization wants each array element on its own
+  # line: no element may share a line with the opening bracket or another one.
+  refute grep -Eq '\[[[:space:]]*"|",[[:space:]]*"' "$file"
+  grep -Fxq '        "io.nlopez.alas.host.*",' "$file"
 done
 
-printf 'update-cask macOS minimum: ok\n'
+printf 'update-cask macOS minimum and array layout: ok\n'
