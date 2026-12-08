@@ -61,7 +61,10 @@ cask "alas" do
   # and stops by itself once the app is gone (it runs while its executable
   # exists). The everyday profile's label is named as is: Homebrew's
   # wildcard matches only agents running at the time.
-  zap launchctl: ["io.nlopez.alas.host", "io.nlopez.alas.host.*"],
+  zap launchctl: [
+        "io.nlopez.alas.host",
+        "io.nlopez.alas.host.*",
+      ],
       trash:     [
         "~/Library/Application Support/Alas",
         "~/Library/Caches/io.nlopez.alas",
@@ -101,7 +104,10 @@ cask "alas-host" do
 
   binary "alas-host/alas-host"
 
-  zap launchctl: ["io.nlopez.alas.host", "io.nlopez.alas.host.*"],
+  zap launchctl: [
+        "io.nlopez.alas.host",
+        "io.nlopez.alas.host.*",
+      ],
       trash:     "~/Library/LaunchAgents/io.nlopez.alas.host*.plist"
 end
 '''
