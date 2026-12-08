@@ -1428,6 +1428,25 @@ struct NativePeerRightPaneView: View {
                     }
                 }
                 : nil,
+            loadDiff: { draft in
+                guard let head = draft.headSHA, let base = draft.mergeBaseSHA else {
+                    return .failure(NativePeerReviewGitClientError(message: "Review state is still loading."))
+                }
+                var git = NativePeerReviewGitClient(read: { await hosts.read($0, in: target.worktree, serverId: target.serverId) })
+                git.readsImages = hosts.servesFileBytes(serverId: target.serverId)
+                git.readsRangeImages = hosts.servesImageRevisions(serverId: target.serverId)
+                // The range Review Branch Diff opens, read without saving a review on the host.
+                let branch = ReviewSessionTarget.branch(worktreeID: worktree.id, repositoryPath: worktree.path, base: base, head: head)
+                do {
+                    let loaded = try await ReviewSessionLoader.peer(git: git).load(target: branch)
+                    return .success((loaded.session, git.notes.truncated))
+                } catch {
+                    return .failure(NativePeerReviewGitClientError(message: error.localizedDescription))
+                }
+            },
+            codeFontFamily: state.config.code.fontFamily,
+            codeFontSize: CGFloat(state.config.code.fontSize),
+            layoutMode: DiffPreferenceBindings(appState: state, wrapLines: .constant(false), showWhitespace: .constant(false)).layoutMode,
             onDismiss: { reviewDraftTarget = nil }
         )
     }

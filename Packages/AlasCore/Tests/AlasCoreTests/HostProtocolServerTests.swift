@@ -3042,8 +3042,8 @@ struct HostProtocolServerTests {
         #expect(after.kept == [])
     }
 
-    /// The Create PR editor lists the branch's commits against the base the drawer counts them
-    /// against, which can exist only as its remote branch.
+    /// The Create PR editor lists the branch's commits, and diffs it from where it forks, against
+    /// the base the drawer counts them against, which can exist only as its remote branch.
     @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
@@ -3053,6 +3053,7 @@ struct HostProtocolServerTests {
             #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
         }
         try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        let base = try await GitService().revParseHEAD(worktreePath: repo)
         try await git("checkout", "-q", "-b", "feature")
         try await git("branch", "-D", "main")
         try await git("commit", "-q", "--allow-empty", "-m", "Feature")
@@ -3062,6 +3063,7 @@ struct HostProtocolServerTests {
             return
         }
         #expect(draft.commitSubjects == ["Feature"])
+        #expect(draft.mergeBaseSHA == base)
     }
 
     /// Review Branch Diff opens the branch's review against the base the draft counted its commits
