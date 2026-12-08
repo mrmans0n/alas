@@ -23,7 +23,7 @@ packages:
     exactVersion: 3.33.0
   MLXSwift:
     url: https://github.com/ml-explore/mlx-swift
-    exactVersion: 0.33.0
+    exactVersion: 0.33.1
   SwiftTransformers:
     url: https://github.com/huggingface/swift-transformers
     exactVersion: 1.4.0
