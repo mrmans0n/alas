@@ -315,7 +315,7 @@ public final class RemoteSessionGateway {
             }
         case .closeSessionTab(let id):
             reportTabAction(await presenter?.closeSessionTab(for: id) ?? .failure("Closing session tabs is unavailable."), sessionId: id)
-        case .sendPrompt(let id, let text, let attachments, let intent, let mentions, let pastedSpans):
+        case .sendPrompt(let id, let text, let attachments, let intent, let mentions, let pastedSpans, let scheduledAt):
             // Pre-check the lease BEFORE materializing — `materialize` writes the
             // decoded images to disk, and a non-writer must be rejected without
             // leaving orphan files under acp-attachments/. The manager re-checks
@@ -353,12 +353,13 @@ public final class RemoteSessionGateway {
             // "steer" cancels the running turn and sends immediately while
             // preserving the queue; "auto" (the default, and everything an
             // older client sends) takes the ordinary enqueue-or-send route.
+            // A `scheduledAt` queues the prompt to send then, whatever the intent.
             let delivery: Task<Bool, Never>
             do {
                 delivery = try await sessions.submit(
                     id, prompt: trimmed, attachments: materialized,
                     draft: Self.pastedDraft(text: text, trimmedText: trimmed, spans: pastedSpans),
-                    steer: intent == "steer", caller: hostCaller
+                    steer: intent == "steer" && scheduledAt == nil, scheduledAt: scheduledAt, caller: hostCaller
                 )
             } catch {
                 // Refused before the session recorded the message, so the

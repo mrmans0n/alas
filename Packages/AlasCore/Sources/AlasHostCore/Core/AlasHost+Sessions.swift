@@ -192,7 +192,9 @@ extension SessionsAPI {
     /// it is: the task reports whether it was delivered, when its turn ends.
     /// Refused with `promptRejected` before the prompt is recorded, so its
     /// attachments are the caller's to clean up. `steer` stops the running
-    /// turn and sends this prompt at once, keeping the queue. With `owner`,
+    /// turn and sends this prompt at once, keeping the queue; `scheduledAt`
+    /// queues it to send then, and reports it delivered once the queue keeps
+    /// it, as the local Schedule send does. With `owner`,
     /// only that owner's session: ids are not unique across owners.
     /// `delegatedSource` marks a turn Alas sends (Ship), shown as its card.
     /// `draft` is the composer's, when it had chips: its pasted text shows as
@@ -203,11 +205,12 @@ extension SessionsAPI {
         attachments: [ACPMessage.Attachment] = [],
         draft: ACPComposerDraft? = nil,
         steer: Bool = false,
+        scheduledAt: Date? = nil,
         delegatedSource: ACPDelegatedPromptSource? = nil,
         owner: SessionOwnerID? = nil,
         caller: HostCaller
     ) async throws -> Task<Bool, Never> {
-        caller.log(steer ? "sessions.steer" : "sessions.send", sessionID)
+        caller.log(scheduledAt != nil ? "sessions.schedule" : steer ? "sessions.steer" : "sessions.send", sessionID)
         guard !core.isStopping else { throw SessionRefusal.ownerUnavailable(reason: Self.stoppingReason) }
         let manager = try writerManager(for: sessionID, owner: owner)
         let (outcome, report) = AsyncStream<Bool>.makeStream()
@@ -217,12 +220,13 @@ extension SessionsAPI {
             report.yield(delivered)
             report.finish()
         }
-        if steer {
+        if steer, scheduledAt == nil {
             await manager.steerPrompt(for: sessionID, text: prompt, attachments: attachments, draft: draft, onResult: onResult)
         } else {
             await manager.sendPrompt(
                 for: sessionID, text: prompt, attachments: attachments, draft: draft,
-                delegatedSource: delegatedSource, normalUserTurn: delegatedSource == nil, onResult: onResult
+                scheduledAt: scheduledAt, delegatedSource: delegatedSource, normalUserTurn: delegatedSource == nil,
+                onResult: onResult
             )
         }
         submission.isSubmitting = false
