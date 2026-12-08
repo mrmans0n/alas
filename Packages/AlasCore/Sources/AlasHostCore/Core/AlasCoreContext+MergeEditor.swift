@@ -148,8 +148,12 @@ extension AlasCoreContext {
         }
         // Checked again: another request may have started one while this one looked.
         guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
-        // Shutdown cancels the agents it finds running; one that starts after it would outlive the host.
+        // Shutdown, archive and delete cancel the agents they find running; one
+        // that starts after them would outlive the host or the checkout.
         try refuseIfStopping()
+        guard isWorktreeIdle(listed), !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
+            throw WorktreeBusyError()
+        }
         let target = executionTarget(of: listed)
         let task = Task {
             try await MergeAgent.resolveAllInWorkspace(
@@ -170,5 +174,13 @@ extension AlasCoreContext {
     /// Stops `worktree`'s Resolve all with agent, if one is running.
     func cancelResolveAllConflicts(in worktree: Worktree) {
         bulkConflictResolves[worktree.id]?.cancel()
+    }
+
+    /// Cancels worktree `worktreeID`'s Resolve all with agent and waits for its
+    /// agent to exit, before the checkout is archived or deleted.
+    func stopResolveAllConflicts(worktreeID: String) async {
+        guard let resolve = bulkConflictResolves[worktreeID] else { return }
+        resolve.cancel()
+        _ = try? await resolve.value
     }
 }

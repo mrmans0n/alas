@@ -144,6 +144,7 @@ extension AlasCoreContext {
         }
         // Nothing may keep using the checkout while its files go.
         await stopProcessRuns(worktreeID: worktree.id)
+        await stopResolveAllConflicts(worktreeID: worktree.id)
         do {
             try await environment.quiesceWorktree(worktree, refusingUnsavedEdits: request.refusesUnsavedEdits, in: self)
         } catch {
@@ -244,6 +245,7 @@ extension AlasCoreContext {
         revalidate: @MainActor () async -> (any Error)? = { nil }
     ) async throws {
         await stopProcessRuns(worktreeID: worktree.id)
+        await stopResolveAllConflicts(worktreeID: worktree.id)
         try await environment.quiesceWorktree(worktree, refusingUnsavedEdits: refusesUnsavedEdits, in: self)
         // Ownership can change while everything stops (a Workspace checkout
         // registering this worktree), so it is checked again right before hiding.
