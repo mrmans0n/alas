@@ -148,11 +148,15 @@ extension AlasCoreContext {
         }
         // Checked again: another request may have started one while this one looked.
         guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
-        // Shutdown, archive and delete cancel the agents they find running; one
-        // that starts after them would outlive the host or the checkout.
+        // Shutdown, archive and delete cancel the agents they find running, and a
+        // checkpoint restore waits for them; one that starts after them would
+        // outlive the host or the checkout, or write under the restore.
         try refuseIfStopping()
         guard isWorktreeIdle(listed), !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
             throw WorktreeBusyError()
+        }
+        guard !isHeldByCheckpointRestore(.worktree(listed.id)) else {
+            throw HostError.failed(message: "A checkpoint restore is running on the host; try again once it finishes.")
         }
         let target = executionTarget(of: listed)
         let task = Task {

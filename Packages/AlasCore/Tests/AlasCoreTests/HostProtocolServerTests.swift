@@ -2118,6 +2118,13 @@ struct HostProtocolServerTests {
 
         try await fixture.host.sessions.archive(session.id, caller: .app)
         try await eventually { @MainActor in core.sessionManagers[.worktree(worktree.id)]?.runners.isEmpty != false }
+        // Resolve all with agent's agent writes until it exits, as a session's does.
+        let resolving = Task<String, Error> { try await Task.sleep(for: .seconds(3600))
+        return "" }
+        core.bulkConflictResolves[worktree.id] = resolving
+        #expect(try await fixture.restorePreview(manifest.id, in: ref).blocker == .otherGitMutation)
+        resolving.cancel()
+        core.bulkConflictResolves[worktree.id] = nil
         let preview = try await fixture.restorePreview(manifest.id, in: ref)
         #expect(preview.blocker == nil)
         #expect(try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: .restoreCheckpoint(
