@@ -19,6 +19,14 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
     /// What the Mac's shepherd popover shows beyond the pill; nil from hosts
     /// before it was sent.
     public var detail: Detail?
+    /// The other requests the session ships from its worktree, most urgent
+    /// first; the fields above describe the one for the checked-out branch,
+    /// else the most urgent. Nil without any and from hosts before it was sent.
+    public var otherShips: [OtherShip]?
+    /// False when the request above is not the checked-out branch's, so the
+    /// session can still Ship that branch. Nil for a stack, when the host
+    /// can't tell, and from hosts before it was sent.
+    public var isCheckedOut: Bool?
 
     public init(
         badge: String, number: String?, tooltip: String, resumable: Bool? = nil,
@@ -35,7 +43,7 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail
+        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, otherShips, isCheckedOut
     }
 
     /// A `detail` this Mac can't read is dropped rather than losing the shepherd.
@@ -49,6 +57,8 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
         autoFix = try c.decodeIfPresent(Bool.self, forKey: .autoFix)
         autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge)
         detail = (try? c.decodeIfPresent(Detail.self, forKey: .detail)) ?? nil
+        otherShips = (try? c.decodeIfPresent([OtherShip].self, forKey: .otherShips)) ?? nil
+        isCheckedOut = (try? c.decodeIfPresent(Bool.self, forKey: .isCheckedOut)) ?? nil
     }
 
     /// The pill's badge; nil for one this Mac doesn't know, which shows no pill.
@@ -67,16 +77,21 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
     }
 
     /// The session's live stack record, else its PR record, else its finished
-    /// stack record. Nil without any: a read-only peer offers no Ship.
+    /// stack record. Nil without any: a read-only peer offers no Ship. A
+    /// session shipping several branches leads with the request for its
+    /// worktree's `checkedOutBranch` (`ReviewShepherd.leadRecord`) and lists
+    /// the rest in `otherShips`.
     @MainActor
-    public static func make(sessionID: String, review: ReviewShepherd, stack: StackShepherd) -> HostSessionShepherd? {
+    public static func make(
+        sessionID: String, review: ReviewShepherd, stack: StackShepherd, checkedOutBranch: String? = nil
+    ) -> HostSessionShepherd? {
         let stackRecord = stack.record(forSession: sessionID)
         if let stackRecord, !stackRecord.isFinished {
             var shepherd = HostSessionShepherd(stackPresentation(stackRecord, stack), resumable: stackRecord.phase.isResumable)
             shepherd.detail = stackDetail(stackRecord, stack)
             return shepherd
         }
-        if let record = review.record(forSession: sessionID) {
+        if let (record, others) = review.leadRecord(forSession: sessionID, checkedOut: checkedOutBranch) {
             // A snapshot of another request on the worktree's branch doesn't describe this record.
             let request = review.snapshots[record.id]?.reviewRequest
                 .flatMap { ShepherdRecordID(worktreeID: record.id.worktreeID, request: $0) == record.id ? $0 : nil }
@@ -86,6 +101,20 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
             shepherd.autoFix = record.autoFix
             shepherd.autoMerge = record.autoMerge
             shepherd.detail = reviewDetail(record, request: request)
+            // A finished request no longer holds its branch.
+            shepherd.isCheckedOut = checkedOutBranch.map {
+                !record.phase.isTerminal && review.isRequest(record, onCheckedOut: $0)
+            }
+            if !others.isEmpty {
+                shepherd.otherShips = others.map { other in
+                    let presentation = review.presentation(of: other)
+                    return OtherShip(
+                        number: presentation.number ?? "", badge: presentation.badge.rawValue,
+                        phaseLine: presentation.phaseLine, branch: other.branch,
+                        url: other.remote.reviewRequestURL(number: other.id.requestNumber)
+                    )
+                }
+            }
             return shepherd
         }
         return stackRecord.map {
@@ -198,6 +227,25 @@ extension HostSessionShepherd {
         public init(name: String, bucket: String, url: URL? = nil) {
             self.name = name
             self.bucket = bucket
+            self.url = url
+        }
+    }
+
+    /// Another request the session ships, as a row of its ships list.
+    public struct OtherShip: Codable, Equatable, Sendable {
+        /// "#2041" or "!2041".
+        public var number: String
+        /// A `ShepherdBadgeState` raw value.
+        public var badge: String
+        public var phaseLine: String
+        public var branch: String
+        public var url: URL?
+
+        public init(number: String, badge: String, phaseLine: String, branch: String, url: URL? = nil) {
+            self.number = number
+            self.badge = badge
+            self.phaseLine = phaseLine
+            self.branch = branch
             self.url = url
         }
     }

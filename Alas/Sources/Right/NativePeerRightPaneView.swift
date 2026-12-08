@@ -616,12 +616,7 @@ struct NativePeerRightPaneView: View {
         ) else { return nil }
         return AnyView(ChangesPreparationCard(
             model: model,
-            onReviewChanges: {
-                let session = ReviewDraftSessionID.localChanges(
-                    worktreeID: worktree.id, worktreePath: worktree.path, scope: .all
-                ).rawValue
-                client.openReviewTab(session, title: "Review Changes", serverId: gitTarget.serverId, worktree: gitTarget.worktree)
-            },
+            onReviewChanges: { client.openReviewChangesTab() },
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
             onReviewScopeOption: { option in

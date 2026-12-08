@@ -584,7 +584,10 @@ public struct SessionsAPI {
             streamingState: core.reportedStreamingState(of: row.id, live: manager.runners[row.id]?.session.transcript.streamingState),
             isWriter: manager.isWriter(for: row.id),
             parentID: core.delegatedSessionParents[row.id],
-            shepherd: HostSessionShepherd.make(sessionID: row.id, review: core.reviewShepherd, stack: core.stackShepherd),
+            shepherd: HostSessionShepherd.make(
+                sessionID: row.id, review: core.reviewShepherd, stack: core.stackShepherd,
+                checkedOutBranch: core.checkedOutBranch(of: manager.owner)
+            ),
             delegatedFromName: core.delegatedFromName(of: row.id)
         )
     }
