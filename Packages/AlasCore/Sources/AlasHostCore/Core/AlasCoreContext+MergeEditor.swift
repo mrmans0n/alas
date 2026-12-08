@@ -104,6 +104,8 @@ extension AlasCoreContext {
     }
 
     nonisolated static let resolveAllRunning = "The agent is already resolving this worktree's conflicts."
+    nonisolated static let resolveAllNeedsBypassAgent =
+        "Pick an AI tool in Alas Settings → Changes that supports non-interactive permission bypass (e.g. Claude, Codex, Cursor)."
 
     /// The Conflicts list's Resolve all with agent for a peer: the AI tool
     /// Settings → Changes picks resolves and stages every conflicted file in
@@ -142,9 +144,11 @@ extension AlasCoreContext {
         guard let agent = RepositoryAgentSelectionPolicy.selection(
             selectedID: config.aiToolId,
             availability: await environment.agentAvailability(in: listed, core: self),
-            where: \.supportsTerminal
+            // As the local button: the agent runs with no TTY to answer write
+            // approvals, so it must be able to bypass them.
+            where: { $0.supportsTerminal && $0.bypassPermissionsFlag != nil }
         ).agent else {
-            throw HostError.failed(message: "Pick an AI tool in Alas Settings → Changes.")
+            throw HostError.failed(message: Self.resolveAllNeedsBypassAgent)
         }
         // Checked again: another request may have started one while this one looked.
         guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
