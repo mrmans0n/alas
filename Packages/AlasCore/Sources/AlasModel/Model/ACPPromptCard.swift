@@ -28,10 +28,17 @@ public struct ACPPromptCard: Codable, Equatable, Sendable {
     public typealias Location = RemotePromptCard.Location
     public typealias Excerpt = RemotePromptCard.Excerpt
 
-    /// `remote` with its `.url` action, the only one a peer reads.
+    /// `remote` with the actions a Mac peer runs: its `.url`, and its
+    /// `.reviewChanges` of a worktree on the host.
     public init(_ remote: RemotePromptCard) {
-        self.init(origin: remote.origin, title: remote.title, facts: remote.facts, sections: remote.sections,
-                  action: remote.actionURL.map(Action.url))
+        let action: Action? = if let url = remote.actionURL {
+            .url(url)
+        } else if let worktreeID = remote.changesWorktreeID {
+            .reviewChanges(worktreeID: worktreeID)
+        } else {
+            nil
+        }
+        self.init(origin: remote.origin, title: remote.title, facts: remote.facts, sections: remote.sections, action: action)
     }
 
     public enum Action: Codable, Equatable, Sendable {

@@ -16,12 +16,15 @@ public enum HostShepherdAction: String, Codable, Sendable {
     case enableAutoFix, disableAutoFix, enableAutoMerge, disableAutoMerge
 
     /// What a Mac offers for a session whose host pill is `shepherd`: Ship
-    /// without one, Resume while it is escalated or paused, Stop until it finished.
+    /// without one, Resume while it is escalated or paused, Stop until it
+    /// finished. Ship is offered as well while the pill's request is not the
+    /// checked-out branch's, which the session can still ship.
     public static func offered(for shepherd: HostSessionShepherd?) -> [HostShepherdAction] {
         guard let shepherd else { return [.ship] }
+        let ship: [HostShepherdAction] = shepherd.isCheckedOut == false ? [.ship] : []
         switch shepherd.badgeState {
-        case .merged, .closed, nil: return []
-        default: return shepherd.resumable == true ? [.resume, .stop] : [.stop]
+        case .merged, .closed, nil: return ship
+        default: return ship + (shepherd.resumable == true ? [.resume, .stop] : [.stop])
         }
     }
 }
@@ -30,7 +33,10 @@ extension SessionsAPI {
     public func shepherd(_ sessionID: String, action: HostShepherdAction, caller: HostCaller) async throws {
         caller.log("sessions.shepherd", sessionID)
         let stack = core.stackShepherd.record(forSession: sessionID).flatMap { $0.isFinished ? nil : $0 }
-        let request = core.reviewShepherd.record(forSession: sessionID)
+        let owner = core.sessionManagers.values.first { $0.liveSession(for: sessionID) != nil }?.owner
+        // The request the session's pill describes, which the switches, Stop and Resume act on.
+        let request = core.reviewShepherd
+            .leadRecord(forSession: sessionID, checkedOut: owner.flatMap { core.checkedOutBranch(of: $0) })?.record
         switch action {
         case .enableAutoFix, .disableAutoFix, .enableAutoMerge, .disableAutoMerge:
             guard let request, !request.phase.isTerminal else {
@@ -47,12 +53,24 @@ extension SessionsAPI {
             if let stack { action == .stop ? core.stackShepherd.stopShepherding(stack.id) : core.stackShepherd.resume(stack.id) }
             if let request { action == .stop ? core.reviewShepherd.stopShepherding(request.id) : core.reviewShepherd.resume(request.id) }
         case .ship:
-            guard stack == nil, request == nil else {
+            guard stack == nil else {
                 throw HostError.failed(message: "This session already shepherds a pull request.")
             }
             guard let manager = core.sessionManagers.values.first(where: { $0.liveSession(for: sessionID) != nil }),
                   let worktreeID = manager.liveSession(for: sessionID)?.worktreeId else {
                 throw SessionRefusal.notFound
+            }
+            // A session ships one request per branch, so Ship is about the
+            // checked-out one, which the session can't ship twice. The
+            // worktree list may not have caught up with a branch the agent
+            // switched to, so git has the last word.
+            let listed = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree
+            let read = if let path = listed?.path { try? await GitService().currentBranch(worktreePath: path) } else { nil as String? }
+            let checkedOut = read.flatMap { $0.isEmpty ? nil : $0 } ?? listed?.branch ?? ""
+            let current = core.reviewShepherd.liveRecord(forWorktree: worktreeID, checkedOut: checkedOut)
+            if let current, current.sessionID == sessionID {
+                let number = "\(current.id.providerKind.reviewRequestNumberPrefix)\(current.id.requestNumber)"
+                throw HostError.failed(message: "This session already shepherds \(number).")
             }
             // Adopting rebinds the shepherd, which only the session's driver may do.
             guard manager.isWriter(for: sessionID) else { throw SessionRefusal.notWriter }
@@ -77,8 +95,7 @@ extension SessionsAPI {
             }
             // As the app's Ship: the branch's open request is adopted, and
             // only a branch without one asks the agent to open it.
-            let other = core.reviewShepherd.record(forWorktree: worktreeID)
-                .flatMap { $0.sessionID != sessionID && !$0.phase.isTerminal ? $0 : nil }
+            let other = current
             let snapshot = if let other {
                 await core.reviewShepherd.statusSnapshot(for: other.id)
             } else {
@@ -92,7 +109,7 @@ extension SessionsAPI {
                 let rules = try await core.headlessShepherdRules(worktreeID: worktreeID)
                 _ = await core.bindPRShepherd(sessionID: sessionID, worktreeID: worktreeID, request: request, contextRules: rules)
             case .create(let kind):
-                let branch = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch ?? ""
+                let branch = checkedOut
                 _ = try await submit(
                     sessionID, prompt: ShepherdPromptBuilder.createPrompt(kind: kind),
                     delegatedSource: .shipCreate(kind: kind, branch: branch, messageID: UUID()), caller: caller

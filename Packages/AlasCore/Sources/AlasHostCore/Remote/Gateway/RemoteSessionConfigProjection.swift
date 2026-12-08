@@ -38,6 +38,7 @@ public enum RemoteSessionConfigProjection: Sendable {
         config.usage = usage(context: session.contextUsage, modelName: session.currentModelDisplayName,
                              lastTurn: session.lastTurnQuota, cumulative: session.sessionQuotaTotal)
         config.supportsQueueReorder = true
+        config.supportsScheduledPrompts = true
         config.supportsMentions = true
         config.agentIssue = agentIssue(session: session)
         config.goal = session.currentGoal.map {

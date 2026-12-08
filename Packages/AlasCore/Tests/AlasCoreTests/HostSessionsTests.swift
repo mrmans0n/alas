@@ -1323,19 +1323,20 @@ struct HostSessionsTests {
 
     /// A paired Mac sets a session's shepherd switches and stops it; a
     /// session that shepherds nothing has nothing to stop or switch, and one
-    /// that does can't ship again.
+    /// that ships the checked-out branch can't ship it again.
     @Test func aPeerSwitchesAndStopsTheSessionsShepherdOnce() async throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
         let sessions = fixture.host.sessions
         let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
         await fixture.core.reviewShepherd.bind(
-            sessionID: id, worktreeID: fixture.worktree.id, request: ShepherdFixtures.request(), baseBranch: "main",
+            sessionID: id, worktreeID: fixture.worktree.id,
+            request: ShepherdFixtures.request(branch: fixture.worktree.branch), baseBranch: "main",
             autoFix: true, autoMerge: false, contextRules: nil
         )
         let peer = HostCaller.remotePeer(deviceID: "d")
 
-        await #expect(throws: HostError.failed(message: "This session already shepherds a pull request.")) {
+        await #expect(throws: HostError.failed(message: "This session already shepherds #7.")) {
             try await sessions.shepherd(id, action: .ship, caller: peer)
         }
         try await sessions.shepherd(id, action: .disableAutoFix, caller: peer)
@@ -1361,6 +1362,31 @@ struct HostSessionsTests {
         let sessions = fixture.host.sessions
         let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
         try await eventually { await sessions.list().first { $0.id == id }?.streamingState == .idle }
+        let manager = try #require(fixture.core.sessionManagers.values.first)
+        await manager.releaseWriterLease(sessionId: id)
+
+        await #expect(throws: SessionRefusal.notWriter) {
+            try await sessions.shepherd(id, action: .ship, caller: .remotePeer(deviceID: "d"))
+        }
+    }
+
+    /// The worktree list still names the branch the session ships, but git
+    /// has an unshipped one checked out: Ship is about that one, so it gets
+    /// as far as the driver check instead of "already shepherds".
+    @Test func aPeerShipsTheBranchGitHasCheckedOut() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let sessions = fixture.host.sessions
+        let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
+        try await eventually { await sessions.list().first { $0.id == id }?.streamingState == .idle }
+        await fixture.core.reviewShepherd.bind(
+            sessionID: id, worktreeID: fixture.worktree.id,
+            request: ShepherdFixtures.request(branch: fixture.worktree.branch), baseBranch: "main",
+            autoFix: true, autoMerge: false, contextRules: nil
+        )
+        try FileManager.default.createDirectory(at: fixture.worktree.path, withIntermediateDirectories: true)
+        let initialized = try await Process.git(["init", "-q", "-b", "next-slice"], cwd: fixture.worktree.path)
+        try #require(initialized.exitCode == 0)
         let manager = try #require(fixture.core.sessionManagers.values.first)
         await manager.releaseWriterLease(sessionId: id)
 
