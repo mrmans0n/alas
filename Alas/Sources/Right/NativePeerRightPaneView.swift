@@ -619,7 +619,8 @@ struct NativePeerRightPaneView: View {
                 capabilities: GGCapabilities(structuredSplit: false, keepCurrentUnstack: false, stagedOnlyAmend: true),
                 hasLoadedCommit: ggStack?.stack?.entries.isEmpty == false,
                 mutationDisabledReason: ggStackRunning != nil ? "Another gg operation is running." : nil,
-                inFlightAction: Self.ggInFlightAction(ggStackRunning)
+                inFlightAction: Self.ggInFlightAction(ggStackRunning),
+                newCommitDisabledReason: ggNewStackCommitDisabledReason
             )
         } else {
             ChangesPreparationModel(
@@ -1206,8 +1207,12 @@ struct NativePeerRightPaneView: View {
     }
 
     /// `ids` is a land's confirmed scope, or a reorder's new order.
-    private func runGGStackOperation(_ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = []) {
-        guard ggStackRunning == nil, let gitTarget, let hosts = client.hosts else { return }
+    /// Runs `operation` on `target`'s stack, the selected worktree's by default.
+    private func runGGStackOperation(
+        _ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = [],
+        on target: (serverId: String, worktree: PeerHostWorktree)? = nil
+    ) {
+        guard ggStackRunning == nil, let gitTarget = target ?? gitTarget, let hosts = client.hosts else { return }
         let token = UUID()
         ggStackRunning = operation
         ggStackRunningToken = token
@@ -1261,6 +1266,17 @@ struct NativePeerRightPaneView: View {
     private func ggStagedStackName(_ target: (serverId: String, worktree: PeerHostWorktree)) -> String? {
         guard client.hosts?.servesGGStackStaged(serverId: target.serverId) == true, ggStack?.isPaused != true else { return nil }
         return ggStack?.stack?.name
+    }
+
+    /// Why New stack commit and Commit & sync are off, as the local card reads
+    /// it: the host's HEAD is not the stack's head. The host checks again.
+    private var ggNewStackCommitDisabledReason: String? {
+        ChangesTabView.ggNewStackCommitDisabledReason(
+            contextIsActive: true,
+            stackLoadState: ggStack?.stack?.entries.isEmpty == false ? .loaded : .empty,
+            stack: ggStack?.stack,
+            currentHeadSHA: reviewLoop.snapshot?.local.headSHA ?? ""
+        )
     }
 
     /// The Prepare card's gg button that `running` is.
@@ -1374,7 +1390,9 @@ struct NativePeerRightPaneView: View {
         if let stackName = ggStagedStackName(target) {
             // On a stack, Commit & sync: the commit, then the stack's Sync, as locally.
             return NativePeerCommitSheet.Publish(
-                availability: .gg(disabledReason: ggStackRunning != nil ? "Another gg operation is running." : nil)
+                availability: .gg(
+                    disabledReason: ggStackRunning != nil ? "Another gg operation is running." : ggNewStackCommitDisabledReason
+                )
             ) { subject, body, amend, _ in
                 if let error = await hosts.mutate(
                     .commit(subject: subject, body: body, amend: amend), in: target.worktree, serverId: target.serverId
@@ -1382,7 +1400,8 @@ struct NativePeerRightPaneView: View {
                     return error
                 }
                 client.reloadWorkspace()
-                runGGStackOperation(.action(.sync), stackName: stackName)
+                // On the worktree committed, whatever is selected by now.
+                runGGStackOperation(.action(.sync), stackName: stackName, on: target)
                 return nil
             }
         }

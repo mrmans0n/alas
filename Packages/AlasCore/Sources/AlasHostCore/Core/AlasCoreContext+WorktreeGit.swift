@@ -95,6 +95,10 @@ extension AlasCoreContext {
             if !amend, try await Process.git(["diff", "--cached", "--quiet"], cwd: root).exitCode == 0 {
                 throw HostError.failed(message: "Nothing is staged to commit.")
             }
+            // On a gg stack a new commit goes on its head, as the local card allows it.
+            if !amend, await ggStackHeadIsCheckedOut(worktree) == false {
+                throw HostError.failed(message: Self.ggNotAtStackHead)
+            }
             _ = try await git.commit(worktreePath: root, subject: subject, body: body, amend: amend)
         case .push(let forceWithLease):
             // Read from git alone: the code host is the refresh after the gate's.

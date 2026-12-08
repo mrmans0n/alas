@@ -1,6 +1,7 @@
 import Foundation
 import AlasModel
 import AlasIntegrations
+import AlasPlatform
 
 extension AlasCoreContext {
     /// `worktree`'s gg stack, for a Mac's Changes tab: what `gg ls` reports
@@ -60,6 +61,18 @@ extension AlasCoreContext {
             try await runGGStackMutation(action == .continueOperation ? .continueOperation : .abortOperation,
                                          stackName: nil, in: worktree)
         }
+    }
+
+    nonisolated static let ggNotAtStackHead = "Checkout the stack head to create a new stack commit."
+
+    /// Whether `worktree`'s HEAD is its gg stack's head, as the local card
+    /// checks it before a new stack commit; nil off a stack or an empty one.
+    func ggStackHeadIsCheckedOut(_ worktree: Worktree) async -> Bool? {
+        guard let stack = await ggStackRead(of: worktree, refresh: false).stack,
+              let head = stack.entries.max(by: { $0.position < $1.position }), !head.sha.isEmpty
+        else { return nil }
+        guard let current = try? await GitService().revParseHEAD(worktreePath: worktree.path), !current.isEmpty else { return false }
+        return current.hasPrefix(head.sha) || head.sha.hasPrefix(current)
     }
 
     nonisolated static let ggAmendNeedsNewerGG = "Update gg on the host to amend staged changes safely."
