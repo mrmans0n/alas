@@ -676,11 +676,13 @@ import Testing
         (ACPPromptCard.Action.reviewChanges(worktreeID: "wt"), true, nil as URL?),
         (.url(URL(string: "https://x/1")!), false, URL(string: "https://x/1")),
     ])
-    func promptCardReadsTheActionsAPhoneCanRun(action: ACPPromptCard.Action, opensChanges: Bool, url: URL?) throws {
+    func promptCardReadsTheActionsAPeerCanRun(action: ACPPromptCard.Action, opensChanges: Bool, url: URL?) throws {
         let json = try JSONEncoder().encode(ACPPromptCard(origin: .review, title: "t", action: action))
         let card = try JSONDecoder().decode(RemotePromptCard.self, from: json)
         #expect(card.opensChanges == opensChanges)
         #expect(card.actionURL == url)
+        // A Mac peer runs the same action.
+        #expect(ACPPromptCard(card).action == action)
     }
 
     @Test func promptCardDecodesUnknownActionWithoutOne() throws {

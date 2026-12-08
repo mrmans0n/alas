@@ -602,7 +602,6 @@ struct NativePeerRightPaneView: View {
     /// changes and its branch's request as reviews, and the commit.
     private var preparationCard: AnyView? {
         guard let gitTarget, reviewsKey != nil, case .loaded(let changes) = client.workspace.changes else { return nil }
-        let worktree = gitTarget.worktree.snapshot.worktree
         let options = ChangesReviewScopeOption.options(
             changes: [],
             commitCount: 0,
@@ -619,12 +618,7 @@ struct NativePeerRightPaneView: View {
         ) else { return nil }
         return AnyView(ChangesPreparationCard(
             model: model,
-            onReviewChanges: {
-                let session = ReviewDraftSessionID.localChanges(
-                    worktreeID: worktree.id, worktreePath: worktree.path, scope: .all
-                ).rawValue
-                client.openReviewTab(session, title: "Review Changes", serverId: gitTarget.serverId, worktree: gitTarget.worktree)
-            },
+            onReviewChanges: { client.openReviewChangesTab() },
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
             onReviewScopeOption: { option in

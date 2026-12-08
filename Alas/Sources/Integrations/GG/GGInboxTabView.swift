@@ -135,7 +135,7 @@ struct GGInboxTabView: View {
 
     static func ciIconName(_ status: String?) -> String? {
         switch GGCIStatus(rawValue: status ?? "") {
-        case .success:            return "checkmark.circle"
+        case .success, .skipped:  return "checkmark.circle"
         case .failed, .canceled:  return "xmark.circle"
         case .running, .pending:  return "clock"
         case .unknown, .none:     return nil
@@ -144,7 +144,7 @@ struct GGInboxTabView: View {
 
     static func ciIconColorToken(_ status: String?) -> String {
         switch GGCIStatus(rawValue: status ?? "") {
-        case .success:            return "add"
+        case .success, .skipped:  return "add"
         case .failed, .canceled:  return "del"
         case .running, .pending:  return "caution"
         case .unknown, .none:     return "fg-dim"

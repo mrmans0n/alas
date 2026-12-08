@@ -49,7 +49,7 @@ struct GGCIDot: View {
 
     private var token: String {
         switch status {
-        case .success: return "add"
+        case .success, .skipped: return "add"
         case .failed: return "del"
         case .pending, .running: return "caution"
         case .canceled, .unknown, nil: return "fg-faint"

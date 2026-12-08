@@ -340,6 +340,24 @@ public final class ReviewShepherd {
         )
     }
 
+    /// The record that stands for a session that may ship several branches:
+    /// its live one for the worktree's checked-out `branch`, else its live
+    /// one that needs the user soonest, else its newest finished one. With
+    /// it, the session's other live records, most urgent first.
+    public func leadRecord(
+        forSession sessionID: String, checkedOut branch: String?
+    ) -> (record: ShepherdRecord, others: [ShepherdRecord])? {
+        let live = records.values
+            .filter { $0.sessionID == sessionID && !$0.phase.isTerminal }
+            .sorted { lhs, rhs in
+                let left = presentation(of: lhs).badge.urgency, right = presentation(of: rhs).badge.urgency
+                return left == right ? lhs.id.requestNumber < rhs.id.requestNumber : left < right
+            }
+        let checkedOut = branch.flatMap { branch in live.first { isRequest($0, onCheckedOut: branch) } }
+        guard let lead = checkedOut ?? live.first ?? record(forSession: sessionID) else { return nil }
+        return (lead, live.filter { $0.id != lead.id })
+    }
+
     /// The worktree's live record that needs the user soonest, whichever
     /// session owns it, with how many other live records the worktree has.
     public func leadRecord(forWorktree worktreeID: String) -> (record: ShepherdRecord, others: Int)? {
