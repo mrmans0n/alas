@@ -945,11 +945,21 @@ struct NativePeerRightPaneView: View {
                   Self.pushAndCreateReviewRequestLabel(snapshot, served: servedReviewActions(gitTarget.serverId)) != nil,
                   snapshot.providerAvailable, snapshot.providerAuthenticated, snapshot.local.needsPush,
                   snapshot.local.pushState != .diverged, snapshot.local.pushState != .stale,
-                  reviewLoop.beginAction(kind)
+                  let hosts = client.hosts, reviewLoop.beginAction(kind)
             else { return }
-            runGit(.push(forceWithLease: false), on: gitTarget) {
+            gitError = nil
+            let key = gitTargetKey
+            Task { @MainActor in
+                let error = await hosts.mutate(.push(forceWithLease: false), in: gitTarget.worktree, serverId: gitTarget.serverId)
                 reviewLoop.endAction(kind)
-                if gitError == nil { reviewDraftTarget = gitTarget }
+                // The selection moved on: neither the error nor the editor belongs to the worktree shown now.
+                guard gitTargetKey == key else { return }
+                client.reloadWorkspace()
+                if let error {
+                    gitError = error
+                } else {
+                    reviewDraftTarget = gitTarget
+                }
             }
         default:
             break // `servedReviewActions` offers no other action.
