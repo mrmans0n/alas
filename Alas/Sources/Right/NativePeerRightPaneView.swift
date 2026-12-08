@@ -31,7 +31,7 @@ struct NativePeerRightPaneView: View {
     @State private var pendingGGLand: (stackName: String, entry: GGStackEntry, scope: [String])?
     @State private var ggReorder: GGReorderPresentation?
     @State private var gitError: String?
-    /// The worktree whose Resolve all with agent runs on the host, and how the last one ended.
+    /// The host and worktree (as `gitTargetKey`) whose Resolve all with agent runs, and how the last one ended.
     @State private var resolvingAll: String?
     @State private var resolveAllReport: String?
     @State private var pendingDiscard: PendingDiscard?
@@ -168,6 +168,7 @@ struct NativePeerRightPaneView: View {
             checkpointRestorePreview = nil
             ggStack = nil
             ggStackRunning = nil
+            resolveAllReport = nil
             ggStackRunningToken = nil
             pendingGGLand = nil
             ggReorder = nil
@@ -679,7 +680,7 @@ struct NativePeerRightPaneView: View {
             onCancelResolveAll: {
                 Task { await client.hosts?.cancelResolveAllConflicts(in: gitTarget.worktree, serverId: gitTarget.serverId) }
             },
-            resolveAllInFlight: resolvingAll == gitTarget.worktree.snapshot.worktree.id,
+            resolveAllInFlight: resolvingAll != nil && resolvingAll == gitTargetKey,
             onCherryPick: servesOperations ? { pendingCommitAction = (kind: .cherryPick, commit: $0) } : nil,
             onRevert: servesOperations ? { pendingCommitAction = (kind: .revert, commit: $0) } : nil,
             onEditCommit: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
@@ -901,14 +902,15 @@ struct NativePeerRightPaneView: View {
     /// the local banner words it.
     private func resolveAllConflicts(on target: (serverId: String, worktree: PeerHostWorktree)) {
         guard resolvingAll == nil, let hosts = client.hosts else { return }
-        let worktreeID = target.worktree.snapshot.worktree.id
-        resolvingAll = worktreeID
+        // A worktree ID is its path, which two hosts can share.
+        let key = "\(target.serverId)/\(target.worktree.snapshot.worktree.id)"
+        resolvingAll = key
         resolveAllReport = nil
         Task { @MainActor in
             let result = await hosts.resolveAllConflicts(in: target.worktree, serverId: target.serverId)
             resolvingAll = nil
             client.reloadWorkspace()
-            guard gitTarget?.worktree.snapshot.worktree.id == worktreeID else { return }
+            guard gitTargetKey == key else { return }
             switch result {
             case .success(let output):
                 resolveAllReport = output.isEmpty ? "The agent finished. Check the Conflicts list." : output
