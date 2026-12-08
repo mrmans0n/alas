@@ -3669,14 +3669,15 @@ struct HostProtocolServerTests {
         }
     }
 
-    /// A Mac may start the local-changes review before it is listed: it
-    /// reads with no comments, and reading saves nothing.
-    @Test func theUnlistedLocalChangesReviewReadsEmpty() async throws {
+    /// A Mac may start a local-changes review, of any scope, before it is
+    /// listed: it reads with no comments, and reading saves nothing.
+    @Test(arguments: [ReviewDraftLocalChangesScope.all, .staged, .unstaged])
+    func theUnlistedLocalChangesReviewReadsEmpty(scope: ReviewDraftLocalChangesScope) async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
         let (_, ref) = try await fixture.mainWorktree()
         let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
-        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: .all).rawValue
+        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: scope).rawValue
 
         guard case .review(let review) = try await fixture.request(.readReview(worktree: ref, sessionID: sessionID)) else {
             Issue.record("expected the review")
