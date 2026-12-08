@@ -148,6 +148,8 @@ extension AlasCoreContext {
         }
         // Checked again: another request may have started one while this one looked.
         guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        // Shutdown cancels the agents it finds running; one that starts after it would outlive the host.
+        try refuseIfStopping()
         let target = executionTarget(of: listed)
         let task = Task {
             try await MergeAgent.resolveAllInWorkspace(
