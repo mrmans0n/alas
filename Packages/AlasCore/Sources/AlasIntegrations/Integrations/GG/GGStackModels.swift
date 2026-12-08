@@ -299,7 +299,11 @@ public enum GGPRState: String, Codable, Equatable, Sendable {
 }
 
 public enum GGCIStatus: String, Codable, Equatable, Sendable {
-    case pending, running, success, failed, canceled, unknown
+    case pending, running, success, failed, canceled, skipped, unknown
+
+    /// Finished without failing. gg treats a skipped pipeline (every job
+    /// skipped by CI rules or `[ci skip]`) as done and merges over it.
+    public var passed: Bool { self == .success || self == .skipped }
 }
 
 public struct GGStackEntry: Codable, Equatable, Identifiable, Sendable {

@@ -456,6 +456,8 @@ assert.equal(view.localChangesReviewID("w1", "/repo/a\u001fb/"), "local-changes\
   // Merged can't land; 3 isn't approved, and blocks 4 above it.
   assert.deepEqual(landable, [2]);
   assert.equal(view.ggLandable({ name: "web", entries: [entry(1, { ciStatus: "failed" }), entry(2)] }, entry(2)), false);
+  // gg lands over a skipped pipeline, so a skipped lower entry doesn't block.
+  assert.equal(view.ggLandable({ name: "web", entries: [entry(1, { ciStatus: "skipped" }), entry(2)] }, entry(2)), true);
   // Bottom first, merged ones left out, whatever order the stack lists them in.
   assert.deepEqual(view.ggLandScope({ name: "web", entries: [...stack.entries].reverse() }, stack.entries[3]), ["c-2", "c-3", "c-4"]);
 
