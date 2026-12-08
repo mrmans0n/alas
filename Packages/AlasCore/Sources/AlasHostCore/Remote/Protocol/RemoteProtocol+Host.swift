@@ -51,7 +51,7 @@ extension HostProtocolCapability {
     public static let headlessOnly = [worktreesGitV1, reviewsV1, reviewsProviderV1, worktreesStashV1, worktreesOperationsV1,
                                        worktreesCommitEditV1, worktreesCheckpointsV1, worktreesFilesV1, worktreesIntegrateV1,
                                        worktreesCheckpointRecoveryV1, worktreesHunksV1, worktreesFileBytesV2, worktreesFileBytesV3,
-                                       shepherdsV1, projectsGGModeV1, worktreesGGStackV1, worktreesGGStackActionsV1,
+                                       shepherdsV1, projectsGGModeV1, worktreesGGStackV1, worktreesGGStackActionsV1, worktreesGGStackStagedV1,
                                        worktreesGGStackLandV1, shepherdsTogglesV1, worktreesUpstreamV1, reviewsCommitV1, reviewsReviewRequestDiffV1, worktreesGGModeV1, worktreesMergeEditorV1, worktreesMergeEditorAgentV1, worktreesResolveAllV1, worktreesFilesMoveV1, worktreesCommitPublishV1]
 }
 

@@ -469,12 +469,14 @@ struct HostProtocolServerTests {
     }
 
     /// A stack action needs what the Mac saw to still hold: Sync and Rebase
-    /// the stack it named, Continue and Abort a paused operation.
+    /// the stack it named, Continue and Abort a paused operation, Absorb
+    /// staged changes.
     @Test(arguments: [
         (HostGGStackAction.sync, "The stack changed on the host. Review it and try again."),
         (.rebase, "The stack changed on the host. Review it and try again."),
         (.continueOperation, "No gg operation is paused on the host."),
         (.abortOperation, "No gg operation is paused on the host."),
+        (.absorbStaged, "Stage changes first."),
     ])
     func aStackActionRefusesWhatNoLongerHolds(_ action: HostGGStackAction, refusal: String) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: true))

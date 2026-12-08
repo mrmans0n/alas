@@ -621,8 +621,20 @@ struct NativePeerRightPaneView: View {
             snapshot: snapshot, lastError: reviewLoop.lastError, canOpenAgentHandoff: false,
             inFlightAction: reviewLoop.inFlightAction, servedActions: served
         )
-        guard let model = ChangesTabView.changesPreparationCardModel(
-            preparation: ChangesPreparationModel(
+        let ggStackName = ggStagedStackName(gitTarget)
+        let preparation = if let ggStackName {
+            // As the local card on a stack: commit into it, then sync, amend or absorb.
+            ChangesPreparationModel.makeGG(
+                changes: changes.staged + changes.unstaged, hasDraft: false,
+                // The host checks its own gg before it amends.
+                capabilities: GGCapabilities(structuredSplit: false, keepCurrentUnstack: false, stagedOnlyAmend: true),
+                hasLoadedCommit: ggStack?.stack?.entries.isEmpty == false,
+                mutationDisabledReason: ggStackRunning != nil ? "Another gg operation is running." : nil,
+                inFlightAction: Self.ggInFlightAction(ggStackRunning),
+                newCommitDisabledReason: ggNewStackCommitDisabledReason
+            )
+        } else {
+            ChangesPreparationModel(
                 changes: changes.staged + changes.unstaged, hasDraft: false, draftNonEmpty: false,
                 aheadCommitCount: snapshot?.local.aheadCommitCount ?? 0, local: snapshot?.local,
                 readinessActions: readiness.actions,
@@ -634,8 +646,10 @@ struct NativePeerRightPaneView: View {
                     : nil,
                 pushAndCreateReviewRequestLabel: Self.pushAndCreateReviewRequestLabel(snapshot, served: served),
                 pushAndCreateReviewRequestInFlight: reviewLoop.inFlightAction == .pushAndCreateReviewRequest
-            ),
-            hasReviewScopes: !options.isEmpty
+            )
+        }
+        guard let model = ChangesTabView.changesPreparationCardModel(
+            preparation: preparation, hasReviewScopes: !options.isEmpty
         ) else { return nil }
         return AnyView(ChangesPreparationCard(
             model: model,
@@ -660,7 +674,14 @@ struct NativePeerRightPaneView: View {
             reviewScopeShortcut: nil,
             onDraftCommit: { commitTarget = gitTarget },
             onPublishCommit: { commitTarget = gitTarget },
-            onGGAction: { _ in },
+            onGGAction: { action in
+                guard let ggStackName else { return }
+                switch action {
+                case .newStackCommit, .commitAndSync: commitTarget = gitTarget
+                case .amendCurrent: runGGStackOperation(.action(.amendCurrent), stackName: ggStackName)
+                case .absorbIntoStack: runGGStackOperation(.action(.absorbStaged), stackName: ggStackName)
+                }
+            },
             onGGStackAction: { _ in },
             onReviewRequestAction: { handleReviewAction($0) },
             onDismissSyncFailure: {},
@@ -1266,8 +1287,12 @@ struct NativePeerRightPaneView: View {
     }
 
     /// `ids` is a land's confirmed scope, or a reorder's new order.
-    private func runGGStackOperation(_ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = []) {
-        guard ggStackRunning == nil, let gitTarget, let hosts = client.hosts else { return }
+    /// Runs `operation` on `target`'s stack, the selected worktree's by default.
+    private func runGGStackOperation(
+        _ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = [],
+        on target: (serverId: String, worktree: PeerHostWorktree)? = nil
+    ) {
+        guard ggStackRunning == nil, let gitTarget = target ?? gitTarget, let hosts = client.hosts else { return }
         let token = UUID()
         ggStackRunning = operation
         ggStackRunningToken = token
@@ -1316,6 +1341,33 @@ struct NativePeerRightPaneView: View {
     }
 
     /// What the review drawer offers for a worktree on `serverId`: what its host serves.
+    /// The stack the Prepare card commits into, amends and absorbs into on a
+    /// host that does both; nil off a stack, or while its operation is paused.
+    private func ggStagedStackName(_ target: (serverId: String, worktree: PeerHostWorktree)) -> String? {
+        guard client.hosts?.servesGGStackStaged(serverId: target.serverId) == true, ggStack?.isPaused != true else { return nil }
+        return ggStack?.stack?.name
+    }
+
+    /// Why New stack commit and Commit & sync are off, as the local card reads
+    /// it: the host's HEAD is not the stack's head. The host checks again.
+    private var ggNewStackCommitDisabledReason: String? {
+        ChangesTabView.ggNewStackCommitDisabledReason(
+            contextIsActive: true,
+            stackLoadState: ggStack?.stack?.entries.isEmpty == false ? .loaded : .empty,
+            stack: ggStack?.stack,
+            currentHeadSHA: reviewLoop.snapshot?.local.headSHA ?? ""
+        )
+    }
+
+    /// The Prepare card's gg button that `running` is.
+    static func ggInFlightAction(_ running: NativePeerGGStackOperation?) -> GGStackActionKind? {
+        switch running {
+        case .action(.amendCurrent): .amendCurrent
+        case .action(.absorbStaged): .absorbStaged
+        default: nil
+        }
+    }
+
     /// The Prepare card's "Push & create PR" label, as the local card reads
     /// it: a branch to push that has no request yet, on a host that creates one.
     static func pushAndCreateReviewRequestLabel(
@@ -1415,6 +1467,24 @@ struct NativePeerRightPaneView: View {
     private func commitPublish(
         _ target: (serverId: String, worktree: PeerHostWorktree), hosts: NativePeerHosts
     ) -> NativePeerCommitSheet.Publish? {
+        if let stackName = ggStagedStackName(target) {
+            // On a stack, Commit & sync: the commit, then the stack's Sync, as locally.
+            return NativePeerCommitSheet.Publish(
+                availability: .gg(
+                    disabledReason: ggStackRunning != nil ? "Another gg operation is running." : ggNewStackCommitDisabledReason
+                )
+            ) { subject, body, amend, _ in
+                if let error = await hosts.mutate(
+                    .commit(subject: subject, body: body, amend: amend), in: target.worktree, serverId: target.serverId
+                ) {
+                    return error
+                }
+                client.reloadWorkspace()
+                // On the worktree committed, whatever is selected by now.
+                runGGStackOperation(.action(.sync), stackName: stackName, on: target)
+                return nil
+            }
+        }
         guard hosts.servesCommitPublish(serverId: target.serverId),
               let snapshot = reviewLoop.snapshot,
               let availability = CommitPublishAvailability.review(

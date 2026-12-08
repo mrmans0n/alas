@@ -1072,6 +1072,10 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+    /// Amends the staged changes into the current stack commit, or absorbs
+    /// them into the stack commits they belong to, as the Prepare card does
+    /// (`host.worktrees.ggStackStaged.v1`).
+    case amendCurrent, absorbStaged
 }
 
 /// What the Artifacts tab's row menu does to an artifact.
