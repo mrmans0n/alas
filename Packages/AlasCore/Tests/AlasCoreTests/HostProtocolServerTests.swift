@@ -3179,6 +3179,12 @@ struct HostProtocolServerTests {
             Issue.record("expected the conflicted file")
             return
         }
+        // Resolve all trusts git over the listing: HEAD moved to another branch, conflicts and all.
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        try await git("symbolic-ref", "HEAD", "refs/heads/other")
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "The worktree changed since it was listed.")))
+        try await git("symbolic-ref", "HEAD", "refs/heads/\(branch)")
         #expect(conflicted.local == "re\n")
         #expect(conflicted.remote == "do\n")
         #expect(conflicted.merged.contains("<<<<<<<"))
@@ -3188,7 +3194,6 @@ struct HostProtocolServerTests {
         #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
         #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
         // Resolve all runs no agent once nothing is left to resolve.
-        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
         #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
             == .failure(error: .failed(message: "There are no conflicts to resolve.")))
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")

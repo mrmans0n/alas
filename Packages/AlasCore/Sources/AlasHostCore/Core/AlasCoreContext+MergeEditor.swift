@@ -116,10 +116,24 @@ extension AlasCoreContext {
             throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
         }
         guard bulkConflictResolves[worktree.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
-        guard let listed = projects.worktrees(projectId: worktree.projectId).first(where: { $0.id == worktree.id }),
-              listed.branch == branch
-        else { throw HostError.failed(message: "The worktree changed since it was listed.") }
-        guard isWorktreeIdle(listed) else { throw WorktreeBusyError() }
+        // Checked as the host's other file changes are, under the project's gate: listed,
+        // idle, and no checkpoint restore running or interrupted. Run once before the
+        // agent starts, as the local button checks; the gate isn't held for its run.
+        let listed = try await changeListedFiles(in: worktree) { listed in
+            let changed = HostError.failed(message: "The worktree changed since it was listed.")
+            guard listed.branch == branch else { throw changed }
+            // A headless host watches no HEAD, so the listing can lag a checkout
+            // made on the host: git has the last word, as for the other git changes.
+            let git = GitService()
+            let head = try await git.currentBranch(worktreePath: listed.path)
+            if (head.isEmpty ? "(detached)" : head) != branch {
+                // A rebase stopped on conflicts is detached while the listing still names its branch.
+                guard head.isEmpty, case .rebase(let plan)? = try await git.mergeState(worktreePath: listed.path),
+                      plan.sourceBranch == branch
+                else { throw changed }
+            }
+            return listed
+        }
         let unmerged = try await Process.git(["diff", "--name-only", "--diff-filter=U"], cwd: listed.path)
         guard !unmerged.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw HostError.failed(message: "There are no conflicts to resolve.")
