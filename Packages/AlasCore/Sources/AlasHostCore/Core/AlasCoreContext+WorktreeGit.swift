@@ -15,33 +15,47 @@ extension AlasCoreContext {
         // the worktree too.
         defer { Task { _ = await refreshFollowedReviewStatus(worktree.id) } }
         return try await ProjectMutationGate.shared.withMutation(projectID: worktree.projectId) { @MainActor [self] in
-            try refuseIfStopping()
-            let changed = HostError.failed(message: "The worktree changed since it was listed.")
-            guard let listed = projects.worktrees(projectId: worktree.projectId).first(where: { $0.id == worktree.id }),
-                  listed.branch == branch
-            else { throw changed }
-            // Archived while the request waited on the gate: refused as the
-            // endpoint refuses one archived before it.
-            guard !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
-                throw HostError.notFound(what: "worktree \(listed.path.path) in project \(listed.projectId)")
-            }
-            // A headless host watches no HEAD, so the listing can lag a
-            // checkout made on the host: git has the last word.
-            let head = try await GitService().currentBranch(worktreePath: listed.path)
-            if (head.isEmpty ? "(detached)" : head) != branch {
-                // Mid-rebase git is detached while the listing still names the
-                // branch being rebased: only a way out of that rebase passes.
-                guard change.leavesAnOperation, head.isEmpty,
-                      case .rebase(let plan)? = try await GitService().mergeState(worktreePath: listed.path),
-                      plan.sourceBranch == branch
-                else { throw changed }
-            }
-            guard isWorktreeIdle(listed) else { throw WorktreeBusyError() }
-            if change != .recoverCheckpointRestore, await environment.checkpointRecoveryBlocksRemoval(listed, in: self) {
-                throw HostError.failed(message: "A checkpoint restore was interrupted on the host; recover it from Checkpoints first.")
-            }
+            let listed = try await listedForGitChange(
+                worktree, branch: branch, leavesAnOperation: change.leavesAnOperation,
+                recoversRestore: change == .recoverCheckpointRestore
+            )
             return try await Process.$gitLiteralPathspecs.withValue(true) { try await apply(change, to: listed) }
         }
+    }
+
+    /// `worktree` as listed now, for a git change run in the project's
+    /// mutation gate: refused unless it is still listed, on `branch` and idle.
+    /// Mid-rebase only a change that `leavesAnOperation` passes, and after an
+    /// interrupted checkpoint restore only the one that `recoversRestore`.
+    func listedForGitChange(
+        _ worktree: Worktree, branch: String, leavesAnOperation: Bool = false, recoversRestore: Bool = false
+    ) async throws -> Worktree {
+        try refuseIfStopping()
+        let changed = HostError.failed(message: "The worktree changed since it was listed.")
+        guard let listed = projects.worktrees(projectId: worktree.projectId).first(where: { $0.id == worktree.id }),
+              listed.branch == branch
+        else { throw changed }
+        // Archived while the request waited on the gate: refused as the
+        // endpoint refuses one archived before it.
+        guard !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
+            throw HostError.notFound(what: "worktree \(listed.path.path) in project \(listed.projectId)")
+        }
+        // A headless host watches no HEAD, so the listing can lag a
+        // checkout made on the host: git has the last word.
+        let head = try await GitService().currentBranch(worktreePath: listed.path)
+        if (head.isEmpty ? "(detached)" : head) != branch {
+            // Mid-rebase git is detached while the listing still names the
+            // branch being rebased: only a way out of that rebase passes.
+            guard leavesAnOperation, head.isEmpty,
+                  case .rebase(let plan)? = try await GitService().mergeState(worktreePath: listed.path),
+                  plan.sourceBranch == branch
+            else { throw changed }
+        }
+        guard isWorktreeIdle(listed) else { throw WorktreeBusyError() }
+        if !recoversRestore, await environment.checkpointRecoveryBlocksRemoval(listed, in: self) {
+            throw HostError.failed(message: "A checkpoint restore was interrupted on the host; recover it from Checkpoints first.")
+        }
+        return listed
     }
 
     private func apply(_ change: HostWorktreeChange, to worktree: Worktree) async throws -> HostResponse {

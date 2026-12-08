@@ -547,6 +547,12 @@ public final class HostProtocolConnection {
             return .reviewRequestCreated(url: try await host.core.createReviewRequest(
                 in: listed, title: title, body: body, isDraft: isDraft, headSHA: headSHA, baseBranch: baseBranch
             ))
+        case .publishCommit(let ref, let branch, let subject, let body, let amend, let isDraft, let headSHA):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesCommitPublishV1)
+            caller.log("worktrees.publishCommit", "\(listed.id) at \(headSHA)")
+            return .commitPublished(reviewRequestURL: try await host.core.publishCommit(
+                in: listed, branch: branch, subject: subject, body: body, amend: amend, isDraft: isDraft, headSHA: headSHA
+            ))
         case .reviewStatus(let ref):
             let listed = try gitWorktree(ref)
             await host.core.refreshFollowedReviewStatus(listed.id)

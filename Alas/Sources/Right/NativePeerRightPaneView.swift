@@ -602,17 +602,38 @@ struct NativePeerRightPaneView: View {
     /// changes and its branch's request as reviews, and the commit.
     private var preparationCard: AnyView? {
         guard let gitTarget, reviewsKey != nil, case .loaded(let changes) = client.workspace.changes else { return nil }
+        let worktree = gitTarget.worktree.snapshot.worktree
+        let branchSnapshot = reviewLoop.snapshot
+        // As the local card for a remote worktree: no scope that snapshots the working tree here.
         let options = ChangesReviewScopeOption.options(
-            changes: [],
-            commitCount: 0,
-            comparisonRef: nil,
+            changes: changes.staged + changes.unstaged,
+            commitCount: client.hosts?.servesReviewRequestDiff(serverId: gitTarget.serverId) == true
+                ? branchSnapshot?.local.aheadCommitCount ?? 0 : 0,
+            comparisonRef: branchSnapshot?.local.baseBranch,
+            canSnapshotWorkingTree: false,
             hostedReviews: ChangesReviewScopeOption.hostedReviews(
                 stack: nil, stackRemote: nil, branchRequest: unlistedReviewRequest(serverId: gitTarget.serverId)
             )
         )
+        let served = servedReviewActions(gitTarget.serverId)
+        let snapshot = reviewLoop.snapshot
+        let readiness = ReviewReadinessModel(
+            snapshot: snapshot, lastError: reviewLoop.lastError, canOpenAgentHandoff: false,
+            inFlightAction: reviewLoop.inFlightAction, servedActions: served
+        )
         guard let model = ChangesTabView.changesPreparationCardModel(
             preparation: ChangesPreparationModel(
-                changes: changes.staged + changes.unstaged, hasDraft: false, draftNonEmpty: false, readinessActions: []
+                changes: changes.staged + changes.unstaged, hasDraft: false, draftNonEmpty: false,
+                aheadCommitCount: snapshot?.local.aheadCommitCount ?? 0, local: snapshot?.local,
+                readinessActions: readiness.actions,
+                publishAvailability: client.hosts?.servesCommitPublish(serverId: gitTarget.serverId) == true
+                    ? CommitPublishAvailability.review(
+                        snapshot: snapshot, isRefreshing: reviewLoop.showsRefreshProgress,
+                        currentBranch: worktree.branch, lastError: reviewLoop.lastError
+                    )
+                    : nil,
+                pushAndCreateReviewRequestLabel: Self.pushAndCreateReviewRequestLabel(snapshot, served: served),
+                pushAndCreateReviewRequestInFlight: reviewLoop.inFlightAction == .pushAndCreateReviewRequest
             ),
             hasReviewScopes: !options.isEmpty
         ) else { return nil }
@@ -622,14 +643,26 @@ struct NativePeerRightPaneView: View {
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
             onReviewScopeOption: { option in
-                if case .hostedReview(let review) = option { startProviderReview(review.number, on: gitTarget) }
+                switch option {
+                case .hostedReview(let review): startProviderReview(review.number, on: gitTarget)
+                case .branchCommits: startBranchReview(on: gitTarget)
+                case .stagedOnly:
+                    let target = ReviewSessionTarget.localChanges(
+                        worktreeID: worktree.id, repositoryPath: worktree.path, scope: .staged
+                    )
+                    let session = ReviewDraftSessionID.localChanges(
+                        worktreeID: worktree.id, worktreePath: worktree.path, scope: .staged
+                    ).rawValue
+                    client.openReviewTab(session, title: target.title, serverId: gitTarget.serverId, worktree: gitTarget.worktree)
+                case .branchWithLocalChanges, .sinceLastReview: break // Not offered: they snapshot the working tree here.
+                }
             },
             reviewScopeShortcut: nil,
             onDraftCommit: { commitTarget = gitTarget },
-            onPublishCommit: {},
+            onPublishCommit: { commitTarget = gitTarget },
             onGGAction: { _ in },
             onGGStackAction: { _ in },
-            onReviewRequestAction: { _ in },
+            onReviewRequestAction: { handleReviewAction($0) },
             onDismissSyncFailure: {},
             onOpenGGLanding: {}
         ))
@@ -953,6 +986,28 @@ struct NativePeerRightPaneView: View {
         case .createReviewRequest:
             guard reviewLoop.snapshot?.remote != nil else { return }
             reviewDraftTarget = gitTarget
+        case .pushAndCreateReviewRequest:
+            // As locally: push, then open the Create PR editor on what was pushed.
+            guard let snapshot = reviewLoop.snapshot,
+                  Self.pushAndCreateReviewRequestLabel(snapshot, served: servedReviewActions(gitTarget.serverId)) != nil,
+                  snapshot.providerAvailable, snapshot.providerAuthenticated, snapshot.local.needsPush,
+                  snapshot.local.pushState != .diverged, snapshot.local.pushState != .stale,
+                  let hosts = client.hosts, reviewLoop.beginAction(kind)
+            else { return }
+            gitError = nil
+            let key = gitTargetKey
+            Task { @MainActor in
+                let error = await hosts.mutate(.push(forceWithLease: false), in: gitTarget.worktree, serverId: gitTarget.serverId)
+                reviewLoop.endAction(kind)
+                // The selection moved on: neither the error nor the editor belongs to the worktree shown now.
+                guard gitTargetKey == key else { return }
+                client.reloadWorkspace()
+                if let error {
+                    gitError = error
+                } else {
+                    reviewDraftTarget = gitTarget
+                }
+            }
         default:
             break // `servedReviewActions` offers no other action.
         }
@@ -1000,6 +1055,29 @@ struct NativePeerRightPaneView: View {
     }
 
     /// Opens or reuses the host's review of `number` and shows it; an error lands in `gitError`.
+    /// The branch's commits since its base as one review, as the local card's
+    /// scope opens it: on the host, pinned to the HEAD and base this Mac saw.
+    private func startBranchReview(on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let hosts = client.hosts, let local = reviewLoop.snapshot?.local else { return }
+        gitError = nil
+        let key = gitTargetKey
+        Task { @MainActor in
+            let result = await hosts.openReviewRequestDiff(
+                headSHA: local.headSHA, baseBranch: local.baseBranch, in: target.worktree, serverId: target.serverId
+            )
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let review):
+                client.openReviewTab(
+                    review.summary.sessionID, title: review.summary.record.target.title,
+                    serverId: target.serverId, worktree: target.worktree
+                )
+            case .failure(let error):
+                gitError = error.message
+            }
+        }
+    }
+
     private func startProviderReview(_ number: Int, on target: (serverId: String, worktree: PeerHostWorktree)) {
         guard let hosts = client.hosts else { return }
         gitError = nil
@@ -1238,6 +1316,17 @@ struct NativePeerRightPaneView: View {
     }
 
     /// What the review drawer offers for a worktree on `serverId`: what its host serves.
+    /// The Prepare card's "Push & create PR" label, as the local card reads
+    /// it: a branch to push that has no request yet, on a host that creates one.
+    static func pushAndCreateReviewRequestLabel(
+        _ snapshot: ReviewLoopSnapshot?, served: Set<ReviewReadinessActionKind>
+    ) -> String? {
+        guard served.contains(.createReviewRequest), let snapshot, snapshot.reviewRequest == nil,
+              ReviewReadinessModel.canCreateReviewRequest(snapshot)
+        else { return nil }
+        return snapshot.remote?.kind.reviewRequestLabel
+    }
+
     private func servedReviewActions(_ serverId: String) -> Set<ReviewReadinessActionKind> {
         var served = ReviewReadinessActionKind.peerServed
         if client.hosts?.servesProviderReviews(serverId: serverId) == true { served.insert(.inspectReviewEvidence) }
@@ -1316,8 +1405,33 @@ struct NativePeerRightPaneView: View {
                 client.reloadWorkspace()
                 return error
             },
+            publish: commitPublish(target, hosts: hosts),
             onDismiss: { commitTarget = nil }
         )
+    }
+
+    /// The commit sheet's Commit & push, on a host that serves it and a branch
+    /// with a code host; the host checks again before it commits.
+    private func commitPublish(
+        _ target: (serverId: String, worktree: PeerHostWorktree), hosts: NativePeerHosts
+    ) -> NativePeerCommitSheet.Publish? {
+        guard hosts.servesCommitPublish(serverId: target.serverId),
+              let snapshot = reviewLoop.snapshot,
+              let availability = CommitPublishAvailability.review(
+                  snapshot: snapshot, isRefreshing: reviewLoop.showsRefreshProgress,
+                  currentBranch: target.worktree.snapshot.worktree.branch, lastError: reviewLoop.lastError
+              )
+        else { return nil }
+        return NativePeerCommitSheet.Publish(availability: availability) { subject, body, amend, isDraft in
+            let result = await hosts.publishCommit(
+                subject: subject, body: body, amend: amend, isDraft: isDraft, headSHA: snapshot.local.headSHA,
+                in: target.worktree, serverId: target.serverId
+            )
+            client.reloadWorkspace()
+            await readReviewStatus()
+            if case .failure(let error) = result { return error.message }
+            return nil
+        }
     }
 
     /// The checkpoint list's reads, its create and restore sheets, and the delete confirmation.

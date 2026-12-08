@@ -52,7 +52,7 @@ extension HostProtocolCapability {
                                        worktreesCommitEditV1, worktreesCheckpointsV1, worktreesFilesV1, worktreesIntegrateV1,
                                        worktreesCheckpointRecoveryV1, worktreesHunksV1, worktreesFileBytesV2, worktreesFileBytesV3,
                                        shepherdsV1, projectsGGModeV1, worktreesGGStackV1, worktreesGGStackActionsV1,
-                                       worktreesGGStackLandV1, shepherdsTogglesV1, worktreesUpstreamV1, reviewsCommitV1, reviewsReviewRequestDiffV1, worktreesGGModeV1, worktreesMergeEditorV1, worktreesMergeEditorAgentV1, worktreesResolveAllV1, worktreesFilesMoveV1]
+                                       worktreesGGStackLandV1, shepherdsTogglesV1, worktreesUpstreamV1, reviewsCommitV1, reviewsReviewRequestDiffV1, worktreesGGModeV1, worktreesMergeEditorV1, worktreesMergeEditorAgentV1, worktreesResolveAllV1, worktreesFilesMoveV1, worktreesCommitPublishV1]
 }
 
 extension RemoteVisualAid {

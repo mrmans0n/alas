@@ -3084,6 +3084,28 @@ struct HostProtocolServerTests {
             == .failure(error: .failed(message: AlasCoreContext.reviewDraftMoved)))
     }
 
+    /// A peer's Commit & push commits nothing the local editor would refuse to
+    /// publish: a HEAD the peer didn't see, or a branch with no code host.
+    @Test(arguments: [true, false])
+    func aPeersCommitAndPushCommitsNothingItCannotPublish(staleHead: Bool) async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        try Data("new\n".utf8).write(to: repo.appendingPathComponent("new.txt"))
+        _ = try await Process.git(["add", "new.txt"], cwd: repo)
+        let head = try await GitService().revParseHEAD(worktreePath: repo)
+
+        let reply = try await fixture.request(.publishCommit(
+            worktree: ref, branch: branch, subject: "Add new", body: "", amend: false, isDraft: false,
+            headSHA: staleHead ? String(repeating: "0", count: 40) : head
+        ))
+        #expect(reply == .failure(error: .failed(
+            message: staleHead ? AlasCoreContext.publishHeadMoved : "No supported review host."
+        )))
+        #expect(try await GitService().revParseHEAD(worktreePath: repo) == head)
+    }
+
     /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
     @Test(arguments: [
         (existing: false, draftedHead: ShepherdFixtures.head, draftedBase: "main", blocker: String?.none),
@@ -3678,14 +3700,15 @@ struct HostProtocolServerTests {
         }
     }
 
-    /// A Mac may start the local-changes review before it is listed: it
-    /// reads with no comments, and reading saves nothing.
-    @Test func theUnlistedLocalChangesReviewReadsEmpty() async throws {
+    /// A Mac may start a local-changes review, of any scope, before it is
+    /// listed: it reads with no comments, and reading saves nothing.
+    @Test(arguments: [ReviewDraftLocalChangesScope.all, .staged, .unstaged])
+    func theUnlistedLocalChangesReviewReadsEmpty(scope: ReviewDraftLocalChangesScope) async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
         let (_, ref) = try await fixture.mainWorktree()
         let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
-        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: .all).rawValue
+        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: scope).rawValue
 
         guard case .review(let review) = try await fixture.request(.readReview(worktree: ref, sessionID: sessionID)) else {
             Issue.record("expected the review")

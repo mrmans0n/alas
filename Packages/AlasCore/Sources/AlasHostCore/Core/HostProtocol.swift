@@ -187,6 +187,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// the ones the peer drafted it on;
     /// answered with its URL (`host.worktrees.reviewCreate.v1`).
     case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String)
+    /// The commit editor's Commit & push on `branch`, while HEAD is still
+    /// `headSHA`: commits the staged changes, pushes the branch and opens its
+    /// request, a draft with `isDraft`, when it has none; answered with
+    /// `commitPublished` (`host.worktrees.commitPublish.v1`).
+    case publishCommit(
+        worktree: WorktreeRef, branch: String, subject: String, body: String, amend: Bool, isDraft: Bool, headSHA: String
+    )
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
@@ -941,6 +948,9 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewRequestMessage(title: String, body: String)
     /// The answer to `createReviewRequest`.
     case reviewRequestCreated(url: URL)
+    /// The answer to `publishCommit`: the branch's request, nil when the host
+    /// could not read it back.
+    case commitPublished(reviewRequestURL: URL?)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `conflictedFile`.

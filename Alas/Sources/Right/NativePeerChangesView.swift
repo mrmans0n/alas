@@ -546,7 +546,16 @@ struct NativePeerCommitSheet: View {
     let suggest: (@MainActor () async -> CommitMessageSuggestion?)?
     /// The error message to show, nil once committed.
     let commit: @MainActor (_ subject: String, _ body: String, _ amend: Bool) async -> String?
+    /// The local editor's Commit & push, run on the host; nil hides it.
+    var publish: Publish? = nil
     let onDismiss: () -> Void
+
+    struct Publish {
+        /// Its label, and why it is off, as the local editor reads them from the branch's review state.
+        let availability: CommitPublishAvailability
+        /// The error message to show, nil once published.
+        let run: @MainActor (_ subject: String, _ body: String, _ amend: Bool, _ isDraft: Bool) async -> String?
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -555,6 +564,7 @@ struct NativePeerCommitSheet: View {
     @State private var amend = false
     @State private var isSuggesting = false
     @State private var isCommitting = false
+    @State private var isDraftRequest = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -581,6 +591,9 @@ struct NativePeerCommitSheet: View {
                 Toggle("Amend the last commit", isOn: $amend)
                     .font(scale.metaFont)
                     .toggleStyle(.checkbox)
+                if let publish {
+                    publishRow(publish)
+                }
                 if let errorMessage {
                     Text(errorMessage).font(scale.metaFont).foregroundColor(.red)
                 } else if !hasStaged && !amend {
@@ -607,6 +620,34 @@ struct NativePeerCommitSheet: View {
 
     private var canCommit: Bool {
         !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCommitting && (hasStaged || amend)
+    }
+
+    /// Commit & push beside its draft switch, as the local editor's publish button.
+    private func publishRow(_ publish: Publish) -> some View {
+        let availability = publish.availability
+        return HStack(spacing: scale.space[2]) {
+            if availability.showsDraftToggle {
+                Toggle("Draft \(availability.reviewRequestLabel)", isOn: $isDraftRequest)
+                    .font(scale.metaFont)
+                    .toggleStyle(.checkbox)
+                    .help("Create the \(availability.reviewRequestLabel) as a draft.")
+            }
+            Spacer()
+            Button(isCommitting ? "Publishing…" : availability.label) { publishChanges(publish) }
+                .disabled(!canCommit || !availability.isEnabled)
+                .help(availability.disabledReason ?? availability.detail)
+        }
+    }
+
+    private func publishChanges(_ publish: Publish) {
+        guard canCommit, publish.availability.isEnabled else { return }
+        isCommitting = true
+        errorMessage = nil
+        Task { @MainActor in
+            errorMessage = await publish.run(subject, messageBody, amend, isDraftRequest)
+            isCommitting = false
+            if errorMessage == nil { onDismiss() }
+        }
     }
 
     private func commitChanges() {
