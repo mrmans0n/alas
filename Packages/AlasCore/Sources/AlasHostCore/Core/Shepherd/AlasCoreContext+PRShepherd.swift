@@ -361,6 +361,13 @@ extension AlasCoreContext {
         }
     }
 
+    /// The branch the owner's worktree is listed on; nil for a Workspace
+    /// checkout or a worktree that is gone.
+    public func checkedOutBranch(of owner: SessionOwnerID) -> String? {
+        guard case .worktree(let worktreeID) = owner else { return nil }
+        return projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch
+    }
+
     /// The record `sessionID` has in the worktree for the branch checked out
     /// there, else its preferred one: a session can ship several branches.
     func sessionRecord(sessionID: String, worktreeID: String) -> ShepherdRecord? {
