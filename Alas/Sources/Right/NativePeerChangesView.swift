@@ -33,6 +33,10 @@ struct NativePeerChangesView: View {
         let onUseTheirs: (ChangedFile) -> Void
         let onKeepDeleted: (ChangedFile) -> Void
         let onMarkResolved: (ChangedFile) -> Void
+        /// The local list's Resolve all with agent, run by the host's AI tool; nil hides it.
+        var onResolveAll: (() -> Void)? = nil
+        var onCancelResolveAll: () -> Void = {}
+        var resolveAllInFlight = false
         /// Each nil leaves its item out of a commit row's menu.
         let onCherryPick: ((RemoteCommit) -> Void)?
         let onRevert: ((RemoteCommit) -> Void)?
@@ -107,12 +111,13 @@ struct NativePeerChangesView: View {
                         )
                     }
                     // A stash pop's conflicts come with no operation in progress.
-                    if let git, !conflicts.isEmpty {
+                    if let git, !conflicts.isEmpty || git.resolveAllInFlight {
                         ConflictsSection(
                             conflicts: conflicts,
-                            bulkInFlight: false,
-                            hasAgent: false,
-                            showsBulkResolve: false,
+                            bulkInFlight: git.resolveAllInFlight,
+                            // The host's AI tool, which it reports missing when it runs.
+                            hasAgent: git.onResolveAll != nil,
+                            showsBulkResolve: git.onResolveAll != nil,
                             onSelect: { file in
                                 if let onMerge = git.onMerge { return onMerge(file) }
                                 onOpen(git.editsFiles ? .file(path: file.path) : .diff(path: file.path, stage: .unstaged))
@@ -121,8 +126,8 @@ struct NativePeerChangesView: View {
                             onUseTheirs: git.onUseTheirs,
                             onKeepDeleted: git.onKeepDeleted,
                             onMarkResolved: git.onMarkResolved,
-                            onResolveAllWithAgent: {},
-                            onCancelBulkResolve: {}
+                            onResolveAllWithAgent: { git.onResolveAll?() },
+                            onCancelBulkResolve: git.onCancelResolveAll
                         )
                     }
                     treeSection(

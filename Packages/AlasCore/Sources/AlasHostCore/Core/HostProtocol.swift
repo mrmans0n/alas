@@ -211,6 +211,12 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// with the proposal, which nothing writes until the peer applies it and
     /// marks the file resolved (`host.worktrees.mergeEditor.agent.v1`).
     case proposeConflictResolution(worktree: WorktreeRef, path: String, merged: String)
+    /// The Conflicts list's Resolve all with agent on `branch`: the host's AI
+    /// tool resolves and stages every conflicted file; answered with
+    /// `conflictsResolvedByAgent` (`host.worktrees.resolveAll.v1`).
+    case resolveAllConflicts(worktree: WorktreeRef, branch: String)
+    /// Stops the worktree's running Resolve all with agent (`host.worktrees.resolveAll.v1`).
+    case cancelResolveAllConflicts(worktree: WorktreeRef)
     /// The Artifacts tab's lists for a listed worktree: its published
     /// artifacts and its folder's unpublished files, read again first
     /// (`host.worktrees.artifacts.v1`).
@@ -951,6 +957,8 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case conflictedFile(file: ConflictedFile?)
     /// The answer to `proposeConflictResolution`.
     case conflictResolution(text: String)
+    /// The answer to `resolveAllConflicts`: what the agent printed.
+    case conflictsResolvedByAgent(output: String)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
     /// The answer to `artifactVersion`.

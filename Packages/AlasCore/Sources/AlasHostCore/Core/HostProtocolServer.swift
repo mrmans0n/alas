@@ -497,6 +497,15 @@ public final class HostProtocolConnection {
             caller.log("worktrees.resolveConflict", "\(listed.id) \(path)")
             try await host.core.resolveConflict(path, content: content, in: listed)
             return .done
+        case .resolveAllConflicts(let ref, let branch):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesResolveAllV1)
+            caller.log("worktrees.resolveAllConflicts", listed.id)
+            return .conflictsResolvedByAgent(output: try await host.core.resolveAllConflicts(in: listed, branch: branch))
+        case .cancelResolveAllConflicts(let ref):
+            let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesResolveAllV1)
+            caller.log("worktrees.cancelResolveAllConflicts", listed.id)
+            host.core.cancelResolveAllConflicts(in: listed)
+            return .done
         case .proposeConflictResolution(let ref, let path, let merged):
             let listed = try servedWorktree(ref, capability: HostProtocolCapability.worktreesMergeEditorAgentV1)
             caller.log("worktrees.proposeConflictResolution", "\(listed.id) \(path)")

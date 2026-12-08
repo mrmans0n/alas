@@ -31,6 +31,9 @@ struct NativePeerRightPaneView: View {
     @State private var pendingGGLand: (stackName: String, entry: GGStackEntry, scope: [String])?
     @State private var ggReorder: GGReorderPresentation?
     @State private var gitError: String?
+    /// The host and worktree (as `gitTargetKey`) whose Resolve all with agent runs, and how the last one ended.
+    @State private var resolvingAll: String?
+    @State private var resolveAllReport: String?
     @State private var pendingDiscard: PendingDiscard?
     @State private var commitTarget: (serverId: String, worktree: PeerHostWorktree)?
     /// The worktree the Create PR editor is open for.
@@ -165,6 +168,7 @@ struct NativePeerRightPaneView: View {
             checkpointRestorePreview = nil
             ggStack = nil
             ggStackRunning = nil
+            resolveAllReport = nil
             ggStackRunningToken = nil
             pendingGGLand = nil
             ggReorder = nil
@@ -489,6 +493,9 @@ struct NativePeerRightPaneView: View {
                 if let gitError {
                     NativePeerRailMessage(text: gitError)
                 }
+                if let resolveAllReport {
+                    NativePeerRailMessage(text: resolveAllReport)
+                }
                 NativePeerChangesView(
                     changes: client.workspace.changes,
                     worktreePath: URL(fileURLWithPath: client.workspaceWorktreePath ?? "/"),
@@ -694,6 +701,13 @@ struct NativePeerRightPaneView: View {
             onUseTheirs: { runGit(.useTheirs(path: $0.path), on: gitTarget) },
             onKeepDeleted: { runGit(.keepDeleted(path: $0.path), on: gitTarget) },
             onMarkResolved: { runGit(.markResolved(path: $0.path), on: gitTarget) },
+            onResolveAll: client.hosts?.servesResolveAll(serverId: gitTarget.serverId) == true
+                ? { resolveAllConflicts(on: gitTarget) }
+                : nil,
+            onCancelResolveAll: {
+                Task { await client.hosts?.cancelResolveAllConflicts(in: gitTarget.worktree, serverId: gitTarget.serverId) }
+            },
+            resolveAllInFlight: resolvingAll != nil && resolvingAll == gitTargetKey,
             onCherryPick: servesOperations ? { pendingCommitAction = (kind: .cherryPick, commit: $0) } : nil,
             onRevert: servesOperations ? { pendingCommitAction = (kind: .revert, commit: $0) } : nil,
             onEditCommit: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
@@ -908,6 +922,28 @@ struct NativePeerRightPaneView: View {
                 client.reloadWorkspace()
             }
             done()
+        }
+    }
+
+    /// Resolve all with agent, run by the host's AI tool, then the outcome as
+    /// the local banner words it.
+    private func resolveAllConflicts(on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard resolvingAll == nil, let hosts = client.hosts else { return }
+        // A worktree ID is its path, which two hosts can share.
+        let key = "\(target.serverId)/\(target.worktree.snapshot.worktree.id)"
+        resolvingAll = key
+        resolveAllReport = nil
+        Task { @MainActor in
+            let result = await hosts.resolveAllConflicts(in: target.worktree, serverId: target.serverId)
+            resolvingAll = nil
+            client.reloadWorkspace()
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let output):
+                resolveAllReport = output.isEmpty ? "The agent finished. Check the Conflicts list." : output
+            case .failure(let error):
+                resolveAllReport = "Agent failed: \(error.message)"
+            }
         }
     }
 

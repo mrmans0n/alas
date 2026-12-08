@@ -2118,6 +2118,13 @@ struct HostProtocolServerTests {
 
         try await fixture.host.sessions.archive(session.id, caller: .app)
         try await eventually { @MainActor in core.sessionManagers[.worktree(worktree.id)]?.runners.isEmpty != false }
+        // Resolve all with agent's agent writes until it exits, as a session's does.
+        let resolving = Task<String, Error> { try await Task.sleep(for: .seconds(3600))
+        return "" }
+        core.bulkConflictResolves[worktree.id] = resolving
+        #expect(try await fixture.restorePreview(manifest.id, in: ref).blocker == .otherGitMutation)
+        resolving.cancel()
+        core.bulkConflictResolves[worktree.id] = nil
         let preview = try await fixture.restorePreview(manifest.id, in: ref)
         #expect(preview.blocker == nil)
         #expect(try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: .restoreCheckpoint(
@@ -3201,6 +3208,12 @@ struct HostProtocolServerTests {
             Issue.record("expected the conflicted file")
             return
         }
+        // Resolve all trusts git over the listing: HEAD moved to another branch, conflicts and all.
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        try await git("symbolic-ref", "HEAD", "refs/heads/other")
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "The worktree changed since it was listed.")))
+        try await git("symbolic-ref", "HEAD", "refs/heads/\(branch)")
         #expect(conflicted.local == "re\n")
         #expect(conflicted.remote == "do\n")
         #expect(conflicted.merged.contains("<<<<<<<"))
@@ -3209,6 +3222,9 @@ struct HostProtocolServerTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
         #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
+        // Resolve all runs no agent once nothing is left to resolve.
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "There are no conflicts to resolve.")))
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         guard case .failure(.invalidRequest) = try await fixture.request(.conflictedFile(worktree: ref, path: "../song.txt")) else {
             Issue.record("expected a path outside the worktree refused")

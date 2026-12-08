@@ -102,4 +102,93 @@ extension AlasCoreContext {
             throw HostError.failed(message: error.localizedDescription)
         }
     }
+
+    nonisolated static let resolveAllRunning = "The agent is already resolving this worktree's conflicts."
+    nonisolated static let resolveAllNeedsBypassAgent =
+        "Pick an AI tool in Alas Settings → Changes that supports non-interactive permission bypass (e.g. Claude, Codex, Cursor)."
+
+    /// The Conflicts list's Resolve all with agent for a peer: the AI tool
+    /// Settings → Changes picks resolves and stages every conflicted file in
+    /// the worktree, with the host's bulk resolve prompt, as the local button
+    /// runs it; answered with what the agent printed. Refused when the
+    /// worktree moved off `branch` or has no conflicts. `cancelResolveAllConflicts`
+    /// stops it.
+    func resolveAllConflicts(in worktree: Worktree, branch: String) async throws -> String {
+        guard !worktree.path.isRemoteAlasPath else {
+            throw HostError.invalidRequest(reason: Self.mergeEditorRemoteRefusal)
+        }
+        guard bulkConflictResolves[worktree.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        // Checked as the host's other file changes are, under the project's gate: listed,
+        // idle, and no checkpoint restore running or interrupted. Run once before the
+        // agent starts, as the local button checks; the gate isn't held for its run.
+        let listed = try await changeListedFiles(in: worktree) { listed in
+            let changed = HostError.failed(message: "The worktree changed since it was listed.")
+            guard listed.branch == branch else { throw changed }
+            // A headless host watches no HEAD, so the listing can lag a checkout
+            // made on the host: git has the last word, as for the other git changes.
+            let git = GitService()
+            let head = try await git.currentBranch(worktreePath: listed.path)
+            if (head.isEmpty ? "(detached)" : head) != branch {
+                // A rebase stopped on conflicts is detached while the listing still names its branch.
+                guard head.isEmpty, case .rebase(let plan)? = try await git.mergeState(worktreePath: listed.path),
+                      plan.sourceBranch == branch
+                else { throw changed }
+            }
+            return listed
+        }
+        let unmerged = try await Process.git(["diff", "--name-only", "--diff-filter=U"], cwd: listed.path)
+        guard !unmerged.stdout.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw HostError.failed(message: "There are no conflicts to resolve.")
+        }
+        let config = environment.configuration().changes
+        guard let agent = RepositoryAgentSelectionPolicy.selection(
+            selectedID: config.aiToolId,
+            availability: await environment.agentAvailability(in: listed, core: self),
+            // As the local button: the agent runs with no TTY to answer write
+            // approvals, so it must be able to bypass them.
+            where: { $0.supportsTerminal && $0.bypassPermissionsFlag != nil }
+        ).agent else {
+            throw HostError.failed(message: Self.resolveAllNeedsBypassAgent)
+        }
+        // Checked again: another request may have started one while this one looked.
+        guard bulkConflictResolves[listed.id] == nil else { throw HostError.failed(message: Self.resolveAllRunning) }
+        // Shutdown, archive and delete cancel the agents they find running, and a
+        // checkpoint restore waits for them; one that starts after them would
+        // outlive the host or the checkout, or write under the restore.
+        try refuseIfStopping()
+        guard isWorktreeIdle(listed), !projects.isWorktreeHidden(projectId: listed.projectId, path: listed.path) else {
+            throw WorktreeBusyError()
+        }
+        guard !isHeldByCheckpointRestore(.worktree(listed.id)) else {
+            throw HostError.failed(message: "A checkpoint restore is running on the host; try again once it finishes.")
+        }
+        let target = executionTarget(of: listed)
+        let task = Task {
+            try await MergeAgent.resolveAllInWorkspace(
+                agent: agent, prompt: config.mergeBulkResolvePrompt, worktreePath: listed.path, target: target
+            )
+        }
+        bulkConflictResolves[listed.id] = task
+        defer { bulkConflictResolves[listed.id] = nil }
+        do {
+            return try await task.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        } catch is CancellationError {
+            throw HostError.failed(message: "Stopped.")
+        } catch {
+            throw HostError.failed(message: error.localizedDescription)
+        }
+    }
+
+    /// Stops `worktree`'s Resolve all with agent, if one is running.
+    func cancelResolveAllConflicts(in worktree: Worktree) {
+        bulkConflictResolves[worktree.id]?.cancel()
+    }
+
+    /// Cancels worktree `worktreeID`'s Resolve all with agent and waits for its
+    /// agent to exit, before the checkout is archived or deleted.
+    func stopResolveAllConflicts(worktreeID: String) async {
+        guard let resolve = bulkConflictResolves[worktreeID] else { return }
+        resolve.cancel()
+        _ = try? await resolve.value
+    }
 }
