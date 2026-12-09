@@ -1139,15 +1139,21 @@ public struct HostReviewRequestDraft: Codable, Equatable, Sendable {
     /// The body of the only commit, which the editor starts from with its subject.
     public let singleCommitBody: String?
     public let hasUncommittedChanges: Bool
+    /// Where the branch forks from the base, read with `headSHA`: the editor
+    /// shows the diff between them. Nil when Git finds none, or from a host
+    /// that predates it.
+    public let mergeBaseSHA: String?
 
     public init(
-        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool
+        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool,
+        mergeBaseSHA: String? = nil
     ) {
         self.baseBranch = baseBranch
         self.headSHA = headSHA
         self.commitSubjects = commitSubjects
         self.singleCommitBody = singleCommitBody
         self.hasUncommittedChanges = hasUncommittedChanges
+        self.mergeBaseSHA = mergeBaseSHA
     }
 }
 

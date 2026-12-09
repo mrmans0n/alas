@@ -67,7 +67,8 @@ extension AlasCoreContext {
         let baseBranch = snapshot.local.baseBranch
         return HostReviewRequestDraft(
             baseBranch: baseBranch, headSHA: context.headSHA, commitSubjects: context.commitSubjects,
-            singleCommitBody: context.singleCommitBody, hasUncommittedChanges: context.hasUncommittedChanges
+            singleCommitBody: context.singleCommitBody, hasUncommittedChanges: context.hasUncommittedChanges,
+            mergeBaseSHA: context.mergeBaseSHA
         )
     }
 
