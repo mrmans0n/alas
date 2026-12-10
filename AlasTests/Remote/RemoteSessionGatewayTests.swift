@@ -1629,6 +1629,63 @@ struct RemoteSessionGatewayTests {
         #expect(sent.isEmpty)
     }
 
+    /// A busy host asks for the list again before a build finishes. The build
+    /// in flight is still sent, and the requests made meanwhile rebuild once
+    /// after it, so the list keeps arriving instead of starving.
+    @Test func refreshesDuringABuildSendItThenRebuildOnce() async {
+        let provider = FakeRemoteApp()
+        let first = [RemoteSessionSummary(id: "s1", title: "Old", agentId: "claude", status: "running", canDrive: false)]
+        let second = [RemoteSessionSummary(id: "s1", title: "Old", agentId: "claude", status: "idle", canDrive: false)]
+        provider.summaries = first
+        provider.pauseSessionSummaries = true
+        var sent: [RemoteServerMessage] = []
+        let gw = RemoteSessionGateway(app: provider) { sent.append($0) }
+        gw.hostCalls = provider.hostCalls
+        defer { gw.close() }
+
+        await gw.handle(.listSessions)
+        for _ in 0..<10 where provider.sessionSummariesCallCount == 0 { await Task.yield() }
+        provider.pauseSessionSummaries = false
+        await gw.handle(.listSessions)
+        await gw.handle(.listSessions)
+        for _ in 0..<10 { await Task.yield() }
+        #expect(provider.sessionSummariesCallCount == 1)
+
+        provider.resumeSessionSummaries()
+        provider.summaries = second
+        for _ in 0..<50 where sent.count < 2 { await Task.yield() }
+        for _ in 0..<10 { await Task.yield() }
+
+        #expect(sent == [.sessionList(sessions: first), .sessionList(sessions: second)])
+        #expect(provider.sessionSummariesCallCount == 2)
+    }
+
+    /// A list built before the client created a session would drop the new
+    /// session's row, so it is discarded and built again.
+    @Test func aCreatedSessionDiscardsTheListBuiltBeforeIt() async {
+        let provider = FakeRemoteApp()
+        let created = RemoteSessionSummary(id: "s2", title: "New", agentId: "claude", status: "idle", canDrive: true)
+        let before = [RemoteSessionSummary(id: "s1", title: "Old", agentId: "claude", status: "idle", canDrive: false)]
+        provider.summaries = before
+        provider.createResults["wt1|claude"] = .success(created)
+        provider.pauseSessionSummaries = true
+        var sent: [RemoteServerMessage] = []
+        let gw = RemoteSessionGateway(app: provider) { sent.append($0) }
+        gw.hostCalls = provider.hostCalls
+        defer { gw.close() }
+
+        await gw.handle(.listSessions)
+        for _ in 0..<10 where provider.sessionSummariesCallCount == 0 { await Task.yield() }
+        provider.pauseSessionSummaries = false
+        await gw.handle(.createSession(worktreeId: "wt1", agentId: "claude"))
+        provider.resumeSessionSummaries()
+        provider.summaries = before + [created]
+        for _ in 0..<50 where !sent.contains(.sessionList(sessions: before + [created])) { await Task.yield() }
+        for _ in 0..<10 { await Task.yield() }
+
+        #expect(sent == [.sessionCreated(session: created), .sessionList(sessions: before + [created])])
+    }
+
     @Test func overlongMentionQueriesGetNoRows() async {
         let provider = FakeRemoteApp()
         provider.mentionCandidates = [RemoteMention(kind: RemoteMention.file, value: "a", name: "a")]
