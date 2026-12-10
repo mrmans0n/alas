@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.19] - 2026-12-10
+
+### ✨ Features
+
+- **gg stack actions on a peer's Prepare card.** For a worktree on a gg stack on a paired headless host running this version, the Prepare card has the local card's **New stack commit**, **Commit & sync**, **Amend current** and **Absorb into stack**, except while a gg operation is paused. New stack commit opens the commit sheet, and with Commit & sync its publish button commits and then syncs the stack; both are off unless the host's HEAD is the stack's head, and the host itself now refuses a new commit on a gg stack whose head isn't checked out. Amend current and Absorb into stack run on the host against the stack you saw and are refused when nothing is staged; Amend current is also refused when the host's gg would amend unstaged changes too. The card leaves out the local card's landing status, sync progress and suggestions, which the peer's gg stack drawer covers ([#2994](https://github.com/mrmans0n/alas/pull/2994)).
+- **Branch diff in a peer's Create PR editor.** For a paired host's worktree, with the host on this version, the Create PR editor shows the branch's diff under its commits, as the local editor does: a **Branch diff** header with `base -> HEAD`, the file count and line totals, over the diff and its file rail in this Mac's diff layout, with a note when the host cut the diff off. Nothing is saved on the host and the diff takes no comments; **Review Branch Diff** still opens a review on the host for that. An older host keeps the editor as it was ([#2995](https://github.com/mrmans0n/alas/pull/2995)).
+
+### 🐛 Fixes
+
+- **Cancel for a peer's Resolve all with agent.** On a headless host running this version, Cancel now stops **Resolve all with agent** before the agent starts, including while the request is still waiting behind other work on the project or running its checks; before, the agent started anyway ([#2992](https://github.com/mrmans0n/alas/pull/2992)).
+
+### 🏗️ Internal
+
+- Updated Electron to v45.7.0 in Alas Lite ([#2997](https://github.com/mrmans0n/alas/pull/2997), [#2998](https://github.com/mrmans0n/alas/pull/2998)) and serde to 1.0.230 ([#2996](https://github.com/mrmans0n/alas/pull/2996)).
+
 ## [0.24.18] - 2026-12-08
 
 ### ✨ Features
