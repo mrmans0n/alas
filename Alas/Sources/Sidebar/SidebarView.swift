@@ -331,7 +331,16 @@ struct SidebarView: View {
                                             state.focusGlobalWorktree(id: wt.id, projectId: wt.projectId)
                                             state.openVirtualMachine(in: wt, guest: guest)
                                         },
-                                        onShowDevice: { wt, id in showDevice(id, in: wt) }
+                                        onShowDevice: { wt, id in showDevice(id, in: wt) },
+                                        folderSessionRows: { state.folderSessionRows(worktreeId: $0.id) },
+                                        folderActiveTabId: { state.tabs.activeTabId(forWorktree: $0.id) },
+                                        onSelectFolderSession: { wt, tabId in
+                                            state.selectFolderSession(worktreeId: wt.id, tabId: tabId)
+                                        },
+                                        onCloseFolderSession: { wt, tabId in
+                                            state.closeTab(worktreeId: wt.id, tabId: tabId)
+                                        },
+                                        onNewFolderSession: { wt in state.newFolderSession(worktreeId: wt.id) }
                                     )
                                 }
                                 Color.clear
