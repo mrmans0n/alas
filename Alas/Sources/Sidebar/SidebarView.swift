@@ -338,7 +338,7 @@ struct SidebarView: View {
                                             state.selectFolderSession(worktreeId: wt.id, tabId: tabId)
                                         },
                                         onCloseFolderSession: { wt, tabId in
-                                            state.closeTab(worktreeId: wt.id, tabId: tabId)
+                                            state.requestCloseTab(worktreeId: wt.id, projectId: wt.projectId, tabId: tabId)
                                         },
                                         onNewFolderSession: { wt in state.newFolderSession(worktreeId: wt.id) }
                                     )
