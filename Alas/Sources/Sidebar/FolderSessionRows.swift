@@ -48,6 +48,9 @@ struct FolderSessionRowView: View {
     let row: FolderSessionRow
     let isSelected: Bool
     let onTap: () -> Void
+    /// Opens the badge's session, focusing its pane in a split terminal,
+    /// which may not be the tab's focused pane.
+    let onActivateBadge: () -> Void
     let onClose: () -> Void
     var popoverModel: @MainActor () -> AgentBadgePopoverModel? = { nil }
     @Environment(\.theme) private var theme
@@ -97,7 +100,7 @@ struct FolderSessionRowView: View {
     @ViewBuilder
     private var glyph: some View {
         if let badge = row.badge {
-            HarnessSessionBadge(session: badge, onActivate: onTap, popoverModel: popoverModel)
+            HarnessSessionBadge(session: badge, onActivate: onActivateBadge, popoverModel: popoverModel)
         } else {
             Icon(name: row.isTerminal ? "terminal" : "sparkle", size: 11, color: theme.color("fg-dim"))
                 .frame(width: HarnessSessionBadge.diameter, height: HarnessSessionBadge.diameter)

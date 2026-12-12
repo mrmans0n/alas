@@ -200,6 +200,9 @@ struct RepoGroupView: View {
                         row: session,
                         isSelected: session.tabId == activeTabId,
                         onTap: { onSelectFolderSession(wt, session.tabId) },
+                        onActivateBadge: {
+                            if let badge = session.badge { onActivateHarness(wt, badge.id) }
+                        },
                         onClose: { onCloseFolderSession(wt, session.tabId) },
                         popoverModel: { session.badge.flatMap { badgePopoverModel($0.id, wt.id) } }
                     )
