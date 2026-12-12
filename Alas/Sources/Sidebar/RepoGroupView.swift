@@ -131,6 +131,13 @@ struct RepoGroupView: View {
     var liveActivity: (Worktree, _ hasMachineBadge: Bool) -> WorktreeRowPresentation.LiveActivity = { _, _ in .none }
     var onOpenVM: (Worktree, VMGuestOS) -> Void = { _, _ in }
     var onShowDevice: (Worktree, String) -> Void = { _, _ in }
+    /// A folder project lists its sessions and terminals in place of a row
+    /// for the folder.
+    var folderSessionRows: (Worktree) -> [FolderSessionRow] = { _ in [] }
+    var folderActiveTabId: (Worktree) -> TabID? = { _ in nil }
+    var onSelectFolderSession: (Worktree, TabID) -> Void = { _, _ in }
+    var onCloseFolderSession: (Worktree, TabID) -> Void = { _, _ in }
+    var onNewFolderSession: (Worktree) -> Void = { _ in }
     @Environment(\.theme) var theme
     @Environment(\.designScale) private var scale
     @Environment(\.sidebarWorktreeDropTargets) private var dropTargets
@@ -147,7 +154,10 @@ struct RepoGroupView: View {
             // Outer margin of the group, above the header's own top inset.
             .padding(.top, Self.groupMargin)
             .padding(.bottom, isCollapsed ? Self.groupMargin : 0)
-        if !isCollapsed {
+        if !isCollapsed, project.isFolder {
+            ForEach(worktrees) { wt in folderRows(wt) }
+                .padding(.bottom, Self.groupMargin)
+        } else if !isCollapsed {
             ForEach(Array(worktrees.enumerated()), id: \.element.id) { index, wt in
                 row(wt)
                     .padding(.top, index == 0 ? 0 : 1)
@@ -173,6 +183,38 @@ struct RepoGroupView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func folderRows(_ wt: Worktree) -> some View {
+        let rows = folderSessionRows(wt)
+        let isFolderSelected = wt.id == selectedWorktreeId
+        let activeTabId = isFolderSelected ? folderActiveTabId(wt) : nil
+        Group {
+            if rows.isEmpty {
+                FolderNewSessionRowView(isSelected: isFolderSelected) { onNewFolderSession(wt) }
+                    .id(wt.id)
+            } else {
+                ForEach(rows) { session in
+                    FolderSessionRowView(
+                        row: session,
+                        isSelected: session.tabId == activeTabId,
+                        onTap: { onSelectFolderSession(wt, session.tabId) },
+                        onActivateBadge: {
+                            if let badge = session.badge { onActivateHarness(wt, badge.id) }
+                        },
+                        onClose: { onCloseFolderSession(wt, session.tabId) },
+                        popoverModel: { session.badge.flatMap { badgePopoverModel($0.id, wt.id) } }
+                    )
+                    .padding(.top, 1)
+                    // The first row is the folder's scroll target for the
+                    // sidebar filter's highlight; ids must stay unique.
+                    .id(session.tabId == rows.first?.tabId ? wt.id : "\(wt.id)#\(session.tabId)")
+                }
+            }
+        }
+        .padding(.leading, Self.worktreeIndent)
+        .padding(.trailing, scale.space[1])
     }
 
     /// Vertical margin around a repo group.
@@ -235,6 +277,14 @@ struct RepoGroupView: View {
                 .disabled(!project.worktreeOrderIsManual)
             if !project.isFolder {
                 Button("Clean Up Worktrees…", action: onCleanupWorktrees)
+            } else if let folder = worktrees.first {
+                // The folder has no row of its own, so its actions live here.
+                Button("New Session…") { onNewFolderSession(folder) }
+                Button("New Terminal") { onOpenTerminal(folder) }
+                Button("Copy Path") { onCopyPath(folder) }
+                if !folder.path.isRemoteAlasPath {
+                    Button("Reveal in Finder") { onRevealInFinder(folder) }
+                }
             }
             Menu("Spaces") {
                 ForEach(spaces) { space in
@@ -348,6 +398,13 @@ struct RepoGroupView: View {
                     rowHovering: hovering,
                     help: "New worktree in \(project.name)",
                     action: onNewWorktree
+                )
+            } else if let folder = worktrees.first {
+                SidebarHeaderCountPlusButton(
+                    count: folderSessionRows(folder).count,
+                    rowHovering: hovering,
+                    help: "New session in \(project.name)",
+                    action: { onNewFolderSession(folder) }
                 )
             }
         }
