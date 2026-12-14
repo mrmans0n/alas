@@ -1131,7 +1131,7 @@
 			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
 			requirement = {
 				kind = upToNextMinorVersion;
-				minimumVersion = 1.99.5;
+				minimumVersion = 1.99.6;
 			};
 		};
 		F8B5618A5A014301702BD355 /* XCRemoteSwiftPackageReference "beautiful-mermaid-swift" */ = {
