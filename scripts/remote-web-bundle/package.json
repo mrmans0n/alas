@@ -10,7 +10,7 @@
     "@codemirror/state": "6.7.6",
     "@codemirror/view": "6.44.2",
     "@lezer/highlight": "1.2.5",
-    "@pierre/diffs": "1.7.2",
+    "@pierre/diffs": "1.7.3",
     "esbuild": "0.28.2"
   }
 }
