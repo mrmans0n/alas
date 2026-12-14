@@ -752,7 +752,7 @@ THE SOFTWARE.
 
 ------------------------------------------------------------------------
 
-@codemirror/view 6.44.2
+@codemirror/view 6.44.3
 
 MIT License
 
