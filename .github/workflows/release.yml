@@ -285,7 +285,11 @@ jobs:
     # so it runs on its glibc and anything newer.
     name: alas-host for Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    container: swift:6.4-jammy
+    # Pinned to the 6.4.3 jammy image that built v0.24.19. The floating
+    # swift:6.4-jammy tag moved to 6.4.4, whose libdispatch crashes in
+    # _dispatch_event_loop_drain (see #3008), and the host links the Swift
+    # runtime statically. Upstream: https://github.com/swiftlang/swift-corelibs-libdispatch/pull/971
+    container: swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
     timeout-minutes: 60
     strategy:
       fail-fast: false
