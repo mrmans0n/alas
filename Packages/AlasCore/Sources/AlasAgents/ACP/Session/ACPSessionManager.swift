@@ -2429,9 +2429,10 @@ public final class ACPSessionManager: ChangeTracking {
                     : min(remoteHistoryStart, copiedMessages.count)
             )
 
-            // The adapters start a fork on their defaults, not on its
+            // The adapters start a fork mostly on their defaults, not on its
             // source's settings (though `session/options` previews the
-            // source's), so a same-agent fork asks for the source's values.
+            // source's; Claude 0.117.1+ keeps only the permission mode), so a
+            // same-agent fork asks for the source's values.
             let forkConfigOptions = targetAgentID == source.agentId
                 && source.sessionCapabilities?.supportsOptions == true
                 ? ACPInitialConfigOption.entries(

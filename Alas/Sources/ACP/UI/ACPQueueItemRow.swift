@@ -215,8 +215,8 @@ struct ACPQueueItemRow: View {
                     foreground: theme.color("accent"),
                     // The steer key in an empty composer sends the first FIFO row.
                     help: position == 1 && item.scheduledAt == nil
-                        ? "Send now (interrupts a running turn). From an empty composer: ⌥⏎, or ⏎ if follow-ups steer."
-                        : "Send now (interrupts a running turn)",
+                        ? "Send now (steers a running turn, or interrupts it). From an empty composer: ⌥⏎, or ⏎ if follow-ups steer."
+                        : "Send now (steers a running turn, or interrupts it)",
                     action: onSendNow
                 )
                 if item.lastError != nil {

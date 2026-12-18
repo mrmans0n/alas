@@ -30,7 +30,9 @@ struct ACPPermissionCardContent: Equatable {
     let diffSections: [ACPToolCallDiffSection]
 
     /// `existingToolCall` is the transcript row with the request's
-    /// `toolCallId`; its diffs preview a request that carries none (Codex).
+    /// `toolCallId`; its diffs preview a request that carries none (Codex),
+    /// and its title names one that carries only the id (a Codex MCP
+    /// approval of a call that already started).
     init(
         params: ACPPermissionRequestParams,
         existingToolCall: ACPMessage.ToolCall? = nil,
@@ -48,7 +50,7 @@ struct ACPPermissionCardContent: Equatable {
             heading: presentation?.title,
             kind: params.toolCall.kind,
             mcpServerName: params.toolCall.mcpServerName,
-            title: params.toolCall.title ?? params.toolCall.toolCallId,
+            title: params.toolCall.title ?? existingToolCall?.title ?? params.toolCall.toolCallId,
             summary: summary,
             reason: presentation?.description,
             defaultToNo: presentation?.defaultToNo ?? false,
@@ -223,6 +225,7 @@ private final class ACPPermissionCardContentCache {
     private struct Key: Equatable {
         let params: ACPPermissionRequestParams
         let rowDiffs: [ACPToolCallDiff]?
+        let rowTitle: String?
         let worktreeRoot: String?
     }
 
@@ -232,7 +235,8 @@ private final class ACPPermissionCardContentCache {
     func content(
         params: ACPPermissionRequestParams, existingToolCall: ACPMessage.ToolCall?, worktreeRoot: String?
     ) -> ACPPermissionCardContent {
-        let key = Key(params: params, rowDiffs: existingToolCall?.diffs, worktreeRoot: worktreeRoot)
+        let key = Key(params: params, rowDiffs: existingToolCall?.diffs, rowTitle: existingToolCall?.title,
+                      worktreeRoot: worktreeRoot)
         if self.key == key, let cached { return cached }
         let content = ACPPermissionCardContent(
             params: params, existingToolCall: existingToolCall, worktreeRoot: worktreeRoot)
