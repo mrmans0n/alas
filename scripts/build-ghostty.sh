@@ -333,6 +333,11 @@ acquire_cache_lock() {
     # Treating that as contention would stall for the full timeout; instead
     # short-circuit to a local-only build.
     if [ ! -d "${lock_dir}" ]; then
+      # The winner may have published and released the lock after mkdir failed.
+      # Check after observing its absence so that release cannot race this read.
+      if cache_entry_valid "${entry}" "${fp}"; then
+        return 2
+      fi
       warn "cannot create lock dir (${lock_dir}); building locally without publishing"
       return 1
     fi
