@@ -6288,6 +6288,10 @@ struct ACPSessionRunnerTests {
                 payload: try ACPMessageCodec.encode(message), createdAt: Int64(index))
         }
         let mock = ACPMockClient()
+        // An adapter fork before session/rewind: the replies are `_session/rewind`'s.
+        mock.script(method: "session/rewind") { _ in
+            throw ACPClientError.jsonrpc(.init(code: -32601, message: "Method not found", data: nil))
+        }
         mock.script(method: "_session/rewind") { _ in Data(reply.utf8) }
         let runner = ACPSessionRunner(
             session: session, connection: ACPConnection(client: mock), store: store,
