@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.20] - 2026-12-18
+
+### ✨ Features
+
+- **A folder project's sessions in the sidebar.** A folder project now lists its agent sessions and terminals under its header instead of a single row for the folder: one row per session or terminal tab, in tab-bar order and with the titles the tab bar shows. Clicking a row selects the folder and brings that tab to the front, and a row's menu has Close. A terminal running a CLI agent shows that agent's badge (in a split terminal, the focused pane's agent comes first); file, diff and preview tabs and hidden terminals stay out of the list. A folder with no sessions shows a **New session** row. The header's count and + button count the folder's sessions and open the agent launcher, and the folder's **New Session…**, **New Terminal**, **Copy Path** and, for a folder on this Mac, **Reveal in Finder** move to the header's menu ([#3003](https://github.com/mrmans0n/alas/pull/3003)).
+
+### 🐛 Fixes
+
+- **Session list kept current while agents work.** A Mac or `alas-host` running this version now keeps sending its session list to connected clients, such as the phone app and Remote Web, while its sessions keep changing. Before, each change cancelled the list being built, so while agents were working a client's rows, running and idle states and counts could lag behind until the host went quiet ([#2999](https://github.com/mrmans0n/alas/pull/2999)).
+
+### 🏗️ Internal
+
+- Updated SwiftTerm to 1.99.6 for the phone app's host terminal, which fixes a crash when tapping a link that directly follows certain Unicode prepend characters, such as U+0600, at the start of a line ([#2729](https://github.com/mrmans0n/alas/pull/2729)); @pierre/diffs to 1.7.3 ([#2991](https://github.com/mrmans0n/alas/pull/2991)) and @codemirror/view to 6.44.3 ([#3000](https://github.com/mrmans0n/alas/pull/3000)) in Remote Web; tree-sitter-scala to 0.26.15, which parses comma-separated patterns in `val` and `var` definitions ([#3004](https://github.com/mrmans0n/alas/pull/3004)); rusqlite to 0.44, bundling SQLite 3.55.0, in the Alas helper ([#3001](https://github.com/mrmans0n/alas/pull/3001)); fastlane to 2.243.0 for TestFlight uploads ([#3002](https://github.com/mrmans0n/alas/pull/3002)); and PyYAML to 6.0.5 in the VM provisioning requirements ([#3005](https://github.com/mrmans0n/alas/pull/3005)).
+- The Build workflow's Linux `alas-host` job runs on the Swift 6.4.3 image, pinned by digest, because Swift 6.4.4 crashes the AlasCore tests in libdispatch on both architectures; its SwiftPM cache keys now include the image ([#3008](https://github.com/mrmans0n/alas/pull/3008)). The release workflow builds the shipped Linux `alas-host` on the Swift 6.4.3 jammy image too, also pinned by digest, so its statically linked runtime matches 0.24.19's ([#3011](https://github.com/mrmans0n/alas/pull/3011)).
+- swift-tree-sitter is pinned by commit instead of the `0.25.0` tag, which upstream deleted; the pinned code is unchanged, and builds without a warm package cache resolve again ([#3010](https://github.com/mrmans0n/alas/pull/3010)).
+
 ## [0.24.19] - 2026-12-10
 
 ### ✨ Features
