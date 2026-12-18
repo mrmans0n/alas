@@ -8383,7 +8383,8 @@ extension ACPSessionManager {
                             throughYieldedUpdateCount: connection.client.yieldedUpdateCount
                         )
                         guard session.origin == .alasCreated,
-                              ACPAuthFailure.message(from: error) == nil
+                              ACPAuthFailure.message(from: error) == nil,
+                              ACPAgentSettingsFailure(error: error) == nil
                         else { throw error }
                         if host != nil {
                             await abandonEarlyListenerRunnerIfNeeded()
@@ -8423,7 +8424,7 @@ extension ACPSessionManager {
                         }
                         if hasRestorableContext {
                             restoreWarning = .init(
-                                message: ACPRestoreFailureMessage.invalidParamsMessage(from: error)
+                                message: ACPRestoreFailureMessage.message(from: error)
                                     ?? "Agent context could not be restored.",
                                 canSendTranscript: session.hasConversationTranscript
                             )
@@ -8441,7 +8442,8 @@ extension ACPSessionManager {
                     func resumeAfterLoadFailure(_ error: any Error) async throws
                         -> ACPSessionNewResult {
                         guard !isRemoteTakeover, initialized.sessionCapabilities.supportsResume,
-                              ACPAuthFailure.message(from: error) == nil
+                              ACPAuthFailure.message(from: error) == nil,
+                              ACPAgentSettingsFailure(error: error) == nil
                         else { throw error }
                         let resumed = try await connection.resumeSession(
                             cwd: worktreePath,
@@ -8599,7 +8601,7 @@ extension ACPSessionManager {
                         if !runner.loadReplayEndReceived {
                             runner.discardHeldLoadReplay()
                         }
-                        if ACPAuthFailure.message(from: error) != nil {
+                        if ACPAuthFailure.message(from: error) != nil || ACPAgentSettingsFailure(error: error) != nil {
                             throw error
                         }
                         if host != nil {
@@ -8643,7 +8645,7 @@ extension ACPSessionManager {
                         }
                         if hasRestorableContext {
                             restoreWarning = .init(
-                                message: ACPRestoreFailureMessage.invalidParamsMessage(from: error)
+                                message: ACPRestoreFailureMessage.message(from: error)
                                     ?? "Agent context could not be restored.",
                                 canSendTranscript: session.hasConversationTranscript
                             )
@@ -9269,6 +9271,7 @@ extension ACPSessionManager {
             guard isCurrentAttachment(sessionId: sessionId, attempt: attempt, session: session),
                   session.agentState == .spawning else { return }
             session.agentState = .ready
+            session.settingsFailure = nil
             let completedRecovery = session.completeConnectionRecovery()
             scheduledReconnectTasks.removeValue(forKey: sessionId)?.task.cancel()
             if session.queue.contains(where: { $0.status == .sending }) {
@@ -9392,7 +9395,10 @@ extension ACPSessionManager {
                 : nil
             let tail = brokerStderr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? stderrBuffer.tail()
             let authReason = ACPAuthFailure.message(from: surfacedError)
+            let settingsFailure = ACPAgentSettingsFailure(error: surfacedError)
+            session.settingsFailure = settingsFailure
             let baseMessage = authReason
+                ?? settingsFailure?.message
                 ?? rpc.map { "ACP error \($0.code): \($0.message)" }
                 ?? surfacedError.localizedDescription
             let base = downgradePersistenceError == nil

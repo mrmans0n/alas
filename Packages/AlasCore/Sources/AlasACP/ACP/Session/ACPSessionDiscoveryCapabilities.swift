@@ -276,6 +276,8 @@ public enum ACPSessionDiscoveryError: LocalizedError, Equatable, Sendable {
     case deletionUnsupported
     case renameUnsupported
     case archiveUnsupported
+    /// codex-acp 2.14: a fork still reads this session's history.
+    case forkedHistoryInUse
 
     public var errorDescription: String? {
         switch self {
@@ -291,6 +293,8 @@ public enum ACPSessionDiscoveryError: LocalizedError, Equatable, Sendable {
             return "This agent does not support renaming sessions."
         case .archiveUnsupported:
             return "This agent does not support archiving sessions."
+        case .forkedHistoryInUse:
+            return "This session's forks still use its history. Delete its forks first, or archive it instead."
         }
     }
 }
