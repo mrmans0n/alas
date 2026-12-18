@@ -1372,6 +1372,28 @@ private struct ACPSessionView: View {
                 Task { @MainActor in await state.shipFromCommand(session: session, worktree: worktree) }
                 return true
             }
+            // Claude refuses a typed `/clear`, `/reset` or `/new` since 0.117.1:
+            // start over in a new session with the same agent, model and mode.
+            if !isMirror,
+               ACPAlasSlashCommand.contextClearCommand(
+                   text, agentId: session.agentId, offered: session.promptSuggestions) != nil {
+                Task { @MainActor in onPromptFinished(true) }
+                let model = session.currentModel
+                let mode = session.currentMode
+                Task { @MainActor in
+                    let opened: ACPSessionTabState?
+                    if let checkout = state.workspaceCheckout(for: owner) {
+                        opened = await state.openWorkspaceCheckoutACPSession(checkout: checkout, agentID: session.agentId)
+                    } else {
+                        opened = state.openNewACPSession(
+                            agentID: session.agentId, owner: owner ?? .worktree(worktree.id), projectId: worktree.projectId)
+                    }
+                    guard let newId = opened?.sessionId else { return }
+                    if let model { await manager.setModel(for: newId, modelId: model) }
+                    if let mode { await manager.setMode(for: newId, modeId: mode) }
+                }
+                return true
+            }
             // A plugin's slash prompt is expanded by its plugin into the draft, so the user sees what would go out.
             if !isMirror, !session.readOnlyRestricted, let match = PluginPromptItem.match(text, in: pluginPrompts) {
                 guard attachments.isEmpty else {
