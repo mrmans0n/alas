@@ -82,7 +82,9 @@ public final class ACPPermissionPolicy {
         }
         // A plan review always asks: its "allow" options choose how the plan
         // runs, and one remembered answer would approve every later plan.
-        if params.toolCall.isPlanReview {
+        // So does a request the agent wants the user to refuse by default,
+        // such as Claude's auto mode when it cannot run its safety check.
+        if params.toolCall.isPlanReview || ACPPermissionPresentation(metadata: params.metadata)?.defaultToNo == true {
             if cancelledBeforeParked { return .init(outcome: .cancelled) }
             return await awaitUserDecision(scopeKey: scopeKey, params: params)
         }
