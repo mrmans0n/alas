@@ -125,7 +125,7 @@ struct NativePeerSidebarView: View {
             onNewSession: peer.state.carriesSessions && repo.projectId != nil
                 ? {
                     if let folder {
-                        client.beginNewSession(in: NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id))
+                        newFolderSession(NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id))
                     } else {
                         // As the local project "+": a new worktree, here with its session.
                         client.beginNewSession(peer: peer, repo: repo, preferredMode: .new)
@@ -187,7 +187,7 @@ struct NativePeerSidebarView: View {
         let rows = folder.tabRows
         Group {
             if rows.isEmpty {
-                FolderNewSessionRowView(isSelected: isSelected) { client.beginNewSession(in: selection) }
+                FolderNewSessionRowView(isSelected: isSelected) { newFolderSession(selection) }
                     .id(folder.id)
             } else {
                 let canCloseSessions = client.canCloseSessionTabs(on: peer.serverId)
@@ -215,11 +215,18 @@ struct NativePeerSidebarView: View {
         .padding(.trailing, scale.space[1])
     }
 
+    /// Selects the folder, then offers a session in it, as a local folder's New session does:
+    /// cancelling leaves the folder selected, its files still reachable.
+    private func newFolderSession(_ selection: NativePeerWorktreeSelection) {
+        client.selectWorktree(selection)
+        client.beginNewSession(in: selection)
+    }
+
     /// The folder has no row of its own, so its actions live in the header's menu, as locally.
     @ViewBuilder
     private func folderMenu(_ folder: NativePeerWorktreeGroup, peer: NativePeerGroup) -> some View {
         let selection = NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id)
-        Button("New Session…") { client.beginNewSession(in: selection) }
+        Button("New Session…") { newFolderSession(selection) }
             .disabled(client.newSessionTarget(in: selection) == nil)
         if let consoles = client.consoles, consoles.canOpen(serverId: peer.serverId), let worktreeId = folder.peerWorktreeId {
             Button("New Terminal") { consoles.openTerminal(serverId: peer.serverId, worktreeId: worktreeId) }
