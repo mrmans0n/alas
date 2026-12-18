@@ -10517,8 +10517,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/tree-sitter/swift-tree-sitter";
 			requirement = {
-				kind = exactVersion;
-				version = 0.25.0;
+				kind = revision;
+				revision = 08ef81eb8620617b55b08868126707ad72bf754f;
 			};
 		};
 		E1C99CADFFC5936D126030B0 /* XCRemoteSwiftPackageReference "mlx-swift-lm" */ = {
