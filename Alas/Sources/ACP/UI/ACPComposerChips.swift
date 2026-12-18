@@ -24,7 +24,39 @@ struct ACPComposerChips {
         }
     }
 
+    @ViewBuilder
     func selectFastModeToggle(_ parameter: ACPParameterChip) -> some View {
+        if ACPComposerControlPresentation.isSpeedMenu(parameter.spec) {
+            speedMenu(parameter.spec)
+        } else {
+            selectFastModeButton(parameter)
+        }
+    }
+
+    private func speedMenu(_ spec: ChipSpec) -> some View {
+        Menu {
+            ForEach(spec.options, id: \.id) { option in
+                Button {
+                    onSelect(spec, option.id)
+                } label: {
+                    if option.id == spec.currentId {
+                        Label(option.name, systemImage: "checkmark")
+                    } else {
+                        Text(option.name)
+                    }
+                }
+            }
+        } label: {
+            fastModeIcon(isEnabled: isFastModeEnabled(spec))
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Speed")
+        .help(ACPComposerControlPresentation.speedMenuHelp(spec))
+    }
+
+    private func selectFastModeButton(_ parameter: ACPParameterChip) -> some View {
         Button {
             guard let targetId = fastModeToggleTarget(for: parameter.spec) else { return }
             onSelect(parameter.spec, targetId)
