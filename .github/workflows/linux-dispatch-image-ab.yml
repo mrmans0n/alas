@@ -1,0 +1,93 @@
+name: Linux dispatch image A-B
+
+# Investigation only. Never changes the regular Build or its checks.
+on:
+  push:
+    branches: [investigate/linux-dispatch-image-ab]
+    paths: [.github/workflows/linux-dispatch-image-ab.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.arch }} / ${{ matrix.image.name }}
+    runs-on: ${{ matrix.runner }}
+    container: swift@${{ matrix.image.digest }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - name: previous
+            digest: sha256:10df901a5bd38aaffcf9e321bf7370b7cba12dc1d7c4e878bc79f3b074b79ca7
+          - name: current
+            digest: sha256:59c13ac6d7906b5e6ce9a8c2173c561ff8e21b9a0da3273a4953d880b3c89b1e
+        arch: [x86_64, aarch64]
+        include:
+          - arch: x86_64
+            runner: ubuntu-26.04
+          - arch: aarch64
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          # Same trusted main source in every cell, not a dependency PR head.
+          ref: 654601dc0103ad9c012a3c4c4d5b1dd79a19e90f
+          persist-credentials: false
+
+      - name: Install system libraries and test tools
+        run: |
+          apt-get -o Acquire::Retries=3 update -qq
+          apt-get -o Acquire::Retries=3 install -y -qq libsqlite3-dev procps python3 zsh
+
+      - name: Record environment and configure git
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dispatch-ab"
+          git config --global --add safe.directory '*'
+          {
+            git rev-parse HEAD
+            swift --version
+            uname -a
+            cat /etc/os-release
+            ldd --version
+            sha256sum /usr/lib/swift/linux/libdispatch.so /usr/lib/swift/linux/libFoundation.so
+          } > "$RUNNER_TEMP/dispatch-ab/environment.txt"
+          git config --global user.email "ci@alas.invalid"
+          git config --global user.name "Alas CI"
+          git config --global init.defaultBranch main
+          git config --global --add safe.directory '*'
+          git config --global maintenance.auto false
+          git config --global gc.auto 0
+
+      # No restored build cache: compare images without stale products.
+      - name: Resolve and build the exact main tests
+        shell: bash
+        run: |
+          swift package resolve --package-path Packages/AlasCore --disable-automatic-resolution --skip-update
+          swift build --build-tests --package-path Packages/AlasCore --disable-automatic-resolution --skip-update -j 2
+
+      - name: Repeat the Linux Core invocation
+        shell: bash
+        run: |
+          failed=0
+          for iteration in 1 2 3; do
+            log="$RUNNER_TEMP/dispatch-ab/core-$iteration.log"
+            code=0
+            scripts/run-with-stall-watchdog.sh 600 --buffer-output --log-file "$log" \
+              swift test --skip-build --package-path Packages/AlasCore \
+              --disable-automatic-resolution --skip-update -j 2 \
+              --experimental-maximum-parallelization-width 32 || code=$?
+            printf '%s\t%s\n' "$iteration" "$code" >> "$RUNNER_TEMP/dispatch-ab/exit-codes.tsv"
+            if [ "$code" -ne 0 ]; then failed=1; fi
+          done
+          exit "$failed"
+
+      - name: Preserve every repetition, including failures
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dispatch-ab-${{ matrix.arch }}-${{ matrix.image.name }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dispatch-ab/
+          if-no-files-found: error
