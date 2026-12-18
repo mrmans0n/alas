@@ -5753,7 +5753,8 @@ extension ACPSessionRunner {
                                     error: error,
                                     turnAgentText: text,
                                     claudeRateLimit: self.session.latestClaudeRateLimit,
-                                    now: now
+                                    now: now,
+                                    resettableUnlessClaude: self.session.agentId != ACPManagedAdapterDescriptor.claude.agentID
                                 )
                             }.first
                         }()
