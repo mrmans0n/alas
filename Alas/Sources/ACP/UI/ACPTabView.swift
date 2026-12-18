@@ -1975,8 +1975,9 @@ private struct ACPSessionView: View {
                     .tint(theme.color("accent"))
                     .disabled(session.connectionRestartInProgress)
             }
-            // A remote worktree's settings file is on its host, not here.
-            if case .failed = session.agentState,
+            // An SSH agent's settings file is on its host: a file at the
+            // same path here would be another machine's.
+            if case .failed = session.agentState, acpForkTargetExecutionTarget == .local,
                let file = session.settingsFailure?.files.first(where: { FileManager.default.fileExists(atPath: $0) }) {
                 Button("Reveal File") {
                     NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
