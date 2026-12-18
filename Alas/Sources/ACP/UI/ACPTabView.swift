@@ -1375,8 +1375,16 @@ private struct ACPSessionView: View {
             // Claude refuses a typed `/clear`, `/reset` or `/new` since 0.117.1:
             // start over in a new session with the same agent, model and mode.
             if !isMirror,
-               ACPAlasSlashCommand.contextClearCommand(
-                   text, agentId: session.agentId, offered: session.promptSuggestions) != nil {
+               let command = ACPAlasSlashCommand.contextClearCommand(
+                   text, agentId: session.agentId, offered: session.promptSuggestions) {
+                if !attachments.isEmpty {
+                    session.lastError = "\(command) doesn't take attachments. Remove them to start a new session."
+                    return false
+                }
+                if case .schedule = intent {
+                    session.lastError = "\(command) can't be scheduled. Send it now to start a new session."
+                    return false
+                }
                 Task { @MainActor in onPromptFinished(true) }
                 let model = session.currentModel
                 let mode = session.currentMode
