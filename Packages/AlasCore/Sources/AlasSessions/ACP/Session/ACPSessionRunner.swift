@@ -211,6 +211,8 @@ public final class ACPSessionRunner {
     /// Bumped per plan file read; only the latest read may record its result.
     private var planFileReadGeneration = 0
     private var authStatusTask: Task<Void, Never>?
+    /// The `quota/status_update` listener and the first `quota/status` query.
+    private var quotaStatusTasks: [Task<Void, Never>] = []
     package var seq: Int64 = 0
     private var scheduledQueueWakeTask: Task<Void, Never>?
     private let queueDispatchHandoffTracker = QueueDispatchHandoffTracker()
@@ -781,6 +783,7 @@ public final class ACPSessionRunner {
 
         startCancelRequestListening()
         startAuthStatusListening()
+        startQuotaStatusListening()
         startMCPMessageListening()
 
         // Agent-spawned terminals must see the exact env the agent
@@ -1186,6 +1189,34 @@ public final class ACPSessionRunner {
             else { return }
             self.applyAuthStatus(status)
         }
+    }
+
+    /// Keeps `session.accountQuota` on the agent's latest snapshot. Codex
+    /// pushes only after a client has asked once, so this also asks; a push
+    /// that lands first is newer than the answer.
+    private func startQuotaStatusListening() {
+        guard quotaStatusTasks.isEmpty else { return }
+        guard connection.negotiatedQuotaStatus else {
+            session.accountQuota = nil
+            return
+        }
+        var receivedUpdate = false
+        quotaStatusTasks = [
+            Task { @MainActor [weak self] in
+                guard let updates = self?.connection.client.quotaStatusUpdates else { return }
+                for await status in updates {
+                    guard let self, self.isConnectionCurrent() else { continue }
+                    receivedUpdate = true
+                    self.session.accountQuota = status
+                }
+            },
+            Task { @MainActor [weak self] in
+                guard let status = try? await self?.connection.queryQuotaStatus(),
+                      !Task.isCancelled, let self, self.isConnectionCurrent(), !receivedUpdate
+                else { return }
+                self.session.accountQuota = status
+            },
+        ]
     }
 
     /// Tears down a listener started by `startAuthStatusListening()` on an
@@ -2317,6 +2348,8 @@ public final class ACPSessionRunner {
         mcpMessagesTask?.cancel()
         authStatusTask?.cancel()
         authStatusQueryTask?.cancel()
+        quotaStatusTasks.forEach { $0.cancel() }
+        quotaStatusTasks = []
         // A detach/takeover can land while a permission prompt is parked.
         // userCancel() already resolves it; stop() must too, or the policy's
         // continuation is stranded when we tear the connection down.

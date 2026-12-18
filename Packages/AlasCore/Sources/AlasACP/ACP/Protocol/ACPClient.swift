@@ -130,6 +130,10 @@ public protocol ACPClient: AnyObject {
     /// index. Agents without a list subscription never yield anything.
     var sessionListChanges: AsyncStream<ACPSessionListChanges> { get }
 
+    /// `quota/status_update` notifications: each replaces the account quota
+    /// snapshot whole. Agents without the `quota` capability never yield.
+    var quotaStatusUpdates: AsyncStream<ACPQuotaStatus> { get }
+
     /// Filesystem requests (`fs/read_text_file`, `fs/write_text_file`).
     var fileRequests: AsyncStream<ACPFileRequest> { get }
 
@@ -209,6 +213,10 @@ extension ACPClient {
     }
 
     public var authStatusUpdates: AsyncStream<ACPAuthStatusEvent> {
+        AsyncStream { $0.finish() }
+    }
+
+    public var quotaStatusUpdates: AsyncStream<ACPQuotaStatus> {
         AsyncStream { $0.finish() }
     }
 

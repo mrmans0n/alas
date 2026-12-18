@@ -210,6 +210,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// transcript — the UI labels it accordingly rather than claiming the
     /// whole session's usage.
     @Tracked public private(set) var sessionQuotaTotal: ACPPromptQuota?
+    /// The account's quota pools, from `quota/status` and its updates.
+    /// Runtime only; kept across a reconnect until the agent reports again.
+    @Tracked public var accountQuota: ACPQuotaStatus?
     @Tracked public var currentMode: String?
     @Tracked public var goalDraft: String = ""
     /// Summaries read the objective, status, and budget, so only those changes reach the

@@ -686,6 +686,7 @@ struct ACPComposer: View {
                                      modelName: session.currentModelDisplayName,
                                      lastTurnQuota: session.lastTurnQuota,
                                      sessionQuotaTotal: session.sessionQuotaTotal,
+                                     accountQuota: session.accountQuota,
                                      loadBreakdown: session.supportsContextBreakdown
                                          ? { [manager] in await manager.runners[sessionId]?.contextBreakdown() }
                                          : nil)

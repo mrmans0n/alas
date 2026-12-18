@@ -563,6 +563,9 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
         /// `auth.status`: the standard `auth/status` query and
         /// `auth/status_update` notification.
         public let supportsAuthStatusQuery: Bool
+        /// `quota`: the unstable `quota/status` query and
+        /// `quota/status_update` notification.
+        public let supportsQuotaStatus: Bool
 
         public init(
             promptCapabilities: ACPPromptCapabilities? = nil,
@@ -572,7 +575,8 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             providerCapabilities: EmptyObject? = nil,
             meta: Meta = .init(),
             advertisesAuthStatus: Bool = false,
-            supportsAuthStatusQuery: Bool = false
+            supportsAuthStatusQuery: Bool = false,
+            supportsQuotaStatus: Bool = false
         ) {
             self.promptCapabilities = promptCapabilities
             self.loadSession = loadSession
@@ -582,10 +586,11 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             self.meta = meta
             self.advertisesAuthStatus = advertisesAuthStatus
             self.supportsAuthStatusQuery = supportsAuthStatusQuery
+            self.supportsQuotaStatus = supportsQuotaStatus
         }
 
         public enum CodingKeys: String, CodingKey, Sendable {
-            case promptCapabilities, loadSession, sessionCapabilities, mcpCapabilities, auth
+            case promptCapabilities, loadSession, sessionCapabilities, mcpCapabilities, auth, quota
             case providerCapabilities = "providers"
             case meta = "_meta"
         }
@@ -620,6 +625,7 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             } else {
                 supportsAuthStatusQuery = false
             }
+            supportsQuotaStatus = (try? c.decodeIfPresent(EmptyObject.self, forKey: .quota)) != nil
         }
 
         // `meta`/`advertisesAuthStatus` are inbound-only (derived from what

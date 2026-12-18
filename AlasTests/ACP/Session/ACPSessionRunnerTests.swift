@@ -6204,6 +6204,53 @@ struct ACPSessionRunnerTests {
         }
     }
 
+    @Test("the account quota is asked for after initialize, and a push newer than the answer wins",
+          arguments: [false, true])
+    func accountQuotaStatus(pushBeforeAnswer: Bool) async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("rn-quota-\(UUID()).sqlite")
+        let store = try ACPSessionStore(path: url.path)
+        try store.upsertSession(.init(id: "s", agentId: "codex", title: "t",
+            currentModel: nil, currentMode: nil, autoRun: false,
+            createdAt: 0, updatedAt: 0, lastOpenedAt: 0, archived: false))
+        let mock = ACPMockClient()
+        mock.script(method: "initialize") { _ in
+            Data(#"{"protocolVersion":1,"agentCapabilities":{"quota":{}}}"#.utf8)
+        }
+        let asked = AsyncGate()
+        let answer = AsyncGate()
+        let answered = MCPRequestLog()
+        mock.scriptAsync(method: "quota/status") { _ in
+            await asked.open()
+            await answer.wait()
+            answered.append(Data())
+            return Data(#"{"pools":[{"poolId":"codex","meters":[{"meterId":"weekly","usedPercent":40}]}]}"#.utf8)
+        }
+        let connection = ACPConnection(client: mock)
+        _ = try await connection.initialize()
+        let session = ACPSession(id: "s", agentId: "codex", worktreeId: "wt", title: "t")
+        let runner = ACPSessionRunner(session: session, connection: connection, store: store,
+                                      sessionId: "s", worktreePath: FileManager.default.temporaryDirectory.path)
+        runner.start()
+        defer { runner.stop() }
+        await asked.wait()
+
+        let pushed = ACPQuotaStatus(pools: [.init(poolId: "codex", meters: [.init(meterId: "weekly", usedPercent: 55)])])
+        if pushBeforeAnswer {
+            mock.emitQuotaStatus(pushed)
+            try await waitUntil { session.accountQuota == pushed }
+        }
+        await answer.open()
+        try await waitUntil { answered.count == 1 }
+        if pushBeforeAnswer {
+            for _ in 0..<20 { await Task.yield() }
+            #expect(session.accountQuota == pushed, "the older answer must not replace the push")
+        } else {
+            try await waitUntil { session.accountQuota?.pools.first?.meters.first?.usedPercent == 40 }
+            mock.emitQuotaStatus(pushed)
+            try await waitUntil { session.accountQuota == pushed }
+        }
+    }
+
     @Test("tearing the auth listener down does not wait for auth/status, and a later answer is not applied",
           .timeLimit(.minutes(1)))
     func lateAuthStatusAnswerAfterTeardown() async throws {

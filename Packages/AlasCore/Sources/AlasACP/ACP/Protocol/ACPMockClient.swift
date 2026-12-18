@@ -29,6 +29,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
     private let terminalsCont: AsyncStream<ACPTerminalRequest>.Continuation
     private let mcpMessagesCont: AsyncStream<ACPMCPMessageRequest>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatus>.Continuation
     private let sessionListChangesCont: AsyncStream<ACPSessionListChanges>.Continuation
     private let updateCountLock = NSLock()
     private var _yieldedUpdateCount = 0
@@ -52,6 +53,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
     public let terminalRequests: AsyncStream<ACPTerminalRequest>
     public let mcpMessageRequests: AsyncStream<ACPMCPMessageRequest>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatus>
     public let sessionListChanges: AsyncStream<ACPSessionListChanges>
 
     public var terminalResponses: [JSONRPCID: Result<Data, JSONRPCError>] = [:]
@@ -93,6 +95,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
         var a: AsyncStream<ACPAuthStatusEvent>.Continuation!
         self.authStatusUpdates = AsyncStream { a = $0 }
         self.authStatusCont = a
+        (self.quotaStatusUpdates, self.quotaStatusCont) = AsyncStream.makeStream()
         var slc: AsyncStream<ACPSessionListChanges>.Continuation!
         self.sessionListChanges = AsyncStream { slc = $0 }
         self.sessionListChangesCont = slc
@@ -195,6 +198,8 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
         ))
     }
 
+    public func emitQuotaStatus(_ status: ACPQuotaStatus) { quotaStatusCont.yield(status) }
+
     public func emitSessionListChanges(_ changes: ACPSessionListChanges) {
         sessionListChangesCont.yield(changes)
     }
@@ -263,6 +268,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
         terminalsCont.finish()
         mcpMessagesCont.finish()
         authStatusCont.finish()
+        quotaStatusCont.finish()
         sessionListChangesCont.finish()
     }
 }

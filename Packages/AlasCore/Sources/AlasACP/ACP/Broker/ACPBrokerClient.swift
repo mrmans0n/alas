@@ -169,6 +169,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     private let terminalsCont: AsyncStream<ACPTerminalRequest>.Continuation
     private let mcpMessagesCont: AsyncStream<ACPMCPMessageRequest>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatus>.Continuation
 
     public let incomingUpdates: AsyncStream<ACPSessionUpdateParams>
     public let permissionRequests: AsyncStream<(id: JSONRPCID, params: ACPPermissionRequestParams)>
@@ -181,6 +182,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     public let terminalRequests: AsyncStream<ACPTerminalRequest>
     public let mcpMessageRequests: AsyncStream<ACPMCPMessageRequest>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatus>
 
     private let stateLock = NSLock()
     private var generation: ACPBrokerGeneration?
@@ -395,6 +397,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         var a: AsyncStream<ACPAuthStatusEvent>.Continuation!
         authStatusUpdates = AsyncStream { a = $0 }
         authStatusCont = a
+        (quotaStatusUpdates, quotaStatusCont) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         if wireContext == .rawV2 { finishStreams() }
     }
 
@@ -902,6 +905,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         terminalsCont.finish()
         mcpMessagesCont.finish()
         authStatusCont.finish()
+        quotaStatusCont.finish()
     }
 
     @discardableResult
@@ -1248,6 +1252,11 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
                     self?.ackDurableEvent(cursor: cursor)
                 }
             ))
+        case ACPQuotaStatus.updateMethod:
+            // Each snapshot replaces the last, so a replayed one is harmless.
+            if let decoded = try? JSONDecoder().decode(ACPQuotaStatus.self, from: params.data) {
+                quotaStatusCont.yield(decoded)
+            }
         case "adapter/exit":
             cancelBackgroundPolling()
             finishStreams()
