@@ -4297,6 +4297,9 @@ struct ACPSessionRunnerTests {
             ] as [String: AnyCodable])
         )
 
+        // A default-to-No request waits for the user even under auto-run.
+        try await waitUntil { session.transcript.pendingPermission != nil }
+        await runner.policy.userDecided(scopeKey: "tool:Run command", optionId: "allow", decision: .allow, persistScope: nil)
         try await waitUntil {
             mock.permissionResponses[.number(11)] != nil
         }

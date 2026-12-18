@@ -87,7 +87,25 @@ struct ACPUsageLimitTests {
         ]))
     }
 
+    /// A `-32003` as codex-acp 2.16.1-alas.1 sends it.
+    static func quotaExceeded(_ message: String, data: String?) -> JSONRPCError {
+        let json = #"{"code":-32003,"message":"\#(message)""# + (data.map { #","data":\#($0)}"# } ?? "}")
+        return try! JSONDecoder().decode(JSONRPCError.self, from: Data(json.utf8))
+    }
+
     static let detectCases: [DetectCase] = [
+        .init(name: "quota exceeded with its meter's reset and a failure record",
+              error: quotaExceeded("You've hit your usage limit.", data: #"""
+                  {"poolId":"codex","meterId":"weekly","resetsAt":"2026-10-04T14:35:00.000Z",
+                   "_meta":{"sessionFailure":{"version":1,"id":"t:quota","revision":1,"severity":"error",
+                   "kind":"quota_exhausted","title":"You've hit your usage limit."}}}
+                  """#),
+              turnAgentText: nil, rateLimit: nil,
+              expected: (date(2026, 10, 4, 16, 35), .structured, true)),
+        .init(name: "spend limit exceeded without a reset",
+              error: quotaExceeded("Organization spend limit reached.", data: nil),
+              turnAgentText: nil, rateLimit: nil,
+              expected: (nil, .unknown, true)),
         .init(name: "codex flag with reset in text",
               error: codexError("You've hit your usage limit. Visit https://chatgpt.com/codex/settings/usage to purchase more credits or try again at Oct 4th, 2026 4:35 PM."),
               turnAgentText: nil, rateLimit: nil,

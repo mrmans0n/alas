@@ -174,8 +174,14 @@ public enum ACPUsageLimitDetector: Sendable {
     /// The prefixes a limit window reset lifts. The rest are account, seat or
     /// credit blocks that need someone to act.
     public static let resettableClaudePrefixes: [String] = ["You've hit your", "You've reached your"]
-    /// codex-acp puts `codexErrorInfo` in the JSON-RPC error `data`.
-    public static let codexUsageLimitInfo: Set<String> = ["usageLimitExceeded", "usage_limit_exceeded"]
+    /// codex-acp before 2.14 puts `codexErrorInfo` in the JSON-RPC error `data`.
+    public static let codexUsageLimitInfo: Set<String> = [
+        "usageLimitExceeded", "usage_limit_exceeded",
+        "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded",
+    ]
+    /// ACP's quota-exceeded error. `data` is `{poolId, meterId?, resetsAt?}`,
+    /// plus `_meta.sessionFailure` for a client that negotiated it.
+    public static let quotaExceededCode = -32003
     /// The longest provider window is a week; a parsed reset further out is
     /// a misread, so it is treated as unknown and probed.
     public static let maxParsedResetAhead: TimeInterval = 8 * 24 * 3600
@@ -185,12 +191,37 @@ public enum ACPUsageLimitDetector: Sendable {
         turnAgentText: String?,
         claudeRateLimit: ACPClaudeRateLimit?,
         now: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .current,
+        resettableUnlessClaude: Bool = true
     ) -> ACPUsageLimit? {
         guard let rpc = jsonRPCError(error) else { return nil }
         let data = AnyCodable.object(rpc.data)
         let message = strippedMessage(rpc.message)
         let agentText = turnAgentText?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if rpc.code == quotaExceededCode {
+            let meta = (data?["_meta"]).map(AnyCodable.init)
+            var detected: ACPUsageLimit
+            if case .record(let record) = ACPSessionFailureSignal.from(metadata: meta),
+               let fromRecord = detect(
+                   failure: record, turnAgentText: turnAgentText, claudeRateLimit: claudeRateLimit,
+                   now: now, calendar: calendar, resettableUnlessClaude: resettableUnlessClaude) {
+                detected = fromRecord
+            } else {
+                let resettable = claudeUsageLimitPrefixes.contains { message.hasPrefix($0) }
+                    ? resettableClaudePrefixes.contains { message.hasPrefix($0) }
+                    : resettableUnlessClaude
+                detected = limit(
+                    resettable: resettable, resetCandidates: [message, agentText].compactMap { $0 },
+                    claudeRateLimit: claudeRateLimit, now: now, calendar: calendar)
+            }
+            if let raw = data?["resetsAt"] as? String,
+               let resetsAt = ACPSessionIndexDates.parse(raw), resetsAt > now {
+                detected.resetsAt = resetsAt
+                detected.resetSource = .structured
+            }
+            return detected
+        }
 
         let candidates: [String]
         let resettable: Bool
