@@ -1258,6 +1258,15 @@ final class NativePeerSessions {
         }
     }
 
+    /// Whether `tab` is a host file of the selected worktree with edits not saved to the host, for its tab's dot.
+    func hasUnsavedEdits(_ tab: NativePeerCenterTab) -> Bool {
+        guard case .document(.file(let path)) = tab, let target = hostFileTarget else { return false }
+        return hostFileBuffers.contains { file, buffer in
+            buffer.dirty && file.path == path && file.serverId == target.serverId
+                && file.worktree.snapshot.worktree.id == target.worktree.snapshot.worktree.id
+        }
+    }
+
     /// Dirty host buffers of `worktreeID` on `serverId`, by path, sorted.
     func unsavedHostFilePaths(serverId: String, worktreeID: String) -> [String] {
         hostFileBuffers.filter { file, buffer in

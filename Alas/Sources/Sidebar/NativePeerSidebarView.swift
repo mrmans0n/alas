@@ -70,6 +70,9 @@ struct NativePeerSidebarView: View {
     /// Offers "Delete Worktree, Keep Branch…" under the local rule
     /// (`config.worktrees.deleteBranchOnRemove` on this Mac).
     var showKeepBranchOption: Bool = false
+    /// Closes a folder's session or console row, through the tab bar's confirming close.
+    var onCloseSession: (String) -> Void = { _ in }
+    var onCloseConsole: (_ consoleId: String, _ peerName: String) -> Void = { _, _ in }
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
 
@@ -110,20 +113,35 @@ struct NativePeerSidebarView: View {
         let key = "\(peer.id)\u{1F}\(repo.id)"
         // A filter shows its matches even inside a collapsed repo.
         let collapsed = !filtering && model.collapsedRepoIDs.contains(key)
+        // A folder has no branches to tell apart, so it lists its sessions and consoles, as a local folder does.
+        let folder = repo.folder
         NativePeerRepoHeaderRow(
             repo: repo,
             icon: repo.name == NativePeerRepoGroup.unassignedName ? nil : icon(repo.name),
             collapsed: collapsed,
             peerName: peer.name,
+            count: folder?.tabRows.count ?? repo.worktrees.count,
+            newHelp: folder == nil ? "New worktree in \(repo.name) on \(peer.name)" : "New session in \(repo.name) on \(peer.name)",
             onNewSession: peer.state.carriesSessions && repo.projectId != nil
-                // As the local project "+": a new worktree, here with its session.
-                ? { client.beginNewSession(peer: peer, repo: repo, preferredMode: .new) }
+                ? {
+                    if let folder {
+                        client.beginNewSession(in: NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id))
+                    } else {
+                        // As the local project "+": a new worktree, here with its session.
+                        client.beginNewSession(peer: peer, repo: repo, preferredMode: .new)
+                    }
+                }
                 : nil,
             onToggle: { model.toggleRepo(key, worktrees: repo.worktrees) }
         )
         .equatable()
-        .contextMenu { repoMenu(repo, peer: peer) }
-        if !collapsed {
+        .contextMenu {
+            if let folder { folderMenu(folder, peer: peer) }
+            repoMenu(repo, peer: peer)
+        }
+        if !collapsed, let folder {
+            folderRows(folder, peer: peer)
+        } else if !collapsed {
             ForEach(Array(repo.worktrees.enumerated()), id: \.element.id) { index, worktree in
                 let selection = NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: worktree.id)
                 let isSelected = client.selectedWorktree == selection
@@ -159,6 +177,60 @@ struct NativePeerSidebarView: View {
                 }
             }
         }
+    }
+
+    /// A folder's sessions and consoles in the host's tab order, each opening its tab; a New session row when it has none.
+    @ViewBuilder
+    private func folderRows(_ folder: NativePeerWorktreeGroup, peer: NativePeerGroup) -> some View {
+        let selection = NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id)
+        let isSelected = client.selectedWorktree == selection
+        let rows = folder.tabRows
+        Group {
+            if rows.isEmpty {
+                FolderNewSessionRowView(isSelected: isSelected) { client.beginNewSession(in: selection) }
+                    .id(folder.id)
+            } else {
+                let canCloseSessions = client.canCloseSessionTabs(on: peer.serverId)
+                let canCloseConsoles = client.consoles?.canTerminate(serverId: peer.serverId) == true
+                ForEach(rows) { row in
+                    NativePeerFolderTabRow(
+                        row: row,
+                        isSelected: isSelected && client.selectedTab == row.id,
+                        onSelect: { client.selectTab(row.id, in: selection) },
+                        onClose: {
+                            switch row {
+                            case .session(let session) where canCloseSessions: { onCloseSession(session.id) }
+                            case .console(let console) where canCloseConsoles: { onCloseConsole(console.consoleId, peer.name) }
+                            default: nil
+                            }
+                        }()
+                    )
+                    .padding(.top, 1) // design-literal: 1pt gap between sibling rows, as in the local list
+                    // The first row is the folder's scroll target for the filter's highlight; ids stay unique.
+                    .id(row.id == rows.first?.id ? folder.id : "\(folder.id)#\(row.id)")
+                }
+            }
+        }
+        .padding(.leading, RepoGroupView.worktreeIndent)
+        .padding(.trailing, scale.space[1])
+    }
+
+    /// The folder has no row of its own, so its actions live in the header's menu, as locally.
+    @ViewBuilder
+    private func folderMenu(_ folder: NativePeerWorktreeGroup, peer: NativePeerGroup) -> some View {
+        let selection = NativePeerWorktreeSelection(serverId: peer.serverId, worktreeId: folder.id)
+        Button("New Session…") { client.beginNewSession(in: selection) }
+            .disabled(client.newSessionTarget(in: selection) == nil)
+        if let consoles = client.consoles, consoles.canOpen(serverId: peer.serverId), let worktreeId = folder.peerWorktreeId {
+            Button("New Terminal") { consoles.openTerminal(serverId: peer.serverId, worktreeId: worktreeId) }
+        }
+        if let summary = folder.worktree {
+            Button("Copy Path") { Clipboard.copyPath(summary.path) }
+        }
+        if let error = folder.operationError {
+            Button("Copy Error") { Clipboard.copy(error) }
+        }
+        Divider()
     }
 
     /// The project's gg mode, as Settings sets a local one's.
@@ -413,12 +485,16 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
             // The collapsed rollup dot reads it.
             && lhs.repo.runningCount == rhs.repo.runningCount
             && lhs.icon == rhs.icon && lhs.collapsed == rhs.collapsed && lhs.peerName == rhs.peerName
+            && lhs.count == rhs.count && lhs.newHelp == rhs.newHelp
     }
 
     let repo: NativePeerRepoGroup
     let icon: ProjectIcon?
     let collapsed: Bool
     let peerName: String
+    /// Its worktrees, or a folder's sessions and consoles.
+    let count: Int
+    let newHelp: String
     /// Nil hides the "+": the "Other sessions" bucket and offline peers.
     let onNewSession: (() -> Void)?
     let onToggle: () -> Void
@@ -458,13 +534,13 @@ private struct NativePeerRepoHeaderRow: View, Equatable {
                 }
                 if let onNewSession {
                     SidebarHeaderCountPlusButton(
-                        count: repo.worktrees.count,
+                        count: count,
                         rowHovering: hovering,
-                        help: "New worktree in \(repo.name) on \(peerName)",
+                        help: newHelp,
                         action: onNewSession
                     )
                 } else {
-                    Text("\(repo.worktrees.count)")
+                    Text("\(count)")
                         .font(scale.captionFont)
                         .foregroundColor(theme.color("fg-faint"))
                         .monospacedDigit()
@@ -967,6 +1043,78 @@ private struct NativePeerWorktreeRow: View, Equatable {
         formatter.unitsStyle = .abbreviated
         return formatter
     }()
+}
+
+/// A peer folder's session or console, drawn as `FolderSessionRowView` draws a local folder's.
+private struct NativePeerFolderTabRow: View {
+    let row: NativePeerTabRow
+    let isSelected: Bool
+    let onSelect: () -> Void
+    /// Nil hides Close: a host that doesn't close this kind of tab for a paired Mac.
+    let onClose: (() -> Void)?
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+    @State private var hovering = false
+
+    private var title: String {
+        switch row {
+        case .session(let session): session.title
+        case .console(let console): console.title
+        }
+    }
+
+    private var agentName: String? {
+        guard case .session(let session) = row else { return nil }
+        return AgentKind(rawValue: session.agentId)?.displayName ?? session.agentId
+    }
+
+    var body: some View {
+        HStack(spacing: scale.space[2]) {
+            switch row {
+            case .session(let session):
+                NativePeerAgentBadge(session: session, onActivate: onSelect)
+            case .console:
+                Icon(name: "terminal", size: 11, color: theme.color("fg-dim"))
+                    .frame(width: HarnessSessionBadge.diameter, height: HarnessSessionBadge.diameter)
+            }
+            Text(title)
+                .font(isSelected ? scale.emphasisFont : scale.bodyFont)
+                .foregroundColor(theme.color("fg"))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let agentName {
+                Text(agentName)
+                    .font(scale.metaFont)
+                    .foregroundColor(theme.color("fg-faint"))
+                    .lineLimit(1)
+            }
+        }
+        .padding(.horizontal, scale.space[2])
+        .padding(.vertical, scale.space[1])
+        .frame(maxWidth: .infinity, minHeight: HarnessSessionBadge.diameter + 2 * scale.space[1], alignment: .leading)
+        .background {
+            if isSelected {
+                RoundedRectangle(cornerRadius: scale.radius.medium)
+                    .fill(theme.color("accent-soft"))
+            } else if hovering {
+                RoundedRectangle(cornerRadius: scale.radius.medium)
+                    .fill(theme.sidebarHoverFill)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel([title, agentName ?? (row.isConsole ? "terminal" : nil)].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(.isButton)
+        .sidebarHover { hovering = $0 }
+        .onTapGesture(perform: onSelect)
+        .contextMenu {
+            if let onClose {
+                Button(row.isConsole ? "Close Terminal" : "Close Session", action: onClose)
+            }
+        }
+    }
 }
 
 /// An archived peer worktree, dimmed under an archive icon as an archived
