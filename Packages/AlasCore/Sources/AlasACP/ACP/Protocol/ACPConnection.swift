@@ -657,13 +657,32 @@ public final class ACPConnection: @unchecked Sendable {
 
     /// Cuts the session back to `cursorId`, a cursor it announced with the
     /// `rewind` capability. A refusal leaves the conversation as it was.
+    ///
+    /// Asks with the standard `session/rewind`, which also stops the session's
+    /// running and background work. Adapter forks before Claude 0.118.1 and
+    /// codex-acp 2.16 know only `_session/rewind`, which refuses under work.
     public func rewindSession(sessionId: String, cursorId: String) async throws -> ACPSessionRewindOutcome {
-        let response = try await client.send(ACPRequest(
-            method: "_session/rewind",
-            params: ACPSessionRewindParams(sessionId: sessionId, cursorId: cursorId)))
+        let params = ACPSessionRewindParams(sessionId: sessionId, cursorId: cursorId)
+        if !standardRewindUnavailable {
+            do {
+                let response = try await client.send(ACPRequest(method: "session/rewind", params: params))
+                response.acknowledgeDurableConsumption()
+                return .rewound
+            } catch ACPClientError.jsonrpc(let rpc) where rpc.code == -32601 {
+                standardRewindUnavailable = true
+            } catch ACPClientError.jsonrpc(let rpc) where rpc.code == -32602 {
+                // The agent cannot resume at this cursor (before a compaction,
+                // or a history its provider cannot cut), but can fork from it.
+                return .refused(.beforeCompaction)
+            }
+        }
+        let response = try await client.send(ACPRequest(method: "_session/rewind", params: params))
         defer { response.acknowledgeDurableConsumption() }
         return try JSONDecoder().decode(ACPSessionRewindOutcome.self, from: response.body)
     }
+
+    /// The agent answered `session/rewind` as an unknown method.
+    private var standardRewindUnavailable = false
 
     public func closeSession(sessionId: String) async throws {
         let response = try await client.send(ACPRequest(

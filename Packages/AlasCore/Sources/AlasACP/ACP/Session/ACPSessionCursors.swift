@@ -40,6 +40,11 @@ public struct ACPSessionCursors: Codable, Equatable, Sendable {
         entries.append(.init(cursor: cursor, userRow: userRow))
     }
 
+    /// Forgets the cursor `id`: the agent no longer serves it.
+    public mutating func remove(cursorId id: String) {
+        entries.removeAll { $0.cursor.cursorId == id }
+    }
+
     public mutating func removeAll() {
         entries.removeAll()
     }

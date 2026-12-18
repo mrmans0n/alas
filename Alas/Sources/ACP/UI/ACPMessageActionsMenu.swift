@@ -147,8 +147,6 @@ enum ACPMessageEdit {
             "The message can't be edited while a background task or subagent runs."
         case .refused(.beforeCompaction):
             "The message is before the last compaction, so the agent can't go back to it. Fork from it instead."
-        case .refused(.clearedContext):
-            "The agent's context was cleared after this message. Fork from it instead."
         case .refused(.providerRefused), .refused(.persistFailed), .refused(.other):
             "The agent could not go back to this message. The conversation is unchanged."
         case .unavailable:

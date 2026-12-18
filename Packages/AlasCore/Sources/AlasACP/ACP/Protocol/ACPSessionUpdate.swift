@@ -67,6 +67,9 @@ public enum ACPSessionUpdate: Codable, Equatable, Sendable {
     case asyncTask(ACPAsyncTaskUpdate)
     /// `cursor_update`: a position of the session that a fork or a rewind can act at.
     case cursorUpdate(ACPSessionCursor)
+    /// A `cursor_update` with `capabilities: null`: the agent no longer
+    /// serves the cursor, as after a `session/rewind`.
+    case cursorCleared(cursorId: String)
     case unknown(String)
 
     public static func userMessageChunk(_ content: ACPContentBlock) -> ACPSessionUpdate {
@@ -167,8 +170,12 @@ public enum ACPSessionUpdate: Codable, Equatable, Sendable {
             self = .asyncTask(try ACPAsyncTaskUpdate(from: decoder))
         case "cursor_update":
             // A cursor this client cannot place is no cursor, not a broken stream.
-            self = (try? LSPJSONValue(from: decoder)).flatMap(ACPSessionCursor.init(wire:))
-                .map(ACPSessionUpdate.cursorUpdate) ?? .unknown(kind)
+            let wire = try? LSPJSONValue(from: decoder)
+            if let cleared = wire.flatMap(ACPSessionCursor.clearedId(wire:)) {
+                self = .cursorCleared(cursorId: cleared)
+            } else {
+                self = wire.flatMap(ACPSessionCursor.init(wire:)).map(ACPSessionUpdate.cursorUpdate) ?? .unknown(kind)
+            }
         // `subagent_update` and `session_message(_chunk)` land here on
         // purpose: one of them can stand for several updates, so transports
         // decode `session/update` through `ACPSessionUpdateFrame`, which
@@ -267,7 +274,7 @@ public enum ACPSessionUpdate: Codable, Equatable, Sendable {
         case .availableCommandsUpdate:
             break
         case .toolCall, .toolCallUpdate, .usageUpdate, .compactionUpdate,
-             .compactionSummaryChunk, .notice, .cursorUpdate, .unknown:
+             .compactionSummaryChunk, .notice, .cursorUpdate, .cursorCleared, .unknown:
             break
         }
     }

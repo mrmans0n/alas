@@ -1491,7 +1491,7 @@ public final class ACPSessionRunner {
              .userMessageChunk, .plan, .availableModelsUpdate,
              .currentModeUpdate, .currentModelUpdate, .sessionInfoUpdate,
              .sessionConfigOptionsUpdate, .availableCommandsUpdate,
-             .usageUpdate, .notice, .subagentSpawned, .subagentStateUpdate, .asyncTask, .cursorUpdate, .unknown,
+             .usageUpdate, .notice, .subagentSpawned, .subagentStateUpdate, .asyncTask, .cursorUpdate, .cursorCleared, .unknown,
              .planUpdate, .planRemoved:
             return []
         }
@@ -6506,7 +6506,7 @@ extension ACPSessionRunner {
              .plan, .availableModelsUpdate,
              .currentModeUpdate, .currentModelUpdate, .sessionInfoUpdate,
              .sessionConfigOptionsUpdate, .availableCommandsUpdate,
-             .usageUpdate, .notice, .subagentSpawned, .subagentStateUpdate, .asyncTask, .cursorUpdate, .unknown,
+             .usageUpdate, .notice, .subagentSpawned, .subagentStateUpdate, .asyncTask, .cursorUpdate, .cursorCleared, .unknown,
              .planUpdate, .planRemoved:
             return false
         }
