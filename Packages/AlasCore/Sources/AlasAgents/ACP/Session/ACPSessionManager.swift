@@ -1830,6 +1830,10 @@ public final class ACPSessionManager: ChangeTracking {
     // MARK: Mirror state (read-only follower when another instance holds the lease)
     /// Sessions another process holds, followed read-only.
     private var followTasks: [ACPSession.ID: Task<Void, Never>] = [:]
+    /// The connections a follow has open. Stopping shuts them down, which
+    /// also fails an RPC the adapter never answers: cancelling the task
+    /// alone would leave it waiting, and the adapter running.
+    private var followConnections: [ACPSession.ID: [ACPConnection]] = [:]
     /// How often a followed session is read again. An unchanged session
     /// costs the agent a few file checks per read.
     public var followerPollInterval: Duration = .seconds(3)
@@ -6336,14 +6340,21 @@ extension ACPSessionManager {
                         let previous = shown
                         shown = follower
                         session.followedView = follower.view
-                        if let previous { Task { await previous.stop() } }
+                        if let previous { Task { await self.retire(previous, sessionId: sessionId) } }
                     }
-                    if shown !== follower { await follower.stop() }
+                    if shown !== follower { await self.retire(follower, sessionId: sessionId) }
                 }
                 try? await Task.sleep(for: self.followerPollInterval)
             }
-            await shown?.stop()
+            if let shown {
+                if let self { await self.retire(shown, sessionId: sessionId) } else { await shown.stop() }
+            }
         }
+    }
+
+    private func retire(_ follower: ACPSessionFollower, sessionId: ACPSession.ID) async {
+        followConnections[sessionId]?.removeAll { $0 === follower.connection }
+        await follower.stop()
     }
 
     private func makeFollower(of session: ACPSession, remoteId: String, cwd: String) async -> ACPSessionFollower? {
@@ -6352,9 +6363,15 @@ extension ACPSessionManager {
         guard let resolved = try? await resolvedLaunchSpec(for: spec, host: host),
               let connection = try? connectionFactory(launchSpecTransformer(resolved, true), host, cwd)
         else { return nil }
+        guard !Task.isCancelled else {
+            await connection.shutdown()
+            return nil
+        }
+        followConnections[session.id, default: []].append(connection)
         guard let initialized = try? await connection.initialize(), connection.negotiatedSessionRead,
               !Task.isCancelled
         else {
+            followConnections[session.id]?.removeAll { $0 === connection }
             await connection.shutdown()
             return nil
         }
@@ -6378,6 +6395,9 @@ extension ACPSessionManager {
     private func stopFollowing(sessionId: ACPSession.ID) {
         followTasks.removeValue(forKey: sessionId)?.cancel()
         sessions[sessionId]?.followedView = nil
+        for connection in followConnections.removeValue(forKey: sessionId) ?? [] {
+            Task { await connection.shutdown() }
+        }
     }
 
     public func endMirroring(sessionId: ACPSession.ID) {

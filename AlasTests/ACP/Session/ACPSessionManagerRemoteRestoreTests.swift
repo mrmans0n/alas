@@ -253,6 +253,39 @@ struct ACPSessionManagerRemoteRestoreTests {
         #expect(session.followedView == nil)
     }
 
+    @Test("stopping a follow shuts its connection down while a read is still unanswered")
+    func stoppingAFollowShutsDownAWedgedRead() async throws {
+        let attach = ACPMockClient()
+        let follower = ACPMockClient()
+        let initialize = Data(#"""
+        {"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[],"_meta":{"sessionRead":{"supported":true}}}
+        """#.utf8)
+        attach.script(method: "initialize") { _ in initialize }
+        attach.script(method: "session/load") { _ in
+            throw JSONRPCError(code: -32600, message: "In use by the Codex app.",
+                               data: AnyCodable(["reason": "thread_active_writer"]))
+        }
+        follower.script(method: "initialize") { _ in initialize }
+        // Like a stdio request, the read is not cancellable: only a shutdown ends it.
+        final class Unanswered: @unchecked Sendable { var continuation: CheckedContinuation<Void, Never>? }
+        let unanswered = Unanswered()
+        follower.scriptAsync(method: "_session/read") { _ in
+            await withCheckedContinuation { unanswered.continuation = $0 }
+            return Data("{}".utf8)
+        }
+        var clients = [attach, follower]
+        let (manager, _, _, session) = try await fixture(origin: .agentImported, connectionFactory: { _, _, _ in
+            ACPConnection(client: clients.isEmpty ? ACPMockClient() : clients.removeFirst())
+        })
+
+        await manager.attach(to: session.id, freshlyCreated: false)
+        try await waitUntil { follower.sent.map(\.method).contains("_session/read") }
+        await manager.detach(sessionId: session.id)
+
+        try await waitUntil { follower.shutdownCount > 0 }
+        unanswered.continuation?.resume()
+    }
+
     @Test("imported sessions prefer strict load so history can replay")
     func importedSessionUsesLoad() async throws {
         let (manager, store, client, session) = try await fixture(origin: .agentImported)

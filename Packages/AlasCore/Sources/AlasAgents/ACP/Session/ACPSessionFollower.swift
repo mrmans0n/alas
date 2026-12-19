@@ -10,7 +10,7 @@ import AlasSessions
 @MainActor
 final class ACPSessionFollower {
     let view: ACPSession
-    private let connection: ACPConnection
+    let connection: ACPConnection
     private let runner: ACPSessionRunner
 
     init(view: ACPSession, connection: ACPConnection, runner: ACPSessionRunner) {

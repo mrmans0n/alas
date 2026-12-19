@@ -1039,7 +1039,8 @@ private struct ACPSessionView: View {
                 Task { await manager.cancelSubagent(for: sessionId, subagentSessionId: subagentSessionId) }
             },
             onOpenSubagentLink: { url, subagentSessionId in
-                openTranscriptLink(url, baseDirectory: session.subagentRun(subagentSessionId)?.cwd)
+                // The rendered subagents are the followed view's while following.
+                openTranscriptLink(url, baseDirectory: shown.subagentRun(subagentSessionId)?.cwd)
             },
             onOpenForkSource: { sourceSessionID in
                 Task {
