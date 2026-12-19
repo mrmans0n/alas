@@ -14,4 +14,22 @@ public enum RemoteDriveWait {
         }
         return true
     }
+
+    /// Runs a verb only the session's driver may send, such as `/ship`: a
+    /// watching device takes over first and runs it once the lease is its own.
+    /// On a timeout it still runs, so the host's refusal tells the user why
+    /// instead of the accepted command vanishing.
+    @MainActor
+    public static func asDriver(
+        isDriving: () -> Bool,
+        takeOver: () -> Void,
+        timeout: Duration = .seconds(5),
+        perform: () async -> Void
+    ) async {
+        if !isDriving() {
+            takeOver()
+            _ = await untilDriving(isDriving, timeout: timeout)
+        }
+        await perform()
+    }
 }

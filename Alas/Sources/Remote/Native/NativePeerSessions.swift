@@ -1564,12 +1564,15 @@ final class NativePeerSessions {
               let id = RemoteFederatedSessionID.parse(sessionId, peers: Set(snapshot.groups.map(\.serverId)))
         else { return }
         guard transcript?.canDrive != true else { return shepherdSelected(.ship) }
+        // Sent now, while the submitting session is still the selected one.
         takeOver()
         Task { @MainActor [weak self] in
-            _ = await RemoteDriveWait.untilDriving { [weak self] in
-                self?.selectedSessionId == sessionId && self?.transcript?.canDrive == true
+            await RemoteDriveWait.asDriver(
+                isDriving: { [weak self] in self?.selectedSessionId == sessionId && self?.transcript?.canDrive == true },
+                takeOver: {}
+            ) { [weak self] in
+                self?.hosts?.shepherd(id.sessionId, action: .ship, serverId: id.serverId)
             }
-            self?.hosts?.shepherd(id.sessionId, action: .ship, serverId: id.serverId)
         }
     }
 

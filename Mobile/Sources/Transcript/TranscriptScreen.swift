@@ -348,12 +348,9 @@ struct TranscriptScreen: View {
             return shepherd.number.map { "This session already shepherds \($0)." } ?? "This session already shepherds a pull request."
         }
         Task {
-            if !session.canDrive {
-                session.takeOver()
-                // On a timeout the host's own refusal says another device drives it.
-                _ = await RemoteDriveWait.untilDriving { session.canDrive }
+            await RemoteDriveWait.asDriver(isDriving: { session.canDrive }, takeOver: { session.takeOver() }) {
+                if let error = await workspace.shepherd(.ship) { actionError = error }
             }
-            if let error = await workspace.shepherd(.ship) { actionError = error }
         }
         return nil
     }
