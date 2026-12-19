@@ -463,6 +463,26 @@ struct NativePeerSessionsTests {
         #expect(reads() == settled)
     }
 
+    /// A terminal its host no longer has leaves the card, which then says so.
+    @Test func aTerminalTheHostLostIsDropped() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let call = ACPToolCall(toolCallId: "c", title: "swift build", status: "in_progress", terminalIds: ["t"])
+        let json = String(decoding: try JSONEncoder().encode(call), as: UTF8.self)
+        links.receive(.transcriptDelta(sessionId: "s", streamingState: "streaming", canDrive: true,
+                                       upserts: [RemoteWireMessage(stableId: "c", kind: "toolCall", text: nil, json: json, index: 0)],
+                                       epoch: 1, revision: 2), from: "B")
+        let terminals = try #require(client.toolTerminals)
+        terminals.setExpanded("c", true)
+        // Empty until the first read, not shown as lost.
+        #expect(terminals.host.terminal(id: "t") != nil)
+        links.receive(.toolTerminal(sessionId: "s", terminalId: "t", text: "", truncated: false,
+                                    exitCode: nil, signal: nil, retained: false), from: "B")
+        #expect(terminals.host.terminal(id: "t") == nil)
+        terminals.refresh()
+        #expect(terminals.host.terminal(id: "t") == nil)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)

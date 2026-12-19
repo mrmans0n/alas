@@ -50,7 +50,9 @@ final class NativePeerToolTerminals {
         }
         guard !running.isEmpty else { return stop() }
         // A running call's terminal shows empty until its first read, not as lost.
-        for id in running where host.terminal(id: id) == nil { host.recordMetadataTerminalInfo(terminalId: id, cwd: nil) }
+        for id in running where host.terminal(id: id) == nil && tails[id]?.retained != false {
+            host.recordMetadataTerminalInfo(terminalId: id, cwd: nil)
+        }
         guard poll == nil else { return }
         running.forEach { _ = read($0) }
         poll = Task { @MainActor [weak self] in
@@ -81,8 +83,12 @@ final class NativePeerToolTerminals {
     func receive(terminalId: String, text: String, exitCode: Int?, signal: String?, retained: Bool) {
         let tail = Tail(exited: exitCode != nil || signal != nil, retained: retained)
         tails[terminalId] = tail
-        // A terminal the host no longer has stays absent; the card says so.
-        guard retained else { return refresh() }
+        // A terminal the host no longer has is dropped, placeholder or earlier
+        // output alike; the card says so.
+        guard retained else {
+            host.forgetMetadataTerminal(terminalId: terminalId)
+            return refresh()
+        }
         host.appendMetadataOutput(terminalId: terminalId, data: Data(text.utf8), replace: true)
         if tail.exited {
             host.recordMetadataExit(terminalId: terminalId, exitStatus: ACPTerminalExitStatus(exitCode: exitCode, signal: signal))

@@ -6,7 +6,8 @@ import SwiftUI
 struct ACPTerminalTailView: View {
     @Environment(\.designScale) private var scale
     let terminalId: String
-    let host: ACPTerminalHost
+    /// Observed: a peer's terminal arrives, or goes, after the card shows.
+    @ObservedObject var host: ACPTerminalHost
     @Environment(\.theme) private var theme
 
     var body: some View {
