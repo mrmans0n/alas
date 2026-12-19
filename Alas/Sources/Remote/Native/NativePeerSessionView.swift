@@ -25,6 +25,9 @@ struct NativePeerSessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let transcript = client.transcript {
+                NativePeerSessionToolbar(
+                    mcp: transcript.config?.mcp, goal: transcript.config?.goal, plan: client.currentPlan,
+                    isTurnActive: transcript.streamingState == "sending" || transcript.streamingState == "streaming")
                 GeometryReader { proxy in
                     let contentMaxWidth = ACPChatLayout.contentMaxWidth(forChatColumnWidth: proxy.size.width)
                     ZStack(alignment: .bottom) {

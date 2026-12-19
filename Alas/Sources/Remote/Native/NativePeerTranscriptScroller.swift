@@ -611,6 +611,8 @@ private struct NativePeerRowView: View {
     var toolTerminals: NativePeerToolTerminals? = nil
     /// Reads expanded subagent rows' transcripts; nil in a child's own rows.
     var subagents: NativePeerSubagents? = nil
+    /// Whether checklists show inline, as a child's do; the session's go to the toolbar.
+    var showsPlans = false
     @State private var showsVisualPreview = false
     /// The card's Version as it was tapped: a republish replaces the row's
     /// reference under an open sheet, which keeps showing what it opened.
@@ -689,7 +691,7 @@ private struct NativePeerRowView: View {
                     row: cache.row(for: message), stableId: message.stableId, rowCache: cache,
                     contentMaxWidth: contentMaxWidth, typography: typography, isPlanActive: isLive,
                     onQuote: onQuote, commands: commands, artifactReader: artifactReader,
-                    toolTerminals: toolTerminals)
+                    toolTerminals: toolTerminals, showsPlans: true)
             }
         case .toolCall(let call):
             ACPToolCallCard(
@@ -703,7 +705,10 @@ private struct NativePeerRowView: View {
             // The host's working-tree diff of the file, as a local card opens its own.
             ACPFileEditCard(edit: edit, onOpenDiff: onOpenDiff)
         case .plan(let items):
-            ACPPlanChecklist(items: items, isTurnActive: isPlanActive)
+            // The toolbar's task pill shows the session's checklists; a child's show here.
+            if showsPlans {
+                ACPPlanChecklist(items: items, isTurnActive: isPlanActive)
+            }
         case .planDocument(let document):
             // The plan file lives on the peer, so there is nothing to open.
             if let display = document.display {

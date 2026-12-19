@@ -1732,6 +1732,26 @@ final class NativePeerSessions {
         hosts?.shepherd(id.sessionId, action: action, serverId: id.serverId)
     }
 
+    /// The selected session's checklist for the toolbar's task pill.
+    var currentPlan: [ACPPlanItem]? {
+        transcript.flatMap { Self.currentPlan(in: $0.messages, decode: visualRows.row(for:)) }
+    }
+
+    /// The plan a local transcript's task pill shows: the newest checklist,
+    /// unless a prompt after it started another turn.
+    static func currentPlan(in messages: [RemoteWireMessage], decode: (RemoteWireMessage) -> NativePeerRow) -> [ACPPlanItem]? {
+        for message in messages.reversed() where message.isHidden != true {
+            switch message.kind {
+            case "user": return nil
+            case "plan":
+                guard case .plan(let items) = decode(message) else { return nil }
+                return items
+            default: continue
+            }
+        }
+        return nil
+    }
+
     /// The paired Mac that delegated the selected session, as its host names it.
     var selectedDelegatedFromName: String? {
         guard let selectedSessionId,

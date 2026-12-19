@@ -580,6 +580,25 @@ struct NativePeerSessionsTests {
         #expect(client.takeNextPromptSuggestion() == nil)
     }
 
+    /// The toolbar's task pill shows the newest checklist until a later prompt starts another turn.
+    @Test(arguments: [
+        (["plan:old", "agent", "plan:new", "agent"], ["new"]),
+        (["plan:old", "user", "agent"], nil),
+        (["agent"], nil),
+    ])
+    func currentPlanIsTheNewestChecklistOfTheTurn(kinds: [String], expected: [String]?) throws {
+        let messages = try kinds.enumerated().map { index, kind in
+            let parts = kind.split(separator: ":").map(String.init)
+            let json = try parts.count > 1
+                ? String(decoding: JSONEncoder().encode([ACPPlanItem(content: parts[1], status: "pending")]),
+                         as: UTF8.self)
+                : nil
+            return RemoteWireMessage(stableId: "m\(index)", kind: parts[0], text: "", json: json, index: index)
+        }
+        let plan = NativePeerSessions.currentPlan(in: messages, decode: NativePeerRow.init(message:))
+        #expect(plan?.map(\.content) == expected)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)

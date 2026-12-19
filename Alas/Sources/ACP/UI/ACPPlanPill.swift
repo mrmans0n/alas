@@ -8,8 +8,21 @@ import SwiftUI
 /// `transcript.messages` only; `ACPSession` does not forward
 /// `transcript.objectWillChange`).
 struct ACPPlanPill: View {
-    @Environment(\.designScale) private var scale
     @ObservedObject var transcript: ACPTranscript
+
+    var body: some View {
+        ACPPlanPillButton(
+            items: transcript.currentPlan,
+            isTurnActive: transcript.streamingState == .sending || transcript.streamingState == .streaming)
+    }
+}
+
+/// The task pill for a plan, wherever it comes from: a local transcript or a
+/// peer session's.
+struct ACPPlanPillButton: View {
+    @Environment(\.designScale) private var scale
+    let items: [ACPPlanItem]?
+    let isTurnActive: Bool
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var popoverOpen = false
@@ -19,17 +32,13 @@ struct ACPPlanPill: View {
     /// trigger stays visibly tied to the surface it opened.
     private var isLit: Bool { hovering || popoverOpen }
 
-    private var isTurnActive: Bool {
-        transcript.streamingState == .sending || transcript.streamingState == .streaming
-    }
-
     var body: some View {
         Group {
-            if let state = ACPPlanPillState(items: transcript.currentPlan, isTurnActive: isTurnActive) {
+            if let state = ACPPlanPillState(items: items, isTurnActive: isTurnActive) {
                 pill(state: state)
             }
         }
-        .onChange(of: transcript.currentPlan) { _, items in
+        .onChange(of: items) { _, items in
             popoverOpen = ACPPlanPillState.popoverOpenAfterPlanChange(
                 wasOpen: popoverOpen,
                 items: items
@@ -72,7 +81,7 @@ struct ACPPlanPill: View {
         .help(state.accessibilityLabel)
         .accessibilityLabel(state.accessibilityLabel)
         .popover(isPresented: $popoverOpen, arrowEdge: .top) {
-            if let items = transcript.currentPlan, !items.isEmpty {
+            if let items, !items.isEmpty {
                 ACPPlanChecklist(items: items, isTurnActive: isTurnActive)
                     .frame(width: 320)
             }
