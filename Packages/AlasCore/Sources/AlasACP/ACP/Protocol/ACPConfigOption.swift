@@ -109,6 +109,14 @@ public struct ACPConfigOption: Codable, Equatable, Identifiable, Hashable, Senda
         return values
     }
 
+    /// A value saved before this option changed type, as it reads now.
+    /// codex-acp 2.16 replaced the Fast mode boolean with the Speed select.
+    public func migratingPersistedValue(_ value: ACPConfigValue) -> ACPConfigValue {
+        guard type == "select", category == "speed", case .boolean(let isFast) = value else { return value }
+        let id = isFast ? "fast" : "off"
+        return options.contains { $0.id == id } ? .string(id) : value
+    }
+
     public func acceptsPersistedValue(_ value: ACPConfigValue) -> Bool {
         switch (type, value) {
         case ("boolean", .boolean):

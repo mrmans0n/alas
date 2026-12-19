@@ -469,6 +469,23 @@ extension ACPChipStateTests {
         #expect(!ACPComposerControlPresentation.canRenderFastModeButton(for: normalFast))
         #expect(ACPComposerControlPresentation.fastModeToggleTarget(for: slowNormalFast) == nil)
         #expect(!ACPComposerControlPresentation.canRenderFastModeButton(for: slowNormalFast))
+        #expect(!ACPComposerControlPresentation.isSpeedMenu(offOn))
+    }
+
+    @Test("a speed select with Ultrafast renders as a menu on the bolt, lit above Standard")
+    func composerSpeedMenu() {
+        let speed = ChipSpec(
+            source: .configOption(id: "fast-mode"),
+            options: [
+                ChipSpec.Item(id: "off", name: "Standard", description: nil),
+                ChipSpec.Item(id: "fast", name: "Fast", description: nil),
+                ChipSpec.Item(id: "ultrafast", name: "Ultrafast", description: nil),
+            ],
+            currentId: "ultrafast")
+        #expect(ACPComposerControlPresentation.canRenderFastModeButton(for: speed))
+        #expect(ACPComposerControlPresentation.isSpeedMenu(speed))
+        #expect(ACPComposerControlPresentation.isFastModeEnabled(speed))
+        #expect(ACPComposerControlPresentation.speedMenuHelp(speed) == "Speed: Ultrafast")
     }
 
     @Test("cursor-agent: no brackets -> no synthesized chips")

@@ -6946,7 +6946,7 @@ extension ACPSessionManager {
                 ? userEditRevisionsAtAttachStart[loadedOption.id, default: 0]
                 : userEditRevisionsAtRestoreStart[loadedOption.id, default: 0]
             guard session.userConfigOptionEditRevision(for: loadedOption.id) == expectedEditRevision,
-                  let selectedValue = pendingValue ?? persistedValues[loadedOption.id],
+                  let selectedValue = pendingValue ?? persistedValues[loadedOption.id].map(loadedOption.migratingPersistedValue),
                   let index = session.availableConfigOptions.firstIndex(where: { $0.id == loadedOption.id })
             else { continue }
 

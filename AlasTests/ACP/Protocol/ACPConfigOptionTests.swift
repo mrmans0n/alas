@@ -4,6 +4,21 @@ import Testing
 
 @Suite("ACPConfigOption")
 struct ACPConfigOptionTests {
+    @Test("a saved Fast mode boolean restores onto the Speed select that replaced it", arguments: [
+        (ACPConfigValue.boolean(true), ACPConfigValue.string("fast")),
+        (.boolean(false), .string("off")),
+        (.string("ultrafast"), .string("ultrafast")),
+    ])
+    func migratesSavedFastModeBoolean(saved: ACPConfigValue, restored: ACPConfigValue) throws {
+        let speed = try JSONDecoder().decode(ACPConfigOption.self, from: Data(#"""
+        {"id":"fast-mode","name":"Speed","category":"speed","type":"select","currentValue":"off","options":[
+          {"value":"off","name":"Standard"},{"value":"fast","name":"Fast"},{"value":"ultrafast","name":"Ultrafast"}]}
+        """#.utf8))
+        let migrated = speed.migratingPersistedValue(saved)
+        #expect(migrated == restored)
+        #expect(speed.acceptsPersistedValue(migrated))
+    }
+
     @Test("decodes a select config option")
     func decodeSelect() throws {
         let json = """
