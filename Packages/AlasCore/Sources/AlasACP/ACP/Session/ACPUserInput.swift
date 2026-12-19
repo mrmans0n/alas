@@ -187,6 +187,17 @@ public struct ACPUserInputRequest: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// A form's own description, for a muted line under the message (Codex
+    /// puts "Codex keeps working while you answer" there). Nil when it only
+    /// repeats the title or message.
+    public var detail: String? {
+        guard case .elicitation(_, let params) = source, case .form = mode,
+              let text = params.requestedSchema?.description?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty, text != message.trimmingCharacters(in: .whitespacesAndNewlines), text != title
+        else { return nil }
+        return text
+    }
+
     public init(id: UUID, source: Source, title: String?, message: String, fields: [ACPUserInputField], mode: Mode) {
         self.id = id
         self.source = source
