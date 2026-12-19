@@ -1992,6 +1992,8 @@ final class NativePeerSessions {
     private(set) var sideQuestion: SideQuestion?
     /// The side session's transcript, followed while its card shows.
     private(set) var sideTranscript: NativePeerTranscript?
+    /// The older page of the side answer being fetched, by the index it ends before.
+    @ObservationIgnored private var sideFetchBefore: Int?
 
     /// The selected session's host serves `/btw`.
     var offersSideQuestions: Bool {
@@ -2054,7 +2056,22 @@ final class NativePeerSessions {
     private func followSideTranscript(_ side: String) {
         guard let downstream else { return }
         sideTranscript = NativePeerTranscript(sessionId: side)
+        sideFetchBefore = nil
         _ = federation.route(.subscribe(sessionId: side), from: downstream)
+    }
+
+    /// The host sends only the transcript's tail; fetches older pages until
+    /// the card has the whole answer, from its question on.
+    private func fetchMissingSideAnswer() {
+        guard let side = sideTranscript, side.epoch != nil, !side.isClosed, sideFetchBefore == nil,
+              side.firstIndex > (sideQuestion?.answerStart ?? 0), let downstream
+        else { return }
+        sideFetchBefore = side.firstIndex
+        if !federation.route(
+            .fetchOlder(sessionId: side.sessionId, beforeIndex: side.firstIndex, limit: RemoteTranscriptSync.tailWindow),
+            from: downstream) {
+            sideFetchBefore = nil
+        }
     }
 
     private func unfollowSideTranscript() {
@@ -2062,6 +2079,7 @@ final class NativePeerSessions {
             _ = federation.route(.unsubscribe(sessionId: side), from: downstream)
         }
         sideTranscript = nil
+        sideFetchBefore = nil
     }
 
     /// Applies the host's answers about the side question. False for every
@@ -2093,6 +2111,12 @@ final class NativePeerSessions {
                !federation.route(.subscribe(sessionId: side), from: downstream) {
                 sideTranscript?.resetResubscribeRequest()
             }
+            switch message {
+            // A page, or a snapshot that replaced the transcript, settles the fetch.
+            case .transcriptPage, .transcriptSnapshot: sideFetchBefore = nil
+            default: break
+            }
+            fetchMissingSideAnswer()
         }
         return true
     }

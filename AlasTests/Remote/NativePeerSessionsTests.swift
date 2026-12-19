@@ -460,6 +460,30 @@ struct NativePeerSessionsTests {
         #expect(!links.sent(to: "B").contains { if case .dismissSideQuestion = $0 { true } else { false } })
     }
 
+    /// The host sends a transcript's tail; the card fetches back to the question.
+    @Test func aLongSideAnswerIsFetchedBackToItsQuestion() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        client.askSideQuestion("why?")
+        let requestId = try #require(client.sideQuestion?.requestId)
+        links.receive(.sideQuestionStarted(sessionId: "s", requestId: requestId, sideSessionId: "side", answerStart: 10), from: "B")
+        let fetches = { links.sent(to: "B").filter { if case .fetchOlder = $0 { true } else { false } } }
+        func row(_ index: Int) -> RemoteWireMessage {
+            RemoteWireMessage(stableId: "\(index)", kind: index == 10 ? "user" : "agent", text: "\(index)", json: nil, index: index)
+        }
+
+        links.receive(.transcriptSnapshot(sessionId: "side", streamingState: "idle", canDrive: true, messages: [row(200)],
+                                          firstIndex: 200, totalCount: 201, epoch: 1, revision: 1), from: "B")
+        let limit = RemoteTranscriptSync.tailWindow
+        #expect(fetches() == [.fetchOlder(sessionId: "side", beforeIndex: 200, limit: limit)])
+        links.receive(.transcriptPage(sessionId: "side", epoch: 1, firstIndex: 110, messages: [row(110)]), from: "B")
+        links.receive(.transcriptPage(sessionId: "side", epoch: 1, firstIndex: 20, messages: [row(20)]), from: "B")
+        links.receive(.transcriptPage(sessionId: "side", epoch: 1, firstIndex: 0, messages: [row(10)]), from: "B")
+        #expect(fetches().map { if case .fetchOlder(_, let before, _) = $0 { before } else { -1 } } == [200, 110, 20])
+        let answer = NativePeerSideAnswer(messages: client.sideTranscript?.messages ?? [], answerStart: 10)
+        #expect(answer.hasPrompt)
+    }
+
     @Test func leavingTheSessionDeletesItsSideQuestion() throws {
         let links = FakeLinks()
         let client = drivenSession(links, sessions: [row("s"), row("t")])
