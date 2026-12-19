@@ -1634,6 +1634,29 @@ final class NativePeerSessions {
         if draft.trimmingCharacters(in: .whitespacesAndNewlines) == sent { draft = "" }
     }
 
+    /// `/ship`: the host ships only for the session's driver, so a Mac that is
+    /// watching takes over first and ships once the lease is its own. The
+    /// take-over and Ship ride different connections, hence the wait. On a
+    /// timeout Ship still goes out, and the host's refusal explains why.
+    /// The accepted `/ship` targets the session it was sent from: navigating
+    /// away mid-wait only hides the lease, so Ship goes out at the deadline.
+    func shipSelected() {
+        guard let sessionId = selectedSessionId,
+              let id = RemoteFederatedSessionID.parse(sessionId, peers: Set(snapshot.groups.map(\.serverId)))
+        else { return }
+        guard transcript?.canDrive != true else { return shepherdSelected(.ship) }
+        // Sent now, while the submitting session is still the selected one.
+        takeOver()
+        Task { @MainActor [weak self] in
+            await RemoteDriveWait.asDriver(
+                isDriving: { [weak self] in self?.selectedSessionId == sessionId && self?.transcript?.canDrive == true },
+                takeOver: {}
+            ) { [weak self] in
+                self?.hosts?.shepherd(id.sessionId, action: .ship, serverId: id.serverId)
+            }
+        }
+    }
+
     func shepherdSelected(_ action: HostShepherdAction) {
         guard let selectedSessionId,
               let id = RemoteFederatedSessionID.parse(selectedSessionId, peers: Set(snapshot.groups.map(\.serverId)))

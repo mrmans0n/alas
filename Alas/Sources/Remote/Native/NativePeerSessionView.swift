@@ -109,7 +109,7 @@ struct NativePeerSessionView: View {
     }
 
     /// Ship is offered here as in the composer, so a sent `/ship` chips the same.
-    private var offersShip: Bool { canDrive && client.selectedSessionShips }
+    private var offersShip: Bool { online && client.selectedSessionShips }
 
     /// Matches the right pane, which opens the restore for this target only.
     private var servesCheckpoints: Bool {
@@ -749,8 +749,9 @@ private struct NativePeerComposer: View {
         reconcileMentionPicker()
     }
 
-    /// `/ship` runs the toolbar's Ship, which needs the session's driver.
-    private var offersShip: Bool { canDrive && client.selectedSessionShips }
+    /// `/ship` runs the toolbar's Ship, which needs the session's driver, so a
+    /// watching Mac takes over first; otherwise `/ship` would reach the agent.
+    private var offersShip: Bool { online && client.selectedSessionShips }
 
     /// `/ship` asks the host for the session's Ship instead of reaching the
     /// agent, as it does in a local session.
@@ -774,7 +775,7 @@ private struct NativePeerComposer: View {
             showNotice(refusal)
             return false
         }
-        client.shepherdSelected(.ship)
+        client.shipSelected()
         client.clearSentDraft(text)
         // Completed like a sent prompt so `/ship` doesn't stay in the draft.
         Task { @MainActor in completion(true) }

@@ -159,7 +159,7 @@ struct TranscriptScreen: View {
                             changesPill(session, workspace)
                             RequestCard(session: session).environment(\.cardFloats, true).padding(.horizontal, 12).padding(.bottom, 4)
                             ComposerBar(session: session, onOpenSettings: { showSettings = true },
-                                        onShip: session.canDrive && workspace.canShepherd ? { ship(workspace) } : nil,
+                                        onShip: workspace.canShepherd ? { ship(session, workspace) } : nil,
                                         actions: chipActions)
                         }
                     }
@@ -341,11 +341,17 @@ struct TranscriptScreen: View {
     }
 
     /// `/ship` from the composer: the Ship menu's action, refused while the session already shepherds a PR.
-    private func ship(_ workspace: SessionWorkspace) -> String? {
+    /// The host ships only for the session's driver, so a phone that is watching takes over first, as a
+    /// sent prompt does; otherwise `/ship` would fall through and reach the agent as plain text.
+    private func ship(_ session: TranscriptSession, _ workspace: SessionWorkspace) -> String? {
         if let shepherd = workspace.shepherd {
             return shepherd.number.map { "This session already shepherds \($0)." } ?? "This session already shepherds a pull request."
         }
-        Task { if let error = await workspace.shepherd(.ship) { actionError = error } }
+        Task {
+            await RemoteDriveWait.asDriver(isDriving: { session.canDrive }, takeOver: { session.takeOver() }) {
+                if let error = await workspace.shepherd(.ship) { actionError = error }
+            }
+        }
         return nil
     }
 
