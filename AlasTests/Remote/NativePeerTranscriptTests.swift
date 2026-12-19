@@ -320,4 +320,34 @@ struct NativePeerTranscriptTests {
     func fileEditsOpenOnlyTheirWorktreesFiles(path: String, root: String?, relative: String?) {
         #expect(NativePeerTranscriptScroller.worktreeRelativePath(path, root: root) == relative)
     }
+
+    /// The card shows the side session's own rows, from `answerStart` on:
+    /// the latest turn expanded, earlier questions as lines.
+    @Test func sideAnswerShowsOnlyTheSideSessionsOwnLatestTurn() {
+        func row(_ index: Int, _ kind: String, _ text: String) -> RemoteWireMessage {
+            RemoteWireMessage(stableId: "\(index)", kind: kind, text: text, json: nil, index: index)
+        }
+        let messages = [
+            row(0, "user", "parent prompt"), row(1, "agent", "parent answer"),
+            row(2, "user", "why?"), row(3, "agent", "Because."),
+            row(4, "user", "and?"), row(5, "thought", "hm"), row(6, "agent", "That's all."),
+        ]
+        let answer = NativePeerSideAnswer(messages: messages, answerStart: 2)
+        #expect(answer.earlierQuestions == ["why?"])
+        #expect(answer.latestTurn.map(\.stableId) == ["4", "6"])
+        #expect(answer.answer == "That's all.")
+
+        let asked = NativePeerSideAnswer(messages: Array(messages.prefix(3)), answerStart: 2)
+        #expect(asked.hasPrompt && !asked.hasOutput && asked.answer == nil)
+    }
+
+    /// A side session that closed, even before its first snapshot, says why.
+    @Test(arguments: [
+        (false, true, nil),
+        (true, true, "The side session closed. Close and ask again."),
+        (true, false, "Mac B disconnected."),
+    ] as [(Bool, Bool, String?)])
+    func aClosedSideAnswerSaysWhy(isClosed: Bool, hostOnline: Bool, error: String?) {
+        #expect(NativePeerSideAnswer.closureError(isClosed: isClosed, hostName: "Mac B", hostOnline: hostOnline) == error)
+    }
 }

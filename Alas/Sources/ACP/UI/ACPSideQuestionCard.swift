@@ -409,7 +409,8 @@ private struct CodexHooksReviewPresence<Content: View>: View {
     }
 }
 
-private struct ACPSideQuestionCardChrome<Content: View, Prompt: View>: View {
+/// Also the peer card's, so a peer's `/btw` looks the same.
+struct ACPSideQuestionCardChrome<Content: View, Prompt: View>: View {
     @Environment(\.designScale) private var scale
     let question: String
     let phase: ACPSideQuestionPhase
@@ -429,8 +430,37 @@ private struct ACPSideQuestionCardChrome<Content: View, Prompt: View>: View {
     let onDismiss: () -> Void
     let onInsert: (String) -> Void
     let onKeep: (() -> Void)?
+    /// Offers the dock menu; a card that only sits above the composer has none.
+    var movesBetweenDocks = true
     @ViewBuilder let content: () -> Content
     @ViewBuilder let prompt: () -> Prompt
+
+    init(
+        question: String, phase: ACPSideQuestionPhase, modelName: String?, enforcesReadOnly: Bool,
+        needsAttention: Bool, hasPendingInput: Bool, answer: String?, hasContent: Bool, canAsk: Bool,
+        blocked: ACPSideQuestionBlockedSummary, onAsk: @escaping ACPSideQuestionAsk,
+        onDismiss: @escaping () -> Void, onInsert: @escaping (String) -> Void, onKeep: (() -> Void)?,
+        movesBetweenDocks: Bool = true,
+        @ViewBuilder content: @escaping () -> Content, @ViewBuilder prompt: @escaping () -> Prompt
+    ) {
+        self.question = question
+        self.phase = phase
+        self.modelName = modelName
+        self.enforcesReadOnly = enforcesReadOnly
+        self.needsAttention = needsAttention
+        self.hasPendingInput = hasPendingInput
+        self.answer = answer
+        self.hasContent = hasContent
+        self.canAsk = canAsk
+        self.blocked = blocked
+        self.onAsk = onAsk
+        self.onDismiss = onDismiss
+        self.onInsert = onInsert
+        self.onKeep = onKeep
+        self.movesBetweenDocks = movesBetweenDocks
+        self.content = content
+        self.prompt = prompt
+    }
 
     /// Fallbacks for when no host shares `ACPSideQuestionCardState`.
     @State private var localCollapsed = false
@@ -538,7 +568,7 @@ private struct ACPSideQuestionCardChrome<Content: View, Prompt: View>: View {
                     ? "The side agent runs in a read-only mode, and Alas rejects writes and commands."
                     : "This agent can run tools without asking, so it may still change files or run commands. Alas rejects the writes and commands it's asked about.")
             status
-            dockMenu
+            if movesBetweenDocks { dockMenu }
             Button { isCollapsed.toggle() } label: {
                 Image(systemName: isCollapsed ? "chevron.up" : "chevron.down")
             }

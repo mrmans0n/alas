@@ -582,9 +582,15 @@ private struct NativePeerComposer: View {
             HStack {
                 Spacer(minLength: 0)
                 VStack(spacing: 6) {
+                    if let entry = client.sideQuestion, entry.parentSessionId == transcript.sessionId {
+                        NativePeerSideQuestionCard(client: client, entry: entry, typography: typography)
+                            .id(entry.id)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if mentionTokenStart != nil { mentionPickerList }
                     composerPill
                 }
+                .animation(.easeOut(duration: 0.15), value: client.sideQuestion?.id)
                 .frame(maxWidth: contentMaxWidth)
                 Spacer(minLength: 0)
             }
@@ -676,6 +682,26 @@ private struct NativePeerComposer: View {
                 onDraftClear: {},
                 onStopDictation: { dictation.stop() },
                 onSubmit: { text, attachments, intent, _, completion in
+                    // `/btw` never reaches the session: it opens a side question.
+                    switch ACPSideQuestionSubmitRoute.resolve(
+                        text: text, hasAttachments: !attachments.isEmpty, intent: intent,
+                        isAvailable: client.offersSideQuestions
+                    ) {
+                    case .passThrough:
+                        break
+                    case .refuse(let reason):
+                        showNotice(reason)
+                        return false
+                    case .ask(let question):
+                        guard client.askSideQuestion(question) else {
+                            showNotice(NativePeerSessions.peerUnavailableMessage)
+                            return false
+                        }
+                        client.clearSentDraft(text)
+                        // Completed like a sent prompt so `/btw …` doesn't stay in the draft.
+                        Task { @MainActor in completion(true) }
+                        return true
+                    }
                     if offersShip, case .ship(let arguments)? = ACPAlasSlashCommand.parse(text) {
                         return ship(text, arguments: arguments, attachments: attachments, intent: intent, completion: completion)
                     }
@@ -689,7 +715,8 @@ private struct NativePeerComposer: View {
                 onEditorKeyDown: handleMentionKey,
                 onDictationShortcut: { dictation.handleShortcut($0) },
                 upstreamReferences: client.upstreamReferences(for: transcript.sessionId, codeHost: config?.codeHost),
-                alasCommands: offersShip ? [ACPAlasSlashCommand.shipSuggestion] : [],
+                alasCommands: (client.offersSideQuestions ? [ACPAlasSlashCommand.btwSuggestion] : [])
+                    + (offersShip ? [ACPAlasSlashCommand.shipSuggestion] : []),
                 onOpenSkill: { client.openSkill($0) },
                 onSendNextQueuedNow: {
                     let queue = transcript.queue.compactMap(NativePeerComposerState.queuedPrompt)
