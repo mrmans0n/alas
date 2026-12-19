@@ -414,6 +414,65 @@ struct NativePeerSessionsTests {
         #expect(client.selectedSessionId == nil)
     }
 
+    /// A client with `B:s` selected and its transcript loaded, so it can drive it.
+    private func drivenSession(_ links: FakeLinks, sessions: [RemoteSessionSummary]? = nil) -> NativePeerSessions {
+        links.online("B", name: "Mac B")
+        let client = NativePeerSessions(
+            federation: FederatedSessionsProvider(links: links),
+            peers: { [.init(serverId: "B", name: "Mac B", state: "online")] }
+        )
+        client.start()
+        links.receive(.sessionList(sessions: sessions ?? [row("s")]), from: "B")
+        client.select("B:s")
+        links.receive(.transcriptSnapshot(sessionId: "s", streamingState: "idle", canDrive: true,
+                                          messages: [], firstIndex: 0, totalCount: 0, epoch: 1, revision: 1), from: "B")
+        return client
+    }
+
+    @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        #expect(client.askSideQuestion("why?"))
+        let requestId = try #require(client.sideQuestion?.requestId)
+        #expect(links.sent(to: "B").contains(.askSideQuestion(sessionId: "s", question: "why?", requestId: requestId)))
+
+        // An answer to another question, such as one it replaced, is not this one's.
+        links.receive(.sideQuestionStarted(sessionId: "s", requestId: "stale", sideSessionId: "old", answerStart: 0), from: "B")
+        #expect(client.sideQuestion?.sideSessionId == nil)
+        links.receive(.sideQuestionStarted(sessionId: "s", requestId: requestId, sideSessionId: "side", answerStart: 2), from: "B")
+        #expect(client.sideQuestion?.sideSessionId == "B:side")
+        #expect(links.sent(to: "B").contains(.subscribe(sessionId: "side")))
+
+        // The side session's rows fill the card, not the parent's transcript.
+        let answer = RemoteWireMessage(stableId: "a", kind: "agent", text: "Because.", json: nil, index: 3)
+        links.receive(.transcriptSnapshot(sessionId: "side", streamingState: "idle", canDrive: true, messages: [answer],
+                                          firstIndex: 3, totalCount: 4, epoch: 1, revision: 1), from: "B")
+        #expect(client.sideTranscript?.messages == [answer])
+        #expect(client.transcript?.messages.isEmpty == true)
+
+        client.keepSideQuestion()
+        #expect(links.sent(to: "B").contains(.keepSideQuestion(sessionId: "s", requestId: requestId, sideSessionId: "side")))
+        // The host lists the kept session before it says it kept it.
+        links.receive(.sessionList(sessions: [row("s"), row("side")]), from: "B")
+        links.receive(.sideQuestionKept(sessionId: "s", requestId: requestId, sideSessionId: "side"), from: "B")
+        #expect(client.selectedSessionId == "B:side")
+        #expect(client.sideQuestion == nil)
+        #expect(!links.sent(to: "B").contains { if case .dismissSideQuestion = $0 { true } else { false } })
+    }
+
+    @Test func leavingTheSessionDeletesItsSideQuestion() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links, sessions: [row("s"), row("t")])
+        client.askSideQuestion("why?")
+        let requestId = try #require(client.sideQuestion?.requestId)
+        links.receive(.sideQuestionStarted(sessionId: "s", requestId: requestId, sideSessionId: "side", answerStart: 0), from: "B")
+
+        client.select("B:t")
+        #expect(client.sideQuestion == nil)
+        #expect(links.sent(to: "B").contains(.dismissSideQuestion(sessionId: "s", requestId: requestId)))
+        #expect(links.sent(to: "B").contains(.unsubscribe(sessionId: "side")))
+    }
+
     @Test func peerWorktreeSelectsOpenTabsRestoresTheLastOneAndFollowsHostCloses() throws {
         let links = FakeLinks()
         links.online("B", name: "Mac B")

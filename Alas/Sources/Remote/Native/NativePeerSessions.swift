@@ -1630,6 +1630,7 @@ final class NativePeerSessions {
         visualForms = [:]
         visualStatuses = [:]
         visualRows.removeAll()
+        dismissSideQuestion()
         if let downstream {
             if let selectedSessionId {
                 _ = federation.route(.unsubscribe(sessionId: selectedSessionId), from: downstream)
@@ -1722,6 +1723,12 @@ final class NativePeerSessions {
         if !group.state.carriesSessions || selectedRow == nil {
             failArtifactReads()
             transcript?.markUnavailable()
+            sideTranscript?.markUnavailable()
+            // No start or Keep answer is coming on the lost link: say so, and let Keep be tried again.
+            if let entry = sideQuestion, !entry.question.isEmpty, entry.sideSessionId == nil, entry.error == nil {
+                sideQuestion?.error = "\(group.name) disconnected before answering. Close and ask again."
+            }
+            sideQuestion?.isKeeping = false
             isFetchingOlderMessages = false
             workspace.markUnavailable()
         } else if transcript?.isClosed == true, let selectedSessionId, let downstream {
@@ -1732,6 +1739,7 @@ final class NativePeerSessions {
             // transcript and queue and can still confirm a routed prompt.
             isFetchingOlderMessages = false
             _ = federation.route(.subscribe(sessionId: selectedSessionId), from: downstream)
+            if let side = sideTranscript?.sessionId { followSideTranscript(side) }
             // Preserved across the reset below: losing it would silently
             // drop the center pane back to the transcript on every
             // reconnect, discarding whatever the user had open.
@@ -1830,6 +1838,8 @@ final class NativePeerSessions {
         pendingCheckpointRestore = nil
         selectedWorktreeTabs = []
         consoles?.clearSelection()
+        // The card belongs to the session it was asked of.
+        dismissSideQuestion()
         if let selectedSessionId, let pendingPrompt {
             suspendedPrompts[selectedSessionId] = SuspendedPrompt(
                 prompt: pendingPrompt, expectedIndex: pendingPromptExpectedIndex,
@@ -1955,6 +1965,136 @@ final class NativePeerSessions {
         // ponytail: a route failure (the peer went offline) is dropped and the
         // tab keeps its title; surface an error if that ever confuses anyone.
         _ = federation.route(.renameSession(sessionId: sessionId, title: title), from: downstream)
+    }
+
+    // MARK: - Side questions
+
+    /// A `/btw` question asked of the selected session and what became of it.
+    /// The host keeps one per session: asking again replaces it there.
+    struct SideQuestion: Equatable {
+        let parentSessionId: String
+        /// Tells a replaced question apart, for the card's state.
+        let id = UUID()
+        /// Empty while the card waits for the question to be typed.
+        let question: String
+        /// The host's id for the question, echoed by its replies, so a reply
+        /// to an earlier question never lands on this one.
+        let requestId = UUID().uuidString
+        /// The hidden session that answers, once the host started it.
+        var sideSessionId: String?
+        /// The side session's rows from here on are its own; the ones before
+        /// are the parent's, copied in. Nil from older hosts.
+        var answerStart: Int?
+        var error: String?
+        var isKeeping = false
+    }
+
+    private(set) var sideQuestion: SideQuestion?
+    /// The side session's transcript, followed while its card shows.
+    private(set) var sideTranscript: NativePeerTranscript?
+
+    /// The selected session's host serves `/btw`.
+    var offersSideQuestions: Bool {
+        guard let peer = selectedPeer, peer.state.carriesSessions, transcript?.isClosed == false else { return false }
+        return federation.peerSupports(PeerSideQuestionCapability.v1, serverId: peer.serverId)
+    }
+
+    /// Opens the card for the selected session and asks `question`, replacing
+    /// any open one; an empty question opens it to type one. False when
+    /// nothing was sent.
+    @discardableResult
+    func askSideQuestion(_ question: String) -> Bool {
+        guard let parent = selectedSessionId, offersSideQuestions else { return false }
+        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        if question.isEmpty {
+            dismissSideQuestion()
+            sideQuestion = SideQuestion(parentSessionId: parent, question: "")
+            return true
+        }
+        let entry = SideQuestion(parentSessionId: parent, question: question)
+        guard drive({ .askSideQuestion(sessionId: $0, question: question, requestId: entry.requestId) }) else {
+            return false
+        }
+        // The host replaced the open question; stop following its answer.
+        unfollowSideTranscript()
+        sideQuestion = entry
+        return true
+    }
+
+    /// Closes the card and deletes the side session on the host.
+    func dismissSideQuestion() {
+        guard let entry = sideQuestion else { return }
+        if !entry.question.isEmpty, let downstream {
+            _ = federation.route(
+                .dismissSideQuestion(sessionId: entry.parentSessionId, requestId: entry.requestId), from: downstream)
+        }
+        unfollowSideTranscript()
+        sideQuestion = nil
+    }
+
+    /// Keeps the answer as a regular session, which opens once the host keeps it.
+    func keepSideQuestion() {
+        guard let entry = sideQuestion, let side = entry.sideSessionId, !entry.isKeeping, entry.error == nil,
+              drive({ .keepSideQuestion(sessionId: $0, requestId: entry.requestId, sideSessionId: side) })
+        else { return }
+        sideQuestion?.isKeeping = true
+    }
+
+    /// Ends the side agent's turn, as the card's Cancel turn does locally.
+    func stopSideQuestion() {
+        guard let side = sideQuestion?.sideSessionId, let downstream else { return }
+        _ = federation.route(.stop(sessionId: side), from: downstream)
+    }
+
+    /// Adds the answer to the selected session's draft, after what is there.
+    func insertSideAnswer(_ answer: String) {
+        draft = Self.appending(answer, to: draft.isEmpty ? "" : draft + "\n")
+    }
+
+    private func followSideTranscript(_ side: String) {
+        guard let downstream else { return }
+        sideTranscript = NativePeerTranscript(sessionId: side)
+        _ = federation.route(.subscribe(sessionId: side), from: downstream)
+    }
+
+    private func unfollowSideTranscript() {
+        if let side = sideTranscript?.sessionId, let downstream {
+            _ = federation.route(.unsubscribe(sessionId: side), from: downstream)
+        }
+        sideTranscript = nil
+    }
+
+    /// Applies the host's answers about the side question. False for every
+    /// other message.
+    private func receiveSideQuestion(_ message: RemoteServerMessage) -> Bool {
+        switch message {
+        case .sideQuestionStarted(let parent, let requestId, let side, let start):
+            if let entry = sideQuestion, entry.parentSessionId == parent, entry.requestId == requestId,
+               entry.error == nil, entry.sideSessionId == nil {
+                sideQuestion?.sideSessionId = side
+                sideQuestion?.answerStart = start
+                followSideTranscript(side)
+            }
+        case .sideQuestionKept(let parent, let requestId, let side):
+            guard let entry = sideQuestion, entry.parentSessionId == parent, entry.requestId == requestId,
+                  entry.sideSessionId == side else { return true }
+            // A regular session now: it stays on the host, and opens here.
+            unfollowSideTranscript()
+            sideQuestion = nil
+            pendingSessionId = side
+            refresh()
+        case .sideQuestionFailed(let parent, let requestId, let text):
+            guard sideQuestion?.parentSessionId == parent, sideQuestion?.requestId == requestId else { return true }
+            sideQuestion?.isKeeping = false
+            sideQuestion?.error = text
+        default:
+            guard let side = sideTranscript?.sessionId, message.sessionId == side else { return false }
+            if sideTranscript?.apply(message) == true, let downstream,
+               !federation.route(.subscribe(sessionId: side), from: downstream) {
+                sideTranscript?.resetResubscribeRequest()
+            }
+        }
+        return true
     }
 
     /// Whether `sessionId`'s whole conversation is here to export: only the
@@ -3086,6 +3226,7 @@ final class NativePeerSessions {
         default:
             break
         }
+        if receiveSideQuestion(message) { return }
         if handleSuspendedPrompt(message) { return }
         guard let selectedSessionId, message.sessionId == selectedSessionId else { return }
         switch message {
