@@ -913,16 +913,20 @@ final class SessionWorkspace {
         }
     }
 
-    /// Ships, resumes, stops or switches the session's shepherd. Returns the host's refusal,
-    /// worded for the user, or nil once it took it.
-    func shepherd(_ action: RemoteShepherdAction) async -> String? {
+    /// Ships, resumes, stops or switches the session's shepherd, or with `requestNumber` one of its
+    /// `ships`. Returns the host's refusal, worded for the user, or nil once it took it.
+    func shepherd(_ action: RemoteShepherdAction, requestNumber: Int? = nil) async -> String? {
         guard shepherdRunning == nil, canShepherd else { return "This session can't be shipped from here." }
+        // A host before it would ignore the number and act on the session's own ship.
+        let requestNumber = hub.supports(HostProtocolCapability.shepherdsShipsV1, on: hostID) ? requestNumber : nil
         shepherdRunning = action
         defer {
             shepherdRunning = nil
             refreshShepherd()
         }
-        return await hostRequest { RemoteShepherdRequest.act(id: $0, sessionID: self.sessionId, action: action) }
+        return await hostRequest {
+            RemoteShepherdRequest.act(id: $0, sessionID: self.sessionId, action: action, requestNumber: requestNumber)
+        }
     }
 
     /// Sends the request `make` builds and waits for the host's answer, even if the screen that

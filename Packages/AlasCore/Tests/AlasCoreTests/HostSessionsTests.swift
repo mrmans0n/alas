@@ -1354,6 +1354,33 @@ struct HostSessionsTests {
         }
     }
 
+    /// A session shipping two branches has each one switched and stopped by
+    /// its number, leaving the other alone.
+    @Test func aPeerActsOnOneOfTheSessionsShipsByNumber() async throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        let sessions = fixture.host.sessions
+        let id = try await sessions.create(.worktree(fixture.ref), agentID: "gemini", caller: .app).id
+        for request in [ShepherdFixtures.request(), ShepherdFixtures.request(number: 8, branch: "next-slice")] {
+            await fixture.core.reviewShepherd.bind(
+                sessionID: id, worktreeID: fixture.worktree.id, request: request, baseBranch: "main",
+                autoFix: true, autoMerge: false, contextRules: nil
+            )
+        }
+        let peer = HostCaller.remotePeer(deviceID: "d")
+        let record = { (number: Int) in fixture.core.reviewShepherd.records(forSession: id).first { $0.id.requestNumber == number } }
+
+        try await sessions.shepherd(id, action: .enableAutoMerge, requestNumber: 8, caller: peer)
+        #expect(record(8)?.autoMerge == true)
+        #expect(record(7)?.autoMerge == false)
+        try await sessions.shepherd(id, action: .stop, requestNumber: 8, caller: peer)
+        #expect(record(8) == nil)
+        #expect(record(7)?.phase.isTerminal == false)
+        await #expect(throws: HostError.failed(message: "This session isn't shepherding that pull request.")) {
+            try await sessions.shepherd(id, action: .resume, requestNumber: 8, caller: peer)
+        }
+    }
+
     /// Ship can rebind the shepherd, so a host that doesn't drive the
     /// session refuses it before anything changes.
     @Test func aPeerCannotShipASessionThisHostDoesNotDrive() async throws {
