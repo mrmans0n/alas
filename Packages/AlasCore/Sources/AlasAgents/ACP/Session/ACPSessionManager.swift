@@ -8385,7 +8385,8 @@ extension ACPSessionManager {
                         )
                         guard session.origin == .alasCreated,
                               ACPAuthFailure.message(from: error) == nil,
-                              ACPAgentSettingsFailure(error: error) == nil
+                              ACPAgentSettingsFailure(error: error) == nil,
+                              ACPSessionHeld(error: error) == nil
                         else { throw error }
                         if host != nil {
                             await abandonEarlyListenerRunnerIfNeeded()
@@ -8444,7 +8445,8 @@ extension ACPSessionManager {
                         -> ACPSessionNewResult {
                         guard !isRemoteTakeover, initialized.sessionCapabilities.supportsResume,
                               ACPAuthFailure.message(from: error) == nil,
-                              ACPAgentSettingsFailure(error: error) == nil
+                              ACPAgentSettingsFailure(error: error) == nil,
+                              ACPSessionHeld(error: error) == nil
                         else { throw error }
                         let resumed = try await connection.resumeSession(
                             cwd: worktreePath,
@@ -8602,7 +8604,8 @@ extension ACPSessionManager {
                         if !runner.loadReplayEndReceived {
                             runner.discardHeldLoadReplay()
                         }
-                        if ACPAuthFailure.message(from: error) != nil || ACPAgentSettingsFailure(error: error) != nil {
+                        if ACPAuthFailure.message(from: error) != nil || ACPAgentSettingsFailure(error: error) != nil
+                            || ACPSessionHeld(error: error) != nil {
                             throw error
                         }
                         if host != nil {
@@ -9273,6 +9276,7 @@ extension ACPSessionManager {
                   session.agentState == .spawning else { return }
             session.agentState = .ready
             session.settingsFailure = nil
+            session.heldElsewhere = nil
             let completedRecovery = session.completeConnectionRecovery()
             scheduledReconnectTasks.removeValue(forKey: sessionId)?.task.cancel()
             if session.queue.contains(where: { $0.status == .sending }) {
@@ -9398,8 +9402,11 @@ extension ACPSessionManager {
             let authReason = ACPAuthFailure.message(from: surfacedError)
             let settingsFailure = ACPAgentSettingsFailure(error: surfacedError)
             session.settingsFailure = settingsFailure
+            let held = ACPSessionHeld(error: surfacedError)
+            session.heldElsewhere = held
             let baseMessage = authReason
                 ?? settingsFailure?.message
+                ?? held?.message
                 ?? rpc.map { "ACP error \($0.code): \($0.message)" }
                 ?? surfacedError.localizedDescription
             let base = downgradePersistenceError == nil

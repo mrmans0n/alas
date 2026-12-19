@@ -32,7 +32,7 @@ struct ACPConnectionTests {
             let meta = try #require(capabilities["_meta"] as? [String: Any])
             #expect((meta["goal"] as? [String: Any])?.isEmpty == true)
             #expect(meta["async-tasks"] as? Bool == true)
-            #expect(Set(meta.keys) == ["goal", "async-tasks", "terminal-auth", "parameterizedModelPicker", "opencode/child-session-updates", "contextUsage", "terminal_output_delta", "sessionIndex", "forkPoint", "diffPatch", "planFile", "sessionFailure", "agentFileChangeReport", "permissionPresentation", "questionCustomAnswer", "recommendedConfigValue", "reasoningEfforts", "commandPresentation", "loadReplayEnd", "promptSuggestions", "sessionRewind"])
+            #expect(Set(meta.keys) == ["goal", "async-tasks", "terminal-auth", "parameterizedModelPicker", "opencode/child-session-updates", "contextUsage", "terminal_output_delta", "sessionIndex", "forkPoint", "diffPatch", "planFile", "sessionFailure", "agentFileChangeReport", "permissionPresentation", "questionCustomAnswer", "recommendedConfigValue", "reasoningEfforts", "commandPresentation", "loadReplayEnd", "promptSuggestions", "sessionRewind", "sessionWriterGuard"])
             // The client-neutral session index opt-in, never the AIR declaration.
             #expect(meta["sessionIndex"] as? [String: Int] == ["version": 1])
             #expect(meta["forkPoint"] as? [String: Int] == ["version": 1])
@@ -47,6 +47,7 @@ struct ACPConnectionTests {
             #expect(meta["commandPresentation"] as? [String: Int] == ["version": 1])
             #expect(meta["loadReplayEnd"] as? [String: Int] == ["version": 1])
             #expect(meta["promptSuggestions"] as? [String: Int] == ["version": 1])
+            #expect(meta["sessionWriterGuard"] as? [String: Int] == ["version": 1])
             #expect(meta["jetbrains"] == nil)
             // Claude streams a foreground command's output only when asked.
             #expect(meta["terminal_output_delta"] as? Bool == true)

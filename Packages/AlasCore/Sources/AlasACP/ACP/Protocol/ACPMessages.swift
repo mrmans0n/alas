@@ -326,6 +326,10 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
     /// Asks our Claude and Codex adapter forks for `_session/rewind` and for
     /// the `rewind` capability on their session cursors.
     public let sessionRewind: ACPPresentationContractDeclaration
+    /// Asks our Claude adapter fork to refuse a session that another live
+    /// Claude Code process holds, with the `thread_active_writer` reason that
+    /// codex-acp gives every client; see `ACPSessionHeld`.
+    public let sessionWriterGuard: ACPPresentationContractDeclaration
 
     public init(
         terminalAuth: Bool,
@@ -349,7 +353,8 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         commandPresentation: ACPPresentationContractDeclaration = .init(),
         loadReplayEnd: ACPPresentationContractDeclaration = .init(),
         promptSuggestions: ACPPresentationContractDeclaration = .init(),
-        sessionRewind: ACPPresentationContractDeclaration = .init()
+        sessionRewind: ACPPresentationContractDeclaration = .init(),
+        sessionWriterGuard: ACPPresentationContractDeclaration = .init()
     ) {
         self.terminalAuth = terminalAuth
         self.parameterizedModelPicker = parameterizedModelPicker
@@ -373,12 +378,13 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
         self.loadReplayEnd = loadReplayEnd
         self.promptSuggestions = promptSuggestions
         self.sessionRewind = sessionRewind
+        self.sessionWriterGuard = sessionWriterGuard
     }
 
     public enum CodingKeys: String, CodingKey, Sendable {
         case contextUsage, sessionIndex, codexHooks, forkPoint, diffPatch, planFile, sessionFailure
         case agentFileChangeReport, permissionPresentation, questionCustomAnswer, recommendedConfigValue, reasoningEfforts
-        case commandPresentation, loadReplayEnd, promptSuggestions, sessionRewind
+        case commandPresentation, loadReplayEnd, promptSuggestions, sessionRewind, sessionWriterGuard
         case terminalAuth = "terminal-auth"
         case parameterizedModelPicker
         case openCodeChildSessionUpdates = "opencode/child-session-updates"
@@ -420,6 +426,8 @@ public struct ACPClientCapabilitiesMeta: Codable, Equatable, Sendable {
             ACPPresentationContractDeclaration.self, forKey: .promptSuggestions)) ?? .init()
         sessionRewind = (try? c.decodeIfPresent(
             ACPPresentationContractDeclaration.self, forKey: .sessionRewind)) ?? .init()
+        sessionWriterGuard = (try? c.decodeIfPresent(
+            ACPPresentationContractDeclaration.self, forKey: .sessionWriterGuard)) ?? .init()
     }
 }
 

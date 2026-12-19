@@ -216,6 +216,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// The settings files the agent refused to start on, from the last
     /// failed attach; nil once one succeeds. Runtime only.
     @Tracked public var settingsFailure: ACPAgentSettingsFailure?
+    /// Set when the last attach failed because another live process holds
+    /// the session; nil once one succeeds. Runtime only.
+    @Tracked public var heldElsewhere: ACPSessionHeld?
     @Tracked public var currentMode: String?
     @Tracked public var goalDraft: String = ""
     /// Summaries read the objective, status, and budget, so only those changes reach the
