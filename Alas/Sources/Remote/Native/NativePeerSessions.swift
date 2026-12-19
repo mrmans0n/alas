@@ -348,7 +348,35 @@ final class NativePeerSessions {
     /// The attached tab: only this session is subscribed, only this console
     /// has a viewer.
     private(set) var selectedSessionId: String?
-    private(set) var transcript: NativePeerTranscript?
+    private(set) var transcript: NativePeerTranscript? {
+        didSet {
+            guard transcript?.sessionId != toolTerminals?.sessionId else { return }
+            toolTerminals?.stop()
+            toolTerminals = transcript.map { makeToolTerminals($0.sessionId) }
+        }
+    }
+    /// The selected session's tool-call terminals, read while their cards are expanded.
+    private(set) var toolTerminals: NativePeerToolTerminals?
+
+    private func makeToolTerminals(_ sessionId: String) -> NativePeerToolTerminals {
+        NativePeerToolTerminals(
+            sessionId: sessionId,
+            calls: { [weak self] in
+                guard let self, let transcript, transcript.sessionId == sessionId else { return [] }
+                return transcript.messages.compactMap { message in
+                    guard message.kind == "toolCall", case .toolCall(let call) = visualRows.row(for: message) else { return nil }
+                    return call
+                }
+            },
+            read: { [weak self] terminalId in
+                // Only hosts that advertise the request get it: an older one fails to decode it.
+                guard let self, selectedSessionId == sessionId, let peer = selectedPeer, peer.state.carriesSessions,
+                      federation.peerSupports(PeerToolTerminalCapability.v1, serverId: peer.serverId)
+                else { return false }
+                return routeWhileOnline { .readToolTerminal(sessionId: $0, terminalId: terminalId) }
+            }
+        )
+    }
     @ObservationIgnored private var composerStates: [String: ACPComposerState] = [:]
 
     func composerState(for sessionId: String) -> ACPComposerState {
@@ -1723,6 +1751,7 @@ final class NativePeerSessions {
         if !group.state.carriesSessions || selectedRow == nil {
             failArtifactReads()
             transcript?.markUnavailable()
+            toolTerminals?.stop()
             sideTranscript?.markUnavailable()
             // No start or Keep answer is coming on the lost link: say so, and let Keep be tried again.
             if let entry = sideQuestion, !entry.question.isEmpty, entry.sideSessionId == nil, entry.error == nil {
@@ -1740,6 +1769,7 @@ final class NativePeerSessions {
             isFetchingOlderMessages = false
             _ = federation.route(.subscribe(sessionId: selectedSessionId), from: downstream)
             if let side = sideTranscript?.sessionId { followSideTranscript(side) }
+            toolTerminals?.reconnected()
             // Preserved across the reset below: losing it would silently
             // drop the center pane back to the transcript on every
             // reconnect, discarding whatever the user had open.
@@ -3271,7 +3301,13 @@ final class NativePeerSessions {
             return
         }
         if applyWorkspaceReply(message) { return }
+        if case .toolTerminal(_, let terminalId, let text, _, let exitCode, let signal, let retained) = message {
+            toolTerminals?.receive(terminalId: terminalId, text: text, exitCode: exitCode, signal: signal, retained: retained)
+            return
+        }
         let needsResubscribe = transcript?.apply(message) == true
+        // A call that started or ended changes which terminals are read.
+        toolTerminals?.refresh()
         if needsResubscribe, let downstream,
            !federation.route(.subscribe(sessionId: selectedSessionId), from: downstream) {
             transcript?.resetResubscribeRequest()
