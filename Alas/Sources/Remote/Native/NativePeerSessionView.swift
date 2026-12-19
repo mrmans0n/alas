@@ -103,7 +103,8 @@ struct NativePeerSessionView: View {
             onOpenDiff: client.hostFileTarget == nil ? nil : { path in
                 client.openDocumentTab(.diff(path: path, stage: nil))
             },
-            toolTerminals: client.toolTerminals
+            toolTerminals: client.toolTerminals,
+            subagents: client.subagents
         )
     }
 

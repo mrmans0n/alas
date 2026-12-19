@@ -51,6 +51,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
     var onOpenDiff: ((String) -> Void)? = nil
     /// Reads the terminals of expanded tool calls from the host.
     var toolTerminals: NativePeerToolTerminals? = nil
+    /// Reads the transcripts of expanded subagent rows from the host.
+    var subagents: NativePeerSubagents? = nil
 
     /// `path` relative to `root`, for a path in the worktree: nil outside it, or for an absolute path without a root.
     nonisolated static func worktreeRelativePath(_ path: String, root: String?) -> String? {
@@ -322,6 +324,7 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
 
         private struct MessageTokenInputs: Equatable {
             let row: NativePeerRow
+            let subagent: RemoteWireMessage.Subagent?
             let inGroup: Bool
             let isPlanActive: Bool
             let typography: ACPChatTypography
@@ -346,7 +349,7 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                 id: stableId,
                 equalityToken: Self.token(
                     MessageTokenInputs(
-                        row: tokenRow, inGroup: inGroup, isPlanActive: isPlanActive, typography: host.typography,
+                        row: tokenRow, subagent: message.subagent, inGroup: inGroup, isPlanActive: isPlanActive, typography: host.typography,
                         offersRestore: host.onRestoreCheckpoint != nil, commands: host.commands,
                         artifactReaderID: host.artifactReader?.id),
                     host: host
@@ -354,7 +357,7 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                 build: {
                     Self.wrap(host: host) {
                         let content = NativePeerRowView(
-                            row: row, stableId: stableId, rowCache: rowCache,
+                            row: row, subagent: message.subagent, stableId: stableId, rowCache: rowCache,
                             contentMaxWidth: host.contentMaxWidth, typography: host.typography,
                             isPlanActive: isPlanActive, onQuote: host.onQuote,
                             onRestoreCheckpoint: host.onRestoreCheckpoint, commands: host.commands,
@@ -367,7 +370,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                                     }
                                 }
                             },
-                            toolTerminals: host.toolTerminals
+                            toolTerminals: host.toolTerminals,
+                            subagents: host.subagents
                         )
                         if inGroup {
                             ACPToolCallGroupMemberRow { content }
@@ -584,6 +588,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
 /// One peer message, rendered with the local transcript's cards.
 private struct NativePeerRowView: View {
     let row: NativePeerRow
+    /// Set on a subagent's row: the child it stands for.
+    var subagent: RemoteWireMessage.Subagent? = nil
     let stableId: String
     let rowCache: NativePeerRowCache
     let contentMaxWidth: CGFloat
@@ -603,6 +609,8 @@ private struct NativePeerRowView: View {
     var onOpenDiff: ((String) -> Void)? = nil
     /// Reads the terminals of expanded tool calls from the host.
     var toolTerminals: NativePeerToolTerminals? = nil
+    /// Reads expanded subagent rows' transcripts; nil in a child's own rows.
+    var subagents: NativePeerSubagents? = nil
     @State private var showsVisualPreview = false
     /// The card's Version as it was tapped: a republish replaces the row's
     /// reference under an open sheet, which keeps showing what it opened.
@@ -674,6 +682,15 @@ private struct NativePeerRowView: View {
             .contextMenu { messageMenu(text, checkpointID: nil) }
         case .thought(let text):
             ACPThoughtView(buffer: rowCache.thoughtBuffer(for: stableId, seed: text))
+        case .toolCall where subagent != nil && subagents != nil:
+            NativePeerSubagentRow(subagent: subagent!, subagents: subagents) { message, cache, isLive in
+                // A child's rows, minus its own subagents: the host serves only the session's direct children.
+                NativePeerRowView(
+                    row: cache.row(for: message), stableId: message.stableId, rowCache: cache,
+                    contentMaxWidth: contentMaxWidth, typography: typography, isPlanActive: isLive,
+                    onQuote: onQuote, commands: commands, artifactReader: artifactReader,
+                    toolTerminals: toolTerminals)
+            }
         case .toolCall(let call):
             ACPToolCallCard(
                 toolCall: call, messageCreatedAt: nil,
