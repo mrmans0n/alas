@@ -83,6 +83,15 @@ public struct ACPSessionHeld: Equatable, Sendable {
             (code, text, reason) = Self.fields(fromFrame: error.frame.bytes)
         case let error as ACPRawRPCError where error.rpcError != nil:
             (code, text, reason) = Self.fields(fromFrame: error.delivery.frame)
+        // A broker that relayed the refusal but failed the replay after it
+        // keeps the refusal as the durable outcome.
+        case let error as ACPBrokerDurableCompletionReplayError:
+            guard let rpc = error.outcome.error else { return nil }
+            if let frame = error.outcome.rawFrame.map({ Self.fields(fromFrame: $0.bytes) }), frame.0 != nil {
+                (code, text, reason) = frame
+            } else {
+                (code, text, reason) = (rpc.code, rpc.message, AnyCodable.object(rpc.data)?["reason"] as? String)
+            }
         default: return nil
         }
         guard code == -32600, reason == "thread_active_writer", let text else { return nil }
