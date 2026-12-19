@@ -519,7 +519,8 @@ struct NativePeerSessionsTests {
     }
 
     /// A finished turn asks its host once for a next-prompt suggestion; a
-    /// reply for an older transcript is ignored, and a new turn drops it.
+    /// reply for an older transcript or one dismissed first is ignored, and a
+    /// new turn drops it.
     @Test func aFinishedTurnAsksOnceForANextPromptSuggestion() {
         let links = FakeLinks()
         let client = drivenSession(links)
@@ -537,12 +538,18 @@ struct NativePeerSessionsTests {
         #expect(client.nextPromptSuggestion == nil)
         row(0, revision: 3, streaming: "idle")
         #expect(asks() == 2)
+        // Typing before the answer lands dismisses it for this turn.
+        client.dismissNextPromptSuggestion()
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        #expect(client.nextPromptSuggestion == nil)
+        row(1, revision: 4, streaming: "idle")
+        #expect(asks() == 3)
         links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
         #expect(client.nextPromptSuggestion == "Run the tests")
 
-        row(1, revision: 4, streaming: "streaming")
+        row(2, revision: 5, streaming: "streaming")
         #expect(client.nextPromptSuggestion == nil)
-        #expect(asks() == 2)
+        #expect(asks() == 3)
         #expect(client.takeNextPromptSuggestion() == nil)
     }
 

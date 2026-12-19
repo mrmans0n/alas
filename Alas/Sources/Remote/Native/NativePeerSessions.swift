@@ -372,6 +372,9 @@ final class NativePeerSessions {
     @ObservationIgnored var suggestsNextPrompts: () -> Bool = { true }
     /// The transcript generation a suggestion was asked for: one request per finished turn.
     @ObservationIgnored private var suggestionGeneration: UInt64?
+    /// Set when the composer dismissed the asked generation's suggestion, so
+    /// a reply still in flight does not bring it back.
+    @ObservationIgnored private var suggestionDismissed = false
 
     /// Asks once per finished transcript for a suggestion, and drops one the
     /// transcript has moved past.
@@ -390,6 +393,7 @@ final class NativePeerSessions {
               routeWhileOnline({ .suggestNextPrompt(sessionId: $0) })
         else { return }
         suggestionGeneration = generation
+        suggestionDismissed = false
     }
 
     /// Hands the suggestion to the composer accepting it, once.
@@ -400,11 +404,13 @@ final class NativePeerSessions {
 
     func dismissNextPromptSuggestion() {
         nextPromptSuggestion = nil
+        suggestionDismissed = true
     }
 
     private func resetNextPromptSuggestion() {
         nextPromptSuggestion = nil
         suggestionGeneration = nil
+        suggestionDismissed = false
     }
 
     private func makeSubagents(_ sessionId: String) -> NativePeerSubagents {
@@ -3406,7 +3412,7 @@ final class NativePeerSessions {
         }
         if case .nextPromptSuggestion(_, let text) = message {
             // Counts only for the transcript it was asked for.
-            if let text, !text.isEmpty, transcript?.streamingState == "idle",
+            if let text, !text.isEmpty, !suggestionDismissed, transcript?.streamingState == "idle",
                transcript?.messagesGeneration == suggestionGeneration {
                 nextPromptSuggestion = text
             }
