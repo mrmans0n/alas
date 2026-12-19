@@ -1374,6 +1374,43 @@ private struct ACPSessionView: View {
                 Task { @MainActor in await state.shipFromCommand(session: session, worktree: worktree) }
                 return true
             }
+            // Claude refuses a typed `/clear`, `/reset` or `/new` since 0.117.1:
+            // start over in a new session with the same agent, model and mode.
+            if !isMirror,
+               let command = ACPAlasSlashCommand.contextClearCommand(
+                   text, agentId: session.agentId, offered: session.promptSuggestions) {
+                if !attachments.isEmpty {
+                    session.lastError = "\(command) doesn't take attachments. Remove them to start a new session."
+                    return false
+                }
+                if case .schedule = intent {
+                    session.lastError = "\(command) can't be scheduled. Send it now to start a new session."
+                    return false
+                }
+                Task { @MainActor in onPromptFinished(true) }
+                let model = session.currentModel
+                // The chip, not `currentMode`: a config-backed mode chip never updates `currentMode`.
+                let mode = session.chipState.mode
+                Task { @MainActor in
+                    let opened: ACPSessionTabState?
+                    if let checkout = state.workspaceCheckout(for: owner) {
+                        opened = await state.openWorkspaceCheckoutACPSession(checkout: checkout, agentID: session.agentId)
+                    } else {
+                        opened = state.openNewACPSession(
+                            agentID: session.agentId, owner: owner ?? .worktree(worktree.id), projectId: worktree.projectId)
+                    }
+                    guard let newId = opened?.sessionId else { return }
+                    // Queued before the first await, while the new session can't have attached yet.
+                    if let mode, let modeId = mode.currentId, case .configOption(let configId) = mode.source {
+                        manager.queueInitialConfigOption(for: newId, configId: configId, value: .string(modeId))
+                    }
+                    if let model { await manager.setModel(for: newId, modelId: model) }
+                    if let mode, let modeId = mode.currentId, mode.source == .mode {
+                        await manager.setMode(for: newId, modeId: modeId)
+                    }
+                }
+                return true
+            }
             // A plugin's slash prompt is expanded by its plugin into the draft, so the user sees what would go out.
             if !isMirror, !session.readOnlyRestricted, let match = PluginPromptItem.match(text, in: pluginPrompts) {
                 guard attachments.isEmpty else {

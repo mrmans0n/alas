@@ -101,6 +101,21 @@ public enum ACPAlasSlashCommand: Equatable, Sendable {
         return nil
     }
 
+    /// The typed `/clear`, `/reset` or `/new` that Claude refuses since
+    /// claude-agent-acp 0.117.1 ("Start a new session to clear the context"),
+    /// which Alas answers with a new session instead. Nil for any other text,
+    /// another agent, or a command of that name the agent offers itself.
+    public static func contextClearCommand(
+        _ text: String, agentId: String, offered: [ACPPromptSuggestion]
+    ) -> String? {
+        guard agentId == ACPManagedAdapterDescriptor.claude.agentID else { return nil }
+        let command = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard ["/clear", "/reset", "/new"].contains(command),
+              !offered.contains(where: { $0.command == command })
+        else { return nil }
+        return command
+    }
+
     private static func arguments(of suggestion: ACPPromptSuggestion, in text: String) -> String? {
         guard text.hasPrefix(suggestion.command) else { return nil }
         let rest = text.dropFirst(suggestion.command.count)
