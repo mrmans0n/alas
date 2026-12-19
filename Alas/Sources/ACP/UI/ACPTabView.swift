@@ -1387,7 +1387,8 @@ private struct ACPSessionView: View {
                 }
                 Task { @MainActor in onPromptFinished(true) }
                 let model = session.currentModel
-                let mode = session.currentMode
+                // The chip, not `currentMode`: a config-backed mode chip never updates `currentMode`.
+                let mode = session.chipState.mode
                 Task { @MainActor in
                     let opened: ACPSessionTabState?
                     if let checkout = state.workspaceCheckout(for: owner) {
@@ -1397,8 +1398,14 @@ private struct ACPSessionView: View {
                             agentID: session.agentId, owner: owner ?? .worktree(worktree.id), projectId: worktree.projectId)
                     }
                     guard let newId = opened?.sessionId else { return }
+                    // Queued before the first await, while the new session can't have attached yet.
+                    if let mode, let modeId = mode.currentId, case .configOption(let configId) = mode.source {
+                        manager.queueInitialConfigOption(for: newId, configId: configId, value: .string(modeId))
+                    }
                     if let model { await manager.setModel(for: newId, modelId: model) }
-                    if let mode { await manager.setMode(for: newId, modeId: mode) }
+                    if let mode, let modeId = mode.currentId, mode.source == .mode {
+                        await manager.setMode(for: newId, modeId: modeId)
+                    }
                 }
                 return true
             }
