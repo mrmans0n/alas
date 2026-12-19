@@ -24,6 +24,13 @@ struct NativePeerSideAnswer: Equatable {
     /// Anything the latest turn produced after its question.
     var hasOutput: Bool { latestTurn.contains { $0.kind != "user" } }
 
+    /// Why a closed side transcript has no answer, even one closed before its
+    /// first snapshot: a lost host comes back and is followed again.
+    static func closureError(isClosed: Bool, hostName: String, hostOnline: Bool) -> String? {
+        guard isClosed else { return nil }
+        return hostOnline ? "The side session closed. Close and ask again." : "\(hostName) disconnected."
+    }
+
     /// The latest answer, for Copy and Insert.
     var answer: String? {
         let text = latestTurn.filter { $0.kind == "agent" }.compactMap(\.text).joined(separator: "\n\n")
@@ -61,7 +68,9 @@ struct NativePeerSideQuestionCard: View {
             question: entry.question,
             creationError: entry.error,
             hasSession: side?.epoch != nil,
-            sessionError: side?.isClosed == true && side?.epoch != nil ? "The side session closed." : nil,
+            sessionError: NativePeerSideAnswer.closureError(
+                isClosed: side?.isClosed == true, hostName: client.selectedPeer?.name ?? "The host",
+                hostOnline: client.selectedPeer?.state.carriesSessions == true),
             isTurnActive: isTurnActive,
             hasPrompt: answer.hasPrompt,
             hasOutput: answer.hasOutput

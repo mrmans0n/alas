@@ -340,4 +340,14 @@ struct NativePeerTranscriptTests {
         let asked = NativePeerSideAnswer(messages: Array(messages.prefix(3)), answerStart: 2)
         #expect(asked.hasPrompt && !asked.hasOutput && asked.answer == nil)
     }
+
+    /// A side session that closed, even before its first snapshot, says why.
+    @Test(arguments: [
+        (false, true, nil),
+        (true, true, "The side session closed. Close and ask again."),
+        (true, false, "Mac B disconnected."),
+    ] as [(Bool, Bool, String?)])
+    func aClosedSideAnswerSaysWhy(isClosed: Bool, hostOnline: Bool, error: String?) {
+        #expect(NativePeerSideAnswer.closureError(isClosed: isClosed, hostName: "Mac B", hostOnline: hostOnline) == error)
+    }
 }
