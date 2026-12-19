@@ -16,13 +16,17 @@ struct ACPStartupErrorPresentation: Equatable {
     let details: String
 
     /// `setupMessage` is the agent's own account of a setup problem, such as
-    /// a settings file it refused, shown when stderr says nothing.
-    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil) {
+    /// a settings file it refused, shown when stderr says nothing. A session
+    /// another process holds shows only the agent's account of where.
+    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil, held: ACPSessionHeld? = nil) {
         guard error.hasPrefix("ACP session attach failed:") else { return nil }
         let name = agentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        title = "\(name.flatMap { $0.isEmpty ? nil : $0 } ?? "Agent") couldn't start"
+        let agent = name.flatMap { $0.isEmpty ? nil : $0 } ?? "Agent"
+        title = held == nil ? "\(agent) couldn't start" : "\(agent) session is open elsewhere"
         details = error
-        if let separator = error.range(of: "\nstderr:") {
+        if let held {
+            diagnostic = held.message
+        } else if let separator = error.range(of: "\nstderr:") {
             let stderr = error[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
             diagnostic = stderr.isEmpty ? setupMessage : stderr
         } else {
@@ -1971,7 +1975,8 @@ private struct ACPSessionView: View {
         let startup = ACPStartupErrorPresentation(
             error: err,
             agentDisplayName: state.agent(id: session.agentId)?.displayName,
-            setupMessage: session.settingsFailure?.message
+            setupMessage: session.settingsFailure?.message,
+            held: session.heldElsewhere
         )
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -2027,7 +2032,8 @@ private struct ACPSessionView: View {
             if case .failed = session.agentState,
                session.connectionRecoveryState == nil,
                canReinstallAdapter,
-               !hasSetupError {
+               !hasSetupError,
+               session.heldElsewhere == nil {
                 reinstallAdapterButton
             }
             if dismissible {

@@ -41,6 +41,16 @@ struct ACPAgentSetupFailureTests {
         #expect(ACPRestoreFailureMessage.message(from: ACPClientError.jsonrpc(try Self.rpc(json))) == expected)
     }
 
+    @Test("a thread_active_writer refusal is a held session, with the prefix dropped", arguments: [
+        (#"{"code":-32600,"message":"Invalid request: In use by Claude Code. Close it there.","data":{"reason":"thread_active_writer"}}"#,
+         Optional("In use by Claude Code. Close it there.")),
+        (#"{"code":-32600,"message":"In use","data":{"reason":"model_provider_mismatch"}}"#, nil),
+        (#"{"code":-32603,"message":"In use","data":{"reason":"thread_active_writer"}}"#, nil),
+    ] as [(String, String?)])
+    func heldSession(json: String, expected: String?) throws {
+        #expect(ACPSessionHeld(error: ACPClientError.jsonrpc(try Self.rpc(json)))?.message == expected)
+    }
+
     @Test("deleting a session whose forks still read its history says to delete the forks first")
     func deleteWithForks() async throws {
         let mock = ACPMockClient()

@@ -169,6 +169,17 @@ struct ACPStartupErrorPresentationTests {
         #expect(ACPStartupErrorPresentation(error: error, agentDisplayName: "OMP") == nil)
     }
 
+    @Test("a held session says it is open elsewhere and shows only the agent's account")
+    func heldSession() throws {
+        let error = "ACP session attach failed: In use by Claude Code. Close it there.\nstderr: noise"
+        let held = try #require(ACPSessionHeld(error: JSONRPCError(
+            code: -32600, message: "In use by Claude Code. Close it there.",
+            data: AnyCodable(["reason": "thread_active_writer"]))))
+        let presentation = try #require(ACPStartupErrorPresentation(error: error, agentDisplayName: "Claude", held: held))
+        #expect(presentation.title == "Claude session is open elsewhere")
+        #expect(presentation.diagnostic == "In use by Claude Code. Close it there.")
+    }
+
     @Test("stderr parsing uses the first line delimiter and preserves later markers")
     func diagnosticBoundaries() throws {
         let error = "ACP session attach failed: message mentions stderr: inline\nstderr: \nfirst\nstderr: second\n"

@@ -59,3 +59,28 @@ public struct ACPAgentSettingsFailure: Equatable, Sendable {
         self.files = files
     }
 }
+
+/// Another live process holds the session: the Codex app, the CLI or an IDE
+/// for codex-acp, a terminal's Claude Code for claude-agent-acp. Both refuse
+/// `session/load`, `session/resume` and `session/prompt` with `-32600` and
+/// `data.reason: "thread_active_writer"`. Neither a resume nor a fresh
+/// session helps: the first fails the same way, and the second forks the
+/// conversation away from the process the user is working in.
+public struct ACPSessionHeld: Equatable, Sendable {
+    /// The agent's account, which says where to close the session.
+    public let message: String
+
+    public init?(error: any Error) {
+        let rpc: JSONRPCError
+        switch error {
+        case let error as JSONRPCError: rpc = error
+        case ACPClientError.jsonrpc(let error): rpc = error
+        default: return nil
+        }
+        guard rpc.code == -32600,
+              AnyCodable.object(rpc.data)?["reason"] as? String == "thread_active_writer"
+        else { return nil }
+        let prefix = "Invalid request: "
+        message = rpc.message.hasPrefix(prefix) ? String(rpc.message.dropFirst(prefix.count)) : rpc.message
+    }
+}

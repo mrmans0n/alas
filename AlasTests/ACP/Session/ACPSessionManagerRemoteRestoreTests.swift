@@ -174,6 +174,33 @@ struct ACPSessionManagerRemoteRestoreTests {
         await manager.detach(sessionId: session.id)
     }
 
+    @Test("a session another process holds fails without a resume or a new session", arguments: [
+        (ACPSessionOrigin.alasCreated, "session/resume"),
+        (.agentImported, "session/load"),
+    ])
+    func heldSessionDoesNotFallBack(origin: ACPSessionOrigin, method: String) async throws {
+        let (manager, _, client, session) = try await fixture(origin: origin)
+        scriptInitialize(client, canLoad: true, canResume: true)
+        for refused in ["session/load", "session/resume"] {
+            client.script(method: refused) { _ in
+                throw JSONRPCError(
+                    code: -32600,
+                    message: "This Codex session is in use by another Codex client. Close the session there or quit that client, then try again.",
+                    data: AnyCodable(["reason": "thread_active_writer", "threadId": "remote-id"]))
+            }
+        }
+
+        await manager.attach(to: session.id, freshlyCreated: false)
+
+        #expect(client.sent.map(\.method) == ["initialize", method])
+        #expect(session.heldElsewhere?.message.hasPrefix("This Codex session is in use") == true)
+        guard case .failed = session.agentState else {
+            Issue.record("expected a failed attach, got \(session.agentState)")
+            return
+        }
+        await manager.detach(sessionId: session.id)
+    }
+
     @Test("imported sessions prefer strict load so history can replay")
     func importedSessionUsesLoad() async throws {
         let (manager, store, client, session) = try await fixture(origin: .agentImported)
