@@ -221,6 +221,8 @@ public final class ACPConnection: @unchecked Sendable {
     public private(set) var negotiatedAuthStatus: ACPAuthStatusSource = .none
     /// Whether the agent advertised `_meta.sessionFailure` on `initialize`.
     public private(set) var negotiatedSessionFailure = false
+    /// Whether the agent serves `quota/status`, after `initialize`.
+    public private(set) var negotiatedQuotaStatus = false
     /// Set after `initialize` from `ACPSessionInstructionsPolicy`. Sent as
     /// `_meta.systemPrompt.append` on session/new, load, resume, and fork.
     public var sessionInstructions: String?
@@ -418,6 +420,7 @@ public final class ACPConnection: @unchecked Sendable {
             advertisesExtension: capabilities?.advertisesAuthStatus ?? false,
             supportsStandardQuery: capabilities?.supportsAuthStatusQuery ?? false
         )
+        negotiatedQuotaStatus = capabilities?.supportsQuotaStatus ?? false
         // The extension is ACP v1 only.
         let sessionFailure = negotiatedProtocolVersion == .v1 ? result.meta?.sessionFailure?.capability : nil
         negotiatedSessionFailure = sessionFailure != nil
@@ -580,6 +583,14 @@ public final class ACPConnection: @unchecked Sendable {
 
     /// The standard `auth/status` query: the agent's last observation, or nil
     /// while it does not know yet.
+    /// The account quota now. Codex pushes `quota/status_update` only after
+    /// a client has asked once.
+    public func queryQuotaStatus() async throws -> ACPQuotaStatus {
+        let resp = try await client.send(ACPRequest(method: ACPQuotaStatus.statusMethod, params: EmptyObject()))
+        defer { resp.acknowledgeDurableConsumption() }
+        return try JSONDecoder().decode(ACPQuotaStatus.self, from: resp.body)
+    }
+
     public func queryAuthStatus() async throws -> ACPAuthStatus? {
         let resp = try await client.send(ACPRequest(method: "auth/status", params: EmptyObject()))
         defer { resp.acknowledgeDurableConsumption() }

@@ -13,6 +13,8 @@ struct ACPContextUsageButton: View {
     /// that don't send the extension — the popover just omits the section.
     var lastTurnQuota: ACPPromptQuota? = nil
     var sessionQuotaTotal: ACPPromptQuota? = nil
+    /// The account's quota pools (`quota/status`), for agents that report them.
+    var accountQuota: ACPQuotaStatus? = nil
     /// Fetches what fills the window. Nil for harnesses without a breakdown,
     /// which keep the plain `used / size` view.
     var loadBreakdown: (() async -> ACPContextBreakdown?)? = nil
@@ -27,7 +29,11 @@ struct ACPContextUsageButton: View {
     /// make quota data unreachable when no usage update has landed yet
     /// (or a nonpositive size cleared it) — render whenever either exists.
     var hasContent: Bool {
-        usage != nil || hasQuotaContent
+        usage != nil || hasQuotaContent || hasAccountQuota
+    }
+
+    private var hasAccountQuota: Bool {
+        accountQuota?.pools.contains { !$0.meters.isEmpty } == true
     }
 
     private var hasQuotaContent: Bool {
@@ -101,6 +107,10 @@ struct ACPContextUsageButton: View {
             if hasQuotaContent {
                 if usage != nil { Divider() }
                 ACPContextQuotaSections(lastTurn: lastTurnQuota, sessionTotal: sessionQuotaTotal)
+            }
+            if let accountQuota, hasAccountQuota {
+                if usage != nil || hasQuotaContent { Divider() }
+                ACPAccountQuotaSections(status: accountQuota)
             }
         }
         .padding(scale.space[3])
@@ -221,6 +231,84 @@ struct ACPContextQuotaSections: View {
                 .font(scale.meta.font(design: .monospaced))
                 .foregroundStyle(theme.color("fg-muted"))
         }
+    }
+}
+
+/// The account's usage windows and balances, one section per pool.
+struct ACPAccountQuotaSections: View {
+    let status: ACPQuotaStatus
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+
+    var body: some View {
+        ForEach(status.pools.filter { !$0.meters.isEmpty }) { pool in
+            VStack(alignment: .leading, spacing: scale.space[1]) {
+                HStack {
+                    Text(pool.label ?? "Account usage")
+                        .font(scale.caption.font(weight: .semibold))
+                        .foregroundStyle(theme.color("fg-faint"))
+                    Spacer(minLength: 12)
+                    if let url = pool.url {
+                        Link("Details", destination: url)
+                            .font(scale.captionFont)
+                    }
+                }
+                if let description = pool.description {
+                    Text(description)
+                        .font(scale.captionFont)
+                        .foregroundStyle(theme.color("fg-muted"))
+                }
+                ForEach(pool.meters) { meter in
+                    row(meter)
+                }
+            }
+        }
+    }
+
+    private func row(_ meter: ACPQuotaMeter) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(meter.label ?? meter.meterId)
+                    .font(scale.metaFont)
+                    .foregroundStyle(theme.color("fg-muted"))
+                    .lineLimit(1)
+                Spacer(minLength: 12)
+                if let value = Self.valueText(meter) {
+                    Text(value)
+                        .font(scale.meta.font(design: .monospaced))
+                        .foregroundStyle(theme.color(meter.isExceeded ? "del" : "fg-muted"))
+                }
+            }
+            if let percent = meter.usedPercent {
+                let ratio = min(max(percent / 100, 0), 1)
+                ProgressView(value: ratio)
+                    .tint(theme.color(Self.levelToken(meter, ratio: ratio)))
+            }
+            if let resetsAt = meter.resetsAt, resetsAt > Date() {
+                Text("Resets \(resetsAt.formatted(ACPUsageLimit.resetTimeFormat(for: resetsAt)))")
+                    .font(scale.captionFont)
+                    .foregroundStyle(theme.color("fg-faint"))
+            }
+        }
+    }
+
+    private static func levelToken(_ meter: ACPQuotaMeter, ratio: Double) -> String {
+        switch meter.status {
+        case "exceeded": "del"
+        case "warning": "warn"
+        default: ContextRingLevel(ratio: ratio).token
+        }
+    }
+
+    /// The meter's used share, else what is left of it, in its unit.
+    static func valueText(_ meter: ACPQuotaMeter) -> String? {
+        if let percent = meter.usedPercent { return "\(Int(percent.rounded()))%" }
+        guard let remaining = meter.remaining else { return nil }
+        let amount = remaining.formatted(.number.precision(.fractionLength(0...2)))
+        guard let unit = meter.unit else { return "\(amount) left" }
+        return unit == unit.uppercased() && unit.count == 3
+            ? "\(remaining.formatted(.currency(code: unit))) left"
+            : "\(amount) \(unit) left"
     }
 }
 

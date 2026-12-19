@@ -25,6 +25,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
     private let stderrCont: AsyncStream<Data>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
     private let sessionListChangesCont: AsyncStream<ACPSessionListChanges>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatusUpdate>.Continuation
 
     public let sessionUpdateProtocolVersion: ACPProtocolVersion
     public let updateConnectionID = UUID()
@@ -49,6 +50,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
     public let incomingStderr: AsyncStream<Data>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
     public let sessionListChanges: AsyncStream<ACPSessionListChanges>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate>
 
     private let stateLock = NSLock()
     private var nextId: Int = 0
@@ -147,6 +149,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
         var slC: AsyncStream<ACPSessionListChanges>.Continuation!
         self.sessionListChanges = AsyncStream { slC = $0 }
         self.sessionListChangesCont = slC
+        (self.quotaStatusUpdates, self.quotaStatusCont) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         if sessionUpdateProtocolVersion == .v2 { finishLegacyMethodStreams() }
     }
 
@@ -223,6 +226,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
         var slC: AsyncStream<ACPSessionListChanges>.Continuation!
         self.sessionListChanges = AsyncStream { slC = $0 }
         self.sessionListChangesCont = slC
+        (self.quotaStatusUpdates, self.quotaStatusCont) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         if sessionUpdateProtocolVersion == .v2 { finishLegacyMethodStreams() }
     }
 
@@ -448,6 +452,11 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
                let p = env.params {
                 sessionListChangesCont.yield(p)
             }
+        case ACPQuotaStatus.updateMethod:
+            if let env = try? JSONDecoder().decode(JSONRPCEnvelope<ACPQuotaStatus>.self, from: data),
+               let p = env.params {
+                quotaStatusCont.yield(ACPQuotaStatusUpdate(p))
+            }
         case "fs/read_text_file":
             if let env = try? JSONDecoder().decode(JSONRPCEnvelope<ACPFsReadParams>.self, from: data),
                let id = env.id, let p = env.params {
@@ -650,6 +659,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
         mcpMessagesCont.finish()
         authStatusCont.finish()
         sessionListChangesCont.finish()
+        quotaStatusCont.finish()
     }
 
     private func publishV2Inbound(_ data: Data, requestID: JSONRPCID?, onConsumed: ACPDurableConsumptionAcknowledgement?) {
