@@ -29,7 +29,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
     private let terminalsCont: AsyncStream<ACPTerminalRequest>.Continuation
     private let mcpMessagesCont: AsyncStream<ACPMCPMessageRequest>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
-    private let quotaStatusCont: AsyncStream<ACPQuotaStatus>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatusUpdate>.Continuation
     private let sessionListChangesCont: AsyncStream<ACPSessionListChanges>.Continuation
     private let updateCountLock = NSLock()
     private var _yieldedUpdateCount = 0
@@ -53,7 +53,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
     public let terminalRequests: AsyncStream<ACPTerminalRequest>
     public let mcpMessageRequests: AsyncStream<ACPMCPMessageRequest>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
-    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatus>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate>
     public let sessionListChanges: AsyncStream<ACPSessionListChanges>
 
     public var terminalResponses: [JSONRPCID: Result<Data, JSONRPCError>] = [:]
@@ -198,7 +198,7 @@ public final class ACPMockClient: ACPRequestHandoffPreparing, @unchecked Sendabl
         ))
     }
 
-    public func emitQuotaStatus(_ status: ACPQuotaStatus) { quotaStatusCont.yield(status) }
+    public func emitQuotaStatus(_ status: ACPQuotaStatus) { quotaStatusCont.yield(ACPQuotaStatusUpdate(status)) }
 
     public func emitSessionListChanges(_ changes: ACPSessionListChanges) {
         sessionListChangesCont.yield(changes)

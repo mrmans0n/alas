@@ -6204,7 +6204,7 @@ struct ACPSessionRunnerTests {
         }
     }
 
-    @Test("the account quota is asked for after initialize, and a push newer than the answer wins",
+    @Test("the account quota is asked for after initialize; a push during the query wins, one buffered before it does not",
           arguments: [false, true])
     func accountQuotaStatus(pushBeforeAnswer: Bool) async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("rn-quota-\(UUID()).sqlite")
@@ -6230,6 +6230,9 @@ struct ACPSessionRunnerTests {
         let session = ACPSession(id: "s", agentId: "codex", worktreeId: "wt", title: "t")
         let runner = ACPSessionRunner(session: session, connection: connection, store: store,
                                       sessionId: "s", worktreePath: FileManager.default.temporaryDirectory.path)
+        // Buffered before the runner asks, as on a reattach to a surviving broker.
+        let stale = ACPQuotaStatus(pools: [.init(poolId: "codex", meters: [.init(meterId: "weekly", usedPercent: 10)])])
+        if !pushBeforeAnswer { mock.emitQuotaStatus(stale) }
         runner.start()
         defer { runner.stop() }
         await asked.wait()

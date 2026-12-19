@@ -25,7 +25,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
     private let stderrCont: AsyncStream<Data>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
     private let sessionListChangesCont: AsyncStream<ACPSessionListChanges>.Continuation
-    private let quotaStatusCont: AsyncStream<ACPQuotaStatus>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatusUpdate>.Continuation
 
     public let sessionUpdateProtocolVersion: ACPProtocolVersion
     public let updateConnectionID = UUID()
@@ -50,7 +50,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
     public let incomingStderr: AsyncStream<Data>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
     public let sessionListChanges: AsyncStream<ACPSessionListChanges>
-    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatus>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate>
 
     private let stateLock = NSLock()
     private var nextId: Int = 0
@@ -455,7 +455,7 @@ public final class ACPStdioClient: ACPClient, ACPV2PromptSending, @unchecked Sen
         case ACPQuotaStatus.updateMethod:
             if let env = try? JSONDecoder().decode(JSONRPCEnvelope<ACPQuotaStatus>.self, from: data),
                let p = env.params {
-                quotaStatusCont.yield(p)
+                quotaStatusCont.yield(ACPQuotaStatusUpdate(p))
             }
         case "fs/read_text_file":
             if let env = try? JSONDecoder().decode(JSONRPCEnvelope<ACPFsReadParams>.self, from: data),

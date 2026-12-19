@@ -1200,20 +1200,28 @@ public final class ACPSessionRunner {
             session.accountQuota = nil
             return
         }
-        var receivedUpdate = false
+        // A push that reached the client after the request was sent may be
+        // newer than the answer; one buffered from before it is not.
+        var latestPush: ContinuousClock.Instant?
+        var answerRequestedAt: ContinuousClock.Instant?
         quotaStatusTasks = [
             Task { @MainActor [weak self] in
                 guard let updates = self?.connection.client.quotaStatusUpdates else { return }
-                for await status in updates {
-                    guard let self, self.isConnectionCurrent() else { continue }
-                    receivedUpdate = true
-                    self.session.accountQuota = status
+                for await update in updates {
+                    guard let self, self.isConnectionCurrent(),
+                          answerRequestedAt.map({ update.receivedAt >= $0 }) ?? true
+                    else { continue }
+                    latestPush = max(latestPush ?? update.receivedAt, update.receivedAt)
+                    self.session.accountQuota = update.status
                 }
             },
             Task { @MainActor [weak self] in
+                let requestedAt = ContinuousClock.now
                 guard let status = try? await self?.connection.queryQuotaStatus(),
-                      !Task.isCancelled, let self, self.isConnectionCurrent(), !receivedUpdate
+                      !Task.isCancelled, let self, self.isConnectionCurrent(),
+                      latestPush.map({ $0 < requestedAt }) ?? true
                 else { return }
+                answerRequestedAt = requestedAt
                 self.session.accountQuota = status
             },
         ]

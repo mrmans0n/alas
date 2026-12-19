@@ -132,7 +132,7 @@ public protocol ACPClient: AnyObject {
 
     /// `quota/status_update` notifications: each replaces the account quota
     /// snapshot whole. Agents without the `quota` capability never yield.
-    var quotaStatusUpdates: AsyncStream<ACPQuotaStatus> { get }
+    var quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate> { get }
 
     /// Filesystem requests (`fs/read_text_file`, `fs/write_text_file`).
     var fileRequests: AsyncStream<ACPFileRequest> { get }
@@ -216,7 +216,7 @@ extension ACPClient {
         AsyncStream { $0.finish() }
     }
 
-    public var quotaStatusUpdates: AsyncStream<ACPQuotaStatus> {
+    public var quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate> {
         AsyncStream { $0.finish() }
     }
 

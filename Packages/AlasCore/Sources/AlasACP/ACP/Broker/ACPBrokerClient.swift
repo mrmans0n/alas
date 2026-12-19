@@ -169,7 +169,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     private let terminalsCont: AsyncStream<ACPTerminalRequest>.Continuation
     private let mcpMessagesCont: AsyncStream<ACPMCPMessageRequest>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
-    private let quotaStatusCont: AsyncStream<ACPQuotaStatus>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatusUpdate>.Continuation
 
     public let incomingUpdates: AsyncStream<ACPSessionUpdateParams>
     public let permissionRequests: AsyncStream<(id: JSONRPCID, params: ACPPermissionRequestParams)>
@@ -182,7 +182,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     public let terminalRequests: AsyncStream<ACPTerminalRequest>
     public let mcpMessageRequests: AsyncStream<ACPMCPMessageRequest>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
-    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatus>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate>
 
     private let stateLock = NSLock()
     private var generation: ACPBrokerGeneration?
@@ -1255,7 +1255,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         case ACPQuotaStatus.updateMethod:
             // Each snapshot replaces the last, so a replayed one is harmless.
             if let decoded = try? JSONDecoder().decode(ACPQuotaStatus.self, from: params.data) {
-                quotaStatusCont.yield(decoded)
+                quotaStatusCont.yield(ACPQuotaStatusUpdate(decoded))
             }
         case "adapter/exit":
             cancelBackgroundPolling()

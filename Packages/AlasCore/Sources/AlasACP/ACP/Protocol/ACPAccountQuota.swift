@@ -115,6 +115,19 @@ public struct ACPQuotaMeter: Codable, Equatable, Sendable, Identifiable {
 
 /// The body of a `quota/status` response and of a `quota/status_update`.
 /// A pool or meter that does not decode is dropped, not the snapshot.
+/// A `quota/status_update` push, stamped when the client received it, so a
+/// push buffered before a `quota/status` request is not mistaken for one
+/// newer than its answer.
+public struct ACPQuotaStatusUpdate: Sendable {
+    public let status: ACPQuotaStatus
+    public let receivedAt: ContinuousClock.Instant
+
+    public init(_ status: ACPQuotaStatus, receivedAt: ContinuousClock.Instant = .now) {
+        self.status = status
+        self.receivedAt = receivedAt
+    }
+}
+
 public struct ACPQuotaStatus: Codable, Equatable, Sendable {
     public static let statusMethod = "quota/status"
     public static let updateMethod = "quota/status_update"
