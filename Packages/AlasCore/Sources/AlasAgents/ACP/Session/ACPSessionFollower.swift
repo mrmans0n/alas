@@ -12,50 +12,47 @@ final class ACPSessionFollower {
     let view: ACPSession
     private let connection: ACPConnection
     private let runner: ACPSessionRunner
-    private let pollInterval: Duration
-    private var poll: Task<Void, Never>?
 
-    init(view: ACPSession, connection: ACPConnection, runner: ACPSessionRunner, pollInterval: Duration) {
+    init(view: ACPSession, connection: ACPConnection, runner: ACPSessionRunner) {
         self.view = view
         self.connection = connection
         self.runner = runner
-        self.pollInterval = pollInterval
     }
 
-    func start(remoteSessionId: String, cwd: String) {
+    /// Reads the history from the start, calls `shown` once that read
+    /// succeeded, then reads what changed every `pollInterval`. Returns when
+    /// the view needs a whole replay instead: after an invalid cursor, a
+    /// failed read, or a cursor read answered without one. A replay into
+    /// this view would keep state it cannot reset, such as its subagents, so
+    /// the caller replays into a new follower.
+    func run(remoteSessionId: String, cwd: String, pollInterval: Duration, shown: () -> Void) async {
         // Everything a read replays is history, not a turn running here.
         runner.treatLoadReplayAsHistory(throughYieldedUpdateCount: .max)
         runner.start()
-        poll = Task { [weak self] in
-            var cursor: String?
-            while !Task.isCancelled {
-                guard let self else { return }
-                cursor = await self.read(remoteSessionId, cwd: cwd, after: cursor)
-                try? await Task.sleep(for: self.pollInterval)
+        var cursor: String?
+        var isFirstRead = true
+        while !Task.isCancelled {
+            let next: String?
+            do {
+                next = try await connection.readSession(sessionId: remoteSessionId, cwd: cwd, after: cursor)
+            } catch {
+                return
             }
-        }
-    }
-
-    /// One read. Returns the cursor for the next, or nil to read the whole
-    /// history again: after an invalid cursor or a failed read, whose
-    /// updates may be partial, the view is cleared and replayed from start.
-    private func read(_ remoteSessionId: String, cwd: String, after cursor: String?) async -> String? {
-        if cursor == nil {
             await runner.applyYieldedUpdates()
-            view.replaceTranscriptMessages([])
-        }
-        do {
-            let next = try await connection.readSession(sessionId: remoteSessionId, cwd: cwd, after: cursor)
-            await runner.applyYieldedUpdates()
-            // A cursor read answered without one replayed the whole history.
-            return cursor != nil && next == nil ? nil : next
-        } catch {
-            return nil
+            if isFirstRead {
+                isFirstRead = false
+                shown()
+            }
+            // A cursor read answered without one replayed everything. A read
+            // from the start without one has no anchor yet, which only a
+            // history that is still empty can wait for here.
+            if next == nil, cursor != nil || !view.transcript.messages.isEmpty { return }
+            cursor = next
+            try? await Task.sleep(for: pollInterval)
         }
     }
 
     func stop() async {
-        poll?.cancel()
         runner.stop()
         await connection.shutdown()
     }
