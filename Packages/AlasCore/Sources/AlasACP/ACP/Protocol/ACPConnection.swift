@@ -686,6 +686,9 @@ public final class ACPConnection: @unchecked Sendable {
             ))
         } catch ACPClientError.jsonrpc(let error) where error.code == -32002 && negotiatedSessionIndex != nil {
             return
+        } catch ACPClientError.jsonrpc(let error)
+            where error.code == -32600 && AnyCodable.object(error.data)?["reason"] as? String == "forked_history_in_use" {
+            throw ACPSessionDiscoveryError.forkedHistoryInUse
         }
         defer { response.acknowledgeDurableConsumption() }
         _ = try JSONDecoder().decode(EmptyObject.self, from: response.body)
