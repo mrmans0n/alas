@@ -78,6 +78,7 @@
 		09A795965FBC57CE754940C2 /* ACPQueueItemRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4135B5FF65D7E42D29F57072 /* ACPQueueItemRow.swift */; };
 		0A1C1615904AE5B862347648 /* SimulatorBackend.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6504D186527DE57EB44DDB4 /* SimulatorBackend.swift */; };
 		0A2377A64E08F89400F08E68 /* AppStateRunRecordTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89441B078E6782A1395A34CB /* AppStateRunRecordTests.swift */; };
+		0A806925DF78ED106A4570A6 /* NativePeerToolTerminals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CD6EF96EEE6E6D878FD442 /* NativePeerToolTerminals.swift */; };
 		0A98E7EDC11BF68EAEEFED29 /* ReviewTargetPaletteEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0D0F48B60A75972D3A8DBED /* ReviewTargetPaletteEnvironment.swift */; };
 		0AAF4AA7F8D4C777AA3005B6 /* CheckpointCoordinationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EEA93A40C5E1FAC4E569B7DA /* CheckpointCoordinationTests.swift */; };
 		0ABF53BA2B9276E8669504E7 /* ACPTranscriptFrameRateBenchmark.swift in Sources */ = {isa = PBXBuildFile; fileRef = E12CFCD905C1B0871FC73741 /* ACPTranscriptFrameRateBenchmark.swift */; };
@@ -2655,6 +2656,7 @@
 		4069925EE709DD18AEA810B3 /* ShortcutResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutResolver.swift; sourceTree = "<group>"; };
 		40714295AF636BD35A6157EE /* UpstreamReferenceTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UpstreamReferenceTestSupport.swift; sourceTree = "<group>"; };
 		408F9FF672160D96B1C22648 /* FilesTabCompactChainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FilesTabCompactChainTests.swift; sourceTree = "<group>"; };
+		40CD6EF96EEE6E6D878FD442 /* NativePeerToolTerminals.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePeerToolTerminals.swift; sourceTree = "<group>"; };
 		410A42B1C46E68965FD36793 /* ShortcutChip.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortcutChip.swift; sourceTree = "<group>"; };
 		412B2AF1B68E3B56DE21EB91 /* DiagnosticsRangeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsRangeTests.swift; sourceTree = "<group>"; };
 		4133D4D0255426193BAC50AB /* ACPTurnCaptionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ACPTurnCaptionStoreTests.swift; sourceTree = "<group>"; };
@@ -5840,6 +5842,7 @@
 				98FA93299990B344B3188DB1 /* NativePeerSidebarSnapshot.swift */,
 				9EC6F697C1F2312272E08480 /* NativePeerSideQuestionCard.swift */,
 				8150E155560806D1C28FE6E5 /* NativePeerTabBar.swift */,
+				40CD6EF96EEE6E6D878FD442 /* NativePeerToolTerminals.swift */,
 				FBB2FDD6388E36EC6C8688E0 /* NativePeerTranscript.swift */,
 				066AF9B20116A2C84E42657D /* NativePeerTranscriptPresentation.swift */,
 				27CDD016CE7FAEFFC370362F /* NativePeerTranscriptScroller.swift */,
@@ -8606,6 +8609,7 @@
 				D50A2890F958DBE99F383D7A /* NativePeerSidebarSnapshot.swift in Sources */,
 				8916F2517E66D1ABC2C4913B /* NativePeerSidebarView.swift in Sources */,
 				B39DD34F6AED4B028BF92701 /* NativePeerTabBar.swift in Sources */,
+				0A806925DF78ED106A4570A6 /* NativePeerToolTerminals.swift in Sources */,
 				5272D54299577A1E600205F5 /* NativePeerTranscript.swift in Sources */,
 				6E336799ED7F11C987A48BC7 /* NativePeerTranscriptPresentation.swift in Sources */,
 				8E72BE4427B3390C7E608074 /* NativePeerTranscriptScroller.swift in Sources */,

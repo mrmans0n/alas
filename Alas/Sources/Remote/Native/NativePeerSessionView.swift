@@ -102,7 +102,8 @@ struct NativePeerSessionView: View {
             worktreeRoot: client.row(for: transcript.sessionId)?.worktree?.path,
             onOpenDiff: client.hostFileTarget == nil ? nil : { path in
                 client.openDocumentTab(.diff(path: path, stage: nil))
-            }
+            },
+            toolTerminals: client.toolTerminals
         )
     }
 

@@ -78,6 +78,12 @@ public final class ACPTerminalHost: ChangeTracking {
             .appendMetadataOutput(data, replace: replace)
     }
 
+    /// Drops an output-only terminal, as when its source no longer has it.
+    public func forgetMetadataTerminal(terminalId: String) {
+        guard let terminal = terminals[terminalId], !terminal.isProcessBacked else { return }
+        terminals.removeValue(forKey: terminalId)
+    }
+
     public func recordMetadataExit(terminalId: String, exitStatus: ACPTerminalExitStatus) {
         metadataTerminal(terminalId: terminalId, cwd: nil)
             .finishMetadata(exitStatus: exitStatus)

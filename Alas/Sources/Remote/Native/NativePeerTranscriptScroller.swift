@@ -49,6 +49,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
     var worktreeRoot: String? = nil
     /// Opens a worktree-relative host file's working-tree diff, as a local file-edit card does; nil hides it.
     var onOpenDiff: ((String) -> Void)? = nil
+    /// Reads the terminals of expanded tool calls from the host.
+    var toolTerminals: NativePeerToolTerminals? = nil
 
     /// `path` relative to `root`, for a path in the worktree: nil outside it, or for an absolute path without a root.
     nonisolated static func worktreeRelativePath(_ path: String, root: String?) -> String? {
@@ -364,7 +366,8 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                                         open(relative)
                                     }
                                 }
-                            }
+                            },
+                            toolTerminals: host.toolTerminals
                         )
                         if inGroup {
                             ACPToolCallGroupMemberRow { content }
@@ -598,6 +601,8 @@ private struct NativePeerRowView: View {
     var visualForm: (ACPVisualAid) -> ACPUserInputFormState? = { _ in nil }
     var visualStatus: (UUID) -> ACPVisualAidSendStatus = { _ in ACPVisualAidSendStatus() }
     var onOpenDiff: ((String) -> Void)? = nil
+    /// Reads the terminals of expanded tool calls from the host.
+    var toolTerminals: NativePeerToolTerminals? = nil
     @State private var showsVisualPreview = false
     /// The card's Version as it was tapped: a republish replaces the row's
     /// reference under an open sheet, which keeps showing what it opened.
@@ -670,7 +675,13 @@ private struct NativePeerRowView: View {
         case .thought(let text):
             ACPThoughtView(buffer: rowCache.thoughtBuffer(for: stableId, seed: text))
         case .toolCall(let call):
-            ACPToolCallCard(toolCall: call, messageCreatedAt: nil)
+            ACPToolCallCard(
+                toolCall: call, messageCreatedAt: nil,
+                onExpandedChange: { toolTerminals?.setExpanded(call.toolCallId, $0) }
+            )
+            .environment(\.acpTerminalHost, toolTerminals?.host)
+            // A card that leaves the window comes back collapsed.
+            .onDisappear { toolTerminals?.setExpanded(call.toolCallId, false) }
         case .fileEdit(let edit):
             // The host's working-tree diff of the file, as a local card opens its own.
             ACPFileEditCard(edit: edit, onOpenDiff: onOpenDiff)

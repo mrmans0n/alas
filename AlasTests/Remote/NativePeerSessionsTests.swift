@@ -429,6 +429,60 @@ struct NativePeerSessionsTests {
         return client
     }
 
+    /// An expanded tool call's terminal is read from its host into the
+    /// card's terminal host, and no longer once it has exited.
+    @Test func anExpandedToolCallReadsItsTerminalUntilItExits() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        func call(_ status: String, revision: Int) throws {
+            let call = ACPToolCall(toolCallId: "c", title: "swift build", status: status, terminalIds: ["t"])
+            let json = String(decoding: try JSONEncoder().encode(call), as: UTF8.self)
+            let row = RemoteWireMessage(stableId: "c", kind: "toolCall", text: nil, json: json, index: 0)
+            links.receive(.transcriptDelta(sessionId: "s", streamingState: "streaming", canDrive: true,
+                                           upserts: [row], epoch: 1, revision: revision), from: "B")
+        }
+        let reads = { links.sent(to: "B").filter { $0 == .readToolTerminal(sessionId: "s", terminalId: "t") }.count }
+        try call("in_progress", revision: 2)
+        // A collapsed card reads nothing.
+        #expect(reads() == 0)
+        let terminals = try #require(client.toolTerminals)
+        terminals.setExpanded("c", true)
+        #expect(reads() == 1)
+        links.receive(.toolTerminal(sessionId: "s", terminalId: "t", text: "Compiling", truncated: false,
+                                    exitCode: nil, signal: nil, retained: true), from: "B")
+        #expect(terminals.host.terminal(id: "t")?.snapshot(byteLimit: 100).text == "Compiling")
+
+        try call("completed", revision: 3)
+        links.receive(.toolTerminal(sessionId: "s", terminalId: "t", text: "Compiling\nDone", truncated: false,
+                                    exitCode: 0, signal: nil, retained: true), from: "B")
+        let terminal = try #require(terminals.host.terminal(id: "t"))
+        #expect(terminal.snapshot(byteLimit: 100).text == "Compiling\nDone")
+        #expect(terminal.exitStatus == ACPTerminalExitStatus(exitCode: 0, signal: nil))
+        let settled = reads()
+        try call("completed", revision: 4)
+        #expect(reads() == settled)
+    }
+
+    /// A terminal its host no longer has leaves the card, which then says so.
+    @Test func aTerminalTheHostLostIsDropped() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let call = ACPToolCall(toolCallId: "c", title: "swift build", status: "in_progress", terminalIds: ["t"])
+        let json = String(decoding: try JSONEncoder().encode(call), as: UTF8.self)
+        links.receive(.transcriptDelta(sessionId: "s", streamingState: "streaming", canDrive: true,
+                                       upserts: [RemoteWireMessage(stableId: "c", kind: "toolCall", text: nil, json: json, index: 0)],
+                                       epoch: 1, revision: 2), from: "B")
+        let terminals = try #require(client.toolTerminals)
+        terminals.setExpanded("c", true)
+        // Empty until the first read, not shown as lost.
+        #expect(terminals.host.terminal(id: "t") != nil)
+        links.receive(.toolTerminal(sessionId: "s", terminalId: "t", text: "", truncated: false,
+                                    exitCode: nil, signal: nil, retained: false), from: "B")
+        #expect(terminals.host.terminal(id: "t") == nil)
+        terminals.refresh()
+        #expect(terminals.host.terminal(id: "t") == nil)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)
