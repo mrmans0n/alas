@@ -219,6 +219,10 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// Set when the last attach failed because another live process holds
     /// the session; nil once one succeeds. Runtime only.
     @Tracked public var heldElsewhere: ACPSessionHeld?
+    /// While another process holds the session, its history as the agent's
+    /// `_session/read` reports it: an in-memory copy that is never
+    /// persisted, so this session's own transcript stays as it was.
+    @Tracked public var followedView: ACPSession?
     @Tracked public var currentMode: String?
     @Tracked public var goalDraft: String = ""
     /// Summaries read the objective, status, and budget, so only those changes reach the

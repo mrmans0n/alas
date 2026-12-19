@@ -15,6 +15,10 @@ import AlasACP
 public final class ACPTranscript: ChangeTracking {
     nonisolated(unsafe) public let willChange = ChangeSignal<Void>()
     public var onNextPromptActivity: (() -> Void)?
+    /// Keeps a completed tool call's whole output when it leaves the render
+    /// window, for a transcript with no stored rows to reload it from (a
+    /// followed session's in-memory view).
+    public var keepsHiddenToolOutput = false
     @Tracked public var messages: [ACPMessage] = [] {
         willSet { if !isReplacingMessageMetadata { onNextPromptActivity?() } }
         didSet {
@@ -916,7 +920,7 @@ public final class ACPTranscript: ChangeTracking {
         for range in ranges {
             for index in range {
                 leftWindow.append(updatedMessages[index].stableId)
-                if case .toolCall(var tc) = updatedMessages[index],
+                if !keepsHiddenToolOutput, case .toolCall(var tc) = updatedMessages[index],
                    tc.status != "in_progress", tc.status != "pending" {
                     let revision = tc.contentRevision
                     tc.truncateForOffWindow()
