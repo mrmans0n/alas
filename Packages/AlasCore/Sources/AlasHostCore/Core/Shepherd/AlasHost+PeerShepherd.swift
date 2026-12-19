@@ -30,8 +30,20 @@ public enum HostShepherdAction: String, Codable, Sendable {
 }
 
 extension SessionsAPI {
-    public func shepherd(_ sessionID: String, action: HostShepherdAction, caller: HostCaller) async throws {
+    /// `requestNumber` names one of the session's pull request ships, which
+    /// the switches, Resume and Stop then act on; Ship ignores it.
+    public func shepherd(
+        _ sessionID: String, action: HostShepherdAction, requestNumber: Int? = nil, caller: HostCaller
+    ) async throws {
         caller.log("sessions.shepherd", sessionID)
+        if let requestNumber, action != .ship {
+            guard let request = core.reviewShepherd.records(forSession: sessionID)
+                .first(where: { $0.id.requestNumber == requestNumber && !$0.phase.isTerminal }) else {
+                throw HostError.failed(message: "This session isn't shepherding that pull request.")
+            }
+            Self.apply(action, to: request, in: core.reviewShepherd)
+            return
+        }
         let stack = core.stackShepherd.record(forSession: sessionID).flatMap { $0.isFinished ? nil : $0 }
         let owner = core.sessionManagers.values.first { $0.liveSession(for: sessionID) != nil }?.owner
         // The request the session's pill describes, which the switches, Stop and Resume act on.
@@ -42,16 +54,13 @@ extension SessionsAPI {
             guard let request, !request.phase.isTerminal else {
                 throw HostError.failed(message: "This session isn't shepherding a pull request.")
             }
-            switch action {
-            case .enableAutoFix, .disableAutoFix: core.reviewShepherd.setAutoFix(action == .enableAutoFix, for: request.id)
-            default: core.reviewShepherd.setAutoMerge(action == .enableAutoMerge, for: request.id)
-            }
+            Self.apply(action, to: request, in: core.reviewShepherd)
         case .stop, .resume:
             guard stack != nil || request != nil else {
                 throw HostError.failed(message: "This session isn't shepherding anything.")
             }
             if let stack { action == .stop ? core.stackShepherd.stopShepherding(stack.id) : core.stackShepherd.resume(stack.id) }
-            if let request { action == .stop ? core.reviewShepherd.stopShepherding(request.id) : core.reviewShepherd.resume(request.id) }
+            if let request { Self.apply(action, to: request, in: core.reviewShepherd) }
         case .ship:
             guard stack == nil else {
                 throw HostError.failed(message: "This session already shepherds a pull request.")
@@ -119,6 +128,17 @@ extension SessionsAPI {
             case .unavailable(let reason):
                 throw HostError.failed(message: reason)
             }
+        }
+    }
+
+    /// A switch, Resume or Stop on one pull request shepherd.
+    private static func apply(_ action: HostShepherdAction, to request: ShepherdRecord, in review: ReviewShepherd) {
+        switch action {
+        case .enableAutoFix, .disableAutoFix: review.setAutoFix(action == .enableAutoFix, for: request.id)
+        case .enableAutoMerge, .disableAutoMerge: review.setAutoMerge(action == .enableAutoMerge, for: request.id)
+        case .stop: review.stopShepherding(request.id)
+        case .resume: review.resume(request.id)
+        case .ship: break
         }
     }
 }

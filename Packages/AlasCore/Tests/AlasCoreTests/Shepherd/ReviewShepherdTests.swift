@@ -390,6 +390,9 @@ struct ReviewShepherdTests {
         ))
         #expect(pill.number == lead)
         #expect(pill.otherShips?.map(\.number) == others)
+        // The phone acts on and shows each ship by its number and detail.
+        #expect([pill.requestNumber] + (pill.otherShips?.map(\.requestNumber) ?? []) == ([lead] + others).map { Int($0.dropFirst()) })
+        #expect(pill.otherShips?.allSatisfy { $0.detail?.checks != nil && $0.autoFix == false } == true)
         let decoded = try JSONDecoder().decode(HostSessionShepherd.self, from: JSONEncoder().encode(pill))
         #expect(decoded == pill)
         #expect(HostShepherdAction.offered(for: pill) == offered)

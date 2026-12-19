@@ -27,6 +27,10 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
     /// session can still Ship that branch. Nil for a stack, when the host
     /// can't tell, and from hosts before it was sent.
     public var isCheckedOut: Bool?
+    /// A pull request shepherd's request number, which `shepherdSession`
+    /// takes to act on it rather than the session's lead request
+    /// (`host.shepherds.ships.v1`); nil for a stack and from older hosts.
+    public var requestNumber: Int?
 
     public init(
         badge: String, number: String?, tooltip: String, resumable: Bool? = nil,
@@ -43,7 +47,7 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, otherShips, isCheckedOut
+        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, otherShips, isCheckedOut, requestNumber
     }
 
     /// A `detail` this Mac can't read is dropped rather than losing the shepherd.
@@ -59,6 +63,7 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
         detail = (try? c.decodeIfPresent(Detail.self, forKey: .detail)) ?? nil
         otherShips = (try? c.decodeIfPresent([OtherShip].self, forKey: .otherShips)) ?? nil
         isCheckedOut = (try? c.decodeIfPresent(Bool.self, forKey: .isCheckedOut)) ?? nil
+        requestNumber = (try? c.decodeIfPresent(Int.self, forKey: .requestNumber)) ?? nil
     }
 
     /// The pill's badge; nil for one this Mac doesn't know, which shows no pill.
@@ -92,15 +97,7 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
             return shepherd
         }
         if let (record, others) = review.leadRecord(forSession: sessionID, checkedOut: checkedOutBranch) {
-            // A snapshot of another request on the worktree's branch doesn't describe this record.
-            let request = review.snapshots[record.id]?.reviewRequest
-                .flatMap { ShepherdRecordID(worktreeID: record.id.worktreeID, request: $0) == record.id ? $0 : nil }
-            var shepherd = HostSessionShepherd(ShepherdPresentation.make(
-                record: record, request: request, mergeGatePasses: review.gatePasses[record.id] ?? false
-            ), resumable: record.phase.isResumable)
-            shepherd.autoFix = record.autoFix
-            shepherd.autoMerge = record.autoMerge
-            shepherd.detail = reviewDetail(record, request: request)
+            var shepherd = pill(record, review: review)
             // A finished request no longer holds its branch.
             shepherd.isCheckedOut = checkedOutBranch.map {
                 !record.phase.isTerminal && review.isRequest(record, onCheckedOut: $0)
@@ -108,11 +105,18 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
             if !others.isEmpty {
                 shepherd.otherShips = others.map { other in
                     let presentation = review.presentation(of: other)
-                    return OtherShip(
+                    let pill = pill(other, review: review)
+                    var ship = OtherShip(
                         number: presentation.number ?? "", badge: presentation.badge.rawValue,
                         phaseLine: presentation.phaseLine, branch: other.branch,
                         url: other.remote.reviewRequestURL(number: other.id.requestNumber)
                     )
+                    ship.requestNumber = pill.requestNumber
+                    ship.resumable = pill.resumable
+                    ship.autoFix = pill.autoFix
+                    ship.autoMerge = pill.autoMerge
+                    ship.detail = pill.detail
+                    return ship
                 }
             }
             return shepherd
@@ -122,6 +126,21 @@ public struct HostSessionShepherd: Codable, Equatable, Sendable {
             shepherd.detail = stackDetail($0, stack)
             return shepherd
         }
+    }
+
+    @MainActor
+    private static func pill(_ record: ShepherdRecord, review: ReviewShepherd) -> HostSessionShepherd {
+        // A snapshot of another request on the worktree's branch doesn't describe this record.
+        let request = review.snapshots[record.id]?.reviewRequest
+            .flatMap { ShepherdRecordID(worktreeID: record.id.worktreeID, request: $0) == record.id ? $0 : nil }
+        var shepherd = HostSessionShepherd(ShepherdPresentation.make(
+            record: record, request: request, mergeGatePasses: review.gatePasses[record.id] ?? false
+        ), resumable: record.phase.isResumable)
+        shepherd.autoFix = record.autoFix
+        shepherd.autoMerge = record.autoMerge
+        shepherd.detail = reviewDetail(record, request: request)
+        shepherd.requestNumber = record.id.requestNumber
+        return shepherd
     }
 
     private static func reviewDetail(_ record: ShepherdRecord, request: ReviewRequest?) -> Detail {
@@ -240,6 +259,13 @@ extension HostSessionShepherd {
         public var phaseLine: String
         public var branch: String
         public var url: URL?
+        /// What the phone's Ship sheet shows and acts on for this request
+        /// (`host.shepherds.ships.v1`); nil from older hosts.
+        public var requestNumber: Int?
+        public var resumable: Bool?
+        public var autoFix: Bool?
+        public var autoMerge: Bool?
+        public var detail: Detail?
 
         public init(number: String, badge: String, phaseLine: String, branch: String, url: URL? = nil) {
             self.number = number

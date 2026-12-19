@@ -2202,6 +2202,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that take a pull request shepherd's switches in `shepherdSession`
     /// and send them, with its phase line, in `HostSessionShepherd`.
     public static let shepherdsTogglesV1 = "host.shepherds.toggles.v1"
+    /// Hosts that list a session shipping several pull requests in
+    /// `HostSessionShepherd.ships`, and take `shepherdSession`'s `requestNumber`.
+    public static let shepherdsShipsV1 = "host.shepherds.ships.v1"
     /// Hosts that serve `setProjectGGMode` and list each project's `ggMode`.
     public static let projectsGGModeV1 = "host.projects.ggMode.v1"
     /// Hosts that serve `setWorktreeGGMode` and list each project's
