@@ -13,6 +13,7 @@ enum ACPNewChatEmptyStatePolicy {
         guard session.queue.isEmpty else { return false }
         guard session.hydrationState == .ready else { return false }
         guard session.lastError == nil else { return false }
+        guard session.followedView == nil else { return false }
 
         if case .ready = session.setupState {
             // continue

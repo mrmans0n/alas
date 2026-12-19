@@ -1828,6 +1828,14 @@ public final class ACPSessionManager: ChangeTracking {
         return true
     }
     // MARK: Mirror state (read-only follower when another instance holds the lease)
+    /// Sessions another process holds, followed read-only.
+    private var followers: [ACPSession.ID: ACPSessionFollower] = [:]
+    /// How often a followed session is read again. An unchanged session
+    /// costs the agent a few file checks per read.
+    public var followerPollInterval: Duration = .seconds(3)
+    /// The start of each follower, so a stop before it connects wins.
+    private var followerStarts: [ACPSession.ID: UUID] = [:]
+
     private var mirrorTokens: [ACPSession.ID: Int32] = [:]
     private var mirrorDebounce: [ACPSession.ID: Task<Void, Never>] = [:]
     private var mirrorPoll: [ACPSession.ID: Task<Void, Never>] = [:]
@@ -6312,6 +6320,58 @@ extension ACPSessionManager {
         mirrorDebounce[sessionId] = Task { [weak self] in await self?.refreshMirror(sessionId: sessionId) }
     }
 
+    /// Shows a session that another process holds as its agent's
+    /// `_session/read` reports it, until the next attach or a detach. It runs
+    /// on a connection of its own, so the failed attach's teardown stays as
+    /// it is.
+    private func startFollowing(_ session: ACPSession, cwd: String) {
+        let sessionId = session.id
+        guard followers[sessionId] == nil, followerStarts[sessionId] == nil,
+              let remoteId = session.remoteSessionId,
+              let spec = ACPLaunchCatalog.spec(for: session.agentId) else { return }
+        let start = UUID()
+        followerStarts[sessionId] = start
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let host = self.effectiveRemoteHost()
+            guard let resolved = try? await self.resolvedLaunchSpec(for: spec, host: host),
+                  let connection = try? self.connectionFactory(self.launchSpecTransformer(resolved, true), host, cwd)
+            else {
+                if self.followerStarts[sessionId] == start { self.followerStarts[sessionId] = nil }
+                return
+            }
+            let initialized = (try? await connection.initialize()) != nil
+            guard self.followerStarts[sessionId] == start else {
+                await connection.shutdown()
+                return
+            }
+            self.followerStarts[sessionId] = nil
+            guard initialized, connection.negotiatedSessionRead, !self.isDisposed,
+                  self.sessions[sessionId] === session, session.heldElsewhere != nil
+            else {
+                await connection.shutdown()
+                return
+            }
+            let view = ACPSession(id: sessionId, agentId: session.agentId, worktreeId: session.worktreeId, title: session.title)
+            view.remoteSessionId = remoteId
+            let runner = ACPSessionRunner(
+                session: view, connection: connection, sessionId: sessionId, worktreePath: cwd,
+                persistence: self.persistence, persistedMessageCount: 0, canWrite: { false })
+            let follower = ACPSessionFollower(
+                view: view, connection: connection, runner: runner, pollInterval: self.followerPollInterval)
+            self.followers[sessionId] = follower
+            session.followedView = view
+            follower.start(remoteSessionId: remoteId, cwd: cwd)
+        }
+    }
+
+    private func stopFollowing(sessionId: ACPSession.ID) {
+        followerStarts[sessionId] = nil
+        sessions[sessionId]?.followedView = nil
+        guard let follower = followers.removeValue(forKey: sessionId) else { return }
+        Task { await follower.stop() }
+    }
+
     public func endMirroring(sessionId: ACPSession.ID) {
         remoteCoordinator?.invalidateMirror(sessionId: sessionId)
         if let t = mirrorTokens.removeValue(forKey: sessionId) { changeNotifier.unsubscribe(t) }
@@ -6353,6 +6413,7 @@ extension ACPSessionManager {
             session.nextPromptTeardown.send()
         }
         for sid in Array(mirrorTokens.keys) { endMirroring(sessionId: sid) }
+        for sid in Array(followers.keys) + Array(followerStarts.keys) { stopFollowing(sessionId: sid) }
         for sid in Array(writerWatchTokens.keys) { stopWriterWatch(sessionId: sid) }
         if effectiveRemoteHost() == nil {
             for (_, task) in _heartbeatTasks { task.cancel() }
@@ -7075,6 +7136,7 @@ extension ACPSessionManager {
         // backfill wait) early-returns on the `.spawning` guard above
         // instead of racing into a duplicate runner.
         session.agentState = .spawning
+        stopFollowing(sessionId: sessionId)
         // Only the lease holder runs a live agent + writes. If another
         // live instance owns this session, stay a read-only mirror.
         let acquiredLease = await acquireWriterLease(
@@ -9454,6 +9516,9 @@ extension ACPSessionManager {
             }
             await releaseWriterLease(sessionId: sessionId, attempt: attempt)
             guard isCurrentAttachment(sessionId: sessionId, attempt: attempt, session: session) else { return }
+            if held != nil, connection.negotiatedSessionRead {
+                startFollowing(session, cwd: worktreePath)
+            }
             scheduleScheduledQueueReconnect(sessionId: sessionId)
         }
     }
@@ -11349,6 +11414,7 @@ extension ACPSessionManager {
     }
 
     private func tearDownSession(sessionId: ACPSession.ID, closeRemote: Bool) async throws {
+        stopFollowing(sessionId: sessionId)
         endReviewTurn(sessionId: sessionId)
         abandonFirstAttach(of: sessionId)
         invalidateHookReview(sessionId: sessionId, retire: true)

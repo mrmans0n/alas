@@ -525,9 +525,11 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
         public let promptSuggestions: ACPPresentationContractDeclaration?
         /// `_session/rewind` at a session cursor (our Claude and Codex adapter forks).
         public let sessionRewind: ACPPresentationContractDeclaration?
+        /// `_session/read` of a stored session (our Claude and Codex adapter forks).
+        public let sessionRead: Steering?
 
         public enum CodingKeys: String, CodingKey, Sendable {
-            case goal, steering, contextUsage, systemPrompt, sessionIndex, codexHooks, forkPoint, diffPatch, planFile, sessionFailure, agentFileChangeReport, loadReplayEnd, promptSuggestions, sessionRewind
+            case goal, steering, contextUsage, systemPrompt, sessionIndex, codexHooks, forkPoint, diffPatch, planFile, sessionFailure, agentFileChangeReport, loadReplayEnd, promptSuggestions, sessionRewind, sessionRead
             case asyncTasks = "async-tasks"
         }
 
@@ -548,6 +550,7 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             loadReplayEnd = try? c.decodeIfPresent(ACPPresentationContractDeclaration.self, forKey: .loadReplayEnd)
             promptSuggestions = try? c.decodeIfPresent(ACPPresentationContractDeclaration.self, forKey: .promptSuggestions)
             sessionRewind = try? c.decodeIfPresent(ACPPresentationContractDeclaration.self, forKey: .sessionRewind)
+            sessionRead = try? c.decodeIfPresent(Steering.self, forKey: .sessionRead)
         }
 
         public struct SystemPromptCapability: Codable, Equatable, Sendable {

@@ -217,6 +217,8 @@ public final class ACPConnection: @unchecked Sendable {
     public var mcpStartupAwaitTimeoutMs: Int?
     /// The session index the agent advertised on `initialize`, if any.
     public private(set) var negotiatedSessionIndex: ACPSessionIndexSupport?
+    /// The agent serves `_session/read`; see `readSession`.
+    public private(set) var negotiatedSessionRead = false
     /// Where this connection's auth status comes from, after `initialize`.
     public private(set) var negotiatedAuthStatus: ACPAuthStatusSource = .none
     /// Whether the agent advertised `_meta.sessionFailure` on `initialize`.
@@ -416,6 +418,7 @@ public final class ACPConnection: @unchecked Sendable {
             && ACPCodexHooksCapability.supports(agentInfo: result.agentInfo)
             && result.meta?.codexHooks?.isSupported == true
         negotiatedSessionIndex = result.meta?.sessionIndex?.support
+        negotiatedSessionRead = result.meta?.sessionRead?.supported == true
         negotiatedAuthStatus = .negotiated(
             advertisesExtension: capabilities?.advertisesAuthStatus ?? false,
             supportsStandardQuery: capabilities?.supportsAuthStatusQuery ?? false
@@ -690,6 +693,35 @@ public final class ACPConnection: @unchecked Sendable {
         let response = try await client.send(ACPRequest(method: "_session/rewind", params: params))
         defer { response.acknowledgeDurableConsumption() }
         return try JSONDecoder().decode(ACPSessionRewindOutcome.self, from: response.body)
+    }
+
+    /// Replays a stored session's history as `session/update` notifications
+    /// without opening it: from the start, or after `cursorId`, the cursor
+    /// the previous read returned. Returns the cursor to read after next,
+    /// or nil when the agent gave none (an empty history, or an adapter
+    /// that replayed everything). Throws `ACPSessionReadError.invalidCursor`
+    /// when the history before `cursorId` changed.
+    public func readSession(sessionId: String, cwd: String, after cursorId: String?) async throws -> String? {
+        struct Params: Encodable {
+            struct ReplayFrom: Encodable {
+                let type: String
+                let cursorId: String?
+            }
+            let sessionId: String
+            let cwd: String
+            let replayFrom: ReplayFrom
+        }
+        struct Result: Decodable { let cursorId: String? }
+        let params = Params(sessionId: sessionId, cwd: cwd, replayFrom: .init(
+            type: cursorId == nil ? "start" : "cursor", cursorId: cursorId))
+        do {
+            let response = try await client.send(ACPRequest(method: "_session/read", params: params))
+            defer { response.acknowledgeDurableConsumption() }
+            return try JSONDecoder().decode(Result.self, from: response.body).cursorId
+        } catch ACPClientError.jsonrpc(let rpc)
+            where rpc.code == -32602 && AnyCodable.object(rpc.data)?["reason"] as? String == "invalid_cursor" {
+            throw ACPSessionReadError.invalidCursor
+        }
     }
 
     /// The agent answered `session/rewind` as an unknown method.
@@ -1025,4 +1057,9 @@ public final class ACPConnection: @unchecked Sendable {
         await invalidateCodexHooksReview()
         await client.detach()
     }
+}
+
+public enum ACPSessionReadError: Error, Equatable {
+    /// The history before the cursor changed: read from the start again.
+    case invalidCursor
 }

@@ -201,6 +201,54 @@ struct ACPSessionManagerRemoteRestoreTests {
         await manager.detach(sessionId: session.id)
     }
 
+    @Test("a held session is followed read-only with _session/read, read again from start after an invalid cursor")
+    func heldSessionIsFollowed() async throws {
+        let attach = ACPMockClient()
+        let follower = ACPMockClient()
+        let initialize = Data(#"""
+        {"protocolVersion":1,"agentCapabilities":{"loadSession":true},"authMethods":[],"_meta":{"sessionRead":{"supported":true}}}
+        """#.utf8)
+        attach.script(method: "initialize") { _ in initialize }
+        attach.script(method: "session/load") { _ in
+            throw JSONRPCError(code: -32600, message: "In use by the Codex app.",
+                               data: AnyCodable(["reason": "thread_active_writer"]))
+        }
+        follower.script(method: "initialize") { _ in initialize }
+        var reads = 0
+        follower.scriptAsync(method: "_session/read") { _ in
+            reads += 1
+            switch reads {
+            case 1:
+                follower.emit(.init(sessionId: "remote-id", update: .agentMessageChunk(.text("Before the rewind"))))
+                return Data(#"{"cursorId":"c1"}"#.utf8)
+            case 2:
+                throw ACPClientError.jsonrpc(JSONRPCError(
+                    code: -32602, message: "Invalid params", data: AnyCodable(["reason": "invalid_cursor"])))
+            case 3:
+                follower.emit(.init(sessionId: "remote-id", update: .agentMessageChunk(.text("After the rewind"))))
+                return Data(#"{"cursorId":"c2"}"#.utf8)
+            default:
+                return Data(#"{"cursorId":"c2"}"#.utf8)
+            }
+        }
+        var clients = [attach, follower]
+        let (manager, _, _, session) = try await fixture(
+            origin: .agentImported, connectionFactory: { _, _, _ in ACPConnection(client: clients.removeFirst()) })
+        manager.followerPollInterval = .milliseconds(10)
+
+        await manager.attach(to: session.id, freshlyCreated: false)
+        try await waitUntil {
+            guard reads >= 4, let view = session.followedView, view.transcript.messages.count == 1,
+                  case .agent(_, _, let text) = view.transcript.messages[0] else { return false }
+            return text.value == "After the rewind"
+        }
+
+        #expect(session.transcript.messages.isEmpty)
+        #expect(!attach.sent.map(\.method).contains("_session/read"))
+        await manager.detach(sessionId: session.id)
+        #expect(session.followedView == nil)
+    }
+
     @Test("imported sessions prefer strict load so history can replay")
     func importedSessionUsesLoad() async throws {
         let (manager, store, client, session) = try await fixture(origin: .agentImported)

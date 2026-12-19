@@ -2226,6 +2226,19 @@ public final class ACPSessionRunner {
     /// the stream while a load replay is held. A failed load's response and
     /// its updates arrive on separate streams, so its end event can still be
     /// queued when the error is seen; call this before deciding to discard.
+    /// Applies every update the connection has yielded so far, rather than
+    /// leaving some in the coalescing buffer: a reader that commits a cursor
+    /// or clears the transcript after a request needs that request's
+    /// updates applied first.
+    public func applyYieldedUpdates() async {
+        let watermark = connection.client.yieldedUpdateCount
+        while dequeuedUpdateCount < watermark, !stopped, !Task.isCancelled,
+              updatesTask?.isCancelled == false, isConnectionCurrent() {
+            await Task.yield()
+        }
+        flushPendingIncomingUpdates(flushQueueWhenBoundaryReady: false)
+    }
+
     public func awaitHeldLoadReplayDelivery() async {
         let watermark = connection.client.yieldedUpdateCount
         while loadReplayHold != nil, dequeuedUpdateCount < watermark, !stopped, !Task.isCancelled,

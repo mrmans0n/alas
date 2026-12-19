@@ -18,14 +18,18 @@ struct ACPStartupErrorPresentation: Equatable {
     /// `setupMessage` is the agent's own account of a setup problem, such as
     /// a settings file it refused, shown when stderr says nothing. A session
     /// another process holds shows only the agent's account of where.
-    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil, held: ACPSessionHeld? = nil) {
+    /// `following` says Alas shows a held session's history read-only.
+    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil, held: ACPSessionHeld? = nil,
+          following: Bool = false) {
         guard error.hasPrefix("ACP session attach failed:") else { return nil }
         let name = agentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let agent = name.flatMap { $0.isEmpty ? nil : $0 } ?? "Agent"
         title = held == nil ? "\(agent) couldn't start" : "\(agent) session is open elsewhere"
         details = error
         if let held {
-            diagnostic = held.message
+            diagnostic = following
+                ? held.message + "\nUntil then, Alas shows it read-only and keeps it up to date."
+                : held.message
         } else if let separator = error.range(of: "\nstderr:") {
             let stderr = error[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
             diagnostic = stderr.isEmpty ? setupMessage : stderr
@@ -864,9 +868,11 @@ private struct ACPSessionView: View {
     }
 
     private func messageList(contentMaxWidth: CGFloat, showMinimap: Bool) -> ACPMessageList {
-        ACPMessageList(
-            session: session,
-            transcript: session.transcript,
+        // A session another process holds shows the history it reads there.
+        let shown = session.followedView ?? session
+        return ACPMessageList(
+            session: shown,
+            transcript: shown.transcript,
             contentMaxWidth: contentMaxWidth,
             typography: chatTypography,
             onOpenDiff: { relativePath in
@@ -973,7 +979,8 @@ private struct ACPSessionView: View {
                 await manager.reloadFullToolCallContent(
                     sessionId: sessionId, toolCallId: toolCallId)
             },
-            forkTargets: state.acpForkTargets(
+            // A followed message is not in this session's history to fork from.
+            forkTargets: session.followedView != nil ? [] : state.acpForkTargets(
                 sourceAgentID: session.agentId,
                 worktreePath: acpForkTargetWorktreePath,
                 executionTarget: acpForkTargetExecutionTarget
@@ -1976,7 +1983,8 @@ private struct ACPSessionView: View {
             error: err,
             agentDisplayName: state.agent(id: session.agentId)?.displayName,
             setupMessage: session.settingsFailure?.message,
-            held: session.heldElsewhere
+            held: session.heldElsewhere,
+            following: session.followedView != nil
         )
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")

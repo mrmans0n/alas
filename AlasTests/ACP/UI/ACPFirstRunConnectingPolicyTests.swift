@@ -178,6 +178,9 @@ struct ACPStartupErrorPresentationTests {
         let presentation = try #require(ACPStartupErrorPresentation(error: error, agentDisplayName: "Claude", held: held))
         #expect(presentation.title == "Claude session is open elsewhere")
         #expect(presentation.diagnostic == "In use by Claude Code. Close it there.")
+        let following = try #require(ACPStartupErrorPresentation(
+            error: error, agentDisplayName: "Claude", held: held, following: true))
+        #expect(following.diagnostic?.hasSuffix("Alas shows it read-only and keeps it up to date.") == true)
     }
 
     @Test("stderr parsing uses the first line delimiter and preserves later markers")
