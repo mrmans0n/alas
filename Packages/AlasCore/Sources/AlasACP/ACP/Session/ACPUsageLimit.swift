@@ -264,11 +264,19 @@ public enum ACPUsageLimitDetector: Sendable {
         let agentText = turnAgentText?.trimmingCharacters(in: .whitespacesAndNewlines)
         // A rejected rate limit that names its reset lifts at that reset.
         let rejected = failure.kind == ACPSessionFailureRecord.rateLimitedKind
-        return limit(
+        var detected = limit(
             resettable: rejected || resettable,
             resetCandidates: [failure.details, title, agentText].compactMap { $0 },
             claudeRateLimit: failure.rateLimit ?? claudeRateLimit, now: now, calendar: calendar
         )
+        // The record's own reset names the window that lifts last; the rate
+        // limit's can be an earlier one that still leaves the account blocked.
+        if let resetsAt = failure.resetDate, resetsAt > now,
+           detected.resetSource != .structured || resetsAt > (detected.resetsAt ?? .distantPast) {
+            detected.resetsAt = resetsAt
+            detected.resetSource = .structured
+        }
+        return detected
     }
 
     private static func limit(

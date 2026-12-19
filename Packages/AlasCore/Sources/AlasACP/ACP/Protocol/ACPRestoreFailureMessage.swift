@@ -5,23 +5,57 @@ import AlasPlatform
 import AlasFeatures
 import AlasCode
 
-/// JSON-RPC "Invalid params" (-32602) returned by `session/load`,
-/// `session/resume`, or `session/fork` when the request no longer matches
-/// the session's stored state — most commonly a `cwd` that differs from
-/// where the session was created (OpenCode v2). Surfacing the agent's own
-/// message beats the generic "could not be restored" text because it says
-/// exactly what's wrong.
+/// The agent's own message for a `session/load`, `session/resume` or
+/// `session/fork` it refused, when that message says what is wrong. It beats
+/// the generic "could not be restored" text:
+/// - `-32602` (Invalid params): the request no longer matches the session's
+///   stored state, most commonly a `cwd` that differs from where the session
+///   was created (OpenCode v2).
+/// - `-32600` (Invalid request) with a `data.reason`: codex-acp 2.14 refuses a
+///   chat tied to another model provider and says how to continue it.
 public enum ACPRestoreFailureMessage: Sendable {
-    private static let invalidParamsCode = -32602
-
-    public static func invalidParamsMessage(from error: any Error) -> String? {
+    public static func message(from error: any Error) -> String? {
+        let rpc: JSONRPCError
         switch error {
-        case let error as JSONRPCError where error.code == invalidParamsCode:
-            return error.message
-        case ACPClientError.jsonrpc(let error) where error.code == invalidParamsCode:
-            return error.message
-        default:
-            return nil
+        case let error as JSONRPCError: rpc = error
+        case ACPClientError.jsonrpc(let error): rpc = error
+        default: return nil
         }
+        switch rpc.code {
+        case -32602: return rpc.message
+        case -32600 where AnyCodable.object(rpc.data)?["reason"] is String: return rpc.message
+        default: return nil
+        }
+    }
+}
+
+/// claude-agent-acp 0.114 refuses to start a session on a settings file
+/// Claude Code skipped, since its permission rules, sandbox and hooks would
+/// not apply: `-32603` with `data.settingsErrors`, on session/new, load,
+/// resume, fork and options alike. No fresh session can help, so the attach
+/// fails with the agent's message instead of falling back.
+public struct ACPAgentSettingsFailure: Equatable, Sendable {
+    /// Names the files and what is wrong with them.
+    public let message: String
+    /// The skipped settings files, for revealing them.
+    public let files: [String]
+
+    public init?(error: any Error) {
+        let rpc: JSONRPCError
+        switch error {
+        case let error as JSONRPCError: rpc = error
+        case ACPClientError.jsonrpc(let error): rpc = error
+        default: return nil
+        }
+        guard rpc.code == -32603,
+              let entries = AnyCodable.object(rpc.data)?["settingsErrors"] as? [Any], !entries.isEmpty
+        else { return nil }
+        let prefix = "Internal error: "
+        message = rpc.message.hasPrefix(prefix) ? String(rpc.message.dropFirst(prefix.count)) : rpc.message
+        var files: [String] = []
+        for entry in entries {
+            if let file = AnyCodable.object(entry)?["file"] as? String, !files.contains(file) { files.append(file) }
+        }
+        self.files = files
     }
 }

@@ -15,16 +15,18 @@ struct ACPStartupErrorPresentation: Equatable {
     let diagnostic: String?
     let details: String
 
-    init?(error: String, agentDisplayName: String?) {
+    /// `setupMessage` is the agent's own account of a setup problem, such as
+    /// a settings file it refused, shown when stderr says nothing.
+    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil) {
         guard error.hasPrefix("ACP session attach failed:") else { return nil }
         let name = agentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         title = "\(name.flatMap { $0.isEmpty ? nil : $0 } ?? "Agent") couldn't start"
         details = error
         if let separator = error.range(of: "\nstderr:") {
             let stderr = error[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            diagnostic = stderr.isEmpty ? nil : stderr
+            diagnostic = stderr.isEmpty ? setupMessage : stderr
         } else {
-            diagnostic = nil
+            diagnostic = setupMessage
         }
     }
 }
@@ -1931,7 +1933,8 @@ private struct ACPSessionView: View {
     private func errorBanner(_ err: String, dismissible: Bool = true) -> some View {
         let startup = ACPStartupErrorPresentation(
             error: err,
-            agentDisplayName: state.agent(id: session.agentId)?.displayName
+            agentDisplayName: state.agent(id: session.agentId)?.displayName,
+            setupMessage: session.settingsFailure?.message
         )
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -1971,6 +1974,16 @@ private struct ACPSessionView: View {
                     .controlSize(.small)
                     .tint(theme.color("accent"))
                     .disabled(session.connectionRestartInProgress)
+            }
+            // An SSH agent's settings file is on its host: a file at the
+            // same path here would be another machine's.
+            if case .failed = session.agentState, acpForkTargetExecutionTarget == .local,
+               let file = session.settingsFailure?.files.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+                Button("Reveal File") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             // A launch that keeps failing can be a damaged adapter install.
             // A setup error shows the button in its own banner instead.

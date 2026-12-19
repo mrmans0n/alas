@@ -242,6 +242,23 @@ struct ACPUsageLimitTests {
         #expect(limit?.resettable == (isLimit ? true : nil))
     }
 
+    /// Claude 0.118 adds the reset of the window that lifts last; the rate
+    /// limit can name an earlier window that leaves the account blocked.
+    @Test("a rate-limit record resumes at the later of its own reset and its rate limit's", arguments: [
+        ("2026-10-06T08:00:00.000Z", Date(timeIntervalSince1970: 1_791_273_600)),
+        ("2026-10-03T11:00:00.000Z", Date(timeIntervalSince1970: 1_791_036_000)),
+    ] as [(String, Date)])
+    func rateLimitRecordPrefersLaterReset(resetsAt: String, expected: Date) throws {
+        let json = #"{"version":1,"id":"t:error","revision":1,"severity":"error","kind":"rate_limited","title":"Rate limited.","rateLimit":{"status":"rejected","resetsAt":1791036000},"resetsAt":"\#(resetsAt)"}"#
+        let record = try JSONDecoder().decode(ACPSessionFailureRecord.self, from: Data(json.utf8))
+        let limit = ACPUsageLimitDetector.detect(
+            failure: record, turnAgentText: nil, claudeRateLimit: nil,
+            now: Self.now, calendar: Self.madrid, resettableUnlessClaude: false
+        )
+        #expect(limit?.resetsAt == expected)
+        #expect(limit?.resetSource == .structured)
+    }
+
     @Test("a quota record reads its reset from details, then title, then the turn's text", arguments: [
         ("Limit · resets 3pm", "Try again at 5pm.", "resets 7pm", 17),
         ("Limit · resets 3pm", nil, "resets 7pm", 15),

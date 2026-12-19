@@ -213,6 +213,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// The account's quota pools, from `quota/status` and its updates.
     /// Runtime only; kept across a reconnect until the agent reports again.
     @Tracked public var accountQuota: ACPQuotaStatus?
+    /// The settings files the agent refused to start on, from the last
+    /// failed attach; nil once one succeeds. Runtime only.
+    @Tracked public var settingsFailure: ACPAgentSettingsFailure?
     @Tracked public var currentMode: String?
     @Tracked public var goalDraft: String = ""
     /// Summaries read the objective, status, and budget, so only those changes reach the
