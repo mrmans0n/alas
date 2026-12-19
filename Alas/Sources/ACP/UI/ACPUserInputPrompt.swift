@@ -118,11 +118,17 @@ struct ACPUserInputPrompt: View {
                     .foregroundStyle(theme.color("fg"))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let detail = request.detail {
+                Text(detail)
+                    .font(scale.metaFont)
+                    .foregroundStyle(theme.color("fg-muted"))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     private var shouldShowPromptText: Bool {
-        shouldShowTitle || Self.shouldShowMessage(for: request)
+        shouldShowTitle || Self.shouldShowMessage(for: request) || request.detail != nil
     }
 
     private var shouldShowTitle: Bool {
