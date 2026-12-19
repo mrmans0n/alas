@@ -51,6 +51,20 @@ struct ACPAgentSetupFailureTests {
         #expect(ACPSessionHeld(error: ACPClientError.jsonrpc(try Self.rpc(json)))?.message == expected)
     }
 
+    @Test("a held refusal is recognized from an ACP v2 raw frame, whose projected error drops the reason")
+    func heldSessionFromRawFrame() throws {
+        let frame = Data(#"""
+        {"jsonrpc":"2.0","id":3,"error":{"code":-32600,"message":"In use by the Codex app.","data":{"reason":"thread_active_writer"}}}
+        """#.utf8)
+        let projected = JSONRPCError(code: -32600, message: "In use by the Codex app.", data: nil)
+        let stdio = ACPRawRPCError(delivery: ACPRawRPCDelivery(
+            frame: frame, connectionID: UUID(), source: .stdio(requestID: .number(3), method: "session/load")),
+            rpcError: projected)
+        let broker = ACPBrokerRawRPCError(frame: .init(bytes: frame), rpcError: projected)
+        #expect(ACPSessionHeld(error: stdio)?.message == "In use by the Codex app.")
+        #expect(ACPSessionHeld(error: broker)?.message == "In use by the Codex app.")
+    }
+
     @Test("deleting a session whose forks still read its history says to delete the forks first")
     func deleteWithForks() async throws {
         let mock = ACPMockClient()
