@@ -29,6 +29,24 @@ struct ACPSessionToolCallTruncationTests {
         }
     }
 
+    @Test("a transcript that keeps hidden tool output does not truncate it")
+    func keepsHiddenToolOutput() {
+        let t = ACPTranscript()
+        t.keepsHiddenToolOutput = true
+        t.messages.append(.toolCall(ACPMessage.ToolCall(
+            toolCallId: "tc1", title: "read", status: "completed", content: bigContent(), preview: "aaa…", locations: [])))
+        t.messages.append(.systemNotice(id: UUID(), text: "later"))
+
+        t.setVisibleHead(1)
+
+        guard case .toolCall(let after) = t.messages[0] else {
+            Issue.record("expected toolCall at index 0")
+            return
+        }
+        #expect(!after.isContentTruncated)
+        #expect(after.content == bigContent())
+    }
+
     @Test("setVisibleHead batches completed tool-call truncations into one messages update")
     func batchesCompletedTruncations() {
         let t = ACPTranscript()

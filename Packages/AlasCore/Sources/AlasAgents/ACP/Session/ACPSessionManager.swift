@@ -6360,6 +6360,8 @@ extension ACPSessionManager {
         }
         let view = ACPSession(id: session.id, agentId: session.agentId, worktreeId: session.worktreeId, title: session.title)
         view.remoteSessionId = remoteId
+        // Nothing is stored to reload a trimmed tool output from.
+        view.transcript.keepsHiddenToolOutput = true
         // As an attach does, so a replay shows what this connection negotiated.
         view.sessionCapabilities = initialized.sessionCapabilities
         view.forkPoint = initialized.forkPoint
