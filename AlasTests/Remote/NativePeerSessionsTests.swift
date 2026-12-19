@@ -553,6 +553,33 @@ struct NativePeerSessionsTests {
         #expect(client.takeNextPromptSuggestion() == nil)
     }
 
+    /// Loading older rows is not a new turn, and turning suggestions off hides
+    /// the one shown.
+    @Test func olderRowsDoNotRenewADismissedSuggestion() {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let asks = { links.sent(to: "B").filter { $0 == .suggestNextPrompt(sessionId: "s") }.count }
+        func row(_ index: Int) -> RemoteWireMessage {
+            RemoteWireMessage(stableId: "m\(index)", kind: "agent", text: "Done", json: nil, index: index)
+        }
+        links.receive(.transcriptSnapshot(sessionId: "s", streamingState: "idle", canDrive: true, messages: [row(5)],
+                                          firstIndex: 5, totalCount: 6, epoch: 1, revision: 2), from: "B")
+        #expect(asks() == 2)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        client.dismissNextPromptSuggestion()
+        links.receive(.transcriptPage(sessionId: "s", epoch: 1, firstIndex: 4, messages: [row(4)]), from: "B")
+        #expect(asks() == 2)
+
+        links.receive(.transcriptDelta(sessionId: "s", streamingState: "idle", canDrive: true,
+                                       upserts: [row(6)], epoch: 1, revision: 3), from: "B")
+        #expect(asks() == 3)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Ship it"), from: "B")
+        #expect(client.offeredNextPromptSuggestion == "Ship it")
+        client.suggestsNextPrompts = { false }
+        #expect(client.offeredNextPromptSuggestion == nil)
+        #expect(client.takeNextPromptSuggestion() == nil)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)

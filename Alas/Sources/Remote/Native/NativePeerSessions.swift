@@ -370,8 +370,25 @@ final class NativePeerSessions {
     private(set) var nextPromptSuggestion: String?
     /// Whether this Mac's settings show next-prompt suggestions.
     @ObservationIgnored var suggestsNextPrompts: () -> Bool = { true }
-    /// The transcript generation a suggestion was asked for: one request per finished turn.
-    @ObservationIgnored private var suggestionGeneration: UInt64?
+    /// The finished turn a suggestion was asked for: one request per turn.
+    @ObservationIgnored private var suggestionTurn: SuggestionTurn?
+
+    /// A transcript's latest turn: its row count and newest row. Unlike the
+    /// message generation, a page of older rows leaves it alone.
+    private struct SuggestionTurn: Equatable {
+        let totalCount: Int
+        let lastIndex: Int?
+
+        init(_ transcript: NativePeerTranscript) {
+            totalCount = transcript.totalCount
+            lastIndex = transcript.messages.last?.index
+        }
+    }
+
+    /// The suggestion the composer shows, while this Mac's settings show them.
+    var offeredNextPromptSuggestion: String? {
+        suggestsNextPrompts() ? nextPromptSuggestion : nil
+    }
     /// Set when the composer dismissed the asked generation's suggestion, so
     /// a reply still in flight does not bring it back.
     @ObservationIgnored private var suggestionDismissed = false
@@ -380,11 +397,11 @@ final class NativePeerSessions {
     /// transcript has moved past.
     private func refreshNextPromptSuggestion() {
         guard let transcript else { return }
-        let generation = transcript.messagesGeneration
-        if nextPromptSuggestion != nil, transcript.streamingState != "idle" || generation != suggestionGeneration {
+        let turn = SuggestionTurn(transcript)
+        if nextPromptSuggestion != nil, transcript.streamingState != "idle" || turn != suggestionTurn {
             nextPromptSuggestion = nil
         }
-        guard generation != suggestionGeneration, suggestsNextPrompts(), transcript.streamingState == "idle",
+        guard turn != suggestionTurn, suggestsNextPrompts(), transcript.streamingState == "idle",
               transcript.canDrive, transcript.pendingPermission == nil, transcript.pendingQuestion == nil,
               transcript.pendingPlan == nil, transcript.pendingElicitation == nil,
               let peer = selectedPeer, peer.state.carriesSessions,
@@ -392,14 +409,14 @@ final class NativePeerSessions {
               federation.peerSupports(HostProtocolCapability.sessionsNextPromptV1, serverId: peer.serverId),
               routeWhileOnline({ .suggestNextPrompt(sessionId: $0) })
         else { return }
-        suggestionGeneration = generation
+        suggestionTurn = turn
         suggestionDismissed = false
     }
 
     /// Hands the suggestion to the composer accepting it, once.
     func takeNextPromptSuggestion() -> String? {
         defer { nextPromptSuggestion = nil }
-        return nextPromptSuggestion
+        return offeredNextPromptSuggestion
     }
 
     func dismissNextPromptSuggestion() {
@@ -409,7 +426,7 @@ final class NativePeerSessions {
 
     private func resetNextPromptSuggestion() {
         nextPromptSuggestion = nil
-        suggestionGeneration = nil
+        suggestionTurn = nil
         suggestionDismissed = false
     }
 
@@ -3412,8 +3429,8 @@ final class NativePeerSessions {
         }
         if case .nextPromptSuggestion(_, let text) = message {
             // Counts only for the transcript it was asked for.
-            if let text, !text.isEmpty, !suggestionDismissed, transcript?.streamingState == "idle",
-               transcript?.messagesGeneration == suggestionGeneration {
+            if let text, !text.isEmpty, !suggestionDismissed, suggestsNextPrompts(),
+               let transcript, transcript.streamingState == "idle", SuggestionTurn(transcript) == suggestionTurn {
                 nextPromptSuggestion = text
             }
             return

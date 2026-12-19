@@ -149,6 +149,8 @@ extension AppState {
     func disableNextPromptSuggestions() async {
         beginNextPromptSettingsChange()
         config.nextPromptSuggestionsEnabled = false
+        // A peer session's offer, or its answer still in flight, goes too.
+        nativePeerSessions?.dismissNextPromptSuggestion()
         nextPromptDisableSavePending = !saveConfig()
         applyPredictedPromptRequests()
         nextPromptSettingsError = nextPromptDisableSavePending
