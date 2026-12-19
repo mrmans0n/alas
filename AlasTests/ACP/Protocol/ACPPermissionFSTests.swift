@@ -92,6 +92,16 @@ struct ACPPermissionFSTests {
         #expect(content.options.map(\.description) == [reason, reason])
     }
 
+    @Test("a request carrying only its tool call id takes the title of the row it approves")
+    func titleFromExistingRow() throws {
+        let json = #"{"sessionId":"s","toolCall":{"toolCallId":"mcp_1"},"options":[]}"#
+        let params = try JSONDecoder().decode(ACPPermissionRequestParams.self, from: Data(json.utf8))
+        let row = ACPMessage.ToolCall(
+            toolCallId: "mcp_1", title: "github: create_issue", status: "in_progress", content: "", preview: "")
+        #expect(ACPPermissionCardContent(params: params, existingToolCall: row).title == "github: create_issue")
+        #expect(ACPPermissionCardContent(params: params).title == "mcp_1")
+    }
+
     @Test("a heading that repeats the tool call's title is dropped")
     func headingRepeatingTitle() throws {
         let json = #"""
