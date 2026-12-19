@@ -64,10 +64,12 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
     }
 
     /// The session's ships as a list, this one first, when there is more than the checked-out
-    /// branch's to show (as `ShepherdShipList.isList`); nil otherwise.
+    /// branch's to show (as `ShepherdShipList.isList`); nil otherwise, and from a host before
+    /// `host.shepherds.ships.v1`, whose ships carry no number to open or act on.
     public var ships: [RemoteShepherd]? {
         let others = otherShips ?? []
-        guard !others.isEmpty || isCheckedOut == false else { return nil }
+        guard !others.isEmpty || isCheckedOut == false,
+              ([self] + others).allSatisfy({ $0.requestNumber != nil }) else { return nil }
         return [self] + others.map {
             var other = $0
             other.isCheckedOut = false

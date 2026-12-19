@@ -567,6 +567,10 @@ import Testing
             otherShips: [RemoteShepherd(badge: "attention", number: "#13", phaseLine: "needs attention", autoMerge: true, requestNumber: 13)]))
         #expect(found.shepherd?.ships?.map(\.requestNumber) == [12, 13])
         #expect(found.shepherd?.ship(number: 13)?.isCheckedOut == nil)
+        var older = try #require(found.shepherd)
+        older.requestNumber = nil
+        older.otherShips = older.otherShips?.map { var ship = $0; ship.requestNumber = nil; return ship }
+        #expect(older.ships == nil)
         #expect(found.shipsStack == false)
         #expect(RemoteShepherdRequest.listing(of: "a", replying: 5, in: reply) == RemoteShepherdListing(shepherd: nil, shipsStack: true))
         #expect(RemoteShepherdRequest.listing(of: "c", replying: 5, in: reply) == nil)
