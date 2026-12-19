@@ -569,7 +569,9 @@ import Testing
         #expect(found.shepherd?.ship(number: 13)?.isCheckedOut == nil)
         var older = try #require(found.shepherd)
         older.requestNumber = nil
-        older.otherShips = older.otherShips?.map { var ship = $0; ship.requestNumber = nil; return ship }
+        older.otherShips = older.otherShips?.map { var ship = $0
+        ship.requestNumber = nil
+        return ship }
         #expect(older.ships == nil)
         #expect(found.shipsStack == false)
         #expect(RemoteShepherdRequest.listing(of: "a", replying: 5, in: reply) == RemoteShepherdListing(shepherd: nil, shipsStack: true))
