@@ -518,6 +518,34 @@ struct NativePeerSessionsTests {
         #expect(reads() == 2)
     }
 
+    /// A finished turn asks its host once for a next-prompt suggestion; a
+    /// reply for an older transcript is ignored, and a new turn drops it.
+    @Test func aFinishedTurnAsksOnceForANextPromptSuggestion() {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let asks = { links.sent(to: "B").filter { $0 == .suggestNextPrompt(sessionId: "s") }.count }
+        #expect(asks() == 1)
+        func row(_ index: Int, revision: Int, streaming: String) {
+            let message = RemoteWireMessage(stableId: "m\(index)", kind: "agent", text: "Done", json: nil, index: index)
+            links.receive(.transcriptDelta(sessionId: "s", streamingState: streaming, canDrive: true,
+                                           upserts: [message], epoch: 1, revision: revision), from: "B")
+        }
+        row(0, revision: 2, streaming: "streaming")
+        #expect(asks() == 1)
+        // The answer to the first ask came after the transcript moved on.
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Old"), from: "B")
+        #expect(client.nextPromptSuggestion == nil)
+        row(0, revision: 3, streaming: "idle")
+        #expect(asks() == 2)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        #expect(client.nextPromptSuggestion == "Run the tests")
+
+        row(1, revision: 4, streaming: "streaming")
+        #expect(client.nextPromptSuggestion == nil)
+        #expect(asks() == 2)
+        #expect(client.takeNextPromptSuggestion() == nil)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)

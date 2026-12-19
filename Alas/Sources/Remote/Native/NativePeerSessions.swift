@@ -350,6 +350,7 @@ final class NativePeerSessions {
     private(set) var selectedSessionId: String?
     private(set) var transcript: NativePeerTranscript? {
         didSet {
+            if transcript?.sessionId != oldValue?.sessionId { resetNextPromptSuggestion() }
             guard transcript?.sessionId != toolTerminals?.sessionId else { return }
             toolTerminals?.stop()
             subagents?.stop()
@@ -361,6 +362,50 @@ final class NativePeerSessions {
     private(set) var toolTerminals: NativePeerToolTerminals?
     /// The selected session's subagent transcripts, read while their rows are expanded.
     private(set) var subagents: NativePeerSubagents?
+
+    // MARK: - Next-prompt suggestion
+
+    /// The host's guess at the selected session's next prompt, offered as the
+    /// composer's ghost text as a local session offers its own.
+    private(set) var nextPromptSuggestion: String?
+    /// Whether this Mac's settings show next-prompt suggestions.
+    @ObservationIgnored var suggestsNextPrompts: () -> Bool = { true }
+    /// The transcript generation a suggestion was asked for: one request per finished turn.
+    @ObservationIgnored private var suggestionGeneration: UInt64?
+
+    /// Asks once per finished transcript for a suggestion, and drops one the
+    /// transcript has moved past.
+    private func refreshNextPromptSuggestion() {
+        guard let transcript else { return }
+        let generation = transcript.messagesGeneration
+        if nextPromptSuggestion != nil, transcript.streamingState != "idle" || generation != suggestionGeneration {
+            nextPromptSuggestion = nil
+        }
+        guard generation != suggestionGeneration, suggestsNextPrompts(), transcript.streamingState == "idle",
+              transcript.canDrive, transcript.pendingPermission == nil, transcript.pendingQuestion == nil,
+              transcript.pendingPlan == nil, transcript.pendingElicitation == nil,
+              let peer = selectedPeer, peer.state.carriesSessions,
+              // Only hosts that advertise the request get it: an older one fails to decode it.
+              federation.peerSupports(HostProtocolCapability.sessionsNextPromptV1, serverId: peer.serverId),
+              routeWhileOnline({ .suggestNextPrompt(sessionId: $0) })
+        else { return }
+        suggestionGeneration = generation
+    }
+
+    /// Hands the suggestion to the composer accepting it, once.
+    func takeNextPromptSuggestion() -> String? {
+        defer { nextPromptSuggestion = nil }
+        return nextPromptSuggestion
+    }
+
+    func dismissNextPromptSuggestion() {
+        nextPromptSuggestion = nil
+    }
+
+    private func resetNextPromptSuggestion() {
+        nextPromptSuggestion = nil
+        suggestionGeneration = nil
+    }
 
     private func makeSubagents(_ sessionId: String) -> NativePeerSubagents {
         NativePeerSubagents(
@@ -1815,6 +1860,8 @@ final class NativePeerSessions {
             // The provider discarded subscriptions when this peer went away.
             // Its new transcript may also have a lower epoch after a restart.
             transcript = NativePeerTranscript(sessionId: selectedSessionId)
+            // The new transcript counts its generations afresh.
+            resetNextPromptSuggestion()
             // Keep delivery markers: the re-subscription replays the host's
             // transcript and queue and can still confirm a routed prompt.
             isFetchingOlderMessages = false
@@ -3357,6 +3404,14 @@ final class NativePeerSessions {
             toolTerminals?.receive(terminalId: terminalId, text: text, exitCode: exitCode, signal: signal, retained: retained)
             return
         }
+        if case .nextPromptSuggestion(_, let text) = message {
+            // Counts only for the transcript it was asked for.
+            if let text, !text.isEmpty, transcript?.streamingState == "idle",
+               transcript?.messagesGeneration == suggestionGeneration {
+                nextPromptSuggestion = text
+            }
+            return
+        }
         if case .subagentTranscript(_, let subagentId, let found, let state, let messages) = message {
             subagents?.receive(subagentId: subagentId, found: found, state: state, messages: messages)
             // The child's calls are read like the parent's.
@@ -3368,6 +3423,7 @@ final class NativePeerSessions {
         // child that changed state which transcripts are.
         toolTerminals?.refresh()
         subagents?.refresh()
+        refreshNextPromptSuggestion()
         if needsResubscribe, let downstream,
            !federation.route(.subscribe(sessionId: selectedSessionId), from: downstream) {
             transcript?.resetResubscribeRequest()
