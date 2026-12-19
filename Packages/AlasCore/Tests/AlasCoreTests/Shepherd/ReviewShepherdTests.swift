@@ -194,6 +194,33 @@ struct ReviewShepherdTests {
         #expect(note?.isLoud == true)
     }
 
+    @Test func aSessionsPillListsItsShipsMostUrgentFirst() async {
+        let clean = F.request()
+        let failing = F.request(checks: [F.failing], number: 8, branch: "next-slice")
+        let shepherd = makeShepherd(request: clean, others: [failing], deliverPrompt: { _, _ in .delivered })
+        let stack = StackShepherd(store: MemoryStore(), fileURL: URL(fileURLWithPath: "/memory/stack-shepherds.json"))
+        let make = { HostSessionShepherd.make(sessionID: "session-1", review: shepherd, stack: stack, checkedOutBranch: { _ in "fix-login" }) }
+        let first = await shepherd.bind(
+            sessionID: "session-1", worktreeID: "wt-1", request: clean, baseBranch: "main",
+            autoFix: false, autoMerge: false, contextRules: nil
+        )
+        await shepherd.evaluateNow(first.id)
+        // One ship on the checked-out branch: the pill says it all.
+        #expect(make()?.ships == nil)
+        #expect(make()?.requestNumber == 7)
+
+        // Auto-fix off leaves the failing request needing the user, so it leads.
+        let second = await shepherd.bind(
+            sessionID: "session-1", worktreeID: "wt-1", request: failing, baseBranch: "main",
+            autoFix: false, autoMerge: false, contextRules: nil
+        )
+        await shepherd.evaluateNow(second.id)
+        let ships = make()?.ships
+        #expect(ships?.map(\.requestNumber) == [8, 7])
+        #expect(ships?.map(\.isCheckedOut) == [false, true])
+        #expect(ships?.first?.detail?.checks?.map(\.bucket) == ["fail"])
+    }
+
     @Test func theCheckedOutBranchsShipIsFoundUnderItsLocalName() async {
         let request = F.request()
         let shepherd = makeShepherd(request: request, localName: "login-work", deliverPrompt: { _, _ in .delivered })

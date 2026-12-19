@@ -27,8 +27,20 @@ public enum HostShepherdAction: String, Codable, Sendable {
 }
 
 extension SessionsAPI {
-    public func shepherd(_ sessionID: String, action: HostShepherdAction, caller: HostCaller) async throws {
+    /// `requestNumber` names one of the session's pull request ships, which
+    /// the switches, Resume and Stop then act on; Ship ignores it.
+    public func shepherd(
+        _ sessionID: String, action: HostShepherdAction, requestNumber: Int? = nil, caller: HostCaller
+    ) async throws {
         caller.log("sessions.shepherd", sessionID)
+        if let requestNumber, action != .ship {
+            guard let request = core.reviewShepherd.records(forSession: sessionID)
+                .first(where: { $0.id.requestNumber == requestNumber && !$0.phase.isTerminal }) else {
+                throw HostError.failed(message: "This session isn't shepherding that pull request.")
+            }
+            Self.apply(action, to: request, in: core.reviewShepherd)
+            return
+        }
         let stack = core.stackShepherd.record(forSession: sessionID).flatMap { $0.isFinished ? nil : $0 }
         let request = core.reviewShepherd.record(forSession: sessionID)
         switch action {
@@ -36,23 +48,26 @@ extension SessionsAPI {
             guard let request, !request.phase.isTerminal else {
                 throw HostError.failed(message: "This session isn't shepherding a pull request.")
             }
-            switch action {
-            case .enableAutoFix, .disableAutoFix: core.reviewShepherd.setAutoFix(action == .enableAutoFix, for: request.id)
-            default: core.reviewShepherd.setAutoMerge(action == .enableAutoMerge, for: request.id)
-            }
+            Self.apply(action, to: request, in: core.reviewShepherd)
         case .stop, .resume:
             guard stack != nil || request != nil else {
                 throw HostError.failed(message: "This session isn't shepherding anything.")
             }
             if let stack { action == .stop ? core.stackShepherd.stopShepherding(stack.id) : core.stackShepherd.resume(stack.id) }
-            if let request { action == .stop ? core.reviewShepherd.stopShepherding(request.id) : core.reviewShepherd.resume(request.id) }
+            if let request { Self.apply(action, to: request, in: core.reviewShepherd) }
         case .ship:
-            guard stack == nil, request == nil else {
+            guard stack == nil else {
                 throw HostError.failed(message: "This session already shepherds a pull request.")
             }
             guard let manager = core.sessionManagers.values.first(where: { $0.liveSession(for: sessionID) != nil }),
                   let worktreeID = manager.liveSession(for: sessionID)?.worktreeId else {
                 throw SessionRefusal.notFound
+            }
+            // As the Mac's Ship: a session may ship several branches, so only
+            // a request of its own on the checked-out branch stops it.
+            let branch = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch ?? ""
+            guard core.reviewShepherd.record(forSession: sessionID, worktreeID: worktreeID, branch: branch) == nil else {
+                throw HostError.failed(message: "This session already shepherds a pull request.")
             }
             // Adopting rebinds the shepherd, which only the session's driver may do.
             guard manager.isWriter(for: sessionID) else { throw SessionRefusal.notWriter }
@@ -77,8 +92,12 @@ extension SessionsAPI {
             }
             // As the app's Ship: the branch's open request is adopted, and
             // only a branch without one asks the agent to open it.
-            let other = core.reviewShepherd.record(forWorktree: worktreeID)
-                .flatMap { $0.sessionID != sessionID && !$0.phase.isTerminal ? $0 : nil }
+            let other = core.reviewShepherd.records.values
+                .filter {
+                    $0.id.worktreeID == worktreeID && $0.sessionID != sessionID && !$0.phase.isTerminal
+                        && core.reviewShepherd.isRequest($0, onCheckedOut: branch)
+                }
+                .max { $0.updatedAt < $1.updatedAt }
             let snapshot = if let other {
                 await core.reviewShepherd.statusSnapshot(for: other.id)
             } else {
@@ -92,7 +111,6 @@ extension SessionsAPI {
                 let rules = try await core.headlessShepherdRules(worktreeID: worktreeID)
                 _ = await core.bindPRShepherd(sessionID: sessionID, worktreeID: worktreeID, request: request, contextRules: rules)
             case .create(let kind):
-                let branch = core.projectAndWorktree(withWorktreeId: worktreeID)?.worktree.branch ?? ""
                 _ = try await submit(
                     sessionID, prompt: ShepherdPromptBuilder.createPrompt(kind: kind),
                     delegatedSource: .shipCreate(kind: kind, branch: branch, messageID: UUID()), caller: caller
@@ -102,6 +120,17 @@ extension SessionsAPI {
             case .unavailable(let reason):
                 throw HostError.failed(message: reason)
             }
+        }
+    }
+
+    /// A switch, Resume or Stop on one pull request shepherd.
+    private static func apply(_ action: HostShepherdAction, to request: ShepherdRecord, in review: ReviewShepherd) {
+        switch action {
+        case .enableAutoFix, .disableAutoFix: review.setAutoFix(action == .enableAutoFix, for: request.id)
+        case .enableAutoMerge, .disableAutoMerge: review.setAutoMerge(action == .enableAutoMerge, for: request.id)
+        case .stop: review.stopShepherding(request.id)
+        case .resume: review.resume(request.id)
+        case .ship: break
         }
     }
 }

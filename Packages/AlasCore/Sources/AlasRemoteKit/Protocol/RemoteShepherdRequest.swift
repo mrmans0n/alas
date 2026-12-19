@@ -17,9 +17,17 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
     public var autoMerge: Bool?
     /// The request's header, checks and threads, or a stack's entries; nil from hosts before it was sent.
     public var detail: Detail?
+    /// What `act` passes to pick this ship; nil for a stack and from older hosts.
+    public var requestNumber: Int?
+    /// In `ships`: the worktree has this request's branch checked out.
+    public var isCheckedOut: Bool?
+    /// Every live pull request the session ships, most urgent first, when it ships more than the
+    /// checked-out branch's (`host.shepherds.ships.v1`); nil otherwise.
+    public var ships: [RemoteShepherd]?
 
     public init(badge: String, number: String? = nil, tooltip: String = "", resumable: Bool? = nil,
-                phaseLine: String? = nil, autoFix: Bool? = nil, autoMerge: Bool? = nil, detail: Detail? = nil) {
+                phaseLine: String? = nil, autoFix: Bool? = nil, autoMerge: Bool? = nil, detail: Detail? = nil,
+                requestNumber: Int? = nil, isCheckedOut: Bool? = nil, ships: [RemoteShepherd]? = nil) {
         self.badge = badge
         self.number = number
         self.tooltip = tooltip
@@ -28,10 +36,13 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
         self.autoFix = autoFix
         self.autoMerge = autoMerge
         self.detail = detail
+        self.requestNumber = requestNumber
+        self.isCheckedOut = isCheckedOut
+        self.ships = ships
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail
+        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, requestNumber, isCheckedOut, ships
     }
 
     /// A `detail` this phone can't read is dropped rather than losing the shepherd.
@@ -45,7 +56,16 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
         autoFix = try c.decodeIfPresent(Bool.self, forKey: .autoFix)
         autoMerge = try c.decodeIfPresent(Bool.self, forKey: .autoMerge)
         detail = (try? c.decodeIfPresent(Detail.self, forKey: .detail)) ?? nil
+        requestNumber = try? c.decodeIfPresent(Int.self, forKey: .requestNumber)
+        isCheckedOut = try? c.decodeIfPresent(Bool.self, forKey: .isCheckedOut)
+        ships = (try? c.decodeIfPresent([RemoteShepherd].self, forKey: .ships)) ?? nil
     }
+
+    /// The pill's state: the most urgent ship's when the session ships several.
+    public var lead: RemoteShepherd { ships?.first ?? self }
+
+    /// "+2" beside the lead's number while the session ships others.
+    public var othersCount: Int { max((ships?.count ?? 1) - 1, 0) }
 
     /// `HostSessionShepherd.Detail`.
     public struct Detail: Decodable, Equatable, Sendable {
@@ -95,6 +115,42 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
             self.bucket = bucket
             self.url = url
         }
+    }
+
+    /// The checks as the Ship sheet folds them: a summary line, the bucket that tints it, and
+    /// the checks with failing first, then running, passed and the rest, in the host's order within each.
+    public struct CheckSummary: Equatable, Sendable {
+        /// "12 passed · 1 failing · 2 running"
+        public var line: String
+        /// The worst bucket among the checks: "fail", "pending", "pass", or "skipping" when none ran.
+        public var bucket: String
+        public var ordered: [Check]
+        public var hasFailures: Bool { bucket == "fail" }
+    }
+
+    /// Nil without checks. Cancelled counts as failing and unknown as running, as the shepherd does.
+    public static func summarize(_ checks: [Check]) -> CheckSummary? {
+        guard !checks.isEmpty else { return nil }
+        func group(_ bucket: String) -> Int {
+            switch bucket {
+            case "fail", "cancel": 0
+            case "pending", "unknown": 1
+            case "pass": 2
+            default: 3
+            }
+        }
+        let counts = Dictionary(grouping: checks, by: { group($0.bucket) }).mapValues(\.count)
+        let parts = [(2, "passed"), (0, "failing"), (1, "running"), (3, "skipped")].compactMap { key, word in
+            counts[key].map { "\($0) \(word)" }
+        }
+        let worst = counts.keys.min() ?? 3
+        return CheckSummary(
+            line: parts.joined(separator: " · "),
+            bucket: ["fail", "pending", "pass", "skipping"][worst],
+            ordered: checks.enumerated()
+                .sorted { (group($0.element.bucket), $0.offset) < (group($1.element.bucket), $1.offset) }
+                .map(\.element)
+        )
     }
 
     public struct StackEntry: Decodable, Equatable, Sendable {
@@ -147,9 +203,11 @@ public enum RemoteShepherdRequest {
         encode(["version": RemoteGitRequest.hostProtocolVersion, "id": id, "request": ["listSessions": [String: Any]()]])
     }
 
-    public static func act(id: Int, sessionID: String, action: RemoteShepherdAction) -> OpaqueHostMessage {
-        encode(["version": RemoteGitRequest.hostProtocolVersion, "id": id,
-                "request": ["shepherdSession": ["sessionID": sessionID, "action": action.rawValue]]])
+    /// `requestNumber` picks one of the session's `ships`; send it only to a host that lists them.
+    public static func act(id: Int, sessionID: String, action: RemoteShepherdAction, requestNumber: Int? = nil) -> OpaqueHostMessage {
+        var body: [String: Any] = ["sessionID": sessionID, "action": action.rawValue]
+        if let requestNumber { body["requestNumber"] = requestNumber }
+        return encode(["version": RemoteGitRequest.hostProtocolVersion, "id": id, "request": ["shepherdSession": body]])
     }
 
     /// Session `sessionID`'s entry in the session list answering `id`: a listing without a shepherd when

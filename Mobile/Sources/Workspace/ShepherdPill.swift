@@ -2,7 +2,8 @@ import AlasRemoteKit
 import SwiftUI
 
 /// The session's pull request pill, as on the Mac: Ship with agent without a shepherd, else its
-/// number and state. Tapping it opens the `ShepherdSheet`.
+/// number and state; with several ships, the most urgent one's and how many others ("#3024 +2").
+/// Tapping it opens the `ShepherdSheet`.
 struct ShepherdPill: View {
     let workspace: SessionWorkspace
     let isBusy: Bool
@@ -10,7 +11,7 @@ struct ShepherdPill: View {
     @State private var error: String?
 
     var body: some View {
-        let shepherd = workspace.shepherd
+        let shepherd = workspace.shepherd?.lead
         let badge = shepherd?.badge ?? "noRequest"
         Button {
             showsSheet = true
@@ -45,8 +46,13 @@ struct ShepherdPill: View {
         let tint = invites ? Color.green : Self.color(badge)
         // Mirrors `ShepherdBadgeState.isActive` (AlasIntegrations), which AlasRemoteKit can't see.
         let active = badge == "fixing" || badge == "merging"
+        let others = workspace.shepherd?.othersCount ?? 0
         return Label {
-            Text(shepherd?.number ?? (workspace.shipsStack ? "Ship stack" : "Ship"))
+            if let number = shepherd?.number {
+                Text(number) + Text(others > 0 ? " +\(others)" : "").foregroundStyle(.secondary)
+            } else {
+                Text(workspace.shipsStack ? "Ship stack" : "Ship")
+            }
         } icon: {
             Image(systemName: stackShip ? "square.stack.3d.up.fill" : Self.badgeSymbol(badge))
                 .symbolEffect(.pulse, isActive: active)
@@ -65,7 +71,10 @@ struct ShepherdPill: View {
     }
 
     private func accessibilityValue(_ shepherd: RemoteShepherd?) -> String {
-        if let shepherd { return shepherd.tooltip }
+        if let shepherd = workspace.shepherd {
+            let others = shepherd.othersCount
+            return others > 0 ? "\(shepherd.lead.tooltip), and \(others) more" : shepherd.tooltip
+        }
         return isBusy ? "Ship with agent after the current turn" : "Ship with agent"
     }
 

@@ -155,8 +155,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// the answer, when the upgrade replaces the running executable.
     case updateHost
     /// Ships, resumes or stops session `sessionID`'s shepherd
-    /// (`host.shepherds.v1`).
-    case shepherdSession(sessionID: String, action: HostShepherdAction)
+    /// (`host.shepherds.v1`). `requestNumber` picks one of the session's
+    /// ships (`host.shepherds.ships.v1`); a host before it ignores it and
+    /// acts on the session's own, so clients send it only to one that lists it.
+    case shepherdSession(sessionID: String, action: HostShepherdAction, requestNumber: Int? = nil)
     /// The open items of this Mac's attention inbox, but for agent waits,
     /// which the phone lists as sessions (`host.attention.phone.v1`).
     case attention

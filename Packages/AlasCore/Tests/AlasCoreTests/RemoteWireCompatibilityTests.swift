@@ -106,6 +106,9 @@ import Testing
         let act = RemoteShepherdRequest.act(id: 4, sessionID: "s", action: .enableAutoMerge).json
         #expect(try JSONDecoder().decode(HostClientMessage.self, from: act)
             == HostClientMessage(id: 4, request: .shepherdSession(sessionID: "s", action: .enableAutoMerge)))
+        let picked = RemoteShepherdRequest.act(id: 5, sessionID: "s", action: .stop, requestNumber: 8).json
+        #expect(try JSONDecoder().decode(HostClientMessage.self, from: picked)
+            == HostClientMessage(id: 5, request: .shepherdSession(sessionID: "s", action: .stop, requestNumber: 8)))
     }
 
     @Test func phoneLifecycleRequestsDecodeOnTheMac() throws {
@@ -514,6 +517,19 @@ import Testing
         #expect(failure == RemoteGitFailure(message, overrule: overrule))
     }
 
+    @Test(arguments: [
+        ([("a", "pass"), ("b", "fail"), ("c", "pending"), ("d", "cancel"), ("e", "skipping")],
+         "1 passed · 2 failing · 1 running · 1 skipped", "fail", ["b", "d", "c", "a", "e"]),
+        ([("a", "pass"), ("b", "unknown")], "1 passed · 1 running", "pending", ["b", "a"]),
+        ([("a", "skipping")], "1 skipped", "skipping", ["a"]),
+    ] as [([(String, String)], String, String, [String])])
+    func shipSheetFoldsChecksWorstFirst(checks: [(String, String)], line: String, bucket: String, order: [String]) throws {
+        let summary = try #require(RemoteShepherd.summarize(checks.map { RemoteShepherd.Check(name: $0.0, bucket: $0.1) }))
+        #expect(summary.line == line)
+        #expect(summary.bucket == bucket)
+        #expect(summary.ordered.map(\.name) == order)
+    }
+
     @Test func phoneReadsASessionsShepherdFromTheMacsList() throws {
         func summary(_ id: String, _ shepherd: HostSessionShepherd?, shipsStack: Bool? = nil) -> HostSessionSummary {
             var summary = HostSessionSummary(owner: .worktree("w"), id: id, agentId: "codex", title: "t", remoteSessionId: nil,
@@ -528,8 +544,13 @@ import Testing
             checks: [.init(name: "lint", bucket: "pass", url: URL(string: "https://ci.example/lint"))],
             openThreads: 2, trustedThreads: 1, fixAttempts: 1, fixAttemptBudget: 3,
             stackEntries: [.init(position: 1, number: "#12", title: "Add X", badge: "fixing", phaseLine: "fixing")])
-        let shepherd = HostSessionShepherd(badge: "fixing", number: "#12", tooltip: "#12 · fixing", resumable: false,
+        var shepherd = HostSessionShepherd(badge: "fixing", number: "#12", tooltip: "#12 · fixing", resumable: false,
                                            phaseLine: "fixing", autoFix: true, autoMerge: false, detail: detail)
+        shepherd.requestNumber = 12
+        var other = HostSessionShepherd(badge: "attention", number: "#13", tooltip: "#13 · needs attention")
+        other.requestNumber = 13
+        other.isCheckedOut = false
+        shepherd.ships = [other]
         let reply = OpaqueHostMessage(json: try JSONEncoder().encode(HostServerMessage.response(
             id: 5, result: .sessions(sessions: [summary("a", nil, shipsStack: true), summary("b", shepherd)]))))
         let found = try #require(RemoteShepherdRequest.listing(of: "b", replying: 5, in: reply))
@@ -540,7 +561,9 @@ import Testing
                 provider: "GitHub", requestLabel: "pull request",
                 checks: [.init(name: "lint", bucket: "pass", url: URL(string: "https://ci.example/lint"))],
                 openThreads: 2, trustedThreads: 1, fixAttempts: 1, fixAttemptBudget: 3,
-                stackEntries: [.init(position: 1, number: "#12", title: "Add X", badge: "fixing", phaseLine: "fixing")])))
+                stackEntries: [.init(position: 1, number: "#12", title: "Add X", badge: "fixing", phaseLine: "fixing")]),
+            requestNumber: 12,
+            ships: [RemoteShepherd(badge: "attention", number: "#13", tooltip: "#13 · needs attention", requestNumber: 13, isCheckedOut: false)]))
         #expect(found.shipsStack == false)
         #expect(RemoteShepherdRequest.listing(of: "a", replying: 5, in: reply) == RemoteShepherdListing(shepherd: nil, shipsStack: true))
         #expect(RemoteShepherdRequest.listing(of: "c", replying: 5, in: reply) == nil)
