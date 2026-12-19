@@ -352,21 +352,48 @@ final class NativePeerSessions {
         didSet {
             guard transcript?.sessionId != toolTerminals?.sessionId else { return }
             toolTerminals?.stop()
+            subagents?.stop()
+            subagents = transcript.map { makeSubagents($0.sessionId) }
             toolTerminals = transcript.map { makeToolTerminals($0.sessionId) }
         }
     }
     /// The selected session's tool-call terminals, read while their cards are expanded.
     private(set) var toolTerminals: NativePeerToolTerminals?
+    /// The selected session's subagent transcripts, read while their rows are expanded.
+    private(set) var subagents: NativePeerSubagents?
+
+    private func makeSubagents(_ sessionId: String) -> NativePeerSubagents {
+        NativePeerSubagents(
+            sessionId: sessionId,
+            parentStates: { [weak self] in
+                guard let self, let transcript, transcript.sessionId == sessionId else { return [:] }
+                return Dictionary(transcript.messages.compactMap(\.subagent).map { ($0.id, $0.state) },
+                                  uniquingKeysWith: { _, newer in newer })
+            },
+            canRead: { [weak self] in
+                guard let self, let peer = selectedPeer else { return false }
+                return federation.peerSupports(PeerSubagentCapability.v1, serverId: peer.serverId)
+            },
+            read: { [weak self] subagentId in
+                // Only hosts that advertise the request get it: an older one fails to decode it.
+                guard let self, selectedSessionId == sessionId, let peer = selectedPeer, peer.state.carriesSessions,
+                      federation.peerSupports(PeerSubagentCapability.v1, serverId: peer.serverId)
+                else { return false }
+                return routeWhileOnline { .readSubagent(sessionId: $0, subagentId: subagentId) }
+            }
+        )
+    }
 
     private func makeToolTerminals(_ sessionId: String) -> NativePeerToolTerminals {
         NativePeerToolTerminals(
             sessionId: sessionId,
             calls: { [weak self] in
                 guard let self, let transcript, transcript.sessionId == sessionId else { return [] }
+                // An expanded child's calls run in the same host's terminals.
                 return transcript.messages.compactMap { message in
                     guard message.kind == "toolCall", case .toolCall(let call) = visualRows.row(for: message) else { return nil }
                     return call
-                }
+                } + (subagents?.toolCalls() ?? [])
             },
             read: { [weak self] terminalId in
                 // Only hosts that advertise the request get it: an older one fails to decode it.
@@ -1752,6 +1779,7 @@ final class NativePeerSessions {
             failArtifactReads()
             transcript?.markUnavailable()
             toolTerminals?.stop()
+            subagents?.stop()
             sideTranscript?.markUnavailable()
             // No start or Keep answer is coming on the lost link: say so, and let Keep be tried again.
             if let entry = sideQuestion, !entry.question.isEmpty, entry.sideSessionId == nil, entry.error == nil {
@@ -1770,6 +1798,7 @@ final class NativePeerSessions {
             _ = federation.route(.subscribe(sessionId: selectedSessionId), from: downstream)
             if let side = sideTranscript?.sessionId { followSideTranscript(side) }
             toolTerminals?.reconnected()
+            subagents?.reconnected()
             // Preserved across the reset below: losing it would silently
             // drop the center pane back to the transcript on every
             // reconnect, discarding whatever the user had open.
@@ -3305,9 +3334,17 @@ final class NativePeerSessions {
             toolTerminals?.receive(terminalId: terminalId, text: text, exitCode: exitCode, signal: signal, retained: retained)
             return
         }
+        if case .subagentTranscript(_, let subagentId, let found, let state, let messages) = message {
+            subagents?.receive(subagentId: subagentId, found: found, state: state, messages: messages)
+            // The child's calls are read like the parent's.
+            toolTerminals?.refresh()
+            return
+        }
         let needsResubscribe = transcript?.apply(message) == true
-        // A call that started or ended changes which terminals are read.
+        // A call that started or ended changes which terminals are read, and a
+        // child that changed state which transcripts are.
         toolTerminals?.refresh()
+        subagents?.refresh()
         if needsResubscribe, let downstream,
            !federation.route(.subscribe(sessionId: selectedSessionId), from: downstream) {
             transcript?.resetResubscribeRequest()
