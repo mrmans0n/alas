@@ -483,6 +483,41 @@ struct NativePeerSessionsTests {
         #expect(terminals.host.terminal(id: "t") == nil)
     }
 
+    /// An expanded subagent row reads the child's transcript from its host,
+    /// once more when the child's row changes state, and then no longer.
+    @Test func anExpandedSubagentReadsItsTranscriptUntilItFinishes() throws {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        func parentRow(_ state: String, revision: Int) {
+            var row = RemoteWireMessage(stableId: "m0", kind: "toolCall", text: nil, json: nil, index: 0)
+            row.subagent = .init(id: "child", name: "Explorer", task: "Look around", state: state, lastError: nil)
+            links.receive(.transcriptDelta(sessionId: "s", streamingState: "streaming", canDrive: true,
+                                           upserts: [row], epoch: 1, revision: revision), from: "B")
+        }
+        let reads = { links.sent(to: "B").filter { $0 == .readSubagent(sessionId: "s", subagentId: "child") }.count }
+        parentRow("running", revision: 2)
+        #expect(reads() == 0)
+        let subagents = try #require(client.subagents)
+        subagents.setExpanded("child", true)
+        #expect(reads() == 1)
+        let first = RemoteWireMessage(stableId: "m0", kind: "agent", text: "Looking", json: nil, index: 0)
+        links.receive(.subagentTranscript(sessionId: "s", subagentId: "child", found: true, state: "running",
+                                          messages: [first]), from: "B")
+        #expect(subagents.transcripts["child"]?.messages == [first])
+
+        // The row finishing first gets one more read, for the final rows.
+        parentRow("completed", revision: 3)
+        #expect(reads() == 2)
+        #expect(NativePeerSubagents.liveChildren(
+            expanded: subagents.expanded, transcripts: subagents.transcripts, parentStates: ["child": "completed"]) == ["child"])
+        links.receive(.subagentTranscript(sessionId: "s", subagentId: "child", found: true, state: "completed",
+                                          messages: [first]), from: "B")
+        #expect(NativePeerSubagents.liveChildren(
+            expanded: subagents.expanded, transcripts: subagents.transcripts, parentStates: ["child": "completed"]).isEmpty)
+        parentRow("completed", revision: 4)
+        #expect(reads() == 2)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)
