@@ -1465,6 +1465,7 @@ final class AppState {
                         await self?.decidePeerRepoHook(serverId: serverId, hook: hook, context: context) ?? .cancel
                     }
                 )
+                client.suggestsNextPrompts = { [weak self] in self?.config.nextPromptSuggestionsEnabled ?? false }
                 nativePeerSessions = client
                 client.start()
             } else {

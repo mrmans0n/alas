@@ -715,6 +715,9 @@ private struct NativePeerComposer: View {
                 acceptsImages: acceptsImages,
                 onEditorSelectionChange: { reconcileMentionPicker() },
                 onEditorKeyDown: handleMentionKey,
+                nextPromptOffer: canDrive ? client.offeredNextPromptSuggestion : nil,
+                takeNextPromptOffer: { canDrive ? client.takeNextPromptSuggestion() : nil },
+                dismissNextPromptOffer: { client.dismissNextPromptSuggestion() },
                 onDictationShortcut: { dictation.handleShortcut($0) },
                 upstreamReferences: client.upstreamReferences(for: transcript.sessionId, codeHost: config?.codeHost),
                 alasCommands: (client.offersSideQuestions ? [ACPAlasSlashCommand.btwSuggestion] : [])

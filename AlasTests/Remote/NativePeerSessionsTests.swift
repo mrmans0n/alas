@@ -518,6 +518,68 @@ struct NativePeerSessionsTests {
         #expect(reads() == 2)
     }
 
+    /// A finished turn asks its host once for a next-prompt suggestion; a
+    /// reply for an older transcript or one dismissed first is ignored, and a
+    /// new turn drops it.
+    @Test func aFinishedTurnAsksOnceForANextPromptSuggestion() {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let asks = { links.sent(to: "B").filter { $0 == .suggestNextPrompt(sessionId: "s") }.count }
+        #expect(asks() == 1)
+        func row(_ index: Int, revision: Int, streaming: String) {
+            let message = RemoteWireMessage(stableId: "m\(index)", kind: "agent", text: "Done", json: nil, index: index)
+            links.receive(.transcriptDelta(sessionId: "s", streamingState: streaming, canDrive: true,
+                                           upserts: [message], epoch: 1, revision: revision), from: "B")
+        }
+        row(0, revision: 2, streaming: "streaming")
+        #expect(asks() == 1)
+        // The answer to the first ask came after the transcript moved on.
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Old"), from: "B")
+        #expect(client.nextPromptSuggestion == nil)
+        row(0, revision: 3, streaming: "idle")
+        #expect(asks() == 2)
+        // Typing before the answer lands dismisses it for this turn.
+        client.dismissNextPromptSuggestion()
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        #expect(client.nextPromptSuggestion == nil)
+        row(1, revision: 4, streaming: "idle")
+        #expect(asks() == 3)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        #expect(client.nextPromptSuggestion == "Run the tests")
+
+        row(2, revision: 5, streaming: "streaming")
+        #expect(client.nextPromptSuggestion == nil)
+        #expect(asks() == 3)
+        #expect(client.takeNextPromptSuggestion() == nil)
+    }
+
+    /// Loading older rows is not a new turn, and turning suggestions off hides
+    /// the one shown.
+    @Test func olderRowsDoNotRenewADismissedSuggestion() {
+        let links = FakeLinks()
+        let client = drivenSession(links)
+        let asks = { links.sent(to: "B").filter { $0 == .suggestNextPrompt(sessionId: "s") }.count }
+        func row(_ index: Int) -> RemoteWireMessage {
+            RemoteWireMessage(stableId: "m\(index)", kind: "agent", text: "Done", json: nil, index: index)
+        }
+        links.receive(.transcriptSnapshot(sessionId: "s", streamingState: "idle", canDrive: true, messages: [row(5)],
+                                          firstIndex: 5, totalCount: 6, epoch: 1, revision: 2), from: "B")
+        #expect(asks() == 2)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Run the tests"), from: "B")
+        client.dismissNextPromptSuggestion()
+        links.receive(.transcriptPage(sessionId: "s", epoch: 1, firstIndex: 4, messages: [row(4)]), from: "B")
+        #expect(asks() == 2)
+
+        links.receive(.transcriptDelta(sessionId: "s", streamingState: "idle", canDrive: true,
+                                       upserts: [row(6)], epoch: 1, revision: 3), from: "B")
+        #expect(asks() == 3)
+        links.receive(.nextPromptSuggestion(sessionId: "s", text: "Ship it"), from: "B")
+        #expect(client.offeredNextPromptSuggestion == "Ship it")
+        client.suggestsNextPrompts = { false }
+        #expect(client.offeredNextPromptSuggestion == nil)
+        #expect(client.takeNextPromptSuggestion() == nil)
+    }
+
     @Test func aSideQuestionFollowsOnlyItsOwnAnswerAndKeepOpensIt() throws {
         let links = FakeLinks()
         let client = drivenSession(links)
