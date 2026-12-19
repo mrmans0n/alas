@@ -71,16 +71,34 @@ public struct ACPSessionHeld: Equatable, Sendable {
     public let message: String
 
     public init?(error: any Error) {
-        let rpc: JSONRPCError
+        let code: Int?, text: String?, reason: String?
         switch error {
-        case let error as JSONRPCError: rpc = error
-        case ACPClientError.jsonrpc(let error): rpc = error
+        case let error as JSONRPCError:
+            (code, text, reason) = (error.code, error.message, AnyCodable.object(error.data)?["reason"] as? String)
+        case ACPClientError.jsonrpc(let error):
+            (code, text, reason) = (error.code, error.message, AnyCodable.object(error.data)?["reason"] as? String)
+        // An ACP v2 raw response's projected error drops `data.reason`; it
+        // is read from the adapter's frame the error retains.
+        case let error as ACPBrokerRawRPCError where error.rpcError != nil:
+            (code, text, reason) = Self.fields(fromFrame: error.frame.bytes)
+        case let error as ACPRawRPCError where error.rpcError != nil:
+            (code, text, reason) = Self.fields(fromFrame: error.delivery.frame)
         default: return nil
         }
-        guard rpc.code == -32600,
-              AnyCodable.object(rpc.data)?["reason"] as? String == "thread_active_writer"
-        else { return nil }
+        guard code == -32600, reason == "thread_active_writer", let text else { return nil }
         let prefix = "Invalid request: "
-        message = rpc.message.hasPrefix(prefix) ? String(rpc.message.dropFirst(prefix.count)) : rpc.message
+        message = text.hasPrefix(prefix) ? String(text.dropFirst(prefix.count)) : text
+    }
+
+    private static func fields(fromFrame frame: Data) -> (Int?, String?, String?) {
+        guard case .object(let response)? = try? LSPJSONValue.decode(from: frame),
+              case .object(let error)? = response["error"]
+        else { return (nil, nil, nil) }
+        let code = error["code"].flatMap { ACPWireInteger.decode($0, as: Int.self) }
+        let message: String? = if case .string(let message)? = error["message"] { message } else { nil }
+        guard case .object(let data)? = error["data"], case .string(let reason)? = data["reason"] else {
+            return (code, message, nil)
+        }
+        return (code, message, reason)
     }
 }
