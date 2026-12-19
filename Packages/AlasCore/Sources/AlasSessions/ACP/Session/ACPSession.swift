@@ -1620,6 +1620,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
         case .cursorUpdate(let cursor):
             recordCursor(cursor)
             return []
+        case .cursorCleared(let cursorId):
+            cursors.remove(cursorId: cursorId)
+            return []
         case .unknown:
             return []
         }
@@ -2137,6 +2140,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
             } else {
                 recordCursor(cursor)
             }
+            return []
+        case .cursorCleared(let cursorId):
+            cursors.remove(cursorId: cursorId)
             return []
         case .plan:
             dirty = []
