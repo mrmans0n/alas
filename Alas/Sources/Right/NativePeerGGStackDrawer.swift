@@ -47,6 +47,8 @@ struct NativePeerGGStackDrawer: View {
         case .rebase: "Rebase"
         case .continueOperation: "Continue"
         case .abortOperation: "Abort"
+        case .amendCurrent: "Amend current"
+        case .absorbStaged: "Absorb into stack"
         }
     }
 

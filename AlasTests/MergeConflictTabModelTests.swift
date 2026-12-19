@@ -719,6 +719,45 @@ struct MergeConflictTabModelTests {
         #expect(model.loadGeneration > beforeFailedLoad)
     }
 
+    /// A peer's Ask Agent goes to the host with the result as edited so far,
+    /// and a refusal keeps the host's reason for the editor to show.
+    @Test func aSourceProposesFromTheEditedResultAndKeepsItsRefusal() async throws {
+        let merged = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> feature\n"
+        let file = ConflictedFile(
+            relativePath: "a.txt", kind: .bothModified, base: nil, local: "ours\n", remote: "theirs\n",
+            merged: merged, isBinary: false
+        )
+        var sent: [String] = []
+        var refusal: String?
+        let model = MergeConflictTabModel(
+            worktreePath: URL(fileURLWithPath: "/"),
+            relativePath: "a.txt",
+            source: MergeConflictSource(
+                load: { file },
+                resolve: { _ in },
+                propose: { text in
+                    sent.append(text)
+                    if let refusal { throw NativePeerReviewGitClientError(message: refusal) }
+                    return "both\n"
+                }
+            )
+        )
+        await model.load()
+        model.resultText = merged.replacingOccurrences(of: "ours", with: "mine")
+        model.reparse()
+
+        await model.requestSourceProposal()
+        #expect(sent == [merged.replacingOccurrences(of: "ours", with: "mine")])
+        #expect(model.agentProposal == "both\n")
+        #expect(!model.agentBusy)
+
+        model.discardAgentProposal()
+        refusal = "Pick an AI tool in Alas Settings → Changes."
+        await model.requestSourceProposal()
+        #expect(model.agentProposal == nil)
+        #expect(model.agentError == refusal)
+    }
+
     @Test func discardAgentProposalClearsProposalAndKeepsResultText() {
         let model = MergeConflictTabModel(
             worktreePath: URL(fileURLWithPath: "/tmp/unused"),

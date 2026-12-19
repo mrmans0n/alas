@@ -49,7 +49,10 @@ public final class RemoteSessionGateway {
     private var portForwardHost: PeerPortForwardHost?
     var receivePeerDeviceRequest: ((PeerDeviceRequest) -> Bool)?
     private var sessionListRefresh: Task<Void, Never>?
+    /// Bumped by a change the client caused, so a list built before it is never sent after it.
     private var sessionListGeneration = 0
+    /// Set when the list is asked for; the build in flight rebuilds once more if it is set when it ends.
+    private var sessionListStale = false
     private var worktreeListRefresh: Task<Void, Never>?
     private var worktreeListGeneration = 0
     /// Set once the client asks for worktrees or projects: only then are
@@ -137,7 +140,14 @@ public final class RemoteSessionGateway {
         // never asked for the list, which matches what `renameSession`
         // already does locally.
         let downstream = FederatedDownstream(
-            send: { message in send(message) },
+            send: { [weak self] message in
+                // A list built before a peer's session was created would drop its row.
+                switch message {
+                case .sessionCreated, .worktreeSessionCreated: self?.sessionListGeneration += 1
+                default: break
+                }
+                send(message)
+            },
             sessionListChanged: { [weak self] in self?.refreshSessionList() })
         self.downstream = downstream
         federation.attach(downstream)
@@ -191,7 +201,7 @@ public final class RemoteSessionGateway {
             case .success(let summary):
                 presentCreated(summary)
                 send(.worktreeSessionCreated(session: summary))
-                refreshSessionList()
+                refreshSessionList(invalidating: true)
                 refreshWorktreeList()
             case .failure(let stage, let message, let worktreeId):
                 send(.worktreeSessionCreationFailed(
@@ -213,7 +223,7 @@ public final class RemoteSessionGateway {
             case .success(let summary):
                 presentCreated(summary)
                 send(.sessionCreated(session: summary))
-                refreshSessionList()
+                refreshSessionList(invalidating: true)
             case .failure(let message):
                 send(.createSessionFailed(message: message))
             }
@@ -315,7 +325,7 @@ public final class RemoteSessionGateway {
             }
         case .closeSessionTab(let id):
             reportTabAction(await presenter?.closeSessionTab(for: id) ?? .failure("Closing session tabs is unavailable."), sessionId: id)
-        case .sendPrompt(let id, let text, let attachments, let intent, let mentions, let pastedSpans):
+        case .sendPrompt(let id, let text, let attachments, let intent, let mentions, let pastedSpans, let scheduledAt):
             // Pre-check the lease BEFORE materializing — `materialize` writes the
             // decoded images to disk, and a non-writer must be rejected without
             // leaving orphan files under acp-attachments/. The manager re-checks
@@ -353,12 +363,13 @@ public final class RemoteSessionGateway {
             // "steer" cancels the running turn and sends immediately while
             // preserving the queue; "auto" (the default, and everything an
             // older client sends) takes the ordinary enqueue-or-send route.
+            // A `scheduledAt` queues the prompt to send then, whatever the intent.
             let delivery: Task<Bool, Never>
             do {
                 delivery = try await sessions.submit(
                     id, prompt: trimmed, attachments: materialized,
                     draft: Self.pastedDraft(text: text, trimmedText: trimmed, spans: pastedSpans),
-                    steer: intent == "steer", caller: hostCaller
+                    steer: intent == "steer" && scheduledAt == nil, scheduledAt: scheduledAt, caller: hostCaller
                 )
             } catch {
                 // Refused before the session recorded the message, so the
@@ -399,7 +410,7 @@ public final class RemoteSessionGateway {
             }
             presenter?.sessionRenamed(id, title: trimmed)
             send(.sessionRenamed(sessionId: id, title: trimmed))
-            refreshSessionList()
+            refreshSessionList(invalidating: true)
         case .fetchOlder(let id, let beforeIndex, let limit):
             // Ignore pages requested before a snapshot established sync state.
             guard let sessions, syncStates[id]?.snapshotSent == true else { return }
@@ -589,7 +600,7 @@ public final class RemoteSessionGateway {
         switch result {
         case .success:
             send(.sessionTabActionSucceeded(sessionId: sessionId))
-            refreshSessionList()
+            refreshSessionList(invalidating: true)
         case .failure(let message):
             send(.sessionTabActionFailed(sessionId: sessionId, message: message))
         }
@@ -641,15 +652,29 @@ public final class RemoteSessionGateway {
         }
     }
 
-    private func refreshSessionList() {
-        sessionListGeneration += 1
-        let generation = sessionListGeneration
-        sessionListRefresh?.cancel()
+    /// Sends the session list, one build at a time. A build in flight is not
+    /// cancelled: it runs git per worktree, and a busy host asks again before
+    /// it finishes, so cancelling would send nothing while any agent works.
+    /// Requests made during a build rebuild once after it.
+    /// `invalidating` drops the build in flight instead, for a change the
+    /// client caused: an older list would undo it on the client.
+    private func refreshSessionList(invalidating: Bool = false) {
+        if invalidating { sessionListGeneration += 1 }
+        sessionListStale = true
+        guard sessionListRefresh == nil else { return }
         sessionListRefresh = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let summaries = await sessionSummaries()
-            guard !Task.isCancelled, generation == sessionListGeneration else { return }
-            send(.sessionList(sessions: summaries))
+            while let self, sessionListStale {
+                sessionListStale = false
+                let generation = sessionListGeneration
+                let summaries = await sessionSummaries()
+                guard !Task.isCancelled else { return }
+                if generation == sessionListGeneration {
+                    send(.sessionList(sessions: summaries))
+                } else {
+                    sessionListStale = true
+                }
+            }
+            self?.sessionListRefresh = nil
         }
     }
 

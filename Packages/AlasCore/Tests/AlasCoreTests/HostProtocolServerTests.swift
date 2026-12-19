@@ -469,12 +469,14 @@ struct HostProtocolServerTests {
     }
 
     /// A stack action needs what the Mac saw to still hold: Sync and Rebase
-    /// the stack it named, Continue and Abort a paused operation.
+    /// the stack it named, Continue and Abort a paused operation, Absorb
+    /// staged changes.
     @Test(arguments: [
         (HostGGStackAction.sync, "The stack changed on the host. Review it and try again."),
         (.rebase, "The stack changed on the host. Review it and try again."),
         (.continueOperation, "No gg operation is paused on the host."),
         (.abortOperation, "No gg operation is paused on the host."),
+        (.absorbStaged, "Stage changes first."),
     ])
     func aStackActionRefusesWhatNoLongerHolds(_ action: HostGGStackAction, refusal: String) async throws {
         let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: true))
@@ -2118,6 +2120,13 @@ struct HostProtocolServerTests {
 
         try await fixture.host.sessions.archive(session.id, caller: .app)
         try await eventually { @MainActor in core.sessionManagers[.worktree(worktree.id)]?.runners.isEmpty != false }
+        // Resolve all with agent's agent writes until it exits, as a session's does.
+        let resolving = Task<String, Error> { try await Task.sleep(for: .seconds(3600))
+        return "" }
+        core.bulkConflictResolves[worktree.id] = resolving
+        #expect(try await fixture.restorePreview(manifest.id, in: ref).blocker == .otherGitMutation)
+        resolving.cancel()
+        core.bulkConflictResolves[worktree.id] = nil
         let preview = try await fixture.restorePreview(manifest.id, in: ref)
         #expect(preview.blocker == nil)
         #expect(try await fixture.request(.mutateWorktree(worktree: ref, branch: "main", change: .restoreCheckpoint(
@@ -3033,8 +3042,8 @@ struct HostProtocolServerTests {
         #expect(after.kept == [])
     }
 
-    /// The Create PR editor lists the branch's commits against the base the drawer counts them
-    /// against, which can exist only as its remote branch.
+    /// The Create PR editor lists the branch's commits, and diffs it from where it forks, against
+    /// the base the drawer counts them against, which can exist only as its remote branch.
     @Test func aPeersDraftListsTheCommitsAheadOfARemoteOnlyBase() async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
@@ -3044,6 +3053,7 @@ struct HostProtocolServerTests {
             #expect(result.exitCode == 0, "\(arguments): \(result.stderr)")
         }
         try await git("update-ref", "refs/remotes/origin/main", "HEAD")
+        let base = try await GitService().revParseHEAD(worktreePath: repo)
         try await git("checkout", "-q", "-b", "feature")
         try await git("branch", "-D", "main")
         try await git("commit", "-q", "--allow-empty", "-m", "Feature")
@@ -3053,6 +3063,7 @@ struct HostProtocolServerTests {
             return
         }
         #expect(draft.commitSubjects == ["Feature"])
+        #expect(draft.mergeBaseSHA == base)
     }
 
     /// Review Branch Diff opens the branch's review against the base the draft counted its commits
@@ -3082,6 +3093,28 @@ struct HostProtocolServerTests {
         #expect(review.summary.record.target.payload == .branch(base: base, head: head))
         #expect(try await fixture.request(.openReviewRequestDiff(worktree: ref, headSHA: base, baseBranch: draft.baseBranch))
             == .failure(error: .failed(message: AlasCoreContext.reviewDraftMoved)))
+    }
+
+    /// A peer's Commit & push commits nothing the local editor would refuse to
+    /// publish: a HEAD the peer didn't see, or a branch with no code host.
+    @Test(arguments: [true, false])
+    func aPeersCommitAndPushCommitsNothingItCannotPublish(staleHead: Bool) async throws {
+        let fixture = try await RepoFixture()
+        defer { fixture.tearDown() }
+        let (repo, ref) = try await fixture.mainWorktree()
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        try Data("new\n".utf8).write(to: repo.appendingPathComponent("new.txt"))
+        _ = try await Process.git(["add", "new.txt"], cwd: repo)
+        let head = try await GitService().revParseHEAD(worktreePath: repo)
+
+        let reply = try await fixture.request(.publishCommit(
+            worktree: ref, branch: branch, subject: "Add new", body: "", amend: false, isDraft: false,
+            headSHA: staleHead ? String(repeating: "0", count: 40) : head
+        ))
+        #expect(reply == .failure(error: .failed(
+            message: staleHead ? AlasCoreContext.publishHeadMoved : "No supported review host."
+        )))
+        #expect(try await GitService().revParseHEAD(worktreePath: repo) == head)
     }
 
     /// The host opens the request a peer drafted only on the head and base it drafted on, and never a second one.
@@ -3157,7 +3190,8 @@ struct HostProtocolServerTests {
     /// A peer's merge editor reads a conflicted file's sides, writes its result and stages it; a file
     /// no longer conflicted reads as nil and is not written again.
     @Test func aPeerResolvesAConflictInTheMergeEditor() async throws {
-        let fixture = try await RepoFixture()
+        // No agents, so nothing Resolve all reaches can launch one.
+        let fixture = try await RepoFixture(environment: RecordingRunEnvironment(servesWorktreeGit: true, offersAgents: false))
         defer { fixture.tearDown() }
         let (repo, ref) = try await fixture.mainWorktree()
         func git(_ arguments: String...) async throws {
@@ -3179,6 +3213,30 @@ struct HostProtocolServerTests {
             Issue.record("expected the conflicted file")
             return
         }
+        // Resolve all trusts git over the listing: HEAD moved to another branch, conflicts and all.
+        let branch = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first?.branch)
+        try await git("symbolic-ref", "HEAD", "refs/heads/other")
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "The worktree changed since it was listed.")))
+        try await git("symbolic-ref", "HEAD", "refs/heads/\(branch)")
+        // Cancel stops a run still waiting on the project's gate, before any agent starts.
+        let (acquired, gateAcquired) = AsyncStream<Void>.makeStream()
+        let (released, releaseGate) = AsyncStream<Void>.makeStream()
+        let gate = Task {
+            await ProjectMutationGate.shared.withMutation(projectID: fixture.projectID) {
+                gateAcquired.yield()
+                for await _ in released {}
+            }
+        }
+        for await _ in acquired { break }
+        let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
+        let core = fixture.core
+        let run = Task { try await core.resolveAllConflicts(in: worktree, branch: branch) }
+        try await eventually { @MainActor in core.bulkConflictResolves[worktree.id] != nil }
+        core.cancelResolveAllConflicts(in: worktree)
+        releaseGate.finish()
+        await gate.value
+        await #expect(throws: HostError.failed(message: "Stopped.")) { try await run.value }
         #expect(conflicted.local == "re\n")
         #expect(conflicted.remote == "do\n")
         #expect(conflicted.merged.contains("<<<<<<<"))
@@ -3187,6 +3245,9 @@ struct HostProtocolServerTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         #expect(try await fixture.request(.conflictedFile(worktree: ref, path: "song.txt")) == .conflictedFile(file: nil))
         #expect(try await fixture.request(.resolveConflict(worktree: ref, path: "song.txt", content: "fa\n")) != .done)
+        // Resolve all runs no agent once nothing is left to resolve.
+        #expect(try await fixture.request(.resolveAllConflicts(worktree: ref, branch: branch))
+            == .failure(error: .failed(message: "There are no conflicts to resolve.")))
         #expect(try String(contentsOf: file, encoding: .utf8) == "mi\n")
         guard case .failure(.invalidRequest) = try await fixture.request(.conflictedFile(worktree: ref, path: "../song.txt")) else {
             Issue.record("expected a path outside the worktree refused")
@@ -3669,14 +3730,15 @@ struct HostProtocolServerTests {
         }
     }
 
-    /// A Mac may start the local-changes review before it is listed: it
-    /// reads with no comments, and reading saves nothing.
-    @Test func theUnlistedLocalChangesReviewReadsEmpty() async throws {
+    /// A Mac may start a local-changes review, of any scope, before it is
+    /// listed: it reads with no comments, and reading saves nothing.
+    @Test(arguments: [ReviewDraftLocalChangesScope.all, .staged, .unstaged])
+    func theUnlistedLocalChangesReviewReadsEmpty(scope: ReviewDraftLocalChangesScope) async throws {
         let fixture = try await RepoFixture()
         defer { fixture.tearDown() }
         let (_, ref) = try await fixture.mainWorktree()
         let worktree = try #require(fixture.core.projects.worktrees(projectId: fixture.projectID).first)
-        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: .all).rawValue
+        let sessionID = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: scope).rawValue
 
         guard case .review(let review) = try await fixture.request(.readReview(worktree: ref, sessionID: sessionID)) else {
             Issue.record("expected the review")
@@ -5227,10 +5289,15 @@ private struct PausingCheckpointGit: CheckpointGitRunning {
     var openConsoleIsHidden: Bool?
     var servesWorktreeGit = false
     var blocksForCheckpoint = false
+    var offersAgents = true
     var runLauncher: any RunLauncher { launcher }
-    init(servesWorktreeGit: Bool = false, blocksForCheckpoint: Bool = false) {
+    init(servesWorktreeGit: Bool = false, blocksForCheckpoint: Bool = false, offersAgents: Bool = true) {
         self.servesWorktreeGit = servesWorktreeGit
         self.blocksForCheckpoint = blocksForCheckpoint
+        self.offersAgents = offersAgents
+    }
+    func agentAvailability(in worktree: Worktree, core: AlasCoreContext) async -> AgentAvailabilityState {
+        .available(offersAgents ? enabledAgents() : [])
     }
     func runConsoleIsHidden(scriptKey: String, worktreeID: String) -> Bool? { openConsoleIsHidden }
     func checkpointRecoveryBlocksRemoval(_ worktree: Worktree, in core: AlasCoreContext) async -> Bool { blocksForCheckpoint }

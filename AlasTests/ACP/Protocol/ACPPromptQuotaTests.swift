@@ -66,6 +66,32 @@ struct ACPPromptQuotaTests {
         #expect(result.quota == nil)
     }
 
+    @Test("an account quota snapshot drops what it cannot read, not the snapshot")
+    func decodesAccountQuotaLeniently() throws {
+        let status = try JSONDecoder().decode(ACPQuotaStatus.self, from: Data(#"""
+        {"pools":[
+          {"poolId":"plan","label":"Plan usage","url":"https://claude.ai/settings/usage","state":"exhausted","meters":[
+            {"meterId":"five_hour","label":"5-hour limit","usedPercent":100,"window":"PT5H",
+             "resetsAt":"2026-10-03T13:00:00.000Z","status":"exceeded"},
+            {"meterId":"seven_day","usedPercent":"high","resetsAt":"2026-10-08T09:00:00Z","status":"ok"},
+            {"label":"no id"}
+          ]},
+          {"poolId":"credits","url":"javascript:alert(1)","meters":[{"meterId":"balance","remaining":12.5,"unit":"USD"}]},
+          {"label":"no id","meters":[]}
+        ]}
+        """#.utf8))
+        #expect(status.pools.map(\.poolId) == ["plan", "credits"])
+        let plan = status.pools[0]
+        #expect(plan.url == URL(string: "https://claude.ai/settings/usage"))
+        #expect(plan.meters.map(\.meterId) == ["five_hour", "seven_day"])
+        #expect(plan.meters[0].isExceeded)
+        #expect(plan.meters[0].resetsAt == Date(timeIntervalSince1970: 1_791_032_400))
+        #expect(plan.meters[1].usedPercent == nil)
+        #expect(plan.meters[1].resetsAt == Date(timeIntervalSince1970: 1_791_450_000))
+        #expect(status.pools[1].url == nil)
+        #expect(status.pools[1].meters[0].remaining == 12.5)
+    }
+
     @Test("accumulating sums per-model and total token counts across turns")
     func accumulatingSumsAcrossTurns() {
         let turn1 = ACPPromptQuota(

@@ -103,7 +103,8 @@ public struct ACPSessionCapabilities: Codable, Equatable, Sendable {
         configOptions: .init(boolean: .init()),
         compaction: .init(),
         notices: .init(),
-        cursors: .init())
+        cursors: .init(),
+        rewind: .init())
 
     public let configOptions: ConfigOptions
     /// Experimental ACP context-compaction updates. `{}` advertises support.
@@ -115,21 +116,26 @@ public struct ACPSessionCapabilities: Codable, Equatable, Sendable {
     /// Unstable ACP session cursors (`cursor_update`). `{}` advertises
     /// support; an ACP v1 agent announces no cursor without it.
     public let cursors: EmptyObject?
+    /// Unstable ACP session rewind: `session/rewind`, `session_rewound`, and
+    /// the `cursor_update` that clears a cursor. `{}` advertises support.
+    public let rewind: EmptyObject?
 
     public init(
         configOptions: ConfigOptions = .init(boolean: nil),
         compaction: EmptyObject? = nil,
         notices: EmptyObject? = nil,
-        cursors: EmptyObject? = nil
+        cursors: EmptyObject? = nil,
+        rewind: EmptyObject? = nil
     ) {
         self.configOptions = configOptions
         self.compaction = compaction
         self.notices = notices
         self.cursors = cursors
+        self.rewind = rewind
     }
 
     public enum CodingKeys: String, CodingKey, Sendable {
-        case configOptions, compaction, notices, cursors
+        case configOptions, compaction, notices, cursors, rewind
     }
 
     public init(from decoder: Decoder) throws {
@@ -139,6 +145,7 @@ public struct ACPSessionCapabilities: Codable, Equatable, Sendable {
         compaction = try? c.decodeIfPresent(EmptyObject.self, forKey: .compaction)
         notices = try? c.decodeIfPresent(EmptyObject.self, forKey: .notices)
         cursors = try? c.decodeIfPresent(EmptyObject.self, forKey: .cursors)
+        rewind = try? c.decodeIfPresent(EmptyObject.self, forKey: .rewind)
     }
 
     public struct ConfigOptions: Codable, Equatable, Sendable {
@@ -563,6 +570,9 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
         /// `auth.status`: the standard `auth/status` query and
         /// `auth/status_update` notification.
         public let supportsAuthStatusQuery: Bool
+        /// `quota`: the unstable `quota/status` query and
+        /// `quota/status_update` notification.
+        public let supportsQuotaStatus: Bool
 
         public init(
             promptCapabilities: ACPPromptCapabilities? = nil,
@@ -572,7 +582,8 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             providerCapabilities: EmptyObject? = nil,
             meta: Meta = .init(),
             advertisesAuthStatus: Bool = false,
-            supportsAuthStatusQuery: Bool = false
+            supportsAuthStatusQuery: Bool = false,
+            supportsQuotaStatus: Bool = false
         ) {
             self.promptCapabilities = promptCapabilities
             self.loadSession = loadSession
@@ -582,10 +593,11 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             self.meta = meta
             self.advertisesAuthStatus = advertisesAuthStatus
             self.supportsAuthStatusQuery = supportsAuthStatusQuery
+            self.supportsQuotaStatus = supportsQuotaStatus
         }
 
         public enum CodingKeys: String, CodingKey, Sendable {
-            case promptCapabilities, loadSession, sessionCapabilities, mcpCapabilities, auth
+            case promptCapabilities, loadSession, sessionCapabilities, mcpCapabilities, auth, quota
             case providerCapabilities = "providers"
             case meta = "_meta"
         }
@@ -620,6 +632,7 @@ public struct ACPInitializeResult: Codable, Equatable, Sendable {
             } else {
                 supportsAuthStatusQuery = false
             }
+            supportsQuotaStatus = (try? c.decodeIfPresent(EmptyObject.self, forKey: .quota)) != nil
         }
 
         // `meta`/`advertisesAuthStatus` are inbound-only (derived from what

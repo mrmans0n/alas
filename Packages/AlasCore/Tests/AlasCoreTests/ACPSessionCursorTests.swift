@@ -36,12 +36,35 @@ struct ACPSessionCursorTests {
         #expect(try Self.update(json) == .unknown("cursor_update"))
     }
 
+    @Test("a cursor update with null capabilities clears the cursor")
+    func decodesClearedCursor() throws {
+        #expect(try Self.update(#"{"sessionUpdate":"cursor_update","cursorId":"c","capabilities":null}"#)
+            == .cursorCleared(cursorId: "c"))
+    }
+
+    @Test("a rewind asks with session/rewind and falls back to _session/rewind for an older adapter",
+          arguments: [(-32601, ACPSessionRewindOutcome.refused(.busy)), (-32602, .refused(.beforeCompaction)), (nil, .rewound)]
+              as [(Int?, ACPSessionRewindOutcome)])
+    func rewindMethod(standardError: Int?, expected: ACPSessionRewindOutcome) async throws {
+        let mock = ACPMockClient()
+        mock.script(method: "session/rewind") { _ in
+            if let standardError { throw ACPClientError.jsonrpc(.init(code: standardError, message: "no", data: nil)) }
+            return Data("{}".utf8)
+        }
+        mock.script(method: "_session/rewind") { _ in Data(#"{"rewound":false,"reason":"busy"}"#.utf8) }
+        let connection = ACPConnection(client: mock)
+        #expect(try await connection.rewindSession(sessionId: "s", cursorId: "c") == expected)
+        // An adapter without the standard method is not asked again.
+        _ = try await connection.rewindSession(sessionId: "s", cursorId: "c")
+        let standardAsks = mock.sent.filter { $0.method == "session/rewind" }.count
+        #expect(standardAsks == (standardError == -32601 ? 1 : 2))
+    }
+
     @Test(arguments: [
         (#"{"rewound":true}"#, ACPSessionRewindOutcome.rewound),
         (#"{"rewound":false,"reason":"busy"}"#, .refused(.busy)),
         (#"{"rewound":false,"reason":"backgroundWork"}"#, .refused(.backgroundWork)),
         (#"{"rewound":false,"reason":"beforeCompaction"}"#, .refused(.beforeCompaction)),
-        (#"{"rewound":false,"reason":"clearedContext"}"#, .refused(.clearedContext)),
         (#"{"rewound":false,"reason":"providerRefused"}"#, .refused(.providerRefused)),
         (#"{"rewound":false,"reason":"persistFailed"}"#, .refused(.persistFailed)),
         (#"{"rewound":false,"reason":"later"}"#, .refused(.other("later"))),

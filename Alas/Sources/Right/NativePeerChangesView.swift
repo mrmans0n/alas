@@ -33,6 +33,10 @@ struct NativePeerChangesView: View {
         let onUseTheirs: (ChangedFile) -> Void
         let onKeepDeleted: (ChangedFile) -> Void
         let onMarkResolved: (ChangedFile) -> Void
+        /// The local list's Resolve all with agent, run by the host's AI tool; nil hides it.
+        var onResolveAll: (() -> Void)? = nil
+        var onCancelResolveAll: () -> Void = {}
+        var resolveAllInFlight = false
         /// Each nil leaves its item out of a commit row's menu.
         let onCherryPick: ((RemoteCommit) -> Void)?
         let onRevert: ((RemoteCommit) -> Void)?
@@ -107,12 +111,13 @@ struct NativePeerChangesView: View {
                         )
                     }
                     // A stash pop's conflicts come with no operation in progress.
-                    if let git, !conflicts.isEmpty {
+                    if let git, !conflicts.isEmpty || git.resolveAllInFlight {
                         ConflictsSection(
                             conflicts: conflicts,
-                            bulkInFlight: false,
-                            hasAgent: false,
-                            showsBulkResolve: false,
+                            bulkInFlight: git.resolveAllInFlight,
+                            // The host's AI tool, which it reports missing when it runs.
+                            hasAgent: git.onResolveAll != nil,
+                            showsBulkResolve: git.onResolveAll != nil,
                             onSelect: { file in
                                 if let onMerge = git.onMerge { return onMerge(file) }
                                 onOpen(git.editsFiles ? .file(path: file.path) : .diff(path: file.path, stage: .unstaged))
@@ -121,8 +126,8 @@ struct NativePeerChangesView: View {
                             onUseTheirs: git.onUseTheirs,
                             onKeepDeleted: git.onKeepDeleted,
                             onMarkResolved: git.onMarkResolved,
-                            onResolveAllWithAgent: {},
-                            onCancelBulkResolve: {}
+                            onResolveAllWithAgent: { git.onResolveAll?() },
+                            onCancelBulkResolve: git.onCancelResolveAll
                         )
                     }
                     treeSection(
@@ -541,7 +546,16 @@ struct NativePeerCommitSheet: View {
     let suggest: (@MainActor () async -> CommitMessageSuggestion?)?
     /// The error message to show, nil once committed.
     let commit: @MainActor (_ subject: String, _ body: String, _ amend: Bool) async -> String?
+    /// The local editor's Commit & push, run on the host; nil hides it.
+    var publish: Publish? = nil
     let onDismiss: () -> Void
+
+    struct Publish {
+        /// Its label, and why it is off, as the local editor reads them from the branch's review state.
+        let availability: CommitPublishAvailability
+        /// The error message to show, nil once published.
+        let run: @MainActor (_ subject: String, _ body: String, _ amend: Bool, _ isDraft: Bool) async -> String?
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -550,6 +564,7 @@ struct NativePeerCommitSheet: View {
     @State private var amend = false
     @State private var isSuggesting = false
     @State private var isCommitting = false
+    @State private var isDraftRequest = false
     @State private var errorMessage: String?
 
     var body: some View {
@@ -576,6 +591,9 @@ struct NativePeerCommitSheet: View {
                 Toggle("Amend the last commit", isOn: $amend)
                     .font(scale.metaFont)
                     .toggleStyle(.checkbox)
+                if let publish {
+                    publishRow(publish)
+                }
                 if let errorMessage {
                     Text(errorMessage).font(scale.metaFont).foregroundColor(.red)
                 } else if !hasStaged && !amend {
@@ -604,6 +622,34 @@ struct NativePeerCommitSheet: View {
         !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCommitting && (hasStaged || amend)
     }
 
+    /// Commit & push beside its draft switch, as the local editor's publish button.
+    private func publishRow(_ publish: Publish) -> some View {
+        let availability = publish.availability
+        return HStack(spacing: scale.space[2]) {
+            if availability.showsDraftToggle {
+                Toggle("Draft \(availability.reviewRequestLabel)", isOn: $isDraftRequest)
+                    .font(scale.metaFont)
+                    .toggleStyle(.checkbox)
+                    .help("Create the \(availability.reviewRequestLabel) as a draft.")
+            }
+            Spacer()
+            Button(isCommitting ? "Publishing…" : availability.label) { publishChanges(publish) }
+                .disabled(!canCommit || !availability.isEnabled)
+                .help(availability.disabledReason ?? availability.detail)
+        }
+    }
+
+    private func publishChanges(_ publish: Publish) {
+        guard canCommit, publish.availability.isEnabled else { return }
+        isCommitting = true
+        errorMessage = nil
+        Task { @MainActor in
+            errorMessage = await publish.run(subject, messageBody, amend, isDraftRequest)
+            isCommitting = false
+            if errorMessage == nil { onDismiss() }
+        }
+    }
+
     private func commitChanges() {
         guard canCommit else { return }
         isCommitting = true
@@ -617,8 +663,8 @@ struct NativePeerCommitSheet: View {
 }
 
 /// The Create PR editor for a host worktree: its title, description and
-/// draft switch over the branch's commits, which the host reads and then
-/// opens the request with.
+/// draft switch over the branch's commits and diff, which the host reads and
+/// then opens the request with.
 struct NativePeerReviewRequestSheet: View {
     let kind: CodeHostKind
     let subtitle: String
@@ -632,6 +678,13 @@ struct NativePeerReviewRequestSheet: View {
     /// Opens the branch's diff in a review, as the local editor's Review Branch Diff; the error
     /// message, nil once it shows. Nil hides it.
     var reviewDiff: (@MainActor (_ draft: HostReviewRequestDraft) async -> String?)? = nil
+    /// Reads the drafted branch's diff from the host, as the local editor shows it below its
+    /// fields: the session and whether the host cut it off. Nil hides it.
+    var loadDiff: (@MainActor (_ draft: HostReviewRequestDraft) async -> Result<(session: DiffReviewLoadedSession, truncated: Bool), NativePeerReviewGitClientError>)? = nil
+    var codeFontFamily = ""
+    var codeFontSize: CGFloat = 13
+    /// The diff layout this Mac's diffs share, as the local editor's.
+    var layoutMode: Binding<DiffLayoutMode> = .constant(.stacked)
     let onDismiss: () -> Void
 
     @Environment(\.theme) private var theme
@@ -644,14 +697,34 @@ struct NativePeerReviewRequestSheet: View {
     @State private var isGenerating = false
     @State private var isOpeningDiff = false
     @State private var errorMessage: String?
+    @State private var diff: BranchDiff?
+    @State private var selectedFileID: DiffReviewFileID?
+    @State private var railCollapsed = false
+    @State private var reviewSummaryCollapsed = false
+    @State private var wrapLines = false
+    @State private var showWhitespace = false
+
+    private enum BranchDiff {
+        case loading
+        case loaded(DiffReviewLoadedSession, truncated: Bool)
+        case failed(String)
+    }
 
     /// How many commit subjects the editor lists before summing up the rest.
     static let listedCommits = 8
+    /// The editor's width once it shows the branch's diff, which needs room for its file rail.
+    static let diffWidth: CGFloat = 900
+
+    /// Whether the editor shows `draft`'s diff: only a host that sends where the branch forks.
+    private var showsDiff: Bool {
+        loadDiff != nil && draft?.mergeBaseSHA != nil && draft?.headSHA != nil
+    }
 
     var body: some View {
         DialogContainer(
             title: kind.createReviewRequestTitle,
             subtitle: subtitle,
+            width: showsDiff ? Self.diffWidth : DialogContainerLayout.defaultWidth,
             headerAccessory: {
                 if generate != nil {
                     Button(isGenerating ? "Generating…" : "Generate", action: generateMessage)
@@ -680,6 +753,9 @@ struct NativePeerReviewRequestSheet: View {
                     .toggleStyle(.checkbox)
                 if let draft {
                     commits(draft)
+                    if showsDiff {
+                        branchDiff(draft)
+                    }
                 }
                 if let message = errorMessage ?? (draft == nil ? nil : blocker(title, bodyText)) {
                     Text(message).font(scale.metaFont).foregroundColor(errorMessage == nil ? theme.color("fg-dim") : .red)
@@ -704,10 +780,95 @@ struct NativePeerReviewRequestSheet: View {
                     title = subject
                     bodyText = loaded.singleCommitBody ?? ""
                 }
+                if showsDiff, let loadDiff {
+                    diff = .loading
+                    switch await loadDiff(loaded) {
+                    case .success(let read): diff = .loaded(read.session, truncated: read.truncated)
+                    case .failure(let error): diff = .failed(error.message)
+                    }
+                }
             case .failure(let error):
                 errorMessage = error.message
             }
         }
+    }
+
+    /// The branch's changes against `draft`'s base, as the local editor's Branch diff.
+    @ViewBuilder
+    private func branchDiff(_ draft: HostReviewRequestDraft) -> some View {
+        VStack(alignment: .leading, spacing: scale.space[2]) {
+            HStack(spacing: scale.space[3]) {
+                Text("Branch diff")
+                    .font(scale.meta.font(weight: .semibold))
+                    .foregroundColor(theme.color("fg"))
+                Text("\(draft.baseBranch) -> HEAD")
+                    .font(scale.meta.font(design: .monospaced))
+                    .foregroundColor(theme.color("fg-dim"))
+                if case .loaded(let session, _) = diff {
+                    Text("\(session.files.count) file\(session.files.count == 1 ? "" : "s")")
+                        .font(scale.metaFont)
+                        .foregroundColor(theme.color("fg-dim"))
+                    Text("+\(session.summary.totalAdditions)")
+                        .font(scale.meta.font(weight: .medium, design: .monospaced))
+                        .foregroundColor(theme.color("add"))
+                    Text("-\(session.summary.totalDeletions)")
+                        .font(scale.meta.font(weight: .medium, design: .monospaced))
+                        .foregroundColor(theme.color("del"))
+                }
+                Spacer()
+            }
+            Group {
+                switch diff {
+                case .loading, nil:
+                    Spinner()
+                        .frame(width: 16, height: 16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                case .failed(let message):
+                    diffMessage(message, color: "del")
+                case .loaded(let session, _) where session.files.isEmpty:
+                    diffMessage("There are no committed changes between \(draft.baseBranch) and HEAD.")
+                case .loaded(let session, let truncated):
+                    VStack(spacing: 0) {
+                        if truncated {
+                            Text("The host cut off part of this diff; some files or lines are not shown.")
+                                .font(scale.metaFont)
+                                .foregroundColor(theme.color("fg-dim"))
+                                .padding(scale.space[2])
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        DiffReviewSurface(
+                            session: session,
+                            selectedFileID: $selectedFileID,
+                            railCollapsed: $railCollapsed,
+                            reviewSummaryCollapsed: $reviewSummaryCollapsed,
+                            layoutMode: layoutMode,
+                            wrapLines: $wrapLines,
+                            showWhitespace: $showWhitespace,
+                            codeFontFamily: codeFontFamily,
+                            codeFontSize: codeFontSize,
+                            showsSourceBadges: false,
+                            showsRailDisplayControls: true,
+                            // Nothing here keeps a comment: the host saves them in a review.
+                            allowsDraftCommentCreation: false,
+                            allowsNonLineDraftCommentCreation: false
+                        )
+                    }
+                }
+            }
+            .frame(height: 360)
+            .background(theme.color("bg-0"))
+            .clipShape(RoundedRectangle(cornerRadius: scale.radius.medium))
+            .overlay(RoundedRectangle(cornerRadius: scale.radius.medium).strokeBorder(theme.color("line"), lineWidth: 0.5))
+        }
+    }
+
+    private func diffMessage(_ text: String, color: String = "fg-dim") -> some View {
+        Text(text)
+            .font(scale.metaFont)
+            .foregroundColor(theme.color(color))
+            .multilineTextAlignment(.center)
+            .padding(scale.space[3])
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func commits(_ draft: HostReviewRequestDraft) -> some View {

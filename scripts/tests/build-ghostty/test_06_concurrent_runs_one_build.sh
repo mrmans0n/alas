@@ -44,3 +44,37 @@ assert_not_exists "${CACHE_DIR}/${arch}/${fp}.lock"
 # Both worktrees have populated artifacts.
 assert_dir_exists "${SRCROOT}/.build/ghostty/GhosttyKit.xcframework"
 assert_dir_exists "${SRCROOT2}/.build/ghostty/GhosttyKit.xcframework"
+
+# Force publication between a contender's failed mkdir and its lock-dir check.
+# The real mkdir sees EEXIST, but the winner has released the lock by the time
+# the caller observes it. Reuse the published artifacts instead of rebuilding.
+entry="${CACHE_DIR}/${arch}/${fp}"
+mv "${entry}" "${SANDBOX}/pending-entry"
+mkdir "${entry}.lock" "${SANDBOX}/bin" "${SANDBOX}/srcroot3"
+ln -s "${SRCROOT}/ThirdParty" "${SANDBOX}/srcroot3/ThirdParty"
+cp "${SRCROOT}/mise.toml" "${SANDBOX}/srcroot3/mise.toml"
+cat > "${SANDBOX}/bin/mkdir" <<'EOF'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = "${HANDOFF_ENTRY}.lock" ] \
+   && [ ! -e "${HANDOFF_DONE}" ]; then
+  /bin/mkdir "$@" 2>/dev/null
+  rc=$?
+  [ "${rc}" -ne 0 ] || exit 99
+  /bin/mv "${HANDOFF_PENDING}" "${HANDOFF_ENTRY}" || exit 98
+  /bin/rmdir "$1" || exit 97
+  : > "${HANDOFF_DONE}"
+  exit "${rc}"
+fi
+exec /bin/mkdir "$@"
+EOF
+chmod +x "${SANDBOX}/bin/mkdir"
+env -i HOME="${SANDBOX}/home" PATH="${SANDBOX}/bin:${PATH}" \
+  SRCROOT="${SANDBOX}/srcroot3" ALAS_ZIG_BIN="${STUB_ZIG}" \
+  ALAS_GHOSTTY_CACHE_DIR="${CACHE_DIR}" \
+  STUB_ZIG_INVOCATION_LOG="${STUB_LOG}" \
+  HANDOFF_ENTRY="${entry}" HANDOFF_PENDING="${SANDBOX}/pending-entry" \
+  HANDOFF_DONE="${SANDBOX}/handoff-done" "${BUILD_SCRIPT}"
+assert_file_exists "${SANDBOX}/handoff-done"
+assert_eq "$(stub_invocations)" "1" "released lock still reuses the winner's artifacts"
+assert_dir_exists "${SANDBOX}/srcroot3/.build/ghostty/GhosttyKit.xcframework"
+assert_not_exists "${entry}.lock"

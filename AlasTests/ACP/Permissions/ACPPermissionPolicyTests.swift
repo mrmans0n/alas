@@ -134,6 +134,28 @@ struct ACPPermissionPolicyTests {
         #expect(await decision.outcome == .cancelled)
     }
 
+    @Test("a request that defaults to No asks despite auto-run or a remembered allow", arguments: [true, false])
+    func defaultToNoAlwaysAsks(autoRun: Bool) async throws {
+        let session = ACPSession(id: "s", agentId: "claude", worktreeId: "wt", title: "t")
+        session.autoRunEnabled = autoRun
+        let log = ACPPermissionDecisionLog(store: try makeStore())
+        if !autoRun { try await log.record(sessionId: "s", scopeKey: "tool:bash", decision: .allow, scope: .project) }
+        let policy = ACPPermissionPolicy(session: session, log: log)
+        let options: [ACPPermissionOption] = [
+            .init(optionId: "deny", name: "No", kind: "reject_once"),
+            .init(optionId: "allow", name: "Yes", kind: "allow_once")
+        ]
+        let meta = try JSONDecoder().decode(AnyCodable.self, from: Data(#"{"permission":{"version":1,"defaultToNo":true}}"#.utf8))
+        let params = ACPPermissionRequestParams(
+            sessionId: "s", toolCall: .init(toolCallId: "tc", title: "bash", kind: "execute"),
+            options: options, metadata: meta)
+        async let decision = policy.evaluate(scopeKey: "tool:bash", options: options, params: params, requestID: .number(1))
+        await waitForPendingPermission(session)
+        #expect(session.transcript.pendingPermission != nil)
+        policy.userCancelled()
+        #expect(await decision.outcome == .cancelled)
+    }
+
     @Test("an always-allow answer to a plan review acts once")
     func planReviewAllowAlwaysActsOnce() async throws {
         let session = ACPSession(id: "s", agentId: "claude", worktreeId: "wt", title: "t")

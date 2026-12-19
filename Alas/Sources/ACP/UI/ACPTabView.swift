@@ -15,16 +15,18 @@ struct ACPStartupErrorPresentation: Equatable {
     let diagnostic: String?
     let details: String
 
-    init?(error: String, agentDisplayName: String?) {
+    /// `setupMessage` is the agent's own account of a setup problem, such as
+    /// a settings file it refused, shown when stderr says nothing.
+    init?(error: String, agentDisplayName: String?, setupMessage: String? = nil) {
         guard error.hasPrefix("ACP session attach failed:") else { return nil }
         let name = agentDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines)
         title = "\(name.flatMap { $0.isEmpty ? nil : $0 } ?? "Agent") couldn't start"
         details = error
         if let separator = error.range(of: "\nstderr:") {
             let stderr = error[separator.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-            diagnostic = stderr.isEmpty ? nil : stderr
+            diagnostic = stderr.isEmpty ? setupMessage : stderr
         } else {
-            diagnostic = nil
+            diagnostic = setupMessage
         }
     }
 }
@@ -1372,6 +1374,43 @@ private struct ACPSessionView: View {
                 Task { @MainActor in await state.shipFromCommand(session: session, worktree: worktree) }
                 return true
             }
+            // Claude refuses a typed `/clear`, `/reset` or `/new` since 0.117.1:
+            // start over in a new session with the same agent, model and mode.
+            if !isMirror,
+               let command = ACPAlasSlashCommand.contextClearCommand(
+                   text, agentId: session.agentId, offered: session.promptSuggestions) {
+                if !attachments.isEmpty {
+                    session.lastError = "\(command) doesn't take attachments. Remove them to start a new session."
+                    return false
+                }
+                if case .schedule = intent {
+                    session.lastError = "\(command) can't be scheduled. Send it now to start a new session."
+                    return false
+                }
+                Task { @MainActor in onPromptFinished(true) }
+                let model = session.currentModel
+                // The chip, not `currentMode`: a config-backed mode chip never updates `currentMode`.
+                let mode = session.chipState.mode
+                Task { @MainActor in
+                    let opened: ACPSessionTabState?
+                    if let checkout = state.workspaceCheckout(for: owner) {
+                        opened = await state.openWorkspaceCheckoutACPSession(checkout: checkout, agentID: session.agentId)
+                    } else {
+                        opened = state.openNewACPSession(
+                            agentID: session.agentId, owner: owner ?? .worktree(worktree.id), projectId: worktree.projectId)
+                    }
+                    guard let newId = opened?.sessionId else { return }
+                    // Queued before the first await, while the new session can't have attached yet.
+                    if let mode, let modeId = mode.currentId, case .configOption(let configId) = mode.source {
+                        manager.queueInitialConfigOption(for: newId, configId: configId, value: .string(modeId))
+                    }
+                    if let model { await manager.setModel(for: newId, modelId: model) }
+                    if let mode, let modeId = mode.currentId, mode.source == .mode {
+                        await manager.setMode(for: newId, modeId: modeId)
+                    }
+                }
+                return true
+            }
             // A plugin's slash prompt is expanded by its plugin into the draft, so the user sees what would go out.
             if !isMirror, !session.readOnlyRestricted, let match = PluginPromptItem.match(text, in: pluginPrompts) {
                 guard attachments.isEmpty else {
@@ -1931,7 +1970,8 @@ private struct ACPSessionView: View {
     private func errorBanner(_ err: String, dismissible: Bool = true) -> some View {
         let startup = ACPStartupErrorPresentation(
             error: err,
-            agentDisplayName: state.agent(id: session.agentId)?.displayName
+            agentDisplayName: state.agent(id: session.agentId)?.displayName,
+            setupMessage: session.settingsFailure?.message
         )
         return HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
@@ -1971,6 +2011,16 @@ private struct ACPSessionView: View {
                     .controlSize(.small)
                     .tint(theme.color("accent"))
                     .disabled(session.connectionRestartInProgress)
+            }
+            // An SSH agent's settings file is on its host: a file at the
+            // same path here would be another machine's.
+            if case .failed = session.agentState, acpForkTargetExecutionTarget == .local,
+               let file = session.settingsFailure?.files.first(where: { FileManager.default.fileExists(atPath: $0) }) {
+                Button("Reveal File") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             // A launch that keeps failing can be a damaged adapter install.
             // A setup error shows the button in its own banner instead.

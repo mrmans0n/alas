@@ -2,7 +2,8 @@ import AlasRemoteKit
 import SwiftUI
 
 /// The session's pull request pill, as on the Mac: Ship with agent without a shepherd, else its
-/// number and state; with several ships, the most urgent one's and how many others ("#3024 +2").
+/// number and state; with several ships, the checked-out branch's (else the most urgent) and how
+/// many others ("#3024 +2").
 /// Tapping it opens the `ShepherdSheet`.
 struct ShepherdPill: View {
     let workspace: SessionWorkspace
@@ -11,7 +12,7 @@ struct ShepherdPill: View {
     @State private var error: String?
 
     var body: some View {
-        let shepherd = workspace.shepherd?.lead
+        let shepherd = workspace.shepherd
         let badge = shepherd?.badge ?? "noRequest"
         Button {
             showsSheet = true
@@ -73,7 +74,7 @@ struct ShepherdPill: View {
     private func accessibilityValue(_ shepherd: RemoteShepherd?) -> String {
         if let shepherd = workspace.shepherd {
             let others = shepherd.othersCount
-            return others > 0 ? "\(shepherd.lead.tooltip), and \(others) more" : shepherd.tooltip
+            return others > 0 ? "\(shepherd.tooltip), and \(others) more" : shepherd.tooltip
         }
         return isBusy ? "Ship with agent after the current turn" : "Ship with agent"
     }

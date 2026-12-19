@@ -180,6 +180,15 @@ extension AlasHost {
         for stopping in Array(core.stoppingRuns.values) {
             await stopping.value
         }
+        // Resolve all with agent runs: cancelling one ends its agent's process, which
+        // would otherwise go on editing and staging files after the host exits.
+        let bulkResolves = Array(core.bulkConflictResolves.values)
+        for resolve in bulkResolves {
+            resolve.cancel()
+        }
+        for resolve in bulkResolves {
+            _ = try? await resolve.value
+        }
         // Review refreshes of followed worktrees: none starts another round,
         // and one already reading Git or the code host finishes first.
         let refreshes = Array(core.reviewRefreshes.values)

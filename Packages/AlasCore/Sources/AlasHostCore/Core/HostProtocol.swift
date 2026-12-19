@@ -189,6 +189,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// the ones the peer drafted it on;
     /// answered with its URL (`host.worktrees.reviewCreate.v1`).
     case createReviewRequest(worktree: WorktreeRef, title: String, body: String, isDraft: Bool, headSHA: String, baseBranch: String)
+    /// The commit editor's Commit & push on `branch`, while HEAD is still
+    /// `headSHA`: commits the staged changes, pushes the branch and opens its
+    /// request, a draft with `isDraft`, when it has none; answered with
+    /// `commitPublished` (`host.worktrees.commitPublish.v1`).
+    case publishCommit(
+        worktree: WorktreeRef, branch: String, subject: String, body: String, amend: Bool, isDraft: Bool, headSHA: String
+    )
     /// A listed worktree's branch sync and pull request status, read again
     /// first (`host.worktrees.git.v1`).
     case reviewStatus(worktree: WorktreeRef)
@@ -200,6 +207,18 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// stages it; nil stages what is there, a binary or deleted side
     /// (`host.worktrees.mergeEditor.v1`).
     case resolveConflict(worktree: WorktreeRef, path: String, content: String?)
+    /// The merge editor's Ask Agent: a whole-file resolution of a conflicted
+    /// file proposed by the AI tool the host's Settings → Changes picks, from
+    /// its three sides and `merged`, the editor's result so far; answered
+    /// with the proposal, which nothing writes until the peer applies it and
+    /// marks the file resolved (`host.worktrees.mergeEditor.agent.v1`).
+    case proposeConflictResolution(worktree: WorktreeRef, path: String, merged: String)
+    /// The Conflicts list's Resolve all with agent on `branch`: the host's AI
+    /// tool resolves and stages every conflicted file; answered with
+    /// `conflictsResolvedByAgent` (`host.worktrees.resolveAll.v1`).
+    case resolveAllConflicts(worktree: WorktreeRef, branch: String)
+    /// Stops the worktree's running Resolve all with agent (`host.worktrees.resolveAll.v1`).
+    case cancelResolveAllConflicts(worktree: WorktreeRef)
     /// The Artifacts tab's lists for a listed worktree: its published
     /// artifacts and its folder's unpublished files, read again first
     /// (`host.worktrees.artifacts.v1`).
@@ -931,10 +950,17 @@ public enum HostResponse: Codable, Equatable, Sendable {
     case reviewRequestMessage(title: String, body: String)
     /// The answer to `createReviewRequest`.
     case reviewRequestCreated(url: URL)
+    /// The answer to `publishCommit`: the branch's request, nil when the host
+    /// could not read it back.
+    case commitPublished(reviewRequestURL: URL?)
     /// The answer to `reviewStatus`; nil when the host could not read it.
     case reviewStatus(snapshot: ReviewLoopSnapshot?)
     /// The answer to `conflictedFile`.
     case conflictedFile(file: ConflictedFile?)
+    /// The answer to `proposeConflictResolution`.
+    case conflictResolution(text: String)
+    /// The answer to `resolveAllConflicts`: what the agent printed.
+    case conflictsResolvedByAgent(output: String)
     /// The answer to `artifactRail`.
     case artifactRail(rail: HostArtifactRail)
     /// The answer to `artifactVersion`.
@@ -1048,6 +1074,10 @@ public enum HostGGStackAction: String, Codable, Sendable {
     case rebase
     /// Resumes or rolls back the paused gg operation.
     case continueOperation, abortOperation
+    /// Amends the staged changes into the current stack commit, or absorbs
+    /// them into the stack commits they belong to, as the Prepare card does
+    /// (`host.worktrees.ggStackStaged.v1`).
+    case amendCurrent, absorbStaged
 }
 
 /// What the Artifacts tab's row menu does to an artifact.
@@ -1111,15 +1141,21 @@ public struct HostReviewRequestDraft: Codable, Equatable, Sendable {
     /// The body of the only commit, which the editor starts from with its subject.
     public let singleCommitBody: String?
     public let hasUncommittedChanges: Bool
+    /// Where the branch forks from the base, read with `headSHA`: the editor
+    /// shows the diff between them. Nil when Git finds none, or from a host
+    /// that predates it.
+    public let mergeBaseSHA: String?
 
     public init(
-        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool
+        baseBranch: String, headSHA: String?, commitSubjects: [String], singleCommitBody: String?, hasUncommittedChanges: Bool,
+        mergeBaseSHA: String? = nil
     ) {
         self.baseBranch = baseBranch
         self.headSHA = headSHA
         self.commitSubjects = commitSubjects
         self.singleCommitBody = singleCommitBody
         self.hasUncommittedChanges = hasUncommittedChanges
+        self.mergeBaseSHA = mergeBaseSHA
     }
 }
 

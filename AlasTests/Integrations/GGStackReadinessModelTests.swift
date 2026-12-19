@@ -288,10 +288,12 @@ struct GGStackReadinessModelTests {
         ) == nil)
     }
 
-    @Test func freshLandableStackSelectsLandPrimary() {
+    /// gg lands over a skipped pipeline, so it counts as passed.
+    @Test(arguments: [GGCIStatus.success, .skipped])
+    func freshLandableStackSelectsLandPrimary(ci: GGCIStatus) {
         let ready = GGStackReadinessModel.make(
             stack: stack(
-                [entry(position: 1, prState: .open, approved: true, ci: .success)],
+                [entry(position: 1, prState: .open, approved: true, ci: ci)],
                 synced: 1
             ),
             action: GGStackActionState()

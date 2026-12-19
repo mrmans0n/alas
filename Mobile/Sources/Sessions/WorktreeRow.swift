@@ -137,6 +137,51 @@ struct ProjectTile: View {
         return Color(red: Double((value >> 16) & 0xff) / 255, green: Double((value >> 8) & 0xff) / 255, blue: Double(value & 0xff) / 255)
     }
 
+    /// The colour a project header washes in: what the tile draws on, or an
+    /// image's dominant colour. An image too plain to name one, like a grey
+    /// mark on white, falls back to the icon's own colour.
+    static func washColor(icon: RemoteProjectIcon?, name: String, images: [String: Data]) -> Color {
+        guard let icon else { return RepoDisplay.tileColor(name) }
+        if case .image(let data) = icon.glyph(images: images, hasSymbol: { _ in true }),
+           let rgb = dominant(data, key: icon.imageKey) {
+            return Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue)
+        }
+        // A gradient's first stop sits on the leading edge, where the wash starts.
+        if icon.transparentBackground != true, let first = icon.gradient?.first { return color(first) }
+        return color(icon.color)
+    }
+
+    private final class PaletteEntry {
+        let rgb: RemoteProjectIconPalette.RGB?
+        init(_ rgb: RemoteProjectIconPalette.RGB?) { self.rgb = rgb }
+    }
+
+    private static let palettes = NSCache<NSString, PaletteEntry>()
+
+    /// Drawn into a small sRGB RGBA buffer of our own, so every PNG format
+    /// reads the same, then picked from. Remembered by key, misses included.
+    private static func dominant(_ data: Data, key: String?) -> RemoteProjectIconPalette.RGB? {
+        if let key, let cached = palettes.object(forKey: key as NSString) { return cached.rgb }
+        var rgb: RemoteProjectIconPalette.RGB?
+        if let cgImage = image(data, key: key)?.cgImage {
+            let side = 24
+            var pixels = [UInt8](repeating: 0, count: side * side * 4)
+            let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+                guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                      let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
+                                              bytesPerRow: side * 4, space: space,
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return false }
+                context.interpolationQuality = .medium
+                context.draw(cgImage, in: CGRect(x: 0, y: 0, width: side, height: side))
+                return true
+            }
+            if drawn { rgb = RemoteProjectIconPalette.dominant(rgba: pixels) }
+        }
+        if let key { palettes.setObject(PaletteEntry(rgb), forKey: key as NSString) }
+        return rgb
+    }
+
     private static func image(_ data: Data, key: String?) -> UIImage? {
         guard let key else { return UIImage(data: data) }
         if let cached = decoded.object(forKey: key as NSString) { return cached }

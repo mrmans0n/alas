@@ -490,7 +490,7 @@ public final class ACPSessionManager: ChangeTracking {
     /// waiting on a model switch); `onResult` still reports how it ended.
     public func sendPrompt(
         for id: ACPSession.ID, text: String, attachments: [ACPMessage.Attachment], draft: ACPComposerDraft? = nil,
-        delegatedSource: ACPDelegatedPromptSource? = nil, normalUserTurn: Bool = true,
+        scheduledAt: Date? = nil, delegatedSource: ACPDelegatedPromptSource? = nil, normalUserTurn: Bool = true,
         isStillWanted: (@MainActor () -> Bool)? = nil, onAccepted: (@MainActor () -> Void)? = nil,
         onResult: @escaping @MainActor (Bool) -> Void
     ) async {
@@ -506,7 +506,8 @@ public final class ACPSessionManager: ChangeTracking {
             onResult(false)
             return
         }
-        let accepted = submit(sessionId: id, text: text, attachments: attachments, intent: .auto,
+        let accepted = submit(sessionId: id, text: text, attachments: attachments,
+                              intent: scheduledAt.map { .schedule($0) } ?? .auto,
                               draft: draft, waitForModelModeSelections: true,
                               delegatedSource: delegatedSource, normalUserTurn: normalUserTurn,
                               onCompleted: { ok in onResult(ok) })
@@ -2428,9 +2429,10 @@ public final class ACPSessionManager: ChangeTracking {
                     : min(remoteHistoryStart, copiedMessages.count)
             )
 
-            // The adapters start a fork on their defaults, not on its
+            // The adapters start a fork mostly on their defaults, not on its
             // source's settings (though `session/options` previews the
-            // source's), so a same-agent fork asks for the source's values.
+            // source's; Claude 0.117.1+ keeps only the permission mode), so a
+            // same-agent fork asks for the source's values.
             let forkConfigOptions = targetAgentID == source.agentId
                 && source.sessionCapabilities?.supportsOptions == true
                 ? ACPInitialConfigOption.entries(
@@ -6944,7 +6946,7 @@ extension ACPSessionManager {
                 ? userEditRevisionsAtAttachStart[loadedOption.id, default: 0]
                 : userEditRevisionsAtRestoreStart[loadedOption.id, default: 0]
             guard session.userConfigOptionEditRevision(for: loadedOption.id) == expectedEditRevision,
-                  let selectedValue = pendingValue ?? persistedValues[loadedOption.id],
+                  let selectedValue = pendingValue ?? persistedValues[loadedOption.id].map(loadedOption.migratingPersistedValue),
                   let index = session.availableConfigOptions.firstIndex(where: { $0.id == loadedOption.id })
             else { continue }
 
@@ -8382,7 +8384,8 @@ extension ACPSessionManager {
                             throughYieldedUpdateCount: connection.client.yieldedUpdateCount
                         )
                         guard session.origin == .alasCreated,
-                              ACPAuthFailure.message(from: error) == nil
+                              ACPAuthFailure.message(from: error) == nil,
+                              ACPAgentSettingsFailure(error: error) == nil
                         else { throw error }
                         if host != nil {
                             await abandonEarlyListenerRunnerIfNeeded()
@@ -8422,7 +8425,7 @@ extension ACPSessionManager {
                         }
                         if hasRestorableContext {
                             restoreWarning = .init(
-                                message: ACPRestoreFailureMessage.invalidParamsMessage(from: error)
+                                message: ACPRestoreFailureMessage.message(from: error)
                                     ?? "Agent context could not be restored.",
                                 canSendTranscript: session.hasConversationTranscript
                             )
@@ -8440,7 +8443,8 @@ extension ACPSessionManager {
                     func resumeAfterLoadFailure(_ error: any Error) async throws
                         -> ACPSessionNewResult {
                         guard !isRemoteTakeover, initialized.sessionCapabilities.supportsResume,
-                              ACPAuthFailure.message(from: error) == nil
+                              ACPAuthFailure.message(from: error) == nil,
+                              ACPAgentSettingsFailure(error: error) == nil
                         else { throw error }
                         let resumed = try await connection.resumeSession(
                             cwd: worktreePath,
@@ -8598,7 +8602,7 @@ extension ACPSessionManager {
                         if !runner.loadReplayEndReceived {
                             runner.discardHeldLoadReplay()
                         }
-                        if ACPAuthFailure.message(from: error) != nil {
+                        if ACPAuthFailure.message(from: error) != nil || ACPAgentSettingsFailure(error: error) != nil {
                             throw error
                         }
                         if host != nil {
@@ -8642,7 +8646,7 @@ extension ACPSessionManager {
                         }
                         if hasRestorableContext {
                             restoreWarning = .init(
-                                message: ACPRestoreFailureMessage.invalidParamsMessage(from: error)
+                                message: ACPRestoreFailureMessage.message(from: error)
                                     ?? "Agent context could not be restored.",
                                 canSendTranscript: session.hasConversationTranscript
                             )
@@ -9268,6 +9272,7 @@ extension ACPSessionManager {
             guard isCurrentAttachment(sessionId: sessionId, attempt: attempt, session: session),
                   session.agentState == .spawning else { return }
             session.agentState = .ready
+            session.settingsFailure = nil
             let completedRecovery = session.completeConnectionRecovery()
             scheduledReconnectTasks.removeValue(forKey: sessionId)?.task.cancel()
             if session.queue.contains(where: { $0.status == .sending }) {
@@ -9391,7 +9396,10 @@ extension ACPSessionManager {
                 : nil
             let tail = brokerStderr?.trimmingCharacters(in: .whitespacesAndNewlines) ?? stderrBuffer.tail()
             let authReason = ACPAuthFailure.message(from: surfacedError)
+            let settingsFailure = ACPAgentSettingsFailure(error: surfacedError)
+            session.settingsFailure = settingsFailure
             let baseMessage = authReason
+                ?? settingsFailure?.message
                 ?? rpc.map { "ACP error \($0.code): \($0.message)" }
                 ?? surfacedError.localizedDescription
             let base = downgradePersistenceError == nil

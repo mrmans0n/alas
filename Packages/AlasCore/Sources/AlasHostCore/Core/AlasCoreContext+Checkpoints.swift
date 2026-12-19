@@ -58,7 +58,9 @@ extension AlasCoreContext {
         )
         let repositoryName = projects.projects.first { $0.id == worktree.projectId }?.name ?? worktree.name
         return CheckpointCoordinationSnapshot(
-            dirtyEditorPaths: [], activeTerminalCount: counts.terminals, activeACPCount: counts.sessions, otherGitMutationActive: false,
+            dirtyEditorPaths: [], activeTerminalCount: counts.terminals, activeACPCount: counts.sessions,
+            // Resolve all with agent edits and stages files until its agent exits.
+            otherGitMutationActive: bulkConflictResolves[worktree.id] != nil,
             scopeDescription: CheckpointCoordinationSnapshot.scopeDescription(repositoryName: repositoryName, workspaceName: nil)
         )
     }

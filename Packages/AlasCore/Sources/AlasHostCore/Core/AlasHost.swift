@@ -586,7 +586,7 @@ public struct SessionsAPI {
             parentID: core.delegatedSessionParents[row.id],
             shepherd: HostSessionShepherd.make(
                 sessionID: row.id, review: core.reviewShepherd, stack: core.stackShepherd,
-                checkedOutBranch: { core.projectAndWorktree(withWorktreeId: $0)?.worktree.branch }
+                checkedOutBranch: core.checkedOutBranch(of: manager.owner)
             ),
             delegatedFromName: core.delegatedFromName(of: row.id)
         )

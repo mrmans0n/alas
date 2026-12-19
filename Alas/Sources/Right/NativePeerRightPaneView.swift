@@ -31,6 +31,9 @@ struct NativePeerRightPaneView: View {
     @State private var pendingGGLand: (stackName: String, entry: GGStackEntry, scope: [String])?
     @State private var ggReorder: GGReorderPresentation?
     @State private var gitError: String?
+    /// The host and worktree (as `gitTargetKey`) whose Resolve all with agent runs, and how the last one ended.
+    @State private var resolvingAll: String?
+    @State private var resolveAllReport: String?
     @State private var pendingDiscard: PendingDiscard?
     @State private var commitTarget: (serverId: String, worktree: PeerHostWorktree)?
     /// The worktree the Create PR editor is open for.
@@ -165,6 +168,7 @@ struct NativePeerRightPaneView: View {
             checkpointRestorePreview = nil
             ggStack = nil
             ggStackRunning = nil
+            resolveAllReport = nil
             ggStackRunningToken = nil
             pendingGGLand = nil
             ggReorder = nil
@@ -489,6 +493,9 @@ struct NativePeerRightPaneView: View {
                 if let gitError {
                     NativePeerRailMessage(text: gitError)
                 }
+                if let resolveAllReport {
+                    NativePeerRailMessage(text: resolveAllReport)
+                }
                 NativePeerChangesView(
                     changes: client.workspace.changes,
                     worktreePath: URL(fileURLWithPath: client.workspaceWorktreePath ?? "/"),
@@ -596,39 +603,87 @@ struct NativePeerRightPaneView: View {
     private var preparationCard: AnyView? {
         guard let gitTarget, reviewsKey != nil, case .loaded(let changes) = client.workspace.changes else { return nil }
         let worktree = gitTarget.worktree.snapshot.worktree
+        let branchSnapshot = reviewLoop.snapshot
+        // As the local card for a remote worktree: no scope that snapshots the working tree here.
         let options = ChangesReviewScopeOption.options(
-            changes: [],
-            commitCount: 0,
-            comparisonRef: nil,
+            changes: changes.staged + changes.unstaged,
+            commitCount: client.hosts?.servesReviewRequestDiff(serverId: gitTarget.serverId) == true
+                ? branchSnapshot?.local.aheadCommitCount ?? 0 : 0,
+            comparisonRef: branchSnapshot?.local.baseBranch,
+            canSnapshotWorkingTree: false,
             hostedReviews: ChangesReviewScopeOption.hostedReviews(
                 stack: nil, stackRemote: nil, branchRequest: unlistedReviewRequest(serverId: gitTarget.serverId)
             )
         )
+        let served = servedReviewActions(gitTarget.serverId)
+        let snapshot = reviewLoop.snapshot
+        let readiness = ReviewReadinessModel(
+            snapshot: snapshot, lastError: reviewLoop.lastError, canOpenAgentHandoff: false,
+            inFlightAction: reviewLoop.inFlightAction, servedActions: served
+        )
+        let ggStackName = ggStagedStackName(gitTarget)
+        let preparation = if let ggStackName {
+            // As the local card on a stack: commit into it, then sync, amend or absorb.
+            ChangesPreparationModel.makeGG(
+                changes: changes.staged + changes.unstaged, hasDraft: false,
+                // The host checks its own gg before it amends.
+                capabilities: GGCapabilities(structuredSplit: false, keepCurrentUnstack: false, stagedOnlyAmend: true),
+                hasLoadedCommit: ggStack?.stack?.entries.isEmpty == false,
+                mutationDisabledReason: ggStackRunning != nil ? "Another gg operation is running." : nil,
+                inFlightAction: Self.ggInFlightAction(ggStackRunning),
+                newCommitDisabledReason: ggNewStackCommitDisabledReason
+            )
+        } else {
+            ChangesPreparationModel(
+                changes: changes.staged + changes.unstaged, hasDraft: false, draftNonEmpty: false,
+                aheadCommitCount: snapshot?.local.aheadCommitCount ?? 0, local: snapshot?.local,
+                readinessActions: readiness.actions,
+                publishAvailability: client.hosts?.servesCommitPublish(serverId: gitTarget.serverId) == true
+                    ? CommitPublishAvailability.review(
+                        snapshot: snapshot, isRefreshing: reviewLoop.showsRefreshProgress,
+                        currentBranch: worktree.branch, lastError: reviewLoop.lastError
+                    )
+                    : nil,
+                pushAndCreateReviewRequestLabel: Self.pushAndCreateReviewRequestLabel(snapshot, served: served),
+                pushAndCreateReviewRequestInFlight: reviewLoop.inFlightAction == .pushAndCreateReviewRequest
+            )
+        }
         guard let model = ChangesTabView.changesPreparationCardModel(
-            preparation: ChangesPreparationModel(
-                changes: changes.staged + changes.unstaged, hasDraft: false, draftNonEmpty: false, readinessActions: []
-            ),
-            hasReviewScopes: !options.isEmpty
+            preparation: preparation, hasReviewScopes: !options.isEmpty
         ) else { return nil }
         return AnyView(ChangesPreparationCard(
             model: model,
-            onReviewChanges: {
-                let session = ReviewDraftSessionID.localChanges(
-                    worktreeID: worktree.id, worktreePath: worktree.path, scope: .all
-                ).rawValue
-                client.openReviewTab(session, title: "Review Changes", serverId: gitTarget.serverId, worktree: gitTarget.worktree)
-            },
+            onReviewChanges: { client.openReviewChangesTab() },
             onChooseReviewScope: nil,
             reviewScopeOptions: options,
             onReviewScopeOption: { option in
-                if case .hostedReview(let review) = option { startProviderReview(review.number, on: gitTarget) }
+                switch option {
+                case .hostedReview(let review): startProviderReview(review.number, on: gitTarget)
+                case .branchCommits: startBranchReview(on: gitTarget)
+                case .stagedOnly:
+                    let target = ReviewSessionTarget.localChanges(
+                        worktreeID: worktree.id, repositoryPath: worktree.path, scope: .staged
+                    )
+                    let session = ReviewDraftSessionID.localChanges(
+                        worktreeID: worktree.id, worktreePath: worktree.path, scope: .staged
+                    ).rawValue
+                    client.openReviewTab(session, title: target.title, serverId: gitTarget.serverId, worktree: gitTarget.worktree)
+                case .branchWithLocalChanges, .sinceLastReview: break // Not offered: they snapshot the working tree here.
+                }
             },
             reviewScopeShortcut: nil,
             onDraftCommit: { commitTarget = gitTarget },
-            onPublishCommit: {},
-            onGGAction: { _ in },
+            onPublishCommit: { commitTarget = gitTarget },
+            onGGAction: { action in
+                guard let ggStackName else { return }
+                switch action {
+                case .newStackCommit, .commitAndSync: commitTarget = gitTarget
+                case .amendCurrent: runGGStackOperation(.action(.amendCurrent), stackName: ggStackName)
+                case .absorbIntoStack: runGGStackOperation(.action(.absorbStaged), stackName: ggStackName)
+                }
+            },
             onGGStackAction: { _ in },
-            onReviewRequestAction: { _ in },
+            onReviewRequestAction: { handleReviewAction($0) },
             onDismissSyncFailure: {},
             onOpenGGLanding: {}
         ))
@@ -667,6 +722,13 @@ struct NativePeerRightPaneView: View {
             onUseTheirs: { runGit(.useTheirs(path: $0.path), on: gitTarget) },
             onKeepDeleted: { runGit(.keepDeleted(path: $0.path), on: gitTarget) },
             onMarkResolved: { runGit(.markResolved(path: $0.path), on: gitTarget) },
+            onResolveAll: client.hosts?.servesResolveAll(serverId: gitTarget.serverId) == true
+                ? { resolveAllConflicts(on: gitTarget) }
+                : nil,
+            onCancelResolveAll: {
+                Task { await client.hosts?.cancelResolveAllConflicts(in: gitTarget.worktree, serverId: gitTarget.serverId) }
+            },
+            resolveAllInFlight: resolvingAll != nil && resolvingAll == gitTargetKey,
             onCherryPick: servesOperations ? { pendingCommitAction = (kind: .cherryPick, commit: $0) } : nil,
             onRevert: servesOperations ? { pendingCommitAction = (kind: .revert, commit: $0) } : nil,
             onEditCommit: client.hosts?.servesCommitEdit(serverId: gitTarget.serverId) == true
@@ -884,6 +946,28 @@ struct NativePeerRightPaneView: View {
         }
     }
 
+    /// Resolve all with agent, run by the host's AI tool, then the outcome as
+    /// the local banner words it.
+    private func resolveAllConflicts(on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard resolvingAll == nil, let hosts = client.hosts else { return }
+        // A worktree ID is its path, which two hosts can share.
+        let key = "\(target.serverId)/\(target.worktree.snapshot.worktree.id)"
+        resolvingAll = key
+        resolveAllReport = nil
+        Task { @MainActor in
+            let result = await hosts.resolveAllConflicts(in: target.worktree, serverId: target.serverId)
+            resolvingAll = nil
+            client.reloadWorkspace()
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let output):
+                resolveAllReport = output.isEmpty ? "The agent finished. Check the Conflicts list." : output
+            case .failure(let error):
+                resolveAllReport = "Agent failed: \(error.message)"
+            }
+        }
+    }
+
     private func pull(_ target: (serverId: String, worktree: PeerHostWorktree)) {
         guard !pullInFlight else { return }
         pullInFlight = true
@@ -923,6 +1007,28 @@ struct NativePeerRightPaneView: View {
         case .createReviewRequest:
             guard reviewLoop.snapshot?.remote != nil else { return }
             reviewDraftTarget = gitTarget
+        case .pushAndCreateReviewRequest:
+            // As locally: push, then open the Create PR editor on what was pushed.
+            guard let snapshot = reviewLoop.snapshot,
+                  Self.pushAndCreateReviewRequestLabel(snapshot, served: servedReviewActions(gitTarget.serverId)) != nil,
+                  snapshot.providerAvailable, snapshot.providerAuthenticated, snapshot.local.needsPush,
+                  snapshot.local.pushState != .diverged, snapshot.local.pushState != .stale,
+                  let hosts = client.hosts, reviewLoop.beginAction(kind)
+            else { return }
+            gitError = nil
+            let key = gitTargetKey
+            Task { @MainActor in
+                let error = await hosts.mutate(.push(forceWithLease: false), in: gitTarget.worktree, serverId: gitTarget.serverId)
+                reviewLoop.endAction(kind)
+                // The selection moved on: neither the error nor the editor belongs to the worktree shown now.
+                guard gitTargetKey == key else { return }
+                client.reloadWorkspace()
+                if let error {
+                    gitError = error
+                } else {
+                    reviewDraftTarget = gitTarget
+                }
+            }
         default:
             break // `servedReviewActions` offers no other action.
         }
@@ -970,6 +1076,29 @@ struct NativePeerRightPaneView: View {
     }
 
     /// Opens or reuses the host's review of `number` and shows it; an error lands in `gitError`.
+    /// The branch's commits since its base as one review, as the local card's
+    /// scope opens it: on the host, pinned to the HEAD and base this Mac saw.
+    private func startBranchReview(on target: (serverId: String, worktree: PeerHostWorktree)) {
+        guard let hosts = client.hosts, let local = reviewLoop.snapshot?.local else { return }
+        gitError = nil
+        let key = gitTargetKey
+        Task { @MainActor in
+            let result = await hosts.openReviewRequestDiff(
+                headSHA: local.headSHA, baseBranch: local.baseBranch, in: target.worktree, serverId: target.serverId
+            )
+            guard gitTargetKey == key else { return }
+            switch result {
+            case .success(let review):
+                client.openReviewTab(
+                    review.summary.sessionID, title: review.summary.record.target.title,
+                    serverId: target.serverId, worktree: target.worktree
+                )
+            case .failure(let error):
+                gitError = error.message
+            }
+        }
+    }
+
     private func startProviderReview(_ number: Int, on target: (serverId: String, worktree: PeerHostWorktree)) {
         guard let hosts = client.hosts else { return }
         gitError = nil
@@ -1158,8 +1287,12 @@ struct NativePeerRightPaneView: View {
     }
 
     /// `ids` is a land's confirmed scope, or a reorder's new order.
-    private func runGGStackOperation(_ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = []) {
-        guard ggStackRunning == nil, let gitTarget, let hosts = client.hosts else { return }
+    /// Runs `operation` on `target`'s stack, the selected worktree's by default.
+    private func runGGStackOperation(
+        _ operation: NativePeerGGStackOperation, stackName: String, ids: [String] = [],
+        on target: (serverId: String, worktree: PeerHostWorktree)? = nil
+    ) {
+        guard ggStackRunning == nil, let gitTarget = target ?? gitTarget, let hosts = client.hosts else { return }
         let token = UUID()
         ggStackRunning = operation
         ggStackRunningToken = token
@@ -1208,6 +1341,44 @@ struct NativePeerRightPaneView: View {
     }
 
     /// What the review drawer offers for a worktree on `serverId`: what its host serves.
+    /// The stack the Prepare card commits into, amends and absorbs into on a
+    /// host that does both; nil off a stack, or while its operation is paused.
+    private func ggStagedStackName(_ target: (serverId: String, worktree: PeerHostWorktree)) -> String? {
+        guard client.hosts?.servesGGStackStaged(serverId: target.serverId) == true, ggStack?.isPaused != true else { return nil }
+        return ggStack?.stack?.name
+    }
+
+    /// Why New stack commit and Commit & sync are off, as the local card reads
+    /// it: the host's HEAD is not the stack's head. The host checks again.
+    private var ggNewStackCommitDisabledReason: String? {
+        ChangesTabView.ggNewStackCommitDisabledReason(
+            contextIsActive: true,
+            stackLoadState: ggStack?.stack?.entries.isEmpty == false ? .loaded : .empty,
+            stack: ggStack?.stack,
+            currentHeadSHA: reviewLoop.snapshot?.local.headSHA ?? ""
+        )
+    }
+
+    /// The Prepare card's gg button that `running` is.
+    static func ggInFlightAction(_ running: NativePeerGGStackOperation?) -> GGStackActionKind? {
+        switch running {
+        case .action(.amendCurrent): .amendCurrent
+        case .action(.absorbStaged): .absorbStaged
+        default: nil
+        }
+    }
+
+    /// The Prepare card's "Push & create PR" label, as the local card reads
+    /// it: a branch to push that has no request yet, on a host that creates one.
+    static func pushAndCreateReviewRequestLabel(
+        _ snapshot: ReviewLoopSnapshot?, served: Set<ReviewReadinessActionKind>
+    ) -> String? {
+        guard served.contains(.createReviewRequest), let snapshot, snapshot.reviewRequest == nil,
+              ReviewReadinessModel.canCreateReviewRequest(snapshot)
+        else { return nil }
+        return snapshot.remote?.kind.reviewRequestLabel
+    }
+
     private func servedReviewActions(_ serverId: String) -> Set<ReviewReadinessActionKind> {
         var served = ReviewReadinessActionKind.peerServed
         if client.hosts?.servesProviderReviews(serverId: serverId) == true { served.insert(.inspectReviewEvidence) }
@@ -1257,6 +1428,25 @@ struct NativePeerRightPaneView: View {
                     }
                 }
                 : nil,
+            loadDiff: { draft in
+                guard let head = draft.headSHA, let base = draft.mergeBaseSHA else {
+                    return .failure(NativePeerReviewGitClientError(message: "Review state is still loading."))
+                }
+                var git = NativePeerReviewGitClient(read: { await hosts.read($0, in: target.worktree, serverId: target.serverId) })
+                git.readsImages = hosts.servesFileBytes(serverId: target.serverId)
+                git.readsRangeImages = hosts.servesImageRevisions(serverId: target.serverId)
+                // The range Review Branch Diff opens, read without saving a review on the host.
+                let branch = ReviewSessionTarget.branch(worktreeID: worktree.id, repositoryPath: worktree.path, base: base, head: head)
+                do {
+                    let loaded = try await ReviewSessionLoader.peer(git: git).load(target: branch)
+                    return .success((loaded.session, git.notes.truncated))
+                } catch {
+                    return .failure(NativePeerReviewGitClientError(message: error.localizedDescription))
+                }
+            },
+            codeFontFamily: state.config.code.fontFamily,
+            codeFontSize: CGFloat(state.config.code.fontSize),
+            layoutMode: DiffPreferenceBindings(appState: state, wrapLines: .constant(false), showWhitespace: .constant(false)).layoutMode,
             onDismiss: { reviewDraftTarget = nil }
         )
     }
@@ -1286,8 +1476,51 @@ struct NativePeerRightPaneView: View {
                 client.reloadWorkspace()
                 return error
             },
+            publish: commitPublish(target, hosts: hosts),
             onDismiss: { commitTarget = nil }
         )
+    }
+
+    /// The commit sheet's Commit & push, on a host that serves it and a branch
+    /// with a code host; the host checks again before it commits.
+    private func commitPublish(
+        _ target: (serverId: String, worktree: PeerHostWorktree), hosts: NativePeerHosts
+    ) -> NativePeerCommitSheet.Publish? {
+        if let stackName = ggStagedStackName(target) {
+            // On a stack, Commit & sync: the commit, then the stack's Sync, as locally.
+            return NativePeerCommitSheet.Publish(
+                availability: .gg(
+                    disabledReason: ggStackRunning != nil ? "Another gg operation is running." : ggNewStackCommitDisabledReason
+                )
+            ) { subject, body, amend, _ in
+                if let error = await hosts.mutate(
+                    .commit(subject: subject, body: body, amend: amend), in: target.worktree, serverId: target.serverId
+                ) {
+                    return error
+                }
+                client.reloadWorkspace()
+                // On the worktree committed, whatever is selected by now.
+                runGGStackOperation(.action(.sync), stackName: stackName, on: target)
+                return nil
+            }
+        }
+        guard hosts.servesCommitPublish(serverId: target.serverId),
+              let snapshot = reviewLoop.snapshot,
+              let availability = CommitPublishAvailability.review(
+                  snapshot: snapshot, isRefreshing: reviewLoop.showsRefreshProgress,
+                  currentBranch: target.worktree.snapshot.worktree.branch, lastError: reviewLoop.lastError
+              )
+        else { return nil }
+        return NativePeerCommitSheet.Publish(availability: availability) { subject, body, amend, isDraft in
+            let result = await hosts.publishCommit(
+                subject: subject, body: body, amend: amend, isDraft: isDraft, headSHA: snapshot.local.headSHA,
+                in: target.worktree, serverId: target.serverId
+            )
+            client.reloadWorkspace()
+            await readReviewStatus()
+            if case .failure(let error) = result { return error.message }
+            return nil
+        }
     }
 
     /// The checkpoint list's reads, its create and restore sheets, and the delete confirmation.

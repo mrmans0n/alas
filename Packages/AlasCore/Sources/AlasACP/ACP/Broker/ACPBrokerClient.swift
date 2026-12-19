@@ -169,6 +169,9 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     private let terminalsCont: AsyncStream<ACPTerminalRequest>.Continuation
     private let mcpMessagesCont: AsyncStream<ACPMCPMessageRequest>.Continuation
     private let authStatusCont: AsyncStream<ACPAuthStatusEvent>.Continuation
+    private let quotaStatusCont: AsyncStream<ACPQuotaStatusUpdate>.Continuation
+    /// The cursor of the last quota snapshot yielded. Guarded by `stateLock`.
+    private var latestQuotaStatusCursor: ACPBrokerEventCursor?
 
     public let incomingUpdates: AsyncStream<ACPSessionUpdateParams>
     public let permissionRequests: AsyncStream<(id: JSONRPCID, params: ACPPermissionRequestParams)>
@@ -181,6 +184,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
     public let terminalRequests: AsyncStream<ACPTerminalRequest>
     public let mcpMessageRequests: AsyncStream<ACPMCPMessageRequest>
     public let authStatusUpdates: AsyncStream<ACPAuthStatusEvent>
+    public let quotaStatusUpdates: AsyncStream<ACPQuotaStatusUpdate>
 
     private let stateLock = NSLock()
     private var generation: ACPBrokerGeneration?
@@ -395,6 +399,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         var a: AsyncStream<ACPAuthStatusEvent>.Continuation!
         authStatusUpdates = AsyncStream { a = $0 }
         authStatusCont = a
+        (quotaStatusUpdates, quotaStatusCont) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
         if wireContext == .rawV2 { finishStreams() }
     }
 
@@ -902,6 +907,7 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         terminalsCont.finish()
         mcpMessagesCont.finish()
         authStatusCont.finish()
+        quotaStatusCont.finish()
     }
 
     @discardableResult
@@ -1071,6 +1077,11 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
         } else {
             nil
         }
+        let quotaStatus: ACPQuotaStatus? = if case .adapterNotification(ACPQuotaStatus.updateMethod, let params) = event.kind {
+            try? JSONDecoder().decode(ACPQuotaStatus.self, from: params.data)
+        } else {
+            nil
+        }
         stateLock.lock()
         guard !isTerminated else {
             stateLock.unlock()
@@ -1101,6 +1112,12 @@ public final class ACPBrokerClient: ACPRequestHandoffPreparing, ACPV2PromptSendi
                     durableConsumptionAcknowledgement: offset == sessionUpdates.count - 1 ? ack : nil
                 ))
             }
+        }
+        // Each snapshot replaces the last, so the poller and a replay racing
+        // on overlapping pages must not let an older cursor publish last.
+        if let quotaStatus, latestQuotaStatusCursor.map({ $0 < event.cursor }) ?? true {
+            latestQuotaStatusCursor = event.cursor
+            quotaStatusCont.yield(ACPQuotaStatusUpdate(quotaStatus))
         }
         switch event.kind {
         case .adapterNotification(let method, _):

@@ -12,6 +12,8 @@ public struct RemotePromptCard: Decodable, Equatable, Sendable {
     public let actionURL: URL?
     /// Whether the card's action is `.reviewChanges`, which the phone runs by opening its Changes tab.
     public let opensChanges: Bool
+    /// The worktree `.reviewChanges` names on the host, where a Mac peer opens Review Changes.
+    public let changesWorktreeID: String?
 
     private enum CodingKeys: String, CodingKey {
         case origin, title, facts, sections, action
@@ -23,10 +25,10 @@ public struct RemotePromptCard: Decodable, Equatable, Sendable {
         let url: Payload
     }
 
-    /// `ACPPromptCard.Action.reviewChanges(worktreeID:)` as Swift encodes it; only its presence matters.
+    /// `ACPPromptCard.Action.reviewChanges(worktreeID:)` as Swift encodes it.
     private struct ChangesAction: Decodable {
-        let reviewChanges: Empty
-        struct Empty: Decodable {}
+        let reviewChanges: Payload
+        struct Payload: Decodable { let worktreeID: String? }
     }
 
     public init(from decoder: Decoder) throws {
@@ -36,7 +38,9 @@ public struct RemotePromptCard: Decodable, Equatable, Sendable {
         facts = try c.decode([Fact].self, forKey: .facts)
         sections = try c.decode([Section].self, forKey: .sections)
         actionURL = (try? c.decodeIfPresent(URLAction.self, forKey: .action))?.url._0
-        opensChanges = (try? c.decodeIfPresent(ChangesAction.self, forKey: .action)) != nil
+        let changes = (try? c.decodeIfPresent(ChangesAction.self, forKey: .action)) ?? nil
+        opensChanges = changes != nil
+        changesWorktreeID = changes?.reviewChanges.worktreeID
     }
 
     /// String-backed so a value written by a newer build still decodes.

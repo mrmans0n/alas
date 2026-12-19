@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -87,8 +88,21 @@ struct NativePeerSessionView: View {
             commands: (offersShip ? [ACPAlasSlashCommand.shipSuggestion] : [])
                 + NativePeerComposerState.slashSuggestions(from: transcript.config),
             upstreamReferences: client.upstreamReferences(for: transcript.sessionId, codeHost: transcript.config?.codeHost),
-            promptCardContext: ACPPromptCardContext(perform: { _ in }, openSkill: { client.openSkill($0) }),
-            worktreeRoot: client.row(for: transcript.sessionId)?.worktree?.path
+            promptCardContext: ACPPromptCardContext(
+                perform: { action in
+                    switch action {
+                    case .url(let url): NSWorkspace.shared.open(url)
+                    case .reviewChanges(let worktreeID): client.openReviewChangesTab(worktreeID: worktreeID)
+                    // Not on the wire: a review session's record is the host's.
+                    case .reviewSession: break
+                    }
+                },
+                openSkill: { client.openSkill($0) }
+            ),
+            worktreeRoot: client.row(for: transcript.sessionId)?.worktree?.path,
+            onOpenDiff: client.hostFileTarget == nil ? nil : { path in
+                client.openDocumentTab(.diff(path: path, stage: nil))
+            }
         )
     }
 
@@ -456,9 +470,20 @@ private struct NativePeerShepherdPill: View {
     var body: some View {
         if let badge = shepherd.map(\.badgeState) ?? .noRequest {
             let tooltip = shepherd?.tooltip ?? "Ship with agent"
+            let others = shepherd?.otherShips ?? []
             Menu {
                 ForEach(actions, id: \.self) { action in
                     Button(Self.title(action)) { perform(action) }
+                }
+                if !others.isEmpty {
+                    Section("Also shipping") {
+                        ForEach(others, id: \.number) { ship in
+                            Button("\(ship.number) · \(ship.phaseLine)") {
+                                if let url = ship.url { NSWorkspace.shared.open(url) }
+                            }
+                            .disabled(ship.url == nil)
+                        }
+                    }
                 }
             } label: {
                 HStack(spacing: 5) {
@@ -466,7 +491,7 @@ private struct NativePeerShepherdPill: View {
                         .font(scale.meta.font(weight: .semibold))
                         .foregroundStyle(badge.color(theme: theme))
                     if let number = shepherd?.number {
-                        Text(number)
+                        Text(others.isEmpty ? number : "\(number) +\(others.count)")
                             .font(scale.meta.font(weight: .semibold, design: .monospaced))
                     } else if shepherd == nil {
                         Text("Ship").font(scale.meta.font(weight: .semibold))
@@ -484,8 +509,8 @@ private struct NativePeerShepherdPill: View {
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .disabled(actions.isEmpty)
-            .help(tooltip)
+            .disabled(actions.isEmpty && others.isEmpty)
+            .help(others.isEmpty ? tooltip : "\(tooltip) · \(others.count) more shipping")
             .accessibilityLabel("Shepherd")
             .accessibilityValue(tooltip)
         }
@@ -557,9 +582,15 @@ private struct NativePeerComposer: View {
             HStack {
                 Spacer(minLength: 0)
                 VStack(spacing: 6) {
+                    if let entry = client.sideQuestion, entry.parentSessionId == transcript.sessionId {
+                        NativePeerSideQuestionCard(client: client, entry: entry, typography: typography)
+                            .id(entry.id)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                     if mentionTokenStart != nil { mentionPickerList }
                     composerPill
                 }
+                .animation(.easeOut(duration: 0.15), value: client.sideQuestion?.id)
                 .frame(maxWidth: contentMaxWidth)
                 Spacer(minLength: 0)
             }
@@ -651,6 +682,26 @@ private struct NativePeerComposer: View {
                 onDraftClear: {},
                 onStopDictation: { dictation.stop() },
                 onSubmit: { text, attachments, intent, _, completion in
+                    // `/btw` never reaches the session: it opens a side question.
+                    switch ACPSideQuestionSubmitRoute.resolve(
+                        text: text, hasAttachments: !attachments.isEmpty, intent: intent,
+                        isAvailable: client.offersSideQuestions
+                    ) {
+                    case .passThrough:
+                        break
+                    case .refuse(let reason):
+                        showNotice(reason)
+                        return false
+                    case .ask(let question):
+                        guard client.askSideQuestion(question) else {
+                            showNotice(NativePeerSessions.peerUnavailableMessage)
+                            return false
+                        }
+                        client.clearSentDraft(text)
+                        // Completed like a sent prompt so `/btw …` doesn't stay in the draft.
+                        Task { @MainActor in completion(true) }
+                        return true
+                    }
                     if offersShip, case .ship(let arguments)? = ACPAlasSlashCommand.parse(text) {
                         return ship(text, arguments: arguments, attachments: attachments, intent: intent, completion: completion)
                     }
@@ -664,7 +715,8 @@ private struct NativePeerComposer: View {
                 onEditorKeyDown: handleMentionKey,
                 onDictationShortcut: { dictation.handleShortcut($0) },
                 upstreamReferences: client.upstreamReferences(for: transcript.sessionId, codeHost: config?.codeHost),
-                alasCommands: offersShip ? [ACPAlasSlashCommand.shipSuggestion] : [],
+                alasCommands: (client.offersSideQuestions ? [ACPAlasSlashCommand.btwSuggestion] : [])
+                    + (offersShip ? [ACPAlasSlashCommand.shipSuggestion] : []),
                 onOpenSkill: { client.openSkill($0) },
                 onSendNextQueuedNow: {
                     let queue = transcript.queue.compactMap(NativePeerComposerState.queuedPrompt)
@@ -710,7 +762,7 @@ private struct NativePeerComposer: View {
             "/ship doesn't take attachments. Remove them to ship."
         } else if case .schedule = intent {
             "/ship can't be scheduled. Send it now to ship."
-        } else if let shepherd = client.selectedShepherd {
+        } else if let shepherd = client.selectedShepherd, shepherd.isCheckedOut != false {
             shepherd.number.map { "This session already shepherds \($0). Its status is in the toolbar's \($0) button." }
                 ?? "This session already shepherds a pull request."
         } else {
@@ -1058,10 +1110,14 @@ private struct NativePeerComposer: View {
                 case .stop: client.stopSelected()
                 }
             },
-            onSchedule: { _ in },
+            onSchedule: { date in
+                guard !client.isPromptPending else { return }
+                send(.schedule(date))
+            },
             queueBadgeCount: queueCount,
             nativeSteering: config?.supportsSteering == true,
-            showsSchedule: false
+            // An older host would send a scheduled prompt at once.
+            showsSchedule: config?.supportsScheduledPrompts == true
         )
         .fixedSize(horizontal: true, vertical: false)
         .layoutPriority(1)

@@ -145,6 +145,9 @@ public struct RemoteSessionConfig: Codable, Equatable, Sendable {
     /// Set by hosts that serve `searchMentions` and resolve `sendPrompt`
     /// mentions. Older hosts would drop both.
     public var supportsMentions: Bool? = nil
+    /// Set by hosts that schedule a `sendPrompt` with `scheduledAt`. Older
+    /// hosts would send it at once, so viewers hide Schedule without it.
+    public var supportsScheduledPrompts: Bool? = nil
     /// Why the session's agent cannot run on the host, or the error it last
     /// hit, as the host's own banner words it. Nil when nothing is wrong,
     /// and on older hosts.
@@ -392,10 +395,12 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
     /// then connects it again; see `PeerAdapterInstallCapability`.
     case installAdapter(sessionId: String)
     /// `pastedSpans` mark collapsed pastes in `text`, so the row shows their
-    /// badges; older hosts ignore them.
+    /// badges; older hosts ignore them. `scheduledAt` queues the prompt to
+    /// send then, as Schedule send does locally; only for a host whose config
+    /// sets `supportsScheduledPrompts`, as an older one would send it at once.
     case sendPrompt(
         sessionId: String, text: String, attachments: [RemoteAttachment], intent: String,
-        mentions: [RemoteMention] = [], pastedSpans: [ACPPastedTextSpan] = [])
+        mentions: [RemoteMention] = [], pastedSpans: [ACPPastedTextSpan] = [], scheduledAt: Date? = nil)
     /// Asks for `@` candidates matching `query`; answered by
     /// `mentionCandidates`. Served when `supportsMentions` is set.
     case searchMentions(sessionId: String, query: String)
@@ -492,7 +497,7 @@ public enum RemoteClientMessageOf<ClientHost: Codable & Equatable & Sendable, Se
 }
 
 extension RemoteClientMessageOf: Codable {
-    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, includeIgnored, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId, version }
+    private enum CodingKeys: String, CodingKey { case type, sessionId, requestId, optionId, persistScope, answers, action, reason, content, text, attachments, modelId, effortId, modeId, enabled, configId, value, title, worktreeId, agentId, beforeIndex, limit, itemId, targetItemId, intent, mentions, pastedSpans, scheduledAt, query, projectId, base, branch, path, stage, comparisonMode, protocolVersion, challenge, capabilities, sha, visualId, selectedOptionIds, note, console, device, portForward, host, peerHost, repoHook, useBranchNaming, includeIgnored, relayURL, relayToken, pushKinds, terminalId, subagentId, command, spellings, sideSessionId, version }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -585,7 +590,10 @@ extension RemoteClientMessageOf: Codable {
                 intent: try c.decodeIfPresent(String.self, forKey: .intent) ?? "auto",
                 mentions: try c.decodeIfPresent([RemoteMention].self, forKey: .mentions) ?? [],
                 // Spans are presentation only: a malformed list must not refuse the prompt.
-                pastedSpans: (try? c.decodeIfPresent([ACPPastedTextSpan].self, forKey: .pastedSpans)) ?? [])
+                pastedSpans: (try? c.decodeIfPresent([ACPPastedTextSpan].self, forKey: .pastedSpans)) ?? [],
+                // Unix milliseconds, as a queued prompt's `scheduledAt`.
+                scheduledAt: try c.decodeIfPresent(Double.self, forKey: .scheduledAt)
+                    .map { Date(timeIntervalSince1970: $0 / 1_000) })
         case "searchMentions":
             self = .searchMentions(sessionId: try c.decode(String.self, forKey: .sessionId),
                                    query: try c.decode(String.self, forKey: .query))
@@ -815,7 +823,7 @@ extension RemoteClientMessageOf: Codable {
         case .installAdapter(let s):
             try c.encode("installAdapter", forKey: .type)
             try c.encode(s, forKey: .sessionId)
-        case .sendPrompt(let s, let t, let a, let intent, let mentions, let pastedSpans):
+        case .sendPrompt(let s, let t, let a, let intent, let mentions, let pastedSpans, let scheduledAt):
             try c.encode("sendPrompt", forKey: .type)
             try c.encode(s, forKey: .sessionId)
             try c.encode(t, forKey: .text)
@@ -823,6 +831,7 @@ extension RemoteClientMessageOf: Codable {
             try c.encode(intent, forKey: .intent)
             if !mentions.isEmpty { try c.encode(mentions, forKey: .mentions) }
             if !pastedSpans.isEmpty { try c.encode(pastedSpans, forKey: .pastedSpans) }
+            if let scheduledAt { try c.encode(scheduledAt.timeIntervalSince1970 * 1_000, forKey: .scheduledAt) }
         case .searchMentions(let s, let query):
             try c.encode("searchMentions", forKey: .type)
             try c.encode(s, forKey: .sessionId)
@@ -1238,7 +1247,7 @@ extension RemoteServerMessageOf: Codable {
         case type, sessions, sessionId, projectId, streamingState, canDrive, messages, upserts, payload, requestId, message
         case hasCancellableBackgroundWork
         case worktrees, agents, session, projects, branches, preferredBase, stage, worktreeId
-        case chips, supportsSteering, availableCommands, usage, supportsQueueReorder, supportsMentions, agentIssue, goal, codeHost, mcp
+        case chips, supportsSteering, availableCommands, usage, supportsQueueReorder, supportsScheduledPrompts, supportsMentions, agentIssue, goal, codeHost, mcp
         case query, candidates
         case models, modes, currentModel, currentMode, autoRunEnabled, acceptsImages, title
         case firstIndex, totalCount, epoch, revision
@@ -1412,6 +1421,7 @@ extension RemoteServerMessageOf: Codable {
             config.availableCommands = try? c.decodeIfPresent([RemoteSlashCommand].self, forKey: .availableCommands) ?? nil
             config.usage = try? c.decodeIfPresent(RemoteUsage.self, forKey: .usage) ?? nil
             config.supportsQueueReorder = try? c.decodeIfPresent(Bool.self, forKey: .supportsQueueReorder) ?? nil
+            config.supportsScheduledPrompts = try? c.decodeIfPresent(Bool.self, forKey: .supportsScheduledPrompts) ?? nil
             config.supportsMentions = try? c.decodeIfPresent(Bool.self, forKey: .supportsMentions) ?? nil
             config.agentIssue = try? c.decodeIfPresent(RemoteAgentIssue.self, forKey: .agentIssue) ?? nil
             config.goal = try? c.decodeIfPresent(RemoteSessionGoal.self, forKey: .goal) ?? nil
@@ -1769,6 +1779,7 @@ extension RemoteServerMessageOf: Codable {
             try c.encodeIfPresent(cfg.availableCommands, forKey: .availableCommands)
             try c.encodeIfPresent(cfg.usage, forKey: .usage)
             try c.encodeIfPresent(cfg.supportsQueueReorder, forKey: .supportsQueueReorder)
+            try c.encodeIfPresent(cfg.supportsScheduledPrompts, forKey: .supportsScheduledPrompts)
             try c.encodeIfPresent(cfg.supportsMentions, forKey: .supportsMentions)
             try c.encodeIfPresent(cfg.agentIssue, forKey: .agentIssue)
             try c.encodeIfPresent(cfg.goal, forKey: .goal)
@@ -2121,6 +2132,9 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve the Create PR editor (`reviewRequestDraft`,
     /// `createReviewRequest`), through their own code host login.
     public static let worktreesReviewCreateV1 = "host.worktrees.reviewCreate.v1"
+    /// Hosts that serve the commit editor's Commit & push, `publishCommit`.
+    /// Only a headless host.
+    public static let worktreesCommitPublishV1 = "host.worktrees.commitPublish.v1"
     /// Hosts that serve `writeReviewRequestMessage`: the Create PR editor's
     /// Generate, run by the host's own AI tool.
     public static let worktreesReviewCreateMessageV1 = "host.worktrees.reviewCreate.message.v1"
@@ -2134,6 +2148,12 @@ public enum HostProtocolCapability: Sendable {
     /// Hosts that serve the merge editor's `conflictedFile` and
     /// `resolveConflict`. Only a headless host.
     public static let worktreesMergeEditorV1 = "host.worktrees.mergeEditor.v1"
+    /// Hosts that serve the merge editor's `proposeConflictResolution`.
+    /// Only a headless host.
+    public static let worktreesMergeEditorAgentV1 = "host.worktrees.mergeEditor.agent.v1"
+    /// Hosts that serve the Conflicts list's Resolve all with agent,
+    /// `resolveAllConflicts` and `cancelResolveAllConflicts`. Only a headless host.
+    public static let worktreesResolveAllV1 = "host.worktrees.resolveAll.v1"
     /// Hosts that serve `commitDetails` and the `editCommit` change of
     /// `mutateWorktree`. Only a headless host.
     public static let worktreesCommitEditV1 = "host.worktrees.commitEdit.v1"
@@ -2194,6 +2214,8 @@ public enum HostProtocolCapability: Sendable {
     public static let worktreesGGStackV1 = "host.worktrees.ggStack.v1"
     /// Hosts that serve `ggStackAction`.
     public static let worktreesGGStackActionsV1 = "host.worktrees.ggStackActions.v1"
+    /// Hosts whose `ggStackAction` amends and absorbs staged changes.
+    public static let worktreesGGStackStagedV1 = "host.worktrees.ggStackStaged.v1"
     /// Hosts that serve `ggStackLand` and `ggStackReorder`.
     public static let worktreesGGStackLandV1 = "host.worktrees.ggStackLand.v1"
 }

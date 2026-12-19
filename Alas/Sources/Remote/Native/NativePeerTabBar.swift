@@ -132,7 +132,7 @@ struct NativePeerTabBar: View {
                 TabItemView(item: localItem(for: tab), active: activeTab == tab) {
                     client.selectCenterTab(tab)
                 } trailing: {
-                    TabCloseButton(dirtyLookup: { false }) { client.closeLocalTab(tab) }
+                    TabCloseButton(dirtyLookup: { client.hasUnsavedEdits(tab) }) { client.closeLocalTab(tab) }
                 }
                 .contextMenu {
                     Button("Close") { client.closeLocalTab(tab) }

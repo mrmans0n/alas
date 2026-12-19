@@ -65,6 +65,22 @@ struct ACPSideQuestionPolicyTests {
         #expect(ACPAlasSlashCommand.parse(text) == expected)
     }
 
+    @Test(
+        "Claude's typed /clear, /reset and /new start a new session, unless the agent offers the command",
+        arguments: [
+            ("/clear", "claude", [String](), Optional("/clear")),
+            (" /new ", "claude", [], "/new"),
+            ("/reset", "claude", [], "/reset"),
+            ("/clear", "claude", ["/clear"], nil),
+            ("/clear now", "claude", [], nil),
+            ("/clear", "codex", [], nil),
+        ] as [(String, String, [String], String?)]
+    )
+    func contextClearCommand(text: String, agentId: String, offered: [String], expected: String?) {
+        let suggestions = offered.map { ACPPromptSuggestion(command: $0, description: nil) }
+        #expect(ACPAlasSlashCommand.contextClearCommand(text, agentId: agentId, offered: suggestions) == expected)
+    }
+
     @Test("Alas commands come first and hide an agent command of the same name")
     func suggestionMerge() {
         let agentBtw = ACPPromptSuggestion(command: "/btw", description: "Agent side question")

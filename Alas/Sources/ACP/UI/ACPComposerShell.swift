@@ -97,6 +97,18 @@ enum ACPComposerControlPresentation {
             : "Click to enable fast mode"
     }
 
+    /// A speed select with more than one tier above Standard (codex-acp's
+    /// Standard/Fast/Ultrafast) picks from a menu instead of toggling.
+    static func isSpeedMenu(_ spec: ChipSpec) -> Bool {
+        isFastModeToggleSelect(spec)
+            && spec.options.filter { isFastModeOn(id: $0.id, name: $0.name) }.count > 1
+    }
+
+    static func speedMenuHelp(_ spec: ChipSpec) -> String {
+        let current = spec.options.first { $0.id == spec.currentId }?.name ?? "Standard"
+        return "Speed: \(current)"
+    }
+
     static func canRenderFastModeButton(for spec: ChipSpec) -> Bool {
         isFastModeToggleSelect(spec) && rawFastModeToggleTarget(for: spec) != nil
     }
@@ -141,7 +153,8 @@ enum ACPComposerControlPresentation {
 
     private static func isFastModeOn(id: String, name: String) -> Bool {
         let tokens = [normalizedFastModeValue(id), normalizedFastModeValue(name)]
-        return tokens.contains { ["true", "on", "enabled", "yes", "1", "fast"].contains($0) }
+        // `hasSuffix` covers tiers above Fast, such as codex-acp's "ultrafast".
+        return tokens.contains { ["true", "on", "enabled", "yes", "1"].contains($0) || $0.hasSuffix("fast") }
     }
 
     private static func isFastModeOff(id: String, name: String) -> Bool {
@@ -686,6 +699,7 @@ struct ACPComposer: View {
                                      modelName: session.currentModelDisplayName,
                                      lastTurnQuota: session.lastTurnQuota,
                                      sessionQuotaTotal: session.sessionQuotaTotal,
+                                     accountQuota: session.accountQuota,
                                      loadBreakdown: session.supportsContextBreakdown
                                          ? { [manager] in await manager.runners[sessionId]?.contextBreakdown() }
                                          : nil)
@@ -1196,7 +1210,9 @@ struct ACPComposerOptionsButton: View {
 
     @ViewBuilder
     private var fastModeRow: some View {
-        if let parameter = chips.fastModeParameter {
+        if let parameter = chips.fastModeParameter, ACPComposerControlPresentation.isSpeedMenu(parameter.spec) {
+            selectRow("Speed", spec: parameter.spec, accent: chips.fastModeFg(parameter.spec))
+        } else if let parameter = chips.fastModeParameter {
             toggleRow(
                 "Fast mode",
                 isEnabled: chips.isFastModeEnabled(parameter.spec),

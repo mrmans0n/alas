@@ -37,11 +37,11 @@ struct ShepherdSheet: View {
             .navigationDestination(for: Route.self) { route in
                 switch route {
                 case .ship(let number):
-                    if let ship = workspace.shepherd?.ships?.first(where: { $0.requestNumber == number }) {
+                    if let ship = workspace.shepherd?.ship(number: number) {
                         ShipForm(shepherd: ship, workspace: workspace, run: run)
                             .navigationTitle(ship.number ?? "Ship")
                     } else {
-                        // Stopped or finished since: the list no longer carries it.
+                        // Stopped or finished since: the host no longer lists it.
                         ContentUnavailableView("No Longer Shipping", systemImage: "checkmark.circle")
                     }
                 case .checkedOut:
@@ -77,7 +77,7 @@ struct ShepherdSheet: View {
 
 // MARK: - Ships list
 
-/// The session's ships, most urgent first; a row opens its Ship, and offers Resume inline when it can.
+/// The session's ships, the pill's first and the rest most urgent first; a row opens its Ship, and offers Resume inline when it can.
 private struct ShipsList: View {
     let ships: [RemoteShepherd]
     let workspace: SessionWorkspace

@@ -221,6 +221,8 @@ public final class ACPConnection: @unchecked Sendable {
     public private(set) var negotiatedAuthStatus: ACPAuthStatusSource = .none
     /// Whether the agent advertised `_meta.sessionFailure` on `initialize`.
     public private(set) var negotiatedSessionFailure = false
+    /// Whether the agent serves `quota/status`, after `initialize`.
+    public private(set) var negotiatedQuotaStatus = false
     /// Set after `initialize` from `ACPSessionInstructionsPolicy`. Sent as
     /// `_meta.systemPrompt.append` on session/new, load, resume, and fork.
     public var sessionInstructions: String?
@@ -418,6 +420,7 @@ public final class ACPConnection: @unchecked Sendable {
             advertisesExtension: capabilities?.advertisesAuthStatus ?? false,
             supportsStandardQuery: capabilities?.supportsAuthStatusQuery ?? false
         )
+        negotiatedQuotaStatus = capabilities?.supportsQuotaStatus ?? false
         // The extension is ACP v1 only.
         let sessionFailure = negotiatedProtocolVersion == .v1 ? result.meta?.sessionFailure?.capability : nil
         negotiatedSessionFailure = sessionFailure != nil
@@ -580,6 +583,14 @@ public final class ACPConnection: @unchecked Sendable {
 
     /// The standard `auth/status` query: the agent's last observation, or nil
     /// while it does not know yet.
+    /// The account quota now. Codex pushes `quota/status_update` only after
+    /// a client has asked once.
+    public func queryQuotaStatus() async throws -> ACPQuotaStatus {
+        let resp = try await client.send(ACPRequest(method: ACPQuotaStatus.statusMethod, params: EmptyObject()))
+        defer { resp.acknowledgeDurableConsumption() }
+        return try JSONDecoder().decode(ACPQuotaStatus.self, from: resp.body)
+    }
+
     public func queryAuthStatus() async throws -> ACPAuthStatus? {
         let resp = try await client.send(ACPRequest(method: "auth/status", params: EmptyObject()))
         defer { resp.acknowledgeDurableConsumption() }
@@ -657,13 +668,32 @@ public final class ACPConnection: @unchecked Sendable {
 
     /// Cuts the session back to `cursorId`, a cursor it announced with the
     /// `rewind` capability. A refusal leaves the conversation as it was.
+    ///
+    /// Asks with the standard `session/rewind`, which also stops the session's
+    /// running and background work. Adapter forks before Claude 0.118.1 and
+    /// codex-acp 2.16 know only `_session/rewind`, which refuses under work.
     public func rewindSession(sessionId: String, cursorId: String) async throws -> ACPSessionRewindOutcome {
-        let response = try await client.send(ACPRequest(
-            method: "_session/rewind",
-            params: ACPSessionRewindParams(sessionId: sessionId, cursorId: cursorId)))
+        let params = ACPSessionRewindParams(sessionId: sessionId, cursorId: cursorId)
+        if !standardRewindUnavailable {
+            do {
+                let response = try await client.send(ACPRequest(method: "session/rewind", params: params))
+                response.acknowledgeDurableConsumption()
+                return .rewound
+            } catch ACPClientError.jsonrpc(let rpc) where rpc.code == -32601 {
+                standardRewindUnavailable = true
+            } catch ACPClientError.jsonrpc(let rpc) where rpc.code == -32602 {
+                // The agent cannot resume at this cursor (before a compaction,
+                // or a history its provider cannot cut), but can fork from it.
+                return .refused(.beforeCompaction)
+            }
+        }
+        let response = try await client.send(ACPRequest(method: "_session/rewind", params: params))
         defer { response.acknowledgeDurableConsumption() }
         return try JSONDecoder().decode(ACPSessionRewindOutcome.self, from: response.body)
     }
+
+    /// The agent answered `session/rewind` as an unknown method.
+    private var standardRewindUnavailable = false
 
     public func closeSession(sessionId: String) async throws {
         let response = try await client.send(ACPRequest(
@@ -686,6 +716,9 @@ public final class ACPConnection: @unchecked Sendable {
             ))
         } catch ACPClientError.jsonrpc(let error) where error.code == -32002 && negotiatedSessionIndex != nil {
             return
+        } catch ACPClientError.jsonrpc(let error)
+            where error.code == -32600 && AnyCodable.object(error.data)?["reason"] as? String == "forked_history_in_use" {
+            throw ACPSessionDiscoveryError.forkedHistoryInUse
         }
         defer { response.acknowledgeDurableConsumption() }
         _ = try JSONDecoder().decode(EmptyObject.self, from: response.body)

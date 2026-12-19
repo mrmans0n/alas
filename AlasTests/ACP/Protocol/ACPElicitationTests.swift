@@ -109,6 +109,19 @@ struct ACPElicitationTests {
         #expect(params.isAsyncDelivery == (expected == .optional))
     }
 
+    @Test("a form description shows as detail unless it repeats the message", arguments: [
+        (#""Codex keeps working while you answer.""#, "Codex keeps working while you answer."),
+        (#""Which environment?""#, nil),
+        (#""  ""#, nil),
+    ] as [(String, String?)])
+    func formDescriptionDetail(description: String, expected: String?) throws {
+        let params = try decode(#"""
+        {"requestId":1,"message":"Which environment?","requestedSchema":{"description":\#(description),"properties":{}}}
+        """#)
+        let request = try #require(ACPUserInputRequest.elicitation(.init(id: .number(1), params: params)))
+        #expect(request.detail == expected)
+    }
+
     @Test("an async delivery marker on a URL request stays blocking")
     func asyncURLRequestStaysBlocking() throws {
         let params = try decode(#"""

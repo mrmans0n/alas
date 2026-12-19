@@ -5,15 +5,17 @@ import AlasFeatures
 
 extension ReviewsAPI {
     /// The worktree's draft reviews as a paired Mac lists them, newest first:
-    /// each saved one not archived, and its local changes, listed but never
-    /// saved, once they have comments or were opened.
+    /// each saved one not archived, and its local changes, of every scope,
+    /// listed but never saved, once they have comments or, the whole local
+    /// changes, were opened.
     public func list(in worktree: Worktree) throws -> [HostReviewSummary] {
         let comments = try core.reviewDrafts.loadAll().filter { $0.sessionID.isFor(worktreeID: worktree.id) }
         var records = try core.reviewSessions.list(worktreeID: worktree.id).filter { $0.status != .archived }
-        let localChanges = ReviewSessionTarget.localChanges(worktreeID: worktree.id, repositoryPath: worktree.path, scope: .all)
-        if !records.contains(where: { $0.target.draftSessionID == localChanges.draftSessionID }) {
+        for scope in [ReviewDraftLocalChangesScope.all, .staged, .unstaged] {
+            let localChanges = ReviewSessionTarget.localChanges(worktreeID: worktree.id, repositoryPath: worktree.path, scope: scope)
+            guard !records.contains(where: { $0.target.draftSessionID == localChanges.draftSessionID }) else { continue }
             let localComments = comments.filter { $0.sessionID == localChanges.draftSessionID }
-            let opened = core.openedLocalChangesReviews[worktree.id]
+            let opened = scope == .all ? core.openedLocalChangesReviews[worktree.id] : nil
             if !localComments.isEmpty || opened != nil {
                 let createdAt = localComments.map(\.createdAt).min() ?? opened ?? Date()
                 records.append(ReviewSessionRecord(
@@ -44,16 +46,24 @@ extension ReviewsAPI {
     /// `sessionID` as this host files it. A client builds the local-changes
     /// id from the worktree path it was shown, which may reach the stored one
     /// through a symlink (`/private/tmp` for `/tmp`), so any id of the
-    /// worktree's whole local changes names the host's own.
+    /// worktree's local changes names the host's own of the same scope.
     public func hostSessionID(_ sessionID: String, in worktree: Worktree) -> String {
         guard let parsed = ReviewDraftSessionID(rawValue: sessionID), parsed.sourceKind == .localChanges,
-              parsed.isFor(worktreeID: worktree.id), parsed.localChangesScope == .all else { return sessionID }
-        return ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: .all).rawValue
+              parsed.isFor(worktreeID: worktree.id), let scope = parsed.localChangesScope else { return sessionID }
+        return ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: scope).rawValue
+    }
+
+    /// Whether `session` is one of the worktree's local-changes reviews, of
+    /// any scope, as this host files it: one a Mac may start unsaved.
+    private func isLocalChanges(_ session: ReviewDraftSessionID, in worktree: Worktree) -> Bool {
+        guard session.sourceKind == .localChanges, let scope = session.localChangesScope else { return false }
+        return session == ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: scope)
     }
 
     /// Review `sessionID` of the worktree with every comment, those on files
-    /// that no longer differ included. The local-changes review reads before
-    /// it is listed, with no comments and nothing saved, so a Mac may start it.
+    /// that no longer differ included. A local-changes review, of any scope,
+    /// reads before it is listed, with no comments and nothing saved, so a
+    /// Mac may start it.
     public func read(_ sessionID: String, in worktree: Worktree) throws -> HostReview {
         let sessionID = hostSessionID(sessionID, in: worktree)
         guard let parsed = ReviewDraftSessionID(rawValue: sessionID), parsed.isFor(worktreeID: worktree.id) else {
@@ -63,8 +73,10 @@ extension ReviewsAPI {
             return HostReview(summary: summary, comments: try core.reviewDrafts.load(sessionID: parsed),
                               sent: HostReviewSent.latest(in: summary.record.handoffs))
         }
-        let localChanges = ReviewSessionTarget.localChanges(worktreeID: worktree.id, repositoryPath: worktree.path, scope: .all)
-        guard parsed == localChanges.draftSessionID else { throw HostError.notFound(what: "review \(sessionID)") }
+        guard isLocalChanges(parsed, in: worktree), let scope = parsed.localChangesScope else {
+            throw HostError.notFound(what: "review \(sessionID)")
+        }
+        let localChanges = ReviewSessionTarget.localChanges(worktreeID: worktree.id, repositoryPath: worktree.path, scope: scope)
         let now = Date()
         let record = ReviewSessionRecord(id: localChanges.id, target: localChanges, createdAt: now, updatedAt: now)
         return HostReview(summary: HostReviewSummary(record: record, openCommentCount: 0), comments: [])
@@ -75,13 +87,12 @@ extension ReviewsAPI {
     public func mutate(_ mutation: HostReviewMutation, sessionID: String, in worktree: Worktree, caller: HostCaller) async throws {
         caller.log("reviews.mutate", sessionID)
         let sessionID = hostSessionID(sessionID, in: worktree)
-        let localChanges = ReviewDraftSessionID.localChanges(worktreeID: worktree.id, worktreePath: worktree.path, scope: .all)
         guard let session = ReviewDraftSessionID(rawValue: sessionID), session.isFor(worktreeID: worktree.id) else {
             throw HostError.notFound(what: "review \(sessionID)")
         }
-        // The local-changes review is listed only once it has comments, so
+        // A local-changes review is listed only once it has comments, so
         // a Mac may file its first.
-        if session != localChanges, try !list(in: worktree).contains(where: { $0.sessionID == sessionID }) {
+        if !isLocalChanges(session, in: worktree), try !list(in: worktree).contains(where: { $0.sessionID == sessionID }) {
             throw HostError.notFound(what: "review \(sessionID)")
         }
         // A publish marks its drafts with what the provider got, so their

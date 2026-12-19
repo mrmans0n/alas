@@ -433,6 +433,37 @@ struct ACPBrokerClientTests {
         try await waitUntil { await service.acks.map(\.cursor) == [ACPBrokerEventCursor(rawValue: 3)] }
     }
 
+    // The poller and a foreground replay claim cursors concurrently, so a page
+    // can hand over a quota snapshot older than one already published.
+    @Test func olderQuotaSnapshotIsNotPublishedAfterANewerOne() async throws {
+        func quota(_ cursor: UInt64, _ percent: Int) -> ACPBrokerEvent {
+            ACPBrokerEvent(cursor: ACPBrokerEventCursor(rawValue: cursor), kind: .adapterNotification(
+                method: ACPQuotaStatus.updateMethod,
+                params: .object(["pools": .array([.object([
+                    "poolId": .string("codex"),
+                    "meters": .array([.object(["meterId": .string("weekly"), "usedPercent": .number(Double(percent))])])
+                ])])])
+            ))
+        }
+        let service = MockBrokerService()
+        await service.enqueueAttach(events: [quota(7, 55)], turnState: .idle)
+        await service.enqueueAttach(events: [quota(5, 40), quota(8, 70)], turnState: .idle)
+        let client = makeClient(service: service, backgroundPollIdleIntervalNanoseconds: 20_000_000)
+        let seen = Task {
+            var percents: [Double] = []
+            for await update in client.quotaStatusUpdates {
+                percents.append(update.status.pools.first?.meters.first?.usedPercent ?? -1)
+                if percents.count == 2 { break }
+            }
+            return percents
+        }
+
+        try await client.start()
+
+        #expect(await seen.value == [55, 70])
+        await client.shutdown()
+    }
+
     // Regression (code review on #853): `start()` called `startBackgroundPolling()`
     // unconditionally after its initial `attachAndReplay()`, even when that
     // same replay already delivered `adapter/exit` and finished the streams.

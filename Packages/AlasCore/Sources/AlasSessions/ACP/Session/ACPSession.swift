@@ -210,6 +210,12 @@ public final class ACPSession: ChangeTracking, Identifiable {
     /// transcript — the UI labels it accordingly rather than claiming the
     /// whole session's usage.
     @Tracked public private(set) var sessionQuotaTotal: ACPPromptQuota?
+    /// The account's quota pools, from `quota/status` and its updates.
+    /// Runtime only; kept across a reconnect until the agent reports again.
+    @Tracked public var accountQuota: ACPQuotaStatus?
+    /// The settings files the agent refused to start on, from the last
+    /// failed attach; nil once one succeeds. Runtime only.
+    @Tracked public var settingsFailure: ACPAgentSettingsFailure?
     @Tracked public var currentMode: String?
     @Tracked public var goalDraft: String = ""
     /// Summaries read the objective, status, and budget, so only those changes reach the
@@ -1617,6 +1623,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
         case .cursorUpdate(let cursor):
             recordCursor(cursor)
             return []
+        case .cursorCleared(let cursorId):
+            cursors.remove(cursorId: cursorId)
+            return []
         case .unknown:
             return []
         }
@@ -2134,6 +2143,9 @@ public final class ACPSession: ChangeTracking, Identifiable {
             } else {
                 recordCursor(cursor)
             }
+            return []
+        case .cursorCleared(let cursorId):
+            cursors.remove(cursorId: cursorId)
             return []
         case .plan:
             dirty = []

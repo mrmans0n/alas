@@ -25,7 +25,7 @@ extension RemoteClientMessage {
              .dismissSideQuestion(let id, _), .keepSideQuestion(let id, _, _), .askSideQuestion(let id, _, _):
             return id
         case .permissionDecision(let id, _, _, _), .questionAnswer(let id, _, _), .planResponse(let id, _, _, _),
-             .elicitationResponse(let id, _, _, _), .sendPrompt(let id, _, _, _, _, _), .searchMentions(let id, _), .setModel(let id, _),
+             .elicitationResponse(let id, _, _, _), .sendPrompt(let id, _, _, _, _, _, _), .searchMentions(let id, _), .setModel(let id, _),
              .setMode(let id, _), .setAutoRun(let id, _), .setConfigOption(let id, _, _), .renameSession(let id, _), .fetchOlder(let id, _, _),
              .queueForceSend(let id, _), .queueRemove(let id, _), .queueRetry(let id, _), .queueEdit(let id, _),
              .queueMove(let id, _, _), .queuePromote(let id, _),
@@ -59,9 +59,9 @@ extension RemoteClientMessage {
         case .openSessionTab: return .openSessionTab(sessionId: new)
         case .closeSessionTab: return .closeSessionTab(sessionId: new)
         case .installAdapter: return .installAdapter(sessionId: new)
-        case .sendPrompt(_, let text, let attachments, let intent, let mentions, let pastedSpans):
+        case .sendPrompt(_, let text, let attachments, let intent, let mentions, let pastedSpans, let scheduledAt):
             return .sendPrompt(sessionId: new, text: text, attachments: attachments, intent: intent,
-                               mentions: mentions, pastedSpans: pastedSpans)
+                               mentions: mentions, pastedSpans: pastedSpans, scheduledAt: scheduledAt)
         case .searchMentions(_, let query): return .searchMentions(sessionId: new, query: query)
         case .stop: return .stop(sessionId: new)
         case .setModel(_, let modelId): return .setModel(sessionId: new, modelId: modelId)

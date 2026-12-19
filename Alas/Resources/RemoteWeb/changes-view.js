@@ -575,7 +575,7 @@ function ggWithRemoteMetadata(stack, previous) {
 
 // Open, approved and not red: gg land merges it at once.
 function ggIsMergeable(entry) {
-  return entry.prState === "open" && !!entry.approved && (!entry.ciStatus || entry.ciStatus === "success");
+  return entry.prState === "open" && !!entry.approved && (!entry.ciStatus || entry.ciStatus === "success" || entry.ciStatus === "skipped");
 }
 
 // Whether a land can stop at `entry` now: it and everything below it unmerged are mergeable

@@ -549,10 +549,17 @@ final class NativePeerHosts {
         case .rebase: "Rebase Failed"
         case .continueOperation: "Continue Failed"
         case .abortOperation: "Abort Failed"
+        case .amendCurrent: "Amend Failed"
+        case .absorbStaged: "Absorb Failed"
         }
         return await runGGStackRequest(
             .ggStackAction(worktree: Self.ref(worktree), stackName: stackName, action: action), title: title, serverId: serverId
         )
+    }
+
+    /// Whether `serverId` amends and absorbs staged changes into its worktrees' gg stacks.
+    func servesGGStackStaged(serverId: String) -> Bool {
+        servesGGStackActions(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesGGStackStagedV1)
     }
 
     /// Whether `serverId` lands and reorders its worktrees' gg stacks.
@@ -1008,8 +1015,51 @@ final class NativePeerHosts {
                     .resolveConflict(worktree: Self.ref(worktree), path: path, content: text),
                     served: servesMergeEditor(serverId: serverId), serverId: serverId
                 ) { if case .done = $0 { () } else { nil } }.get()
-            }
+            },
+            propose: conflictProposal(path, in: worktree, serverId: serverId)
         )
+    }
+
+    /// The merge editor's Ask Agent, answered by the host's AI tool; nil when
+    /// the host can't run it for the editor.
+    private func conflictProposal(
+        _ path: String, in worktree: PeerHostWorktree, serverId: String
+    ) -> (@MainActor (String) async throws -> String)? {
+        guard supports(serverId, HostProtocolCapability.worktreesMergeEditorAgentV1) else { return nil }
+        return { [weak self] merged in
+            guard let self else { throw NativePeerReviewGitClientError.unavailable }
+            let result: Result<String, NativePeerReviewGitClientError> = await answer(
+                .proposeConflictResolution(worktree: Self.ref(worktree), path: path, merged: merged),
+                served: true, serverId: serverId, timeout: .seconds(120), showsInvalidRequest: true
+            ) { response in
+                guard case .conflictResolution(let text) = response else { return nil }
+                return text
+            }
+            return try result.get()
+        }
+    }
+
+    /// Whether `serverId` runs the Conflicts list's Resolve all with agent.
+    func servesResolveAll(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesResolveAllV1)
+    }
+
+    /// Has the host's AI tool resolve and stage every conflict in `worktree`; what it printed.
+    func resolveAllConflicts(in worktree: PeerHostWorktree, serverId: String) async -> Result<String, NativePeerReviewGitClientError> {
+        let request = HostRequest.resolveAllConflicts(worktree: Self.ref(worktree), branch: worktree.snapshot.worktree.branch)
+        // The agent's own limit is 600 s.
+        return await answer(
+            request, served: servesResolveAll(serverId: serverId), serverId: serverId, timeout: .seconds(660),
+            showsInvalidRequest: true
+        ) { if case .conflictsResolvedByAgent(let output) = $0 { output } else { nil } }
+    }
+
+    /// Stops `worktree`'s Resolve all with agent on the host.
+    func cancelResolveAllConflicts(in worktree: PeerHostWorktree, serverId: String) async {
+        _ = await answer(
+            .cancelResolveAllConflicts(worktree: Self.ref(worktree)),
+            served: servesResolveAll(serverId: serverId), serverId: serverId
+        ) { if case .done = $0 { () } else { nil } }
     }
 
     /// Whether `serverId` lists and publishes its worktrees' artifacts.
@@ -1125,6 +1175,33 @@ final class NativePeerHosts {
         return await answer(request, served: servesReviewCreation(serverId: serverId), serverId: serverId, timeout: .seconds(120)) {
             if case .reviewRequestCreated(let url) = $0 { url } else { nil }
         }
+    }
+
+    /// Whether `serverId` serves the commit editor's Commit & push.
+    func servesCommitPublish(serverId: String) -> Bool {
+        supports(serverId, HostProtocolCapability.worktreesCommitPublishV1)
+    }
+
+    /// Commits, pushes and opens the branch's request on the host, as the
+    /// local Commit & push, while HEAD is still `headSHA`; the request's URL,
+    /// nil when the host could not read it back.
+    func publishCommit(
+        subject: String, body: String, amend: Bool, isDraft: Bool, headSHA: String,
+        in worktree: PeerHostWorktree, serverId: String
+    ) async -> Result<URL?, NativePeerReviewGitClientError> {
+        let request = HostRequest.publishCommit(
+            worktree: Self.ref(worktree), branch: worktree.snapshot.worktree.branch,
+            subject: subject, body: body, amend: amend, isDraft: isDraft, headSHA: headSHA
+        )
+        let reply: (HostResponse) -> URL?? = { response in
+            guard case .commitPublished(let url) = response else { return nil }
+            return .some(url)
+        }
+        // A push and the code host's request, each as slow as they are locally.
+        return await answer(
+            request, served: servesCommitPublish(serverId: serverId), serverId: serverId, timeout: .seconds(300),
+            showsInvalidRequest: true, reply: reply
+        )
     }
 
     /// Whether `serverId` reads, opens and publishes its worktrees' pull and merge request reviews.

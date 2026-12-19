@@ -23,7 +23,7 @@ packages:
     exactVersion: 3.33.0
   MLXSwift:
     url: https://github.com/ml-explore/mlx-swift
-    exactVersion: 0.33.0
+    exactVersion: 0.33.1
   SwiftTransformers:
     url: https://github.com/huggingface/swift-transformers
     exactVersion: 1.4.0
@@ -33,7 +33,7 @@ packages:
   # over a small C ABI (see scripts/build-treesitter-pack.sh).
   SwiftTreeSitter:
     url: https://github.com/tree-sitter/swift-tree-sitter
-    exactVersion: 0.25.0
+    revision: 08ef81eb8620617b55b08868126707ad72bf754f
   Markdown:
     url: https://github.com/apple/swift-markdown
     from: 0.9.0
@@ -109,7 +109,7 @@ targets:
         AlasGitSHA: ""
         AlasReleaseTrack: stable
         CFBundleDevelopmentRegion: en
-        CFBundleShortVersionString: "0.24.18"
+        CFBundleShortVersionString: "0.24.22"
         CFBundleVersion: "1"
         CFBundleName: "$(ALAS_DISPLAY_NAME)"
         CFBundleDisplayName: "$(ALAS_DISPLAY_NAME)"

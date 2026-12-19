@@ -1124,10 +1124,14 @@ struct RemoteProtocolTests {
         #expect(msg == .sendPrompt(sessionId: "s1", text: "hi", attachments: [], intent: "auto"))
     }
 
-    @Test func sendPromptCarriesSteerIntent() throws {
-        let json = #"{"type":"sendPrompt","sessionId":"s1","text":"hi","intent":"steer"}"#.data(using: .utf8)!
-        let msg = try JSONDecoder().decode(RemoteClientMessage.self, from: json)
-        #expect(msg == .sendPrompt(sessionId: "s1", text: "hi", attachments: [], intent: "steer"))
+    @Test(arguments: [
+        (#"{"type":"sendPrompt","sessionId":"s1","text":"hi","intent":"steer"}"#, nil as Date?),
+        (#"{"type":"sendPrompt","sessionId":"s1","text":"hi","intent":"steer","scheduledAt":1800000000000}"#,
+         Date(timeIntervalSince1970: 1_800_000_000)),
+    ])
+    func sendPromptCarriesItsIntentAndSchedule(json: String, scheduledAt: Date?) throws {
+        let msg = try JSONDecoder().decode(RemoteClientMessage.self, from: Data(json.utf8))
+        #expect(msg == .sendPrompt(sessionId: "s1", text: "hi", attachments: [], intent: "steer", scheduledAt: scheduledAt))
         #expect(try roundTrip(msg) == msg)
     }
 

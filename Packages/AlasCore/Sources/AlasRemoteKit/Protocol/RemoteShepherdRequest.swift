@@ -19,15 +19,17 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
     public var detail: Detail?
     /// What `act` passes to pick this ship; nil for a stack and from older hosts.
     public var requestNumber: Int?
-    /// In `ships`: the worktree has this request's branch checked out.
+    /// False when this request is not the checked-out branch's, which the session can still ship;
+    /// nil when the host can't tell.
     public var isCheckedOut: Bool?
-    /// Every live pull request the session ships, most urgent first, when it ships more than the
-    /// checked-out branch's (`host.shepherds.ships.v1`); nil otherwise.
-    public var ships: [RemoteShepherd]?
+    /// The other requests the session ships, most urgent first (`HostSessionShepherd.OtherShip`),
+    /// with their number, switches and detail from hosts with `host.shepherds.ships.v1`. They carry
+    /// no `tooltip` and no `otherShips` of their own.
+    public var otherShips: [RemoteShepherd]?
 
     public init(badge: String, number: String? = nil, tooltip: String = "", resumable: Bool? = nil,
                 phaseLine: String? = nil, autoFix: Bool? = nil, autoMerge: Bool? = nil, detail: Detail? = nil,
-                requestNumber: Int? = nil, isCheckedOut: Bool? = nil, ships: [RemoteShepherd]? = nil) {
+                requestNumber: Int? = nil, isCheckedOut: Bool? = nil, otherShips: [RemoteShepherd]? = nil) {
         self.badge = badge
         self.number = number
         self.tooltip = tooltip
@@ -38,11 +40,11 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
         self.detail = detail
         self.requestNumber = requestNumber
         self.isCheckedOut = isCheckedOut
-        self.ships = ships
+        self.otherShips = otherShips
     }
 
     private enum CodingKeys: String, CodingKey {
-        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, requestNumber, isCheckedOut, ships
+        case badge, number, tooltip, resumable, phaseLine, autoFix, autoMerge, detail, requestNumber, isCheckedOut, otherShips
     }
 
     /// A `detail` this phone can't read is dropped rather than losing the shepherd.
@@ -50,7 +52,7 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         badge = try c.decode(String.self, forKey: .badge)
         number = try c.decodeIfPresent(String.self, forKey: .number)
-        tooltip = try c.decode(String.self, forKey: .tooltip)
+        tooltip = try c.decodeIfPresent(String.self, forKey: .tooltip) ?? ""
         resumable = try c.decodeIfPresent(Bool.self, forKey: .resumable)
         phaseLine = try c.decodeIfPresent(String.self, forKey: .phaseLine)
         autoFix = try c.decodeIfPresent(Bool.self, forKey: .autoFix)
@@ -58,14 +60,28 @@ public struct RemoteShepherd: Decodable, Equatable, Sendable {
         detail = (try? c.decodeIfPresent(Detail.self, forKey: .detail)) ?? nil
         requestNumber = try? c.decodeIfPresent(Int.self, forKey: .requestNumber)
         isCheckedOut = try? c.decodeIfPresent(Bool.self, forKey: .isCheckedOut)
-        ships = (try? c.decodeIfPresent([RemoteShepherd].self, forKey: .ships)) ?? nil
+        otherShips = (try? c.decodeIfPresent([RemoteShepherd].self, forKey: .otherShips)) ?? nil
     }
 
-    /// The pill's state: the most urgent ship's when the session ships several.
-    public var lead: RemoteShepherd { ships?.first ?? self }
+    /// The session's ships as a list, this one first, when there is more than the checked-out
+    /// branch's to show (as `ShepherdShipList.isList`); nil otherwise.
+    public var ships: [RemoteShepherd]? {
+        let others = otherShips ?? []
+        guard !others.isEmpty || isCheckedOut == false else { return nil }
+        return [self] + others.map {
+            var other = $0
+            other.isCheckedOut = false
+            return other
+        }
+    }
 
-    /// "+2" beside the lead's number while the session ships others.
-    public var othersCount: Int { max((ships?.count ?? 1) - 1, 0) }
+    /// This request or one of the others, by number: still found once the list collapses to one.
+    public func ship(number: Int) -> RemoteShepherd? {
+        ([self] + (otherShips ?? [])).first { $0.requestNumber == number }
+    }
+
+    /// "+2" beside the number while the session ships others.
+    public var othersCount: Int { otherShips?.count ?? 0 }
 
     /// `HostSessionShepherd.Detail`.
     public struct Detail: Decodable, Equatable, Sendable {
@@ -203,7 +219,7 @@ public enum RemoteShepherdRequest {
         encode(["version": RemoteGitRequest.hostProtocolVersion, "id": id, "request": ["listSessions": [String: Any]()]])
     }
 
-    /// `requestNumber` picks one of the session's `ships`; send it only to a host that lists them.
+    /// `requestNumber` picks one of the session's ships; send it only to a host with `host.shepherds.ships.v1`.
     public static func act(id: Int, sessionID: String, action: RemoteShepherdAction, requestNumber: Int? = nil) -> OpaqueHostMessage {
         var body: [String: Any] = ["sessionID": sessionID, "action": action.rawValue]
         if let requestNumber { body["requestNumber"] = requestNumber }

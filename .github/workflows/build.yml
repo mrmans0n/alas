@@ -965,7 +965,11 @@ jobs:
     # Builds the host and runs the AlasCore tests on both architectures.
     name: alas-host on Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    container: swift:6.4
+    # Swift 6.4.4 regresses Linux libdispatch pipe EOF handling and crashes
+    # _dispatch_event_loop_drain on both architectures. Keep the tested 6.4.3
+    # multi-arch image immutable until a fixed image passes the same tests.
+    # Upstream: https://github.com/swiftlang/swift-corelibs-libdispatch/pull/971
+    container: swift:6.4.3@sha256:10df901a5bd38aaffcf9e321bf7370b7cba12dc1d7c4e878bc79f3b074b79ca7
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -999,9 +1003,11 @@ jobs:
         uses: actions/cache@v6
         with:
           path: Packages/AlasCore/.build
-          key: alas-host-linux-${{ matrix.arch }}-${{ hashFiles('Packages/AlasCore/Package.resolved') }}-${{ github.sha }}
+          # Partition by the pinned image so 6.4.4 products cannot survive the rollback.
+          # Keep this image identity in step with the container digest above.
+          key: alas-host-linux-swift643-10df901a-${{ matrix.arch }}-${{ hashFiles('Packages/AlasCore/Package.resolved') }}-${{ github.sha }}
           restore-keys: |
-            alas-host-linux-${{ matrix.arch }}-${{ hashFiles('Packages/AlasCore/Package.resolved') }}-
+            alas-host-linux-swift643-10df901a-${{ matrix.arch }}-${{ hashFiles('Packages/AlasCore/Package.resolved') }}-
 
       - name: Resolve AlasCore dependencies
         run: >-

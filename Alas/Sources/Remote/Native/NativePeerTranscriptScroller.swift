@@ -42,11 +42,29 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
     var commands: [ACPPromptSuggestion] = []
     /// Looks up the `#N`/`!N` references user messages name, through the peer.
     var upstreamReferences: ACPUpstreamReferenceStore? = nil
-    /// Opens a skill command's file and shows `/ship`'s state, for command chips.
-    /// Only user messages get it: its no-op `perform` must not show a prompt card's action.
+    /// Opens a skill command's file and shows `/ship`'s state, for command
+    /// chips, and runs an outcome card's action.
     var promptCardContext: ACPPromptCardContext? = nil
     /// The session's worktree on its host, so tool-call patches list worktree-relative paths.
     var worktreeRoot: String? = nil
+    /// Opens a worktree-relative host file's working-tree diff, as a local file-edit card does; nil hides it.
+    var onOpenDiff: ((String) -> Void)? = nil
+
+    /// `path` relative to `root`, for a path in the worktree: nil outside it, or for an absolute path without a root.
+    nonisolated static func worktreeRelativePath(_ path: String, root: String?) -> String? {
+        let relative: String
+        if path.hasPrefix("/") {
+            guard let root else { return nil }
+            let prefix = root.hasSuffix("/") ? root : root + "/"
+            guard path.hasPrefix(prefix) else { return nil }
+            relative = String(path.dropFirst(prefix.count))
+        } else {
+            relative = path
+        }
+        let components = relative.split(separator: "/", omittingEmptySubsequences: true)
+        guard !components.isEmpty, !components.contains(where: { $0 == ".." || $0 == "." }) else { return nil }
+        return components.joined(separator: "/")
+    }
 
     @Environment(\.theme) private var theme
     @Environment(\.openURL) private var openURL
@@ -339,7 +357,14 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                             isPlanActive: isPlanActive, onQuote: host.onQuote,
                             onRestoreCheckpoint: host.onRestoreCheckpoint, commands: host.commands,
                             promptCardContext: host.promptCardContext, artifactReader: host.artifactReader,
-                            visualActions: host.visualActions, visualForm: host.visualForm, visualStatus: host.visualStatus
+                            visualActions: host.visualActions, visualForm: host.visualForm, visualStatus: host.visualStatus,
+                            onOpenDiff: host.onOpenDiff.map { open in
+                                { path in
+                                    if let relative = NativePeerTranscriptScroller.worktreeRelativePath(path, root: host.worktreeRoot) {
+                                        open(relative)
+                                    }
+                                }
+                            }
                         )
                         if inGroup {
                             ACPToolCallGroupMemberRow { content }
@@ -572,6 +597,7 @@ private struct NativePeerRowView: View {
     var visualActions: ACPVisualAidActions = .readOnly
     var visualForm: (ACPVisualAid) -> ACPUserInputFormState? = { _ in nil }
     var visualStatus: (UUID) -> ACPVisualAidSendStatus = { _ in ACPVisualAidSendStatus() }
+    var onOpenDiff: ((String) -> Void)? = nil
     @State private var showsVisualPreview = false
     /// The card's Version as it was tapped: a republish replaces the row's
     /// reference under an open sheet, which keeps showing what it opened.
@@ -646,9 +672,8 @@ private struct NativePeerRowView: View {
         case .toolCall(let call):
             ACPToolCallCard(toolCall: call, messageCreatedAt: nil)
         case .fileEdit(let edit):
-            // The edited file lives on the peer, so there is no local diff
-            // to open; the card still shows the inline hunk.
-            ACPFileEditCard(edit: edit, onOpenDiff: nil)
+            // The host's working-tree diff of the file, as a local card opens its own.
+            ACPFileEditCard(edit: edit, onOpenDiff: onOpenDiff)
         case .plan(let items):
             ACPPlanChecklist(items: items, isTurnActive: isPlanActive)
         case .planDocument(let document):
@@ -675,6 +700,7 @@ private struct NativePeerRowView: View {
         case .outcomeCard(let card):
             PromptCardRow(card: ACPPromptCard(card), text: "", contentMaxWidth: contentMaxWidth, typography: typography)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.acpPromptCardContext, promptCardContext)
         case .failureIncident(let incident):
             ACPFailureIncidentCard(
                 incident: ACPFailureIncident(record: .init(remote: incident), endedTurn: incident.endedTurn),

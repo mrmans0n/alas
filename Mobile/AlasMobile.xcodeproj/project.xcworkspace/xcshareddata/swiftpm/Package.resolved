@@ -1,5 +1,5 @@
 {
-  "originHash" : "d81b4afba830d7e2f0e2b1f60b32756901bf902a45aa7f4aa95569e0a8d1da7a",
+  "originHash" : "44f9b6147bb7ade0cb7bb134fe53ac8264be91733d8bb8cbb7a8c142ad2cd6de",
   "pins" : [
     {
       "identity" : "beautiful-mermaid-swift",
@@ -87,8 +87,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/swift-tree-sitter",
       "state" : {
-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
-        "version" : "0.25.0"
+        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f"
       }
     },
     {
@@ -96,8 +95,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/migueldeicaza/SwiftTerm",
       "state" : {
-        "revision" : "ec2cb009ad72ff56ef7046c5977278ea674f4f85",
-        "version" : "1.99.5"
+        "revision" : "2ac12e98beadedc67cd56e622285a38f369075b8",
+        "version" : "1.99.6"
       }
     },
     {

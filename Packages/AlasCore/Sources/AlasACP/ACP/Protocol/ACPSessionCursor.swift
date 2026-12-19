@@ -6,7 +6,9 @@ import AlasFoundation
 // and Codex adapter forks. A cursor is a position of a session; the adapters
 // announce the one before each user message that follows another entry.
 // `session/fork` with its `cursorId` copies the history before it, and
-// `_session/rewind` cuts the same session back to it.
+// `session/rewind` (`_session/rewind` on older forks) cuts the same session
+// back to it. The agent's `session_rewound` needs no handling: the runner
+// cuts the transcript once the rewind answers.
 
 /// `cursor_update`: one position of the session and what can act at it.
 public struct ACPSessionCursor: Codable, Equatable, Sendable {
@@ -85,7 +87,19 @@ public struct ACPSessionCursor: Codable, Equatable, Sendable {
     }
 }
 
-/// `_session/rewind`.
+extension ACPSessionCursor {
+    /// The id of a `cursor_update` that clears its cursor (`capabilities:
+    /// null`, no anchor); nil for any other update.
+    public static func clearedId(wire value: LSPJSONValue) -> String? {
+        guard case .object(let update) = value,
+              case .string(let cursorId)? = update["cursorId"], !cursorId.isEmpty,
+              case .null? = update["capabilities"], update["anchor"] == nil
+        else { return nil }
+        return cursorId
+    }
+}
+
+/// `session/rewind`, and `_session/rewind` of our adapter forks before it.
 public struct ACPSessionRewindParams: Codable, Equatable, Sendable {
     public let sessionId: String
     public let cursorId: String
@@ -101,7 +115,6 @@ public enum ACPSessionRewindRefusal: Equatable, Sendable {
     case busy
     case backgroundWork
     case beforeCompaction
-    case clearedContext
     case providerRefused
     case persistFailed
     case other(String)
@@ -111,7 +124,6 @@ public enum ACPSessionRewindRefusal: Equatable, Sendable {
         case "busy": self = .busy
         case "backgroundWork": self = .backgroundWork
         case "beforeCompaction": self = .beforeCompaction
-        case "clearedContext": self = .clearedContext
         case "providerRefused": self = .providerRefused
         case "persistFailed": self = .persistFailed
         default: self = .other(wire ?? "")
@@ -120,7 +132,7 @@ public enum ACPSessionRewindRefusal: Equatable, Sendable {
 
     /// The agent cannot cut here at all, but can still fork from the message.
     public var suggestsFork: Bool {
-        self == .beforeCompaction || self == .clearedContext
+        self == .beforeCompaction
     }
 }
 

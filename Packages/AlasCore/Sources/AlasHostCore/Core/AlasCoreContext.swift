@@ -207,6 +207,8 @@ public final class AlasCoreContext {
     /// Each worktree's pull request and checks, by worktree id, kept while
     /// the host runs so every reader sees the one state.
     @ObservationIgnored public internal(set) var reviewLoops: [String: ReviewLoopState] = [:]
+    /// A peer's Resolve all with agent running, by worktree id, so Cancel can stop it.
+    @ObservationIgnored var bulkConflictResolves: [String: Task<String, Error>] = [:]
     /// How many followers each worktree's review status has, and the task
     /// refreshing the status of those with any.
     @ObservationIgnored var reviewFollowers: [String: Int] = [:]

@@ -93,7 +93,7 @@ public enum GGLandReadiness: Sendable {
 
     /// Open, approved, and not red — `gg land` merges this one immediately.
     public static func isMergeable(_ entry: GGStackEntry) -> Bool {
-        entry.prState == .open && entry.approved && (entry.ciStatus == nil || entry.ciStatus == .success)
+        entry.prState == .open && entry.approved && (entry.ciStatus?.passed ?? true)
     }
 
     private static func targetBlocker(

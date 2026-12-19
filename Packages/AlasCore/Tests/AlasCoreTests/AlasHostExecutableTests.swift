@@ -170,7 +170,11 @@ struct AlasHostExecutableTests {
         })
         _ = try await loopback.socketPath()
         try await eventually { [loopback] in loopback.output.contains("remote ") || !loopback.process.isRunning }
-        #expect(loopback.output.split(separator: "\n").contains("remote http://127.0.0.1:\(port)"), "\(loopback.errorOutput)")
+        let loopbackOutput = loopback.output
+        #expect(
+            loopbackOutput.split(separator: "\n").contains("remote http://127.0.0.1:\(port)"),
+            "Expected loopback port \(port), host running: \(loopback.process.isRunning), stdout: \(loopbackOutput.debugDescription), stderr: \(loopback.errorOutput.debugDescription)"
+        )
         loopback.process.terminate()
         #expect(try await loopback.exitStatus() == 0)
         // Saving the assigned server id keeps settings this build does not model.

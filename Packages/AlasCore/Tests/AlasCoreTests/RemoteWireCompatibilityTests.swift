@@ -547,10 +547,11 @@ import Testing
         var shepherd = HostSessionShepherd(badge: "fixing", number: "#12", tooltip: "#12 · fixing", resumable: false,
                                            phaseLine: "fixing", autoFix: true, autoMerge: false, detail: detail)
         shepherd.requestNumber = 12
-        var other = HostSessionShepherd(badge: "attention", number: "#13", tooltip: "#13 · needs attention")
+        shepherd.isCheckedOut = true
+        var other = HostSessionShepherd.OtherShip(number: "#13", badge: "attention", phaseLine: "needs attention", branch: "next")
         other.requestNumber = 13
-        other.isCheckedOut = false
-        shepherd.ships = [other]
+        other.autoMerge = true
+        shepherd.otherShips = [other]
         let reply = OpaqueHostMessage(json: try JSONEncoder().encode(HostServerMessage.response(
             id: 5, result: .sessions(sessions: [summary("a", nil, shipsStack: true), summary("b", shepherd)]))))
         let found = try #require(RemoteShepherdRequest.listing(of: "b", replying: 5, in: reply))
@@ -562,8 +563,10 @@ import Testing
                 checks: [.init(name: "lint", bucket: "pass", url: URL(string: "https://ci.example/lint"))],
                 openThreads: 2, trustedThreads: 1, fixAttempts: 1, fixAttemptBudget: 3,
                 stackEntries: [.init(position: 1, number: "#12", title: "Add X", badge: "fixing", phaseLine: "fixing")]),
-            requestNumber: 12,
-            ships: [RemoteShepherd(badge: "attention", number: "#13", tooltip: "#13 · needs attention", requestNumber: 13, isCheckedOut: false)]))
+            requestNumber: 12, isCheckedOut: true,
+            otherShips: [RemoteShepherd(badge: "attention", number: "#13", phaseLine: "needs attention", autoMerge: true, requestNumber: 13)]))
+        #expect(found.shepherd?.ships?.map(\.requestNumber) == [12, 13])
+        #expect(found.shepherd?.ship(number: 13)?.isCheckedOut == nil)
         #expect(found.shipsStack == false)
         #expect(RemoteShepherdRequest.listing(of: "a", replying: 5, in: reply) == RemoteShepherdListing(shepherd: nil, shipsStack: true))
         #expect(RemoteShepherdRequest.listing(of: "c", replying: 5, in: reply) == nil)
@@ -699,11 +702,13 @@ import Testing
         (ACPPromptCard.Action.reviewChanges(worktreeID: "wt"), true, nil as URL?),
         (.url(URL(string: "https://x/1")!), false, URL(string: "https://x/1")),
     ])
-    func promptCardReadsTheActionsAPhoneCanRun(action: ACPPromptCard.Action, opensChanges: Bool, url: URL?) throws {
+    func promptCardReadsTheActionsAPeerCanRun(action: ACPPromptCard.Action, opensChanges: Bool, url: URL?) throws {
         let json = try JSONEncoder().encode(ACPPromptCard(origin: .review, title: "t", action: action))
         let card = try JSONDecoder().decode(RemotePromptCard.self, from: json)
         #expect(card.opensChanges == opensChanges)
         #expect(card.actionURL == url)
+        // A Mac peer runs the same action.
+        #expect(ACPPromptCard(card).action == action)
     }
 
     @Test func promptCardDecodesUnknownActionWithoutOne() throws {

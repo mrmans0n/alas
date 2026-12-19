@@ -194,33 +194,6 @@ struct ReviewShepherdTests {
         #expect(note?.isLoud == true)
     }
 
-    @Test func aSessionsPillListsItsShipsMostUrgentFirst() async {
-        let clean = F.request()
-        let failing = F.request(checks: [F.failing], number: 8, branch: "next-slice")
-        let shepherd = makeShepherd(request: clean, others: [failing], deliverPrompt: { _, _ in .delivered })
-        let stack = StackShepherd(store: MemoryStore(), fileURL: URL(fileURLWithPath: "/memory/stack-shepherds.json"))
-        let make = { HostSessionShepherd.make(sessionID: "session-1", review: shepherd, stack: stack, checkedOutBranch: { _ in "fix-login" }) }
-        let first = await shepherd.bind(
-            sessionID: "session-1", worktreeID: "wt-1", request: clean, baseBranch: "main",
-            autoFix: false, autoMerge: false, contextRules: nil
-        )
-        await shepherd.evaluateNow(first.id)
-        // One ship on the checked-out branch: the pill says it all.
-        #expect(make()?.ships == nil)
-        #expect(make()?.requestNumber == 7)
-
-        // Auto-fix off leaves the failing request needing the user, so it leads.
-        let second = await shepherd.bind(
-            sessionID: "session-1", worktreeID: "wt-1", request: failing, baseBranch: "main",
-            autoFix: false, autoMerge: false, contextRules: nil
-        )
-        await shepherd.evaluateNow(second.id)
-        let ships = make()?.ships
-        #expect(ships?.map(\.requestNumber) == [8, 7])
-        #expect(ships?.map(\.isCheckedOut) == [false, true])
-        #expect(ships?.first?.detail?.checks?.map(\.bucket) == ["fail"])
-    }
-
     @Test func theCheckedOutBranchsShipIsFoundUnderItsLocalName() async {
         let request = F.request()
         let shepherd = makeShepherd(request: request, localName: "login-work", deliverPrompt: { _, _ in .delivered })
@@ -389,6 +362,40 @@ struct ReviewShepherdTests {
         #expect(pill?.number == expected.number)
         #expect(pill?.badge == expected.badge.rawValue)
         #expect(HostSessionShepherd.make(sessionID: "session-2", review: shepherd, stack: stack) == nil)
+    }
+
+    @Test("a session shipping several branches leads its pill with the checked-out one", arguments: [
+        // Checked-out branch, the pill's request, the others listed, what the Mac offers.
+        ("next-slice", "#8", ["#7"], [HostShepherdAction.stop]),
+        ("fix-login", "#7", ["#8"], [.stop]),
+        // On a branch with no request the one needing the user leads, and Ship is still offered.
+        ("unshipped", "#8", ["#7"], [.ship, .stop]),
+    ])
+    func pillLeadsWithTheCheckedOutShip(
+        checkedOut: String, lead: String, others: [String], offered: [HostShepherdAction]
+    ) async throws {
+        let clean = F.request()
+        let failing = F.request(checks: [F.failing], number: 8, branch: "next-slice")
+        let shepherd = makeShepherd(request: clean, others: [failing], deliverPrompt: { _, _ in .delivered })
+        let stack = StackShepherd(store: MemoryStore(), fileURL: URL(fileURLWithPath: "/memory/stack-shepherds.json"))
+        for request in [clean, failing] {
+            let record = await shepherd.bind(
+                sessionID: "session-1", worktreeID: "wt-1", request: request, baseBranch: "main",
+                autoFix: false, autoMerge: false, contextRules: nil
+            )
+            await shepherd.evaluateNow(record.id)
+        }
+        let pill = try #require(HostSessionShepherd.make(
+            sessionID: "session-1", review: shepherd, stack: stack, checkedOutBranch: checkedOut
+        ))
+        #expect(pill.number == lead)
+        #expect(pill.otherShips?.map(\.number) == others)
+        // The phone acts on and shows each ship by its number and detail.
+        #expect([pill.requestNumber] + (pill.otherShips?.map(\.requestNumber) ?? []) == ([lead] + others).map { Int($0.dropFirst()) })
+        #expect(pill.otherShips?.allSatisfy { $0.detail?.checks != nil && $0.autoFix == false } == true)
+        let decoded = try JSONDecoder().decode(HostSessionShepherd.self, from: JSONEncoder().encode(pill))
+        #expect(decoded == pill)
+        #expect(HostShepherdAction.offered(for: pill) == offered)
     }
 
     @Test func boundPillCarriesTheRequestDetail() async throws {
