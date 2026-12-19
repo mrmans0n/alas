@@ -728,7 +728,11 @@ struct SidebarView: View {
                             },
                             onEdit: { openPairedMacSettings(serverId: serverId) },
                             worktreeOrdering: state.config.worktrees.defaultOrdering,
-                            showKeepBranchOption: state.config.worktrees.deleteBranchOnRemove
+                            showKeepBranchOption: state.config.worktrees.deleteBranchOnRemove,
+                            onCloseSession: { state.requestClosePeerSessionTab($0) },
+                            onCloseConsole: { consoleId, peerName in
+                                state.requestTerminatePeerConsole(serverId: serverId, consoleId: consoleId, peerName: peerName)
+                            }
                         )
                     }
                     .padding(.top, SidebarFilterRowMetrics.restY)

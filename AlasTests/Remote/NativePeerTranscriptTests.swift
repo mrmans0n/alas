@@ -307,4 +307,17 @@ struct NativePeerTranscriptTests {
             images: [.init(uri: "file:///tmp/shot.png", name: "shot.png")],
             mentions: [RemoteUserMention(kind: RemoteMention.file, name: "App.swift")]))
     }
+
+    /// A file-edit card opens its file's diff on the host only for a path in the session's worktree.
+    @Test(arguments: [
+        ("/host/repo/Sources/App.swift", "/host/repo", "Sources/App.swift"),
+        ("/host/repo/Sources/App.swift", "/host/repo/", "Sources/App.swift"),
+        ("Sources/App.swift", nil, "Sources/App.swift"),
+        ("/host/repository/App.swift", "/host/repo", nil),
+        ("/host/repo/../secrets.txt", "/host/repo", nil),
+        ("/host/repo/App.swift", nil, nil),
+    ] as [(String, String?, String?)])
+    func fileEditsOpenOnlyTheirWorktreesFiles(path: String, root: String?, relative: String?) {
+        #expect(NativePeerTranscriptScroller.worktreeRelativePath(path, root: root) == relative)
+    }
 }

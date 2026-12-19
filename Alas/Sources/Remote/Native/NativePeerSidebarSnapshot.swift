@@ -132,6 +132,12 @@ struct NativePeerRepoGroup: Identifiable, Equatable {
         worktrees.reduce(0) { $0 + $1.sessions.count { $0.isActive && $0.status == "streaming" } }
     }
 
+    /// The folder project's one worktree, which the sidebar lists by its sessions; nil for a repository.
+    var folder: NativePeerWorktreeGroup? {
+        guard worktrees.count == 1, let only = worktrees.first, only.isFolder else { return nil }
+        return only
+    }
+
     /// The peer's project id, or nil for the "Other sessions" bucket.
     var projectId: String? {
         id.hasPrefix("id:") ? String(id.dropFirst(3)) : nil
@@ -369,6 +375,10 @@ enum NativePeerTabRow: Identifiable {
         case .session(let session): .session(session.id)
         case .console(let console): .console(console.consoleId)
         }
+    }
+
+    var isConsole: Bool {
+        if case .console = self { true } else { false }
     }
 }
 

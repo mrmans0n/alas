@@ -562,7 +562,8 @@ private struct FindCommands: Commands {
                 NotificationCenter.default.post(name: .alasOpenSearch, object: nil)
             }
             .keyboardShortcut(state.shortcut(for: .searchFiles))
-            .disabled(state.peerCoversCenterPane)
+            // A covering peer worktree is searched on its host, when it serves that.
+            .disabled(state.peerCoversCenterPane && state.nativePeerSessions?.hostSearchTarget == nil)
             Divider()
             Button("Split Selection into Lines") {
                 NSApp.sendAction(#selector(CodeTextView.splitSelectionIntoLines(_:)), to: nil, from: nil)
