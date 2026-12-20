@@ -577,7 +577,7 @@ struct NativePeerRightPaneView: View {
                 } else if let gitTarget, reviewLoop.snapshot != nil {
                     ReviewLoopDrawer(
                         state: reviewLoop,
-                        canOpenAgentHandoff: false,
+                        canOpenAgentHandoff: canOpenAgentHandoff,
                         onAction: { handleReviewAction($0) },
                         shepherd: shepherdDrawerModel(gitTarget),
                         servedActions: servedReviewActions(gitTarget.serverId)
@@ -621,7 +621,7 @@ struct NativePeerRightPaneView: View {
         let served = servedReviewActions(gitTarget.serverId)
         let snapshot = reviewLoop.snapshot
         let readiness = ReviewReadinessModel(
-            snapshot: snapshot, lastError: reviewLoop.lastError, canOpenAgentHandoff: false,
+            snapshot: snapshot, lastError: reviewLoop.lastError, canOpenAgentHandoff: canOpenAgentHandoff,
             inFlightAction: reviewLoop.inFlightAction, servedActions: served
         )
         let ggStackName = ggStagedStackName(gitTarget)
@@ -1006,6 +1006,19 @@ struct NativePeerRightPaneView: View {
             runGit(.push(forceWithLease: kind == .forcePushBranch), on: gitTarget) { reviewLoop.endAction(kind) }
         case .openReviewRequest:
             if let url = reviewLoop.snapshot?.reviewRequest?.url { NSWorkspace.shared.open(url) }
+        case .openAgentHandoff:
+            // As locally, a new session on the worktree with the handoff in its composer,
+            // started on the host by its New Session sheet.
+            guard canOpenAgentHandoff, let snapshot = reviewLoop.snapshot, let selection = client.selectedWorktree else { return }
+            let prompt = ReviewLoopHandoffBuilder.build(
+                snapshot: snapshot,
+                action: ReviewLoopAction(
+                    kind: AppState.reviewLoopHandoffActionKind(for: snapshot.reviewRequest),
+                    title: "Open in Agent",
+                    detail: "Prepare a focused agent handoff."
+                )
+            )
+            client.beginNewSession(in: selection, initialPrompt: prompt)
         case .inspectReviewEvidence:
             if let number = reviewLoop.snapshot?.reviewRequest?.number { startProviderReview(number, on: gitTarget) }
         case .merge:
@@ -1426,7 +1439,17 @@ struct NativePeerRightPaneView: View {
         if client.hosts?.servesProviderReviews(serverId: serverId) == true { served.insert(.inspectReviewEvidence) }
         if client.hosts?.servesReviewCreation(serverId: serverId) == true { served.insert(.createReviewRequest) }
         if client.hosts?.servesReviewActions(serverId: serverId) == true { served.formUnion([.merge, .rerunFailedChecks]) }
+        if client.canBeginNewSession { served.insert(.openAgentHandoff) }
         return served
+    }
+
+    /// Open in Agent, as locally: a request with failing checks or feedback to
+    /// act on, in a worktree whose host takes a new session.
+    private var canOpenAgentHandoff: Bool {
+        guard let request = reviewLoop.snapshot?.reviewRequest,
+              request.worstCheckBucket == .fail || request.hasActionableFeedback
+        else { return false }
+        return client.canBeginNewSession
     }
 
     private func reviewRequestSheet(

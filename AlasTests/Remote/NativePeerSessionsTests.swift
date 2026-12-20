@@ -3216,6 +3216,23 @@ struct NativePeerSessionsTests {
         #expect(client.selectedSessionId == "B:new")
     }
 
+    @Test func aHandoffPromptWaitsInOnlyTheSessionItsSheetCreates() throws {
+        let (links, client, peer, repo) = startedClientWithPeerRepo()
+        links.receive(.projectList(projects: [.init(id: "p", name: "alas")]), from: "B")
+        let worktree = try #require(client.snapshot.groups.first?.repos(ordering: .manual).first?.worktrees.first)
+        let handoff = "Fix the failing checks."
+
+        client.beginNewSession(in: NativePeerWorktreeSelection(serverId: "B", worktreeId: worktree.id), initialPrompt: handoff)
+        client.createNewSession(worktreeId: nil, agentId: "claude", modelId: nil, effortId: nil)
+        links.receive(.sessionCreated(session: projectRow("new")), from: "B")
+        #expect(client.composerState(for: "B:new").draft == ACPComposerDraft(segments: [.text(handoff)]))
+
+        client.beginNewSession(peer: peer, repo: repo)
+        client.createNewSession(worktreeId: "w1", agentId: "claude", modelId: nil, effortId: nil)
+        links.receive(.sessionCreated(session: projectRow("plain")), from: "B")
+        #expect(client.composerState(for: "B:plain").draft.isEmpty)
+    }
+
     @Test func aWorktreesNewSessionNeedsOnlyAgentOptions() throws {
         let (links, client, _, _) = startedClientWithPeerRepo()
         links.receive(.projectList(projects: [
