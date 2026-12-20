@@ -526,6 +526,8 @@ final class NativePeerSessions {
     /// A session the peer just created or opened for us, selected once the
     /// peer's session list reports it as an open tab.
     @ObservationIgnored private var pendingSessionId: String?
+    /// The prompt an Open in Agent handoff puts in the composer of the session its sheet creates.
+    @ObservationIgnored private var newSessionPrompt: (sheet: UUID, text: String)?
     /// Why the peer refused to open a tab.
     private(set) var sessionTabError: String?
     /// Open requests awaiting the peer's reply, per session. Replies arrive
@@ -2460,6 +2462,7 @@ final class NativePeerSessions {
     ) {
         guard downstream != nil, peer.state.carriesSessions else { return }
         pendingSessionId = nil
+        newSessionPrompt = nil
         newSession = NativePeerNewSession(
             serverId: peer.serverId, peerName: peer.name, projectId: fixedWorktree?.projectId ?? repo.projectId,
             repoName: repo.name, fixedWorktreeId: fixedWorktree?.id, preferredMode: preferredMode
@@ -2484,9 +2487,12 @@ final class NativePeerSessions {
         return nil
     }
 
-    func beginNewSession(in selection: NativePeerWorktreeSelection) {
+    /// The New Session sheet on `selection`; an `initialPrompt` waits in the
+    /// created session's composer, as a local agent handoff's does.
+    func beginNewSession(in selection: NativePeerWorktreeSelection, initialPrompt: String? = nil) {
         guard let target = newSessionTarget(in: selection) else { return }
         beginNewSession(peer: target.peer, repo: target.repo, fixedWorktree: target.worktree)
+        if let initialPrompt, let sheet = newSession?.id { newSessionPrompt = (sheet, initialPrompt) }
     }
 
     /// Whether the selected worktree's host takes a new session, as Launch Agent and New Worktree ask.
@@ -2637,6 +2643,10 @@ final class NativePeerSessions {
             }
         case .sessionCreated(let summary), .worktreeSessionCreated(let summary):
             newSession = nil
+            if let prompt = newSessionPrompt, prompt.sheet == token {
+                composerState(for: summary.id).replaceDraft(ACPComposerDraft(segments: [.text(prompt.text)]))
+            }
+            newSessionPrompt = nil
             pendingSessionId = summary.id
             refresh()
         default:
