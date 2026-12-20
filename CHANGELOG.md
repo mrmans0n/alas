@@ -6,6 +6,24 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.23] - 2026-12-20
+
+### ✨ Features
+
+- **MCP, goal and task pills in a peer session.** A paired host's session now has a toolbar above its transcript with the pills a local session shows, for whatever the host sends: **MCP N**, in the warning colour when the host skipped a server or sent a warning, whose popover lists each server with its transport and the host's warning; the session's goal; and the task pill with the newest checklist, unless a prompt after it started another turn. The MCP and goal pills are read-only, and the toolbar is hidden when the host sends none of these. As in a local session, the session's checklists now show in the task pill instead of inline in the transcript, while a subagent's still show in its expanded transcript ([#3033](https://github.com/mrmans0n/alas/pull/3033)).
+- **A peer's commit rows look like local ones.** In a paired host's Changes tab, commit rows now have the local row's timeline rail, conventional-commit tag, author initials and file count, and clicking the SHA copies it. Commits older than the comparison branch get the local row's warning-coloured ring instead of being dimmed. For a worktree on a gg stack on a headless host, the Commits section takes the stack's name and each commit shows its entry's pull or merge request chip, which opens the request on the code host, and CI dot, with the current-position pill, the accent bar on the current entry and merged entries dimmed. Clicking a row still lists its files below it ([#3035](https://github.com/mrmans0n/alas/pull/3035)).
+- **Sync or rebase a peer's gg stack from the Prepare card.** For a worktree on a gg stack on a paired headless host running 0.24.19 or later, the Prepare card now offers **Sync stack** while commits are unsynced or lack a request, else **Rebase onto** the base while the stack is behind it, else a plain **Sync stack**, except while a gg operation is paused; it is off while another gg operation runs, and the host applies its own gg settings. While a sync runs the card shows one “Syncing stack” step, and a failed sync stays on the card with its reason until you dismiss it, instead of showing an alert. The card's unsynced count now comes from the stack, **Retry** reloads the stack, and the review menu offers the stack's open requests that haven't been reviewed yet ([#3036](https://github.com/mrmans0n/alas/pull/3036)).
+- **Open in Agent for a peer's pull request.** For a paired headless host's worktree whose pull or merge request has failing checks or feedback to act on, the review drawer and the Prepare card now offer **Open in Agent**, as they do locally, when the host can start a new session there. It opens the New Session sheet on that worktree, and the session the host creates has the same handoff prompt as locally waiting in its composer, ready to send; a New Session opened later starts empty. Unlike locally, you pick the agent in the sheet, because this Mac doesn't know the host's review tool setting ([#3039](https://github.com/mrmans0n/alas/pull/3039)).
+
+### 🐛 Fixes
+
+- **Prompt bubbles fit their text.** In a session on this Mac, a short prompt's bubble now fits its text while its turn runs, instead of stretching across most of the transcript and shrinking only later, and the bubbles in a paired host's sessions fit their text too. A bubble that wrapped in a narrow window no longer stays wrapped after the window widens again ([#3037](https://github.com/mrmans0n/alas/pull/3037)).
+
+### 🏗️ Internal
+
+- Updated Electron to v45.8.2 in Alas Lite ([#3006](https://github.com/mrmans0n/alas/pull/3006)) and libc to 0.2.192 in the Alas helper and the `alas` CLI ([#3034](https://github.com/mrmans0n/alas/pull/3034)).
+- Renovate now groups Swift package updates into one weekly pull request labelled `needs-resolve`, because each one needs its Xcode projects regenerated and its `Package.resolved` files re-pinned by hand ([#3038](https://github.com/mrmans0n/alas/pull/3038)).
+
 ## [0.24.22] - 2026-12-19
 
 ### ✨ Features
