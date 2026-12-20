@@ -320,6 +320,12 @@ struct ACPUserBubbleChrome: ViewModifier {
     }
 
     func body(content: Content) -> some View {
+        ACPHuggingWidthLayout {
+            chrome(content)
+        }
+    }
+
+    private func chrome(_ content: Content) -> some View {
         content
             .padding(.vertical, scale.space[2])
             .padding(.horizontal, scale.space[3])
@@ -334,6 +340,29 @@ struct ACPUserBubbleChrome: ViewModifier {
             )
             .clipShape(shape)
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+    }
+}
+
+/// Sizes its child to the child's ideal width, capped by the proposal.
+/// Markdown paragraphs and the inline text view fill whatever width they
+/// are offered, so without this a short prompt's bubble stretched to its
+/// cap instead of hugging the text, as the native row's bubble does.
+struct ACPHuggingWidthLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        return child.sizeThatFits(childProposal(proposal, child: child))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(
+            at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+
+    private func childProposal(_ proposal: ProposedViewSize, child: LayoutSubview) -> ProposedViewSize {
+        guard let width = proposal.width else { return proposal }
+        let ideal = child.sizeThatFits(ProposedViewSize(width: nil, height: proposal.height)).width
+        return ProposedViewSize(width: min(width, ceil(ideal)), height: proposal.height)
     }
 }
 
