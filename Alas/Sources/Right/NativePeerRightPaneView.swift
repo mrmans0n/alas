@@ -520,7 +520,9 @@ struct NativePeerRightPaneView: View {
                         reviewsKey != nil && !reviews.isEmpty ? AnyView(reviewsSection(target)) : nil
                     },
                     commitsAccessory: commitsAccessory,
-                    olderCommits: client.olderCommits
+                    olderCommits: client.olderCommits,
+                    ggStack: ggStack?.stack,
+                    codeHostRemote: reviewLoop.snapshot?.remote
                 )
                 .id(client.selectedSessionId ?? client.selectedWorktree?.worktreeId)
                 .frame(maxHeight: .infinity, alignment: .top)

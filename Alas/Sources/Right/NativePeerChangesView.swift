@@ -75,6 +75,11 @@ struct NativePeerChangesView: View {
     var commitsAccessory: AnyView? = nil
     /// The commits "Load older" paged in below the branch's own; see `NativePeerOlderCommits`.
     var olderCommits: NativePeerOlderCommits? = nil
+    /// The worktree's gg stack: it names the Commits section, and its entries'
+    /// requests and CI show on their commits, as locally.
+    var ggStack: GGStack? = nil
+    /// Where a stack entry's request chip opens it; nil leaves the chip inert.
+    var codeHostRemote: CodeHostRemote? = nil
 
     @Environment(\.theme) private var theme
     @Environment(\.designScale) private var scale
@@ -279,19 +284,20 @@ struct NativePeerChangesView: View {
         let pagedAhead = paged.prefix(olderCommits?.aheadCount ?? 0)
         let older = paged.dropFirst(pagedAhead.count)
         if !commits.isEmpty || !older.isEmpty || commitsAccessory != nil || olderCommits != nil {
-            let title = "Commits"
-            let expanded = !collapsedSections.contains(title)
+            let key = "Commits"
+            let expanded = !collapsedSections.contains(key)
             Divider().opacity(0.4)
             SectionHeader(
-                role: .commits,
-                title: title,
+                role: ggStack == nil ? .commits : .stack,
+                title: CommitsSectionView.sectionTitle(ggStack: ggStack),
                 count: commits.count + paged.count == 0 ? nil : commits.count + paged.count,
                 expanded: expanded,
-                onToggle: { toggle(title) }
+                onToggle: { toggle(key) }
             ) { commitsAccessory }
             if expanded {
-                ForEach(commits + pagedAhead, id: \.revision) { commit in
-                    commitRow(commit, historical: false)
+                let ahead = commits + pagedAhead
+                ForEach(ahead, id: \.revision) { commit in
+                    commitRow(commit, historical: false, isLast: commit.revision == ahead.last?.revision && older.isEmpty)
                 }
                 // "Load older" reaches the rest when the host pages them.
                 if truncated, olderCommits == nil {
@@ -302,7 +308,7 @@ struct NativePeerChangesView: View {
                     CommitHistoryDividerRow(label: ref)
                 }
                 ForEach(Array(older), id: \.revision) { commit in
-                    commitRow(commit, historical: comparisonRef != nil)
+                    commitRow(commit, historical: comparisonRef != nil, isLast: commit.revision == older.last?.revision)
                 }
                 if let olderCommits {
                     CommitHistoryFooterRow(
@@ -321,50 +327,32 @@ struct NativePeerChangesView: View {
     }
 
     /// A commit, its files listed below it while expanded. A `historical` one, from before the
-    /// comparison branch, is dimmed and is not offered for editing, as a local historical row.
+    /// comparison branch, has the local historical row's rail and is not offered for editing.
     @ViewBuilder
-    private func commitRow(_ commit: RemoteCommit, historical: Bool) -> some View {
+    private func commitRow(_ commit: RemoteCommit, historical: Bool, isLast: Bool) -> some View {
         let sha = commit.revision
         let isExpanded = expandedCommits.contains(sha)
-        Button {
-            if expandedCommits.remove(sha) == nil {
-                expandedCommits.insert(sha)
-                onLoadCommitFiles(sha)
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                    .font(scale.glyphFont)
-                    .foregroundColor(theme.color("fg-faint"))
-                    .frame(width: 8)
-                Text(commit.shortSha).foregroundColor(theme.color("fg-faint"))
-                Text(commit.subject)
-                    .font(scale.metaFont)
-                    .foregroundColor(theme.color("fg"))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if let authoredAt = commit.authoredAt {
-                    Text(relativeTime(Date(timeIntervalSince1970: authoredAt)))
-                        .font(scale.metaFont)
-                        .foregroundColor(theme.color("fg-faint"))
-                        .lineLimit(1)
-                        .fixedSize()
+        // As locally, only the branch's own commits carry their stack entry.
+        let entry = historical ? nil : commit.sha.flatMap { ggStack?.entry(matchingCommitSHA: $0) }
+        NativePeerCommitRow(
+            commit: commit,
+            isLast: isLast && !isExpanded,
+            historical: historical,
+            isExpanded: isExpanded,
+            stackEntry: entry,
+            currentPositionIndicator: entry.flatMap { ggStack?.currentPositionIndicator(for: $0) },
+            codeHostKind: codeHostRemote?.kind,
+            onOpenRequest: entry?.prNumber.flatMap { number in
+                codeHostRemote.map { remote in { NSWorkspace.shared.open(remote.reviewRequestURL(number: number)) } }
+            },
+            onToggle: {
+                if expandedCommits.remove(sha) == nil {
+                    expandedCommits.insert(sha)
+                    onLoadCommitFiles(sha)
                 }
-                if commit.add > 0 { Text("+\(commit.add)").foregroundColor(theme.color("add")) }
-                if commit.del > 0 { Text("−\(commit.del)").foregroundColor(theme.color("del")) }
-            }
-            .font(scale.meta.font(weight: .regular, design: .monospaced))
-            .padding(.horizontal, scale.space[3])
-            .padding(.vertical, scale.space[1])
-            .contentShape(Rectangle())
-            .opacity(historical ? 0.6 : 1)
-        }
-        .buttonStyle(.plain)
-        .help(Self.commitHelp(commit))
-        .accessibilityLabel("\(commit.shortSha) \(commit.subject)")
-        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
-        .contextMenu { commitMenu(commit, historical: historical) }
+            },
+            menu: { commitMenu(commit, historical: historical) }
+        )
         if isExpanded {
             commitFilesSection(sha: sha)
         }
@@ -533,6 +521,47 @@ struct NativePeerRailMessage: View {
             .foregroundColor(theme.color("fg-dim"))
             .padding(scale.space[3])
             .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A peer's commit row: the local row's look, but a click lists its files below it.
+private struct NativePeerCommitRow<MenuItems: View>: View {
+    let commit: RemoteCommit
+    let isLast: Bool
+    let historical: Bool
+    let isExpanded: Bool
+    let stackEntry: GGStackEntry?
+    let currentPositionIndicator: GGCurrentPositionIndicator?
+    let codeHostKind: CodeHostKind?
+    let onOpenRequest: (() -> Void)?
+    let onToggle: () -> Void
+    @ViewBuilder let menu: () -> MenuItems
+
+    @StateObject private var copyFeedback = CopyFeedbackState()
+
+    var body: some View {
+        Button(action: onToggle) {
+            CommitRowLabel(
+                commit: CommitRowSummary(commit),
+                isLast: isLast,
+                isHistorical: historical,
+                stackEntry: stackEntry,
+                currentPositionIndicator: currentPositionIndicator,
+                codeHostKind: codeHostKind,
+                onGGOpenPR: onOpenRequest,
+                isExpanded: isExpanded,
+                onCopySHA: {
+                    Clipboard.copy(commit.revision)
+                    copyFeedback.show("Copied SHA")
+                }
+            )
+        }
+        .buttonStyle(.plain)
+        .help(NativePeerChangesView.commitHelp(commit))
+        .accessibilityLabel("\(commit.shortSha) \(commit.subject)")
+        .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+        .copyFeedbackOverlay(message: copyFeedback.message)
+        .contextMenu { menu() }
     }
 }
 
