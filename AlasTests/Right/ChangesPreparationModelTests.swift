@@ -105,6 +105,37 @@ struct ChangesPreparationModelTests {
         #expect(ChangesReviewScopeOption.hostedReviews(stack: stack, stackRemote: nil, branchRequest: nil).isEmpty)
     }
 
+    enum PeerStackState: CaseIterable { case unsynced, behind, current, paused, otherRunning }
+
+    /// A peer's card recommends Sync, then Rebase, from the stack the host read.
+    @Test(arguments: PeerStackState.allCases)
+    func peerCardRecommendsSyncOrRebase(_ state: PeerStackState) {
+        let pushed = [GGStackEntry(position: 1, sha: "a", title: "One", prNumber: 1, prState: .open)]
+        let stack = GGStack(
+            name: "theming", base: "main", totalCommits: 1, syncedCommits: state == .unsynced ? 0 : 1,
+            currentPosition: 1, behindBase: state == .behind ? 3 : 0, entries: pushed
+        )
+        let action = NativePeerGGPreparation.reconciliationAction(
+            read: HostGGStackRead(stack: stack, problem: nil, isPaused: state == .paused),
+            running: state == .otherRunning ? .action(.amendCurrent) : nil
+        )
+        switch state {
+        case .unsynced: #expect(action?.kind == .sync && action?.emphasis == .primary)
+        case .behind: #expect(action?.kind == .rebase && action?.title == "Rebase onto main")
+        case .current: #expect(action?.kind == .sync && action?.emphasis == .normal && action?.isEnabled == true)
+        case .paused: #expect(action == nil)
+        case .otherRunning: #expect(action?.isEnabled == false && action?.detail == NativePeerGGPreparation.busyReason)
+        }
+    }
+
+    /// A failed sync stays on the card only until another operation starts.
+    @Test func peerSyncFailureShowsUntilAnotherOperationRuns() {
+        #expect(NativePeerGGPreparation.syncProgress(running: .action(.sync), failure: nil)?.steps.first?.state == .current)
+        #expect(NativePeerGGPreparation.syncProgress(running: nil, failure: "rejected")?.steps.first?.state == .failed)
+        #expect(NativePeerGGPreparation.syncProgress(running: .action(.rebase), failure: "rejected") == nil)
+        #expect(NativePeerGGPreparation.syncProgress(running: nil, failure: nil) == nil)
+    }
+
     private typealias Action = ReviewReadinessModel.Action
     private let stagedOnlyCapabilities = GGCapabilities(
         structuredSplit: false,

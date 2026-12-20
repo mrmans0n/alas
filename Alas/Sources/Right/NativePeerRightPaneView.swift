@@ -27,6 +27,8 @@ struct NativePeerRightPaneView: View {
     @State private var ggStackRunning: NativePeerGGStackOperation?
     /// The running operation's own; a reply for an earlier one clears nothing.
     @State private var ggStackRunningToken: UUID?
+    /// Why the last sync failed, shown on the Prepare card until dismissed or another operation starts.
+    @State private var ggSyncFailure: String?
     /// The entry a land waits on confirmation to stop at.
     @State private var pendingGGLand: (stackName: String, entry: GGStackEntry, scope: [String])?
     @State private var ggReorder: GGReorderPresentation?
@@ -170,6 +172,7 @@ struct NativePeerRightPaneView: View {
             ggStackRunning = nil
             resolveAllReport = nil
             ggStackRunningToken = nil
+            ggSyncFailure = nil
             pendingGGLand = nil
             ggReorder = nil
             client.hosts?.followGit(gitTarget?.worktree, serverId: gitTarget?.serverId)
@@ -613,9 +616,7 @@ struct NativePeerRightPaneView: View {
                 ? branchSnapshot?.local.aheadCommitCount ?? 0 : 0,
             comparisonRef: branchSnapshot?.local.baseBranch,
             canSnapshotWorkingTree: false,
-            hostedReviews: ChangesReviewScopeOption.hostedReviews(
-                stack: nil, stackRemote: nil, branchRequest: unlistedReviewRequest(serverId: gitTarget.serverId)
-            )
+            hostedReviews: unlistedHostedReviews(serverId: gitTarget.serverId)
         )
         let served = servedReviewActions(gitTarget.serverId)
         let snapshot = reviewLoop.snapshot
@@ -633,7 +634,14 @@ struct NativePeerRightPaneView: View {
                 hasLoadedCommit: ggStack?.stack?.entries.isEmpty == false,
                 mutationDisabledReason: ggStackRunning != nil ? "Another gg operation is running." : nil,
                 inFlightAction: Self.ggInFlightAction(ggStackRunning),
-                newCommitDisabledReason: ggNewStackCommitDisabledReason
+                newCommitDisabledReason: ggNewStackCommitDisabledReason,
+                mutationError: ggStackRunning == nil ? ggSyncFailure : nil,
+                reconciliationAction: NativePeerGGPreparation.reconciliationAction(read: ggStack, running: ggStackRunning),
+                syncProgress: NativePeerGGPreparation.syncProgress(running: ggStackRunning, failure: ggSyncFailure),
+                canDismissSyncFailure: ggStackRunning == nil && ggSyncFailure != nil,
+                stackStatus: ChangesTabView.ggPreparationStackStatus(
+                    loadState: .loaded, stack: ggStack?.stack, remoteError: nil, remoteEnrichmentPending: false
+                )
             )
         } else {
             ChangesPreparationModel(
@@ -684,10 +692,18 @@ struct NativePeerRightPaneView: View {
                 case .absorbIntoStack: runGGStackOperation(.action(.absorbStaged), stackName: ggStackName)
                 }
             },
-            onGGStackAction: { _ in },
+            onGGStackAction: { kind in
+                guard let ggStackName else { return }
+                switch kind {
+                case .sync: runGGStackOperation(.action(.sync), stackName: ggStackName)
+                case .rebase: runGGStackOperation(.action(.rebase), stackName: ggStackName)
+                default: break // The card offers only Sync and Rebase here.
+                }
+            },
             onReviewRequestAction: { handleReviewAction($0) },
-            onDismissSyncFailure: {},
-            onOpenGGLanding: {}
+            onDismissSyncFailure: { ggSyncFailure = nil },
+            onOpenGGLanding: {},
+            onRetryGGStack: { Task { await readGGStack(refresh: true) } }
         ))
     }
 
@@ -1181,6 +1197,21 @@ struct NativePeerRightPaneView: View {
 
     /// The git target's pull or merge request, while the host serves its
     /// review and lists none of it yet.
+    /// The Prepare card's hosted review scopes, as the local card offers them:
+    /// a stack's open requests, else the branch's, less those already reviewed.
+    private func unlistedHostedReviews(serverId: String) -> [ChangesReviewScopeOption.HostedReview] {
+        guard let stack = ggStack?.stack, client.hosts?.servesProviderReviews(serverId: serverId) == true else {
+            return ChangesReviewScopeOption.hostedReviews(
+                stack: nil, stackRemote: nil, branchRequest: unlistedReviewRequest(serverId: serverId)
+            )
+        }
+        let listed = Set(reviews.compactMap {
+            if case .reviewRequest(_, _, _, let number, _) = $0.record.target.payload { number } else { nil }
+        })
+        return ChangesReviewScopeOption.hostedReviews(stack: stack, stackRemote: reviewLoop.snapshot?.remote, branchRequest: nil)
+            .filter { !listed.contains($0.number) }
+    }
+
     private func unlistedReviewRequest(serverId: String) -> ReviewRequest? {
         guard client.hosts?.servesProviderReviews(serverId: serverId) == true,
               let request = reviewLoop.snapshot?.reviewRequest
@@ -1298,18 +1329,27 @@ struct NativePeerRightPaneView: View {
         let token = UUID()
         ggStackRunning = operation
         ggStackRunningToken = token
+        ggSyncFailure = nil
+        // The Prepare card shows a failed sync itself, when it shows the stack.
+        let cardShowsSync = operation == .action(.sync) && ggStagedStackName(gitTarget) != nil
         Task { @MainActor in
             let (worktree, serverId) = (gitTarget.worktree, gitTarget.serverId)
-            _ = switch operation {
-            case .action(let action): await hosts.runGGStackAction(action, stackName: stackName, in: worktree, serverId: serverId)
+            var syncFailure: String?
+            switch operation {
+            case .action(let action):
+                let failure = await hosts.runGGStackAction(
+                    action, stackName: stackName, in: worktree, serverId: serverId, alertsOnFailure: !cardShowsSync
+                )
+                if cardShowsSync { syncFailure = failure }
             case .land(let through):
-                await hosts.landGGStack(stackName: stackName, through: through, scope: ids, in: worktree, serverId: serverId)
-            case .reorder: await hosts.reorderGGStack(stackName: stackName, order: ids, in: worktree, serverId: serverId)
+                _ = await hosts.landGGStack(stackName: stackName, through: through, scope: ids, in: worktree, serverId: serverId)
+            case .reorder: _ = await hosts.reorderGGStack(stackName: stackName, order: ids, in: worktree, serverId: serverId)
             }
             // Another worktree's operation may have started since.
             guard ggStackRunningToken == token else { return }
             ggStackRunning = nil
             ggStackRunningToken = nil
+            ggSyncFailure = syncFailure
             // A pause, a pushed stack or a rebase all show in both.
             client.pollChanges()
             await readGGStack(refresh: true)

@@ -539,11 +539,13 @@ final class NativePeerHosts {
         servesGit(serverId: serverId) && supports(serverId, HostProtocolCapability.worktreesGGStackActionsV1)
     }
 
-    /// Runs `action` on the stack named `stackName`. False once a refusal was shown.
+    /// Runs `action` on the stack named `stackName`. Nil once it ran, else
+    /// why not, which is shown as an alert unless `alertsOnFailure` is false.
     func runGGStackAction(
-        _ action: HostGGStackAction, stackName: String, in worktree: PeerHostWorktree, serverId: String
-    ) async -> Bool {
-        guard servesGGStackActions(serverId: serverId) else { return false }
+        _ action: HostGGStackAction, stackName: String, in worktree: PeerHostWorktree, serverId: String,
+        alertsOnFailure: Bool = true
+    ) async -> String? {
+        guard servesGGStackActions(serverId: serverId) else { return "The host doesn't run gg actions." }
         let title = switch action {
         case .sync: "Sync Failed"
         case .rebase: "Rebase Failed"
@@ -552,8 +554,9 @@ final class NativePeerHosts {
         case .amendCurrent: "Amend Failed"
         case .absorbStaged: "Absorb Failed"
         }
-        return await runGGStackRequest(
-            .ggStackAction(worktree: Self.ref(worktree), stackName: stackName, action: action), title: title, serverId: serverId
+        return await ggStackRequestFailure(
+            .ggStackAction(worktree: Self.ref(worktree), stackName: stackName, action: action),
+            title: title, alerts: alertsOnFailure, serverId: serverId
         )
     }
 
@@ -586,17 +589,24 @@ final class NativePeerHosts {
     }
 
     private func runGGStackRequest(_ request: HostRequest, title: String, serverId: String) async -> Bool {
-        guard let channel = channels.channel(for: serverId) else { return false }
+        await ggStackRequestFailure(request, title: title, alerts: true, serverId: serverId) == nil
+    }
+
+    /// Nil once `request` ran, else why not, shown as an alert under `title` when `alerts`.
+    private func ggStackRequestFailure(_ request: HostRequest, title: String, alerts: Bool, serverId: String) async -> String? {
+        guard let channel = channels.channel(for: serverId) else { return "The host is offline." }
         // gg pushes, merges and talks to the code host: far longer than a read.
+        let message: String
         switch await channel.request(request, timeout: .seconds(600)) {
         case .done:
-            return true
+            return nil
         case .failure(let error):
-            showError(title, PeerWorktreeRemoval.message(for: error))
+            message = PeerWorktreeRemoval.message(for: error)
         default:
-            showError(title, "The host sent an unexpected reply.")
+            message = "The host sent an unexpected reply."
         }
-        return false
+        if alerts { showError(title, message) }
+        return message
     }
 
     /// Whether `serverId` lists, shows and changes its worktrees' stashes.

@@ -8,6 +8,51 @@ enum NativePeerGGStackOperation: Equatable {
     case reorder
 }
 
+/// What the Prepare card shows of a host worktree's gg stack.
+enum NativePeerGGPreparation {
+    static let busyReason = "Another gg operation is running."
+
+    /// The card's Sync or Rebase, as the local card recommends one: Sync while
+    /// commits are unsynced or have no request, else Rebase while behind the
+    /// base, else a plain Sync. The host applies its own gg settings when it runs.
+    static func reconciliationAction(
+        read: HostGGStackRead?, running: NativePeerGGStackOperation?
+    ) -> GGStackReadinessModel.Action? {
+        guard let read, read.isPaused != true, let stack = read.stack else { return nil }
+        let unsynced = stack.totalCommits > stack.syncedCommits || stack.entries.contains { $0.prNumber == nil && $0.prState != .merged }
+        let (kind, title, emphasis): (GGStackActionKind, String, GGStackReadinessModel.Action.Emphasis) =
+            if unsynced { (.sync, "Sync stack", .primary) }
+            else if (stack.behindBase ?? 0) > 0 { (.rebase, "Rebase onto \(stack.base)", .primary) }
+            else { (.sync, "Sync stack", .normal) }
+        let running = running.map { $0 == .action(kind == .sync ? .sync : .rebase) }
+        return GGStackReadinessModel.Action(
+            kind: kind, title: title, detail: running == false ? busyReason : nil,
+            isEnabled: running == nil, isInFlight: running == true, emphasis: emphasis
+        )
+    }
+
+    /// A sync's progress while it runs, or how it failed until dismissed. The
+    /// host reports no steps as it goes, so the sync is one step.
+    static func syncProgress(running: NativePeerGGStackOperation?, failure: String?) -> GGSyncProgressPresentation? {
+        let state: GGSyncProgressPresentation.Step.State
+        if running == .action(.sync) { state = .current }
+        else if failure != nil, running == nil { state = .failed }
+        else { return nil }
+        return GGSyncProgressPresentation(
+            liveStatus: state == .current ? "Syncing stack…" : nil,
+            showsSpinner: state == .current,
+            steps: [
+                .init(
+                    id: "sync", title: "Syncing stack",
+                    detail: state == .current ? "Pushing commits and updating requests" : "Sync failed", state: state
+                ),
+                .init(id: "refresh", title: "Refreshing Changes", detail: "Reloading Git and provider status", state: .pending),
+            ],
+            rows: []
+        )
+    }
+}
+
 /// A host worktree's gg stack, by the host's settings, with the actions the
 /// host runs on it.
 struct NativePeerGGStackDrawer: View {
