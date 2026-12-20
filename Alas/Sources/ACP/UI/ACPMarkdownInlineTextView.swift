@@ -110,9 +110,9 @@ struct ACPMarkdownInlineTextView: NSViewRepresentable {
         if let proposedWidth = proposal.width {
             return inlineTextView.fittingSize(for: proposedWidth)
         }
-        if nsView.bounds.width > 1 {
-            return inlineTextView.fittingSize(for: nsView.bounds.width)
-        }
+        // The ideal size is the text's own, not the width it was last laid
+        // out at: a user bubble sizes itself to this, so reporting the old
+        // bounds would keep it wrapped narrow after the transcript widens.
         return inlineTextView.naturalFittingSize()
     }
 
