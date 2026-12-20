@@ -42,37 +42,22 @@ struct CommitRow: View {
     var pluginCommands: [PluginCommandItem] = []
     var onRunPluginCommand: (PluginCommandItem) -> Void = { _ in }
 
-    @Environment(\.theme) private var theme
-
-    @Environment(\.designScale) private var scale
     @StateObject private var copyFeedback = CopyFeedbackState()
-    @State private var shaHovering = false
     @State private var pendingRevert = false
     var body: some View {
         Button(action: onSelect) {
-            HStack(alignment: .top, spacing: 8) {
-                rail
-                VStack(alignment: .leading, spacing: 2) {
-                    subjectLine
-                    metaLine
-                }
-                .padding(.bottom, isLast ? scale.space[1] : scale.space[2])
-            }
-            .padding(.leading, scale.space[4])
-            .padding(.trailing, scale.space[3])
-            .padding(.top, scale.space[1])
-            .contentShape(Rectangle())
+            CommitRowLabel(
+                commit: CommitRowSummary(commit),
+                isLast: isLast,
+                isHistorical: isHistorical,
+                stackEntry: stackEntry,
+                currentPositionIndicator: currentPositionIndicator,
+                codeHostKind: codeHostKind,
+                onGGOpenPR: onGGOpenPR,
+                onCopySHA: copySHA
+            )
         }
         .buttonStyle(.plain)
-        .opacity(stackEntry?.prState == .merged ? 0.55 : 1)
-        .background(alignment: .leading) {
-            if stackEntry?.isCurrent == true {
-                Rectangle()
-                    .fill(theme.color("accent"))
-                    .frame(width: 2)
-                    .cornerRadius(1)
-            }
-        }
         .copyFeedbackOverlay(message: copyFeedback.message)
         .contextMenu {
             ForEach(Self.leadingContextMenuActions(
@@ -182,6 +167,112 @@ struct CommitRow: View {
         return actions
     }
 
+    private func copySHA() {
+        onCopySHA()
+        copyFeedback.show("Copied SHA")
+    }
+
+    private func copyMessage() {
+        if let onCopyMessage {
+            onCopyMessage()
+        } else {
+            Clipboard.copy(commit.fullMessage)
+        }
+        copyFeedback.show("Copied message")
+    }
+
+    private func copyGGID(_ ggID: String) {
+        Clipboard.copy(ggID)
+        copyFeedback.show("Copied GG-ID")
+    }
+}
+
+/// What a commit row shows, from a local commit or a peer's.
+struct CommitRowSummary: Equatable {
+    let sha: String
+    let shortSha: String
+    /// Without its conventional prefix, which `tag` names.
+    let subject: String
+    let tag: String?
+    let author: String
+    let authorInitials: String
+    let date: Date?
+    let filesChanged: Int?
+    let insertions: Int
+    let deletions: Int
+
+    init(_ commit: CommitInfo) {
+        sha = commit.sha
+        shortSha = commit.shortSha
+        subject = commit.subject
+        tag = commit.conventionalTag
+        author = commit.author
+        authorInitials = commit.authorInitials
+        date = commit.date
+        filesChanged = commit.filesChanged
+        insertions = commit.insertions
+        deletions = commit.deletions
+    }
+
+    /// A host sends the subject as written, so its tag is read here as a local commit's is.
+    init(_ commit: RemoteCommit) {
+        let parsed = CommitInfo.parseConventional(subject: commit.subject)
+        sha = commit.revision
+        shortSha = commit.shortSha
+        subject = parsed.stripped
+        tag = parsed.tag
+        author = commit.author
+        authorInitials = CommitInfo.initials(for: commit.author)
+        date = commit.authoredAt.map { Date(timeIntervalSince1970: $0) }
+        filesChanged = commit.filesChanged
+        insertions = commit.add
+        deletions = commit.del
+    }
+}
+
+/// A commit row's content: its rail, tag, subject and gg chips over its SHA,
+/// author, date and size. Its row owns the click, the menu and the copy feedback.
+struct CommitRowLabel: View {
+    let commit: CommitRowSummary
+    let isLast: Bool
+    var isHistorical: Bool = false
+    /// Stack entry for this commit when the branch is a gg stack.
+    var stackEntry: GGStackEntry? = nil
+    var currentPositionIndicator: GGCurrentPositionIndicator? = nil
+    var codeHostKind: CodeHostKind? = nil
+    var onGGOpenPR: (() -> Void)? = nil
+    /// Shows a disclosure chevron, for a row that lists its files below it.
+    var isExpanded: Bool? = nil
+    let onCopySHA: () -> Void
+
+    @Environment(\.theme) private var theme
+    @Environment(\.designScale) private var scale
+    @State private var shaHovering = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            rail
+            VStack(alignment: .leading, spacing: 2) {
+                subjectLine
+                metaLine
+            }
+            .padding(.bottom, isLast ? scale.space[1] : scale.space[2])
+        }
+        .padding(.leading, scale.space[4])
+        .padding(.trailing, scale.space[3])
+        .padding(.top, scale.space[1])
+        .contentShape(Rectangle())
+        .opacity(stackEntry?.prState == .merged ? 0.55 : 1)
+        .background(alignment: .leading) {
+            if stackEntry?.isCurrent == true {
+                Rectangle()
+                    .fill(theme.color("accent"))
+                    .frame(width: 2)
+                    .cornerRadius(1)
+            }
+        }
+    }
+
     private var rail: some View {
         GeometryReader { geo in
             let dotSize: CGFloat = 8
@@ -229,7 +320,7 @@ struct CommitRow: View {
 
     private var subjectLine: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            if let tag = commit.conventionalTag {
+            if let tag = commit.tag {
                 Text(tag)
                     .font(scale.caption.font(weight: .bold, design: .monospaced))
                     .foregroundColor(tagLabelColor(tag))
@@ -259,20 +350,25 @@ struct CommitRow: View {
             Text(commit.shortSha)
                 .font(scale.meta.font(design: .monospaced))
                 .foregroundColor(shaHovering ? theme.color("accent") : theme.color("fg-faint"))
-                .onTapGesture { copySHA() }
+                .onTapGesture { onCopySHA() }
                 .onHover { hovering in
                     shaHovering = hovering
                 }
                 .pointingHandCursor()
                 .help("Click to copy SHA")
                 .dragOut { .commitSHA(commit.sha) }
-            avatar
-            Text(relativeTime(commit.date))
-                .font(scale.meta.font)
-                .foregroundColor(theme.color("fg-faint"))
-            Text("· \(commit.filesChanged) file\(commit.filesChanged == 1 ? "" : "s")")
-                .font(scale.meta.font)
-                .foregroundColor(theme.color("fg-faint"))
+            AuthorAvatar(name: commit.author, initials: commit.authorInitials)
+            // A peer's older host leaves out the date and file count.
+            if let date = commit.date {
+                Text(relativeTime(date))
+                    .font(scale.meta.font)
+                    .foregroundColor(theme.color("fg-faint"))
+            }
+            if let files = commit.filesChanged {
+                Text("· \(files) file\(files == 1 ? "" : "s")")
+                    .font(scale.meta.font)
+                    .foregroundColor(theme.color("fg-faint"))
+            }
             if shouldShowChangeSummary(additions: commit.insertions, deletions: commit.deletions) {
                 Text("+\(commit.insertions)").foregroundColor(theme.color("add"))
                 Text("−\(commit.deletions)").foregroundColor(theme.color("del"))
@@ -290,12 +386,13 @@ struct CommitRow: View {
                     .clipShape(Capsule())
                     .accessibilityLabel(indicator.accessibilityLabel)
             }
+            if let isExpanded {
+                Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                    .font(scale.glyphFont)
+                    .foregroundColor(theme.color("fg-faint"))
+            }
         }
         .font(scale.meta.font(design: .monospaced))
-    }
-
-    private var avatar: some View {
-        AuthorAvatar(name: commit.author, initials: commit.authorInitials)
     }
 
     /// The tag hues are tuned for dark surfaces; on light they are darkened
@@ -317,24 +414,5 @@ struct CommitRow: View {
         case "build":    return Color(hex: "9c8e6e")
         default:         return theme.color("fg-muted")
         }
-    }
-
-    private func copySHA() {
-        onCopySHA()
-        copyFeedback.show("Copied SHA")
-    }
-
-    private func copyMessage() {
-        if let onCopyMessage {
-            onCopyMessage()
-        } else {
-            Clipboard.copy(commit.fullMessage)
-        }
-        copyFeedback.show("Copied message")
-    }
-
-    private func copyGGID(_ ggID: String) {
-        Clipboard.copy(ggID)
-        copyFeedback.show("Copied GG-ID")
     }
 }
