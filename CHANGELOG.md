@@ -6,6 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.24] - 2026-12-21
+
+### ✨ Features
+
+- **Context compaction and background task rows in a peer session.** In a paired host's session, a context compaction now shows as the compaction marker a local session shows, with its status, and a background task as its **Background** row, which expands to the task's command, summary and any stop error, instead of both appearing as generic tool cards. As locally, a background task hidden from the transcript shows nothing. This needs the host to run 0.24.24 or later, which now sends a tool call's compaction and background-task details while keeping the adapter's other metadata to itself; with an older host the generic cards remain, and the phone app shows these calls as before ([#3041](https://github.com/mrmans0n/alas/pull/3041)).
+
+### ⚡ Performance
+
+- **Smoother scrolling back through a long session.** In a session on this Mac, each page of history loaded while you scroll back now costs less: recognising Alas's own tools no longer searches a tool call's whole title, which can be an entire shell script, and while you scroll through history the transcript stops growing its loaded rows without bound. Replaying a real 4,585-row session in an optimised build on an M2 MacBook Air with a 60 Hz display, flung at 2,400 pt/s with finished tool calls collapsed, the average went from 35 to 59 fps and the 95th-percentile frame time from 92.6 ms to 16.7 ms. It does not hold 120 Hz yet, and single synthetic runs were mixed ([#3042](https://github.com/mrmans0n/alas/pull/3042)).
+
 ## [0.24.23] - 2026-12-20
 
 ### ✨ Features
