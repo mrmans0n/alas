@@ -328,6 +328,22 @@ import Testing
         #expect(alas.hostIDs == [.server("mac2"), .server("mac1")])
     }
 
+    @Test func noProjectIsPinnedFirstAndMergesAcrossMachines() throws {
+        let groups = projectGroups([
+            (1, RemoteRepoSection.noProjectID, nil, 1),
+            (2, RemoteRepoSection.noProjectID, nil, 2),
+            (1, "alas", "k", 9),
+        ])
+        #expect(groups.map(\.isNoProject) == [true, false])
+        #expect(groups.first?.hostIDs == [.server("mac2"), .server("mac1")])
+        let host = try #require(RemoteSessionCatalog.hosts(from: [source(1, sessions: [
+            session("s1", project: "alas", worktreeId: "w1", at: 9),
+            session("s2", project: RemoteRepoSection.noProjectID, worktreeId: "home", at: 1,
+                    worktree: wt("No project", "mrm", path: "/Users/mrm")),
+        ])]).first)
+        #expect(host.sections.map(\.isNoProject) == [true, false])
+    }
+
     @Test func newSessionPlacementsPreferTheMachineAndWorktreeUsedLast() throws {
         let groups = projectGroups([(1, "alas", "k", 5), (1, "alas", "k", 7), (2, "alas", "k", 9)])
         let alas = try #require(groups.first { $0.id == "repo:k" })

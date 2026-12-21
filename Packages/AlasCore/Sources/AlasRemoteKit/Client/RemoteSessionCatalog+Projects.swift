@@ -19,6 +19,10 @@ extension RemoteSessionCatalog {
         /// Newest first, across machines.
         public let rows: [Row]
 
+        /// Every machine's "No project" entry, pinned first.
+        public var isNoProject: Bool { id == Self.noProjectID }
+        static let noProjectID = "no-project"
+
         /// A machine a new session in this project can start on, by that
         /// machine's own id for the project, with its most recent worktree.
         public struct Placement: Equatable, Sendable {
@@ -59,7 +63,9 @@ extension RemoteSessionCatalog {
         for host in hosts {
             let clones = Dictionary(grouping: host.sections.compactMap(\.repositoryKey), by: { $0 }).mapValues(\.count)
             for section in host.sections {
-                let id = if let key = section.repositoryKey, clones[key] == 1 {
+                let id = if section.isNoProject {
+                    ProjectGroup.noProjectID
+                } else if let key = section.repositoryKey, clones[key] == 1 {
                     "repo:\(key)"
                 } else {
                     "host:\(host.id.sortKey)|\(section.id)"
@@ -80,6 +86,7 @@ extension RemoteSessionCatalog {
                 ($0.worktree.recency, $1.id) > ($1.worktree.recency, $0.id)
             })
         }.sorted {
+            if $0.isNoProject != $1.isNoProject { return $0.isNoProject }
             let (a, b) = ($0.rows.first?.worktree.recency ?? 0, $1.rows.first?.worktree.recency ?? 0)
             return a != b ? a > b : ($0.title, $0.id) < ($1.title, $1.id)
         }
