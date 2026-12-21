@@ -1497,10 +1497,33 @@ struct ACPTranscriptScrollerReconcilerApplyTests {
         // constructing an NSHostingView for it and measuring it again — the
         // whole point being that a reset costs O(new rows), not O(window).
         #expect(counter.count("m89") == offBandBuildsBefore)
-        // ...while genuinely new rows are of course measured.
-        #expect(counter.count("m0") >= 1)
+        // ...while a new row the mount band reaches is measured.
+        #expect(counter.count("m29") >= 1)
         #expect(tiling.rowCount == 91)
         #expect(scroller.contentHeight == tiling.documentHeight)
+    }
+
+    @Test("a history page that re-keys the topmost bundle builds only the rows near the viewport")
+    func rekeyedHistoryPageMeasuresNearbyRowsOnly() {
+        let counter = RowBuildCounter()
+        let (reconciler, scroller, tiling) = makeStack()
+        let spinner = countingSpec("__top_pagination__", height: 14, counter: counter)
+        let messages = (0..<60).map { countingSpec("m\($0)", counter: counter) }
+        reconciler.apply(
+            specs: [spinner, countingSpec("tcg-new", counter: counter)] + messages, contentWidth: 600, followsTail: false
+        )
+        scroller.setScrollY(1500)
+        let anchor = tiling.topVisibleRowId(viewportMinY: scroller.scrollY)!
+        let before = screenOffset(of: anchor, tiling: tiling, scroller: scroller)
+
+        let page = (0..<60).map { countingSpec("p\($0)", counter: counter) }
+        reconciler.apply(
+            specs: [spinner] + page + [countingSpec("tcg-old", counter: counter)] + messages, contentWidth: 600, followsTail: false
+        )
+
+        #expect(page.filter { counter.count($0.id) > 0 }.count <= 12)
+        #expect(tiling.row(withId: "__top_pagination__")?.height == 14)
+        #expect(abs(screenOffset(of: anchor, tiling: tiling, scroller: scroller) - before) < 1)
     }
 
     @Test("an id-change reset inside the settle window does not cancel the pending width settle")
@@ -1754,6 +1777,31 @@ struct ACPTranscriptRowHostingPoolParkingTests {
         pool.release(id: "a")
         #expect(pool.parkedIdsForTesting.isEmpty)
         #expect(pool.view(for: spec("a")).view !== revived)
+    }
+
+    @Test("a mounted row compares its content once per new spec, not once per layout pass")
+    func equalSpecIsComparedOnce() {
+        final class Comparisons { var count = 0 }
+        struct Token: Equatable {
+            let comparisons: Comparisons
+            static func == (lhs: Self, rhs: Self) -> Bool {
+                lhs.comparisons.count += 1
+                return true
+            }
+        }
+        let comparisons = Comparisons()
+        func spec() -> ACPTranscriptRowSpec {
+            ACPTranscriptRowSpec(
+                id: "a", equalityToken: ACPRowEqualityToken(Token(comparisons: comparisons)), build: { AnyView(Color.clear) }
+            )
+        }
+        let pool = ACPTranscriptRowHostingPool()
+        _ = pool.view(for: spec())
+        let update = spec()
+
+        for _ in 0..<5 { _ = pool.view(for: update) }
+
+        #expect(comparisons.count == 1)
     }
 
     @Test("removed mounted rows cannot evict reusable parked rows")

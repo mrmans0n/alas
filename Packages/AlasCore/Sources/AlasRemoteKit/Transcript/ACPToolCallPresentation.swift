@@ -34,9 +34,21 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     /// replied with. Nil for any other call, or one that did not start a child.
     public static func delegatedChildSessionId(_ toolCall: ACPToolCall) -> String? {
         guard toolCall.status == "completed",
-              namesAlasTool("session_new", toolCall) || toolCall.title.contains("alas session new")
+              namesAlasTool("session_new", toolCall) || mentions("alas session new", in: toolCall.title)
         else { return nil }
         return sessionId(in: toolCall.content) ?? toolCall.mcpResultText.flatMap(sessionId(in:))
+    }
+
+    /// Plain byte search: a transcript asks this of every shell command it shows.
+    private static func mentions(_ phrase: String, in text: String) -> Bool {
+        let phrase = Array(phrase.utf8)
+        var text = text
+        return text.withUTF8 { bytes in
+            guard bytes.count >= phrase.count else { return false }
+            return (0...(bytes.count - phrase.count)).contains { start in
+                bytes[start] == phrase[0] && bytes[start..<(start + phrase.count)].elementsEqual(phrase)
+            }
+        }
     }
 
     private static func sessionId(in text: String) -> String? {
@@ -57,12 +69,8 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     }
 
     private static func namesAlasTool(_ tool: String, name: String?, title: String?) -> Bool {
-        // Every match contains the tool name. Checking that first skips
-        // tokenizing long shell-command titles on every transcript update.
-        func mentionsTool(_ text: String?) -> Bool {
-            text?.range(of: tool, options: .caseInsensitive) != nil
-        }
-        guard mentionsTool(name) || mentionsTool(title) else { return false }
+        // Asked of every tool call on each transcript update, and a title can
+        // be a whole shell script: read only the name or the title's first word.
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedName.isEmpty { return namesTool(tool, in: trimmedName) }
         return titleLeadsWithTool(tool, title ?? "")
@@ -89,18 +97,18 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     /// without trailing call syntax: `alas.visual_show`, `mcp__alas__visual_show`,
     /// `alas.visual_show({…})`. The qualifier may be separated by `.`, `/`, `:` or `-`.
     private static func titleLeadsWithTool(_ tool: String, _ title: String) -> Bool {
-        let word = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let word = title.drop(while: \.isWhitespace)
+            .prefix { !$0.isWhitespace }
             .lowercased()
-            .split(whereSeparator: \.isWhitespace)
-            .first ?? ""
         let qualified = word.prefix { isToolNameCharacter($0) || ".:/-".contains($0) }
         guard let last = qualified.split(whereSeparator: { ".:/-".contains($0) }).last else { return false }
         return isToolNameComponent(last, tool: tool)
     }
 
     public static func resolve(_ toolCall: ACPToolCall) -> ACPToolCallPresentation {
-        let title = toolCall.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowerTitle = title.lowercased()
+        // Only how the title starts matters, and it can be a whole shell script.
+        let lowerTitle = toolCall.title.drop(while: \.isWhitespace).prefix(32)
+            .lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
         let kind = toolCall.kind?.lowercased()
         let name = toolCall.nonEmptyName
 
@@ -183,9 +191,9 @@ public struct ACPToolCallPresentation: Equatable, Sendable {
     public static func target(for toolCall: ACPToolCall, label: String) -> String? {
         let title = toolCall.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = label.lowercased() + " "
-        let stripped = title.lowercased().hasPrefix(prefix) ? String(title.dropFirst(prefix.count)) : title
+        let stripped = title.prefix(prefix.count).lowercased() == prefix ? String(title.dropFirst(prefix.count)) : title
         let target = stripped.trimmingCharacters(in: .whitespaces)
-        if !target.isEmpty, target.lowercased() != label.lowercased() { return target }
+        if !target.isEmpty, target.prefix(label.count + 1).lowercased() != label.lowercased() { return target }
         return toolCall.locations.first { !$0.isEmpty }
     }
 

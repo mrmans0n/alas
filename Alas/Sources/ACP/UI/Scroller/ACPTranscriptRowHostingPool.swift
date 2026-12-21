@@ -58,10 +58,13 @@ final class ACPTranscriptRowHostingPool {
     func view(for spec: ACPTranscriptRowSpec) -> (view: any ACPTranscriptRowView, contentChanged: Bool) {
         if var entry = entries[spec.id] {
             entry.parksWhenReleased = spec.parksWhenReleased
-            entries[spec.id] = entry
             if entry.token.isEqual(to: spec.equalityToken) {
+                // Later passes ask about this same spec, so they compare one token with itself.
+                entry.token = spec.equalityToken
+                entries[spec.id] = entry
                 return (entry.view, false)
             }
+            entries[spec.id] = entry
             if canReuse(entry.view, for: spec) {
                 if let native = spec.native {
                     native.configure(entry.view)

@@ -58,8 +58,8 @@ enum FrameRateBenchmark {
             return await RunLoopFrameDriver(maxFrames: maxFrames, step: step).run()
         }
         return await withCheckedContinuation { continuation in
-            let driver = DisplayLinkFrameDriver(maxFrames: maxFrames, step: step) { intervals, times in
-                continuation.resume(returning: FrameStats(intervalsMs: intervals, tickTimes: times))
+            let driver = DisplayLinkFrameDriver(maxFrames: maxFrames, step: step) { intervals, times, work in
+                continuation.resume(returning: FrameStats(intervalsMs: intervals, tickTimes: times, workMs: work))
             }
             driver.start(on: view)
             driver.failIfSilent(after: 5)
@@ -101,14 +101,16 @@ enum FrameRateBenchmark {
 private final class DisplayLinkFrameDriver: NSObject {
     private let maxFrames: Int
     private let step: (Double) -> Bool
-    private let completion: ([Double], [CFTimeInterval]) -> Void
+    private let completion: ([Double], [CFTimeInterval], [Double]) -> Void
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval?
     private var intervals: [Double] = []
     private var tickTimes: [CFTimeInterval] = []
+    private var workMs: [Double] = []
+    private var lastCPU: UInt64 = 0
     private var retainSelf: DisplayLinkFrameDriver?
 
-    init(maxFrames: Int, step: @escaping (Double) -> Bool, completion: @escaping ([Double], [CFTimeInterval]) -> Void) {
+    init(maxFrames: Int, step: @escaping (Double) -> Bool, completion: @escaping ([Double], [CFTimeInterval], [Double]) -> Void) {
         self.maxFrames = maxFrames
         self.step = step
         self.completion = completion
@@ -129,7 +131,7 @@ private final class DisplayLinkFrameDriver: NSObject {
             Issue.record("no display-link ticks after \(seconds)s; is the window visible and the display awake?")
             self.link?.invalidate()
             self.link = nil
-            self.completion([], [])
+            self.completion([], [], [])
             self.retainSelf = nil
         }
     }
@@ -137,7 +139,10 @@ private final class DisplayLinkFrameDriver: NSObject {
     @objc private func tick(_ link: CADisplayLink) {
         let now = link.timestamp
         let dt = lastTimestamp.map { now - $0 } ?? (1.0 / 60.0)
+        let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        defer { lastCPU = cpu }
         if lastTimestamp != nil {
+            workMs.append(Double(cpu - lastCPU) / 1e6)
             intervals.append(dt * 1000)
             tickTimes.append(now)
         }
@@ -145,7 +150,7 @@ private final class DisplayLinkFrameDriver: NSObject {
         if !step(dt) || intervals.count >= maxFrames {
             link.invalidate()
             self.link = nil
-            completion(intervals, tickTimes)
+            completion(intervals, tickTimes, workMs)
             retainSelf = nil
         }
     }
@@ -230,6 +235,10 @@ private final class RunLoopFrameDriver {
 struct FrameStats {
     let intervalsMs: [Double]
     var tickTimes: [CFTimeInterval] = []
+    /// Main-thread CPU spent in each tick: the scroll step, layout, SwiftUI
+    /// and the Core Animation commit. Unlike intervals it isn't quantized to
+    /// the panel's refresh, so a 60Hz display can still judge a 120Hz budget.
+    var workMs: [Double] = []
     /// Main-thread CPU time spent during the run. Frame intervals swing with
     /// whatever else the machine is doing; this tracks the work itself, so it
     /// is the steadier number for comparing two builds.
@@ -242,10 +251,19 @@ struct FrameStats {
         }.count
     }
 
-    private func percentile(_ p: Double) -> Double {
-        let sorted = intervalsMs.sorted()
+    private func percentile(_ p: Double, of values: [Double]? = nil) -> Double {
+        let sorted = (values ?? intervalsMs).sorted()
         guard !sorted.isEmpty else { return 0 }
         return sorted[min(sorted.count - 1, Int(Double(sorted.count) * p))]
+    }
+
+    /// Ticks whose work alone would miss a 120Hz deadline.
+    var over120Hz: Int { workMs.filter { $0 > 1000.0 / 120 }.count }
+    var workSummary: String {
+        String(
+            format: "work p50=%.2f p95=%.2f p99=%.2f max=%.1f over8.3=%d",
+            percentile(0.5, of: workMs), percentile(0.95, of: workMs), percentile(0.99, of: workMs), workMs.max() ?? 0, over120Hz
+        )
     }
 
     var p50: Double { percentile(0.5) }
@@ -268,7 +286,7 @@ struct FrameStats {
         let line = String(
             format: "%@ %@ hz=%.0f cpu=%.0fms frames=%d p50=%.1fms p95=%.1fms p99=%.1fms max=%.1fms hitches=%d dropped=%d",
             label, name, observedHz, mainThreadCPUMs, intervalsMs.count, p50, p95, p99, max, hitches, dropped
-        )
+        ) + (workMs.isEmpty ? "" : " " + workSummary)
         print(line)
         if let path = ProcessInfo.processInfo.environment["\(envPrefix)_OUT"],
            let handle = FileHandle(forWritingAtPath: path) ?? {

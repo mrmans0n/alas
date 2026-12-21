@@ -149,6 +149,9 @@ struct ACPTranscriptScroller: NSViewRepresentable {
         /// its message index is O(window) work in exactly the state where
         /// scrolling must stay smooth.
         private let visibleRowsCache = ACPVisibleRowsCache()
+        private let foldFacts = ACPTranscriptFoldFacts()
+        /// The rows the reconciler last received.
+        private var lastRenderRows: [ACPTranscriptRenderRow] = []
         /// Persists tool-call bundle expand state by member id across a
         /// group's row id changing (see `ACPToolCallGroupExpansionSeeds`).
         /// Lives for the Coordinator's lifetime, i.e. as long as this chat
@@ -372,6 +375,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             scroller.minimapPreferred = host.showMinimap
             updateMinimap()
             let contentWidth = scroller.contentView.bounds.width
+            let renderRows = currentRenderRows(host: host)
+            lastRenderRows = renderRows
             let specs = Self.rowSpecs(
                 host: host,
                 availableRowContentWidth: Self.availableRowContentWidth(
@@ -387,7 +392,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 // Same memoized fold the scroll-anchor and minimap lookups
                 // read, so a width-only or expand-toggle update doesn't
                 // re-slice and re-fold the whole window.
-                renderRows: currentRenderRows(host: host),
+                renderRows: renderRows,
                 nativeRowsEnabled: nativeRowsEnabled,
                 showsActionsPermanently: currentShowsActionsPermanently(),
                 // A native agent row whose growing text it can no longer draw.
@@ -1038,7 +1043,8 @@ struct ACPTranscriptScroller: NSViewRepresentable {
         /// the scroll-anchor / minimap mapping.
         static func renderRows(
             host: ACPTranscriptScroller,
-            expansionSeeds: ACPToolCallGroupExpansionSeeds? = nil
+            expansionSeeds: ACPToolCallGroupExpansionSeeds? = nil,
+            facts: ACPTranscriptFoldFacts = ACPTranscriptFoldFacts()
         ) -> [ACPTranscriptRenderRow] {
             let transcript = host.transcript
             let messages = transcript.messages
@@ -1048,7 +1054,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             // lies above the window cannot claim a different call inside it.
             let head = min(transcript.visibleHead, messages.count)
             let tail = max(head, min(transcript.visibleTailBound, messages.count))
-            let hiddenToolCallIds = ACPToolCallPresentation.hiddenToolCallIds(in: messages)
+            let hiddenToolCallIds = facts.hiddenToolCallIds(in: messages, generation: transcript.messagesGeneration)
             let rows = ACPTranscriptVisibleRow.rows(
                 messages: messages,
                 visibleHead: head,
@@ -1060,6 +1066,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 rows: rows, messages: messages,
                 options: groupingOptions(host: host),
                 hiddenToolCallIds: hiddenToolCallIds,
+                facts: facts,
                 messageCreatedAt: { transcript.createdAt(forMessageAt: $0) },
                 isExpanded: { group in expansionSeeds?.isExpanded(group) ?? false },
                 memberLimit: { group in expansionSeeds?.memberLimit(group) }
@@ -1860,6 +1867,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 // 60-150 row insertion measured in one synchronous pass.
                 pendingHeadStep = true
                 host.transcript.stepHeadBack(boundTail: false)
+                trimWindow(leaving: .newer)
             }
             if ACPTranscriptScroller.shouldStepTailForward(
                 visibleTail: host.transcript.visibleTailBound,
@@ -1869,6 +1877,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 previousScrollY: previousY, newScrollY: newY
             ) {
                 host.transcript.stepTailForward(preserving: nil, boundHead: false)
+                trimWindow(leaving: .older)
             }
 
             if !host.session.followsTranscriptTail {
@@ -1876,6 +1885,43 @@ struct ACPTranscriptScroller: NSViewRepresentable {
             }
             syncLogicalScrollerMetrics()
         }
+
+        private enum WindowSide { case older, newer }
+
+        /// Drops rows far behind a scroll through history. Every page rebuilds
+        /// the specs of the whole window, so a long fling would otherwise get
+        /// slower with each page until `settleUserScroll` compacts it.
+        private func trimWindow(leaving side: WindowSide) {
+            guard let host, let scroller, !host.session.followsTranscriptTail,
+                  host.transcript.pendingUserInputs.isEmpty else { return }
+            // The rows on screen before this step; the page it revealed is not folded yet.
+            let rows = lastRenderRows
+            guard rows.count > Self.scrollingRowLimit,
+                  let topId = tiling.nearestNonSyntheticRowId(
+                    to: scroller.scrollY,
+                    syntheticIdPrefix: ACPTranscriptScrollerReconciler.syntheticIdPrefix
+                  ),
+                  let top = rows.firstIndex(where: { $0.id == topId })
+            else { return }
+            var head = host.transcript.visibleHead
+            var tail = host.transcript.visibleTailBound
+            switch side {
+            case .newer:
+                let end = top + Self.scrollingRowMargin
+                if end < rows.count { tail = Self.firstIndex(of: rows[end]) }
+            case .older:
+                let start = top - Self.scrollingRowMargin
+                if start > 0 { head = Self.firstIndex(of: rows[start]) }
+            }
+            host.transcript.setVisibleWindow(head: head, tail: tail)
+        }
+
+        /// Rows a scrolling window may reach before `trimWindow` cuts it, and
+        /// how many it keeps past the viewport's top on the side left behind.
+        /// The gap between them makes trimming rare; the margin outreaches the
+        /// overscan and the paging threshold, so a trim never pages right back.
+        static let scrollingRowLimit = 300
+        static let scrollingRowMargin = 150
 
         private func commitLogicalScroll(value: Double) {
             pendingMinimapRowFraction = 0
@@ -2113,7 +2159,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 tail: host.transcript.visibleTailBound,
                 grouping: Self.groupingOptions(host: host),
                 expansion: toolCallGroupExpansionSeeds.generation,
-                build: { Self.renderRows(host: host, expansionSeeds: self.toolCallGroupExpansionSeeds) }
+                build: { Self.renderRows(host: host, expansionSeeds: self.toolCallGroupExpansionSeeds, facts: self.foldFacts) }
             )
         }
 
@@ -2126,7 +2172,7 @@ struct ACPTranscriptScroller: NSViewRepresentable {
                 tail: host.transcript.visibleTailBound,
                 grouping: Self.groupingOptions(host: host),
                 expansion: toolCallGroupExpansionSeeds.generation,
-                build: { Self.renderRows(host: host, expansionSeeds: self.toolCallGroupExpansionSeeds) }
+                build: { Self.renderRows(host: host, expansionSeeds: self.toolCallGroupExpansionSeeds, facts: self.foldFacts) }
             )
         }
 

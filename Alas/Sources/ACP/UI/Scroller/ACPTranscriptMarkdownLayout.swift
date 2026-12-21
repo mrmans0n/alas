@@ -63,6 +63,39 @@ struct ACPTranscriptMarkdownLayout {
         let fill: NSColor
         let copiedFill: NSColor
 
+        /// The style of every row on screen, which share a theme and font size.
+        /// Its symbols are too slow to load for each row that scrolls in.
+        @MainActor private static var last: (theme: Theme, labelSize: CGFloat, style: Self)?
+
+        @MainActor static func shared(theme: Theme, labelSize: CGFloat) -> Self {
+            if let last, last.labelSize == labelSize, last.theme == theme { return last.style }
+            let style = Self(theme: theme, labelSize: labelSize)
+            last = (theme, labelSize, style)
+            return style
+        }
+
+        /// As `CodeBlockView.copyButton`.
+        @MainActor private init(theme: Theme, labelSize: CGFloat) {
+            let font = NSFont.systemFont(ofSize: labelSize, weight: .medium)
+            func label(_ string: String, _ color: NSColor) -> CTLine {
+                CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color]))
+            }
+            func icon(_ name: String, weight: NSFont.Weight, _ color: NSColor) -> NSImage {
+                let configuration = NSImage.SymbolConfiguration(pointSize: labelSize, weight: weight)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+                return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
+            }
+            let add = theme.nsColor("add")
+            let muted = theme.nsColor("fg-muted")
+            copy = label("Copy", muted)
+            copied = label("Copied", add)
+            copyIcon = icon("doc.on.doc", weight: .regular, muted)
+            copiedIcon = icon("checkmark", weight: .bold, add)
+            ascent = font.ascender
+            fill = theme.nsColor("bg-3").withAlphaComponent(0.6)
+            copiedFill = theme.nsColor("bg-3").withAlphaComponent(0.4)
+        }
+
         /// The button's width: icon, spacing, and label inside its padding.
         @MainActor func width(copied: Bool) -> CGFloat {
             let label = copied ? self.copied : copy
@@ -533,27 +566,7 @@ struct ACPTranscriptMarkdownLayout {
             self.theme = theme
             self.typography = typography
             self.scale = scale
-            // As `CodeBlockView.copyButton`.
-            let font = NSFont.systemFont(ofSize: typography.labelSize, weight: .medium)
-            func label(_ string: String, _ color: NSColor) -> CTLine {
-                CTLineCreateWithAttributedString(NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color]))
-            }
-            func icon(_ name: String, weight: NSFont.Weight, _ color: NSColor) -> NSImage {
-                let configuration = NSImage.SymbolConfiguration(pointSize: typography.labelSize, weight: weight)
-                    .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
-                return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(configuration) ?? NSImage()
-            }
-            let add = theme.nsColor("add")
-            let muted = theme.nsColor("fg-muted")
-            copyButtonStyle = CopyButtonStyle(
-                copy: label("Copy", muted),
-                copied: label("Copied", add),
-                copyIcon: icon("doc.on.doc", weight: .regular, muted),
-                copiedIcon: icon("checkmark", weight: .bold, add),
-                ascent: font.ascender,
-                fill: theme.nsColor("bg-3").withAlphaComponent(0.6),
-                copiedFill: theme.nsColor("bg-3").withAlphaComponent(0.4)
-            )
+            copyButtonStyle = .shared(theme: theme, labelSize: typography.labelSize)
         }
 
         mutating func add(_ block: ACPMarkdownParser.Block) {
