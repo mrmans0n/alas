@@ -637,6 +637,32 @@ import Testing
         #expect(RemoteSessionGateway.toWire(row.message, index: 0, createdAt: nil).createdAt == nil)
     }
 
+    /// A viewer gets the compaction and background-task facts it renders a
+    /// call by, as the Mac does, and none of the adapter's other metadata.
+    @MainActor
+    @Test func toolCallsCarryOnlyTheMetadataAViewerRenders() throws {
+        func sent(_ call: ACPMessage.ToolCall) throws -> ACPToolCall {
+            let json = try #require(RemoteSessionGateway.toWire(.toolCall(call), index: 0).json)
+            return try JSONDecoder().decode(ACPToolCall.self, from: Data(json.utf8))
+        }
+        let compaction = AnyCodable([
+            "version": AnyCodable(1), "id": AnyCodable("c1"), "preTokens": AnyCodable(9000), "postTokens": AnyCodable(1200),
+        ])
+        let compacted = try sent(.init(
+            toolCallId: "t", title: "Compacting", kind: "other", status: "completed",
+            metadata: AnyCodable(["contextCompaction": compaction, "adapter": AnyCodable(["token": AnyCodable("x")])])))
+        #expect(ACPContextCompaction(toolCall: compacted)?.tokensAfter == 1200)
+        #expect((compacted.metadata?.value as? [String: AnyCodable])?.keys.sorted() == ["contextCompaction"])
+
+        var task = ACPBackgroundTask(ownerSessionId: "s", asyncTaskId: "a", name: "dev server")
+        task.showInTranscript = true
+        #expect(try ACPBackgroundTask(toolCall: sent(task.transcriptRow))?.name == "dev server")
+
+        let plain = try sent(.init(toolCallId: "r", title: "Read a", kind: "read", status: "completed",
+                                   metadata: AnyCodable(["adapter": AnyCodable("x")])))
+        #expect(plain.metadata == nil)
+    }
+
     /// A user row carries its mentions and pasted spans, and a viewer shows
     /// the mentions in place of their `📎` lines.
     @MainActor
