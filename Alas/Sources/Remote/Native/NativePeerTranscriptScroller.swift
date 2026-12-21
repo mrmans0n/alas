@@ -248,18 +248,22 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
             let isTurnActive = host.transcript.streamingState != "idle"
             let isPlanActive = host.transcript.streamingState == "sending"
                 || host.transcript.streamingState == "streaming"
+            let showsInlineTimestamp = Self.showsInlineTimestamp(
+                rowWidth: scroller?.contentView.bounds.width ?? 0, contentMaxWidth: host.contentMaxWidth)
             for renderRow in rows {
                 let indices: [Int]
                 switch renderRow {
                 case .message(let row):
                     specs.append(messageSpec(
                         messages[row.index], inGroup: false,
-                        isPlanActive: isPlanActive && row.index >= currentTurnUserIndex, host: host))
+                        isPlanActive: isPlanActive && row.index >= currentTurnUserIndex,
+                        showsInlineTimestamp: showsInlineTimestamp, host: host))
                     indices = [row.index]
                 case .toolCallGroupMember(let row, _):
                     specs.append(messageSpec(
                         messages[row.index], inGroup: true,
-                        isPlanActive: isPlanActive && row.index >= currentTurnUserIndex, host: host))
+                        isPlanActive: isPlanActive && row.index >= currentTurnUserIndex,
+                        showsInlineTimestamp: showsInlineTimestamp, host: host))
                     indices = [row.index]
                 case .toolCallGroup(let group), .toolCallGroupHeader(let group):
                     specs.append(groupHeaderSpec(group, items: items, host: host))
@@ -317,6 +321,16 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
             }
         }
 
+        /// Measured as the local transcript measures its rows, so a peer shows
+        /// the time beside a message at the widths a local session does.
+        static func showsInlineTimestamp(rowWidth: CGFloat, contentMaxWidth: CGFloat) -> Bool {
+            ACPTranscriptRowContent.showsInlineTimestamp(
+                availableRowContentWidth: ACPTranscriptScroller.Coordinator.availableRowContentWidth(
+                    contentViewWidth: rowWidth, contentMaxWidth: contentMaxWidth),
+                availableTrailingGutterWidth: ACPTranscriptScroller.Coordinator.availableTrailingGutterWidth(
+                    contentViewWidth: rowWidth, contentMaxWidth: contentMaxWidth))
+        }
+
         private struct TurnChangesTokenInputs: Equatable {
             let changes: ACPTurnChanges
             let caption: String?
@@ -331,10 +345,13 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
             let offersRestore: Bool
             let commands: [ACPPromptSuggestion]
             let artifactReaderID: String?
+            let createdAt: Int64?
+            let showsInlineTimestamp: Bool
         }
 
         private func messageSpec(
-            _ message: RemoteWireMessage, inGroup: Bool, isPlanActive: Bool, host: NativePeerTranscriptScroller
+            _ message: RemoteWireMessage, inGroup: Bool, isPlanActive: Bool, showsInlineTimestamp: Bool,
+            host: NativePeerTranscriptScroller
         ) -> ACPTranscriptRowSpec {
             let row = rowCache.row(for: message)
             // Parking a visual would retain its WebKit page after it leaves the mount band.
@@ -351,13 +368,15 @@ struct NativePeerTranscriptScroller: NSViewRepresentable {
                     MessageTokenInputs(
                         row: tokenRow, subagent: message.subagent, inGroup: inGroup, isPlanActive: isPlanActive, typography: host.typography,
                         offersRestore: host.onRestoreCheckpoint != nil, commands: host.commands,
-                        artifactReaderID: host.artifactReader?.id),
+                        artifactReaderID: host.artifactReader?.id, createdAt: message.createdAt,
+                        showsInlineTimestamp: showsInlineTimestamp),
                     host: host
                 ),
                 build: {
                     Self.wrap(host: host) {
                         let content = NativePeerRowView(
                             row: row, subagent: message.subagent, stableId: stableId, rowCache: rowCache,
+                            messageCreatedAt: message.createdAt.map { Date(timeIntervalSince1970: Double($0) / 1000) }, showsInlineTimestamp: showsInlineTimestamp,
                             contentMaxWidth: host.contentMaxWidth, typography: host.typography,
                             isPlanActive: isPlanActive, onQuote: host.onQuote,
                             onRestoreCheckpoint: host.onRestoreCheckpoint, commands: host.commands,
@@ -592,6 +611,9 @@ private struct NativePeerRowView: View {
     var subagent: RemoteWireMessage.Subagent? = nil
     let stableId: String
     let rowCache: NativePeerRowCache
+    /// When the host recorded the message, shown beside it or in its "…" menu.
+    var messageCreatedAt: Date? = nil
+    var showsInlineTimestamp = false
     let contentMaxWidth: CGFloat
     let typography: ACPChatTypography
     let isPlanActive: Bool
@@ -632,56 +654,21 @@ private struct NativePeerRowView: View {
         switch row {
         case .user(let text, _, _, let card?, _, _) where Self.promptCard(card) != nil:
             // A turn Alas sent, as the local transcript shows it.
-            PromptCardRow(card: Self.promptCard(card)!, text: text, contentMaxWidth: contentMaxWidth, typography: typography)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contextMenu { messageMenu(text, checkpointID: nil) }
-        case .user(let text, let checkpointID, let images, _, let mentions, let pastedSpans):
-            HStack {
-                Spacer(minLength: 40)
-                VStack(alignment: .trailing, spacing: 4) {
-                    if !images.isEmpty {
-                        HStack(spacing: 6) {
-                            // Same image attached twice shares a uri.
-                            ForEach(Array(images.enumerated()), id: \.offset) { _, image in
-                                NativePeerImageThumbnail(image: image)
-                            }
-                        }
-                    }
-                    if !mentions.isEmpty {
-                        HStack(spacing: 4) {
-                            ForEach(Array(mentions.enumerated()), id: \.offset) { _, mention in
-                                mentionBadge(mention)
-                            }
-                        }
-                    }
-                    if let upstreamReferences {
-                        // Only typed text, as in a local row.
-                        ACPUserReferenceSummary(
-                            text: ACPPastedTextContents(text: text, spans: pastedSpans)?.typedText ?? text,
-                            store: upstreamReferences)
-                    }
-                    if !text.isEmpty {
-                        let symbols = Self.symbolAttachments(mentions)
-                        ACPUserMessageText(
-                            text: text, attachments: symbols, pastedSpans: pastedSpans, typography: typography,
-                            commands: .fixed(commands), chipsAbsolutePaths: false,
-                            symbolMentions: ACPTranscriptSymbolMentions(attachments: symbols, root: nil))
-                            .acpUserBubble()
-                            .environment(\.acpPromptCardContext, promptCardContext)
-                    }
-                }
-                .frame(maxWidth: contentMaxWidth * 0.75, alignment: .trailing)
+            gutter(text, checkpointID: nil) {
+                PromptCardRow(card: Self.promptCard(card)!, text: text, contentMaxWidth: contentMaxWidth, typography: typography)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity)
-            .contextMenu { messageMenu(text, checkpointID: checkpointID) }
+        case .user(let text, let checkpointID, let images, _, let mentions, let pastedSpans):
+            gutter(text, checkpointID: checkpointID) { userMessage(text, images: images, mentions: mentions, pastedSpans: pastedSpans) }
         case .agent(let text):
-            ACPMarkdownText(
-                raw: text,
-                cache: rowCache.markdownCache(for: stableId),
-                typography: typography
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contextMenu { messageMenu(text, checkpointID: nil) }
+            gutter(text, checkpointID: nil) {
+                ACPMarkdownText(
+                    raw: text,
+                    cache: rowCache.markdownCache(for: stableId),
+                    typography: typography
+                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
         case .thought(let text):
             ACPThoughtView(buffer: rowCache.thoughtBuffer(for: stableId, seed: text))
         case .toolCall where subagent != nil && subagents != nil:
@@ -689,6 +676,7 @@ private struct NativePeerRowView: View {
                 // A child's rows, minus its own subagents: the host serves only the session's direct children.
                 NativePeerRowView(
                     row: cache.row(for: message), stableId: message.stableId, rowCache: cache,
+                    messageCreatedAt: message.createdAt.map { Date(timeIntervalSince1970: Double($0) / 1000) },
                     contentMaxWidth: contentMaxWidth, typography: typography, isPlanActive: isLive,
                     onQuote: onQuote, commands: commands, artifactReader: artifactReader,
                     toolTerminals: toolTerminals, showsPlans: true)
@@ -701,7 +689,7 @@ private struct NativePeerRowView: View {
                 if task.showInTranscript { ACPBackgroundTaskTranscriptRow(task: task) }
             } else {
                 ACPToolCallCard(
-                    toolCall: call, messageCreatedAt: nil,
+                    toolCall: call, messageCreatedAt: messageCreatedAt,
                     onExpandedChange: { toolTerminals?.setExpanded(call.toolCallId, $0) }
                 )
                 .environment(\.acpTerminalHost, toolTerminals?.host)
@@ -791,20 +779,66 @@ private struct NativePeerRowView: View {
         }
     }
 
-    @ViewBuilder
-    private func messageMenu(_ text: String, checkpointID: CheckpointID?) -> some View {
-        // Ordered as ACPMessageActionsMenu.make orders the local row's menu.
-        if let checkpointID, let onRestoreCheckpoint {
-            Button("Restore files to before this request") { onRestoreCheckpoint(checkpointID) }
-            Divider()
+    private func userMessage(
+        _ text: String, images: [RemoteWireMessage.Image], mentions: [RemoteUserMention], pastedSpans: [ACPPastedTextSpan]
+    ) -> some View {
+        HStack {
+            Spacer(minLength: 40)
+            VStack(alignment: .trailing, spacing: 4) {
+                if !images.isEmpty {
+                    HStack(spacing: 6) {
+                        // Same image attached twice shares a uri.
+                        ForEach(Array(images.enumerated()), id: \.offset) { _, image in
+                            NativePeerImageThumbnail(image: image)
+                        }
+                    }
+                }
+                if !mentions.isEmpty {
+                    HStack(spacing: 4) {
+                        ForEach(Array(mentions.enumerated()), id: \.offset) { _, mention in
+                            mentionBadge(mention)
+                        }
+                    }
+                }
+                if let upstreamReferences {
+                    // Only typed text, as in a local row.
+                    ACPUserReferenceSummary(
+                        text: ACPPastedTextContents(text: text, spans: pastedSpans)?.typedText ?? text,
+                        store: upstreamReferences)
+                }
+                if !text.isEmpty {
+                    let symbols = Self.symbolAttachments(mentions)
+                    ACPUserMessageText(
+                        text: text, attachments: symbols, pastedSpans: pastedSpans, typography: typography,
+                        commands: .fixed(commands), chipsAbsolutePaths: false,
+                        symbolMentions: ACPTranscriptSymbolMentions(attachments: symbols, root: nil))
+                        .acpUserBubble()
+                        .environment(\.acpPromptCardContext, promptCardContext)
+                }
+            }
+            .frame(maxWidth: contentMaxWidth * 0.75, alignment: .trailing)
         }
-        Button("Copy") {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-        }
-        if ACPMessageQuote.canQuote(text) {
-            Button("Quote") { onQuote(text) }
-        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The local message gutter: the "…" menu on hover, and the time beside
+    /// the message when the row is wide enough. A peer can't fork its host's
+    /// session, so the menu has no Fork from here.
+    private func gutter<Content: View>(
+        _ text: String, checkpointID: CheckpointID?, @ViewBuilder content: () -> Content
+    ) -> some View {
+        ACPMessageGutter(
+            copySource: .text(text),
+            messageCreatedAt: messageCreatedAt,
+            showsInlineTimestamp: showsInlineTimestamp,
+            forkBoundary: nil,
+            forkTargets: [],
+            onQuote: onQuote,
+            onFork: { _, _ in },
+            checkpointID: onRestoreCheckpoint == nil ? nil : checkpointID,
+            onRestoreCheckpoint: { onRestoreCheckpoint?($0) },
+            content: content
+        )
     }
 }
 
