@@ -1776,6 +1776,19 @@ public final class RemoteSessionGateway {
 
     private static let visualAidToolName = RemotePushAlert.visualAidToolName
 
+    /// The metadata keys a viewer renders a call by, as the Mac does: a
+    /// context compaction's facts and a background task's.
+    static let viewerMetadataKeys: Set<String> = ["contextCompaction", "backgroundTask"]
+
+    /// Of a call's metadata, only `viewerMetadataKeys`; the rest is the
+    /// adapter's and stays on the host.
+    static func viewerMetadata(_ metadata: AnyCodable?) -> AnyCodable? {
+        let root: [String: AnyCodable]? = if let object = metadata?.value as? [String: AnyCodable] { object }
+            else { (metadata?.value as? [String: Any])?.mapValues { AnyCodable($0) } }
+        guard let kept = root?.filter({ viewerMetadataKeys.contains($0.key) }), !kept.isEmpty else { return nil }
+        return AnyCodable(kept)
+    }
+
     private static func remoteToolCall(
         _ call: ACPMessage.ToolCall,
         fullContent: String? = nil,
@@ -1797,7 +1810,7 @@ public final class RemoteSessionGateway {
             remote.preview = nil
             remote.locations = []
         }
-        remote.metadata = nil
+        remote.metadata = viewerMetadata(call.metadata)
         remote.assets = call.assets.map { asset in
             ACPMessage.ToolCallAsset(
                 kind: asset.kind,

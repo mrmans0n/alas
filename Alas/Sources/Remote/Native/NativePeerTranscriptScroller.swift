@@ -694,13 +694,20 @@ private struct NativePeerRowView: View {
                     toolTerminals: toolTerminals, showsPlans: true)
             }
         case .toolCall(let call):
-            ACPToolCallCard(
-                toolCall: call, messageCreatedAt: nil,
-                onExpandedChange: { toolTerminals?.setExpanded(call.toolCallId, $0) }
-            )
-            .environment(\.acpTerminalHost, toolTerminals?.host)
-            // A card that leaves the window comes back collapsed.
-            .onDisappear { toolTerminals?.setExpanded(call.toolCallId, false) }
+            // As a local row: a compaction and a background task have their own rows.
+            if let compaction = ACPContextCompaction(toolCall: call) {
+                ACPContextCompactionView(compaction: compaction)
+            } else if let task = ACPBackgroundTask(toolCall: call) {
+                if task.showInTranscript { ACPBackgroundTaskTranscriptRow(task: task) }
+            } else {
+                ACPToolCallCard(
+                    toolCall: call, messageCreatedAt: nil,
+                    onExpandedChange: { toolTerminals?.setExpanded(call.toolCallId, $0) }
+                )
+                .environment(\.acpTerminalHost, toolTerminals?.host)
+                // A card that leaves the window comes back collapsed.
+                .onDisappear { toolTerminals?.setExpanded(call.toolCallId, false) }
+            }
         case .fileEdit(let edit):
             // The host's working-tree diff of the file, as a local card opens its own.
             ACPFileEditCard(edit: edit, onOpenDiff: onOpenDiff)
