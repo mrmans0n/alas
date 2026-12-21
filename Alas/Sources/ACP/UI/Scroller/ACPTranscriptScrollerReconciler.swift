@@ -673,7 +673,20 @@ final class ACPTranscriptScrollerReconciler {
         specs: [ACPTranscriptRowSpec], widthChanged: Bool
     ) -> [(id: String, height: CGFloat)] {
         let mounted = pool.mountedIds
+        // A history page that joins the topmost tool-call bundle re-keys it, so
+        // it arrives as a reset rather than an insertion. Its rows still end at
+        // the first message already placed: measure them as a page.
+        var page: [String: CGFloat] = [:]
+        if !widthChanged, let seam = specs.firstIndex(where: {
+            !$0.id.hasPrefix(Self.syntheticIdPrefix) && tiling.row(withId: $0.id) != nil
+        }), let seamY = tiling.row(withId: specs[seam].id)?.minY {
+            let added = specs[..<seam].filter { tiling.row(withId: $0.id) == nil }
+            for row in measurePage(added.reversed(), distanceFromViewport: scroller.scrollY - seamY) {
+                page[row.id] = row.height
+            }
+        }
         return specs.map { spec in
+            if let height = page[spec.id] { return (spec.id, height) }
             if let known = tiling.row(withId: spec.id)?.height,
                canReuseMeasuredHeight(
                    for: spec, isMounted: mounted.contains(spec.id), widthChanged: widthChanged
@@ -782,11 +795,15 @@ final class ACPTranscriptScrollerReconciler {
     /// compensate the viewport when the change happened above it.
     private func updateChangedContent(specs: [ACPTranscriptRowSpec]) {
         for spec in specs {
-            guard let old = specsById[spec.id],
-                  !old.equalityToken.isEqual(to: spec.equalityToken)
-            else { continue }
+            guard let old = specsById[spec.id] else { continue }
+            // An unmounted row is built from its latest spec when it mounts;
+            // comparing every row in the window costs more than that.
+            guard pool.mountedView(id: spec.id) != nil else {
+                specsById[spec.id] = spec
+                continue
+            }
+            guard !old.equalityToken.isEqual(to: spec.equalityToken) else { continue }
             specsById[spec.id] = spec
-            guard pool.mountedIds.contains(spec.id) else { continue }
             let (view, contentChanged) = pool.view(for: spec)
             if contentChanged {
                 applyMeasuredHeight(id: spec.id, view: view)
@@ -902,14 +919,33 @@ final class ACPTranscriptScrollerReconciler {
     /// changed.
     @discardableResult
     private func applyHeightToTiling(id: String, height: CGFloat) -> Bool {
+        guard retile(id: id, height: height) else { return false }
+        applyPendingCompensation()
+        return true
+    }
+
+    /// Scroll offset owed for heights already in the tiling controller but not
+    /// yet applied to the scroller. Each application moves the clip view and
+    /// notifies its observers, so a layout pass that corrects several
+    /// placeholder heights applies them once.
+    private var pendingCompensation: CGFloat = 0
+
+    private func retile(id: String, height: CGFloat) -> Bool {
         guard let oldHeight = tiling.row(withId: id)?.height, oldHeight != height else { return false }
-        let compensation = tiling.updateHeight(id: id, to: height, viewportMinY: scroller.scrollY)
+        pendingCompensation += tiling.updateHeight(
+            id: id, to: height, viewportMinY: scroller.scrollY + pendingCompensation
+        )
+        return true
+    }
+
+    private func applyPendingCompensation() {
+        let compensation = pendingCompensation
+        pendingCompensation = 0
         if compensation != 0 {
             scroller.applyPrepend(delta: compensation, newDocumentHeight: tiling.documentHeight)
         } else {
             scroller.setDocumentHeight(tiling.documentHeight)
         }
-        return true
     }
 
     private func measure<S: Sequence>(_ specs: S) -> [(id: String, height: CGFloat)]
@@ -1039,6 +1075,7 @@ final class ACPTranscriptScrollerReconciler {
         }
         var keep = Set<String>()
         keep.reserveCapacity(indices.count)
+        var heightsChanged = false
         for index in indices {
             let layout = tiling.rowLayout(at: index)
             guard let spec = specsById[layout.id] else { continue }
@@ -1065,8 +1102,9 @@ final class ACPTranscriptScrollerReconciler {
                 // Coalesce into another pass instead (`layoutMountedRows`
                 // drains `pendingRelayout` before returning) — the same
                 // thing `applyMeasuredHeight` does for out-of-pass callers.
-                if applyHeightToTiling(id: layout.id, height: height) {
+                if retile(id: layout.id, height: height) {
                     pendingRelayout = true
+                    heightsChanged = true
                 }
             }
             assert(
@@ -1079,6 +1117,7 @@ final class ACPTranscriptScrollerReconciler {
                 width: contentWidth, height: placedLayout.height
             )
         }
+        if heightsChanged { applyPendingCompensation() }
         pool.releaseAll(except: keep)
     }
 

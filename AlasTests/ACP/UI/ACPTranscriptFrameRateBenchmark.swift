@@ -31,8 +31,26 @@ struct ACPTranscriptFrameRateBenchmark {
         )
     }
 
+    /// A real session from a COPY of its store (hydrating writes to it):
+    /// `ALAS_TRANSCRIPT_BENCH_SESSION=<copy.sqlite>#<session id>`.
+    @Test(
+        .enabled(if: ProcessInfo.processInfo.environment["ALAS_TRANSCRIPT_BENCH_SESSION"] != nil),
+        arguments: [false, true]
+    )
+    func flingThroughRecordedSession(collapsesFinishedToolCalls: Bool) async throws {
+        let spec = try #require(ProcessInfo.processInfo.environment["ALAS_TRANSCRIPT_BENCH_SESSION"]).split(separator: "#").map(String.init)
+        try #require(spec.count == 2)
+        let recorded = try await ACPSessionHydrator(path: spec[0]).hydrate(sessionId: spec[1]).messages
+        let messages = recorded.map { $0.wire.toMessage() }
+        try await fling(messages, label: "recorded-\(messages.count)", collapsesFinishedToolCalls: collapsesFinishedToolCalls)
+    }
+
     private func fling(_ corpus: ACPTranscriptBenchmarkCorpus, label: String, collapsesFinishedToolCalls: Bool) async throws {
-        let bench = try BenchWindow(messages: corpus.messages, collapsesFinishedToolCalls: collapsesFinishedToolCalls)
+        try await fling(corpus.messages, label: label, collapsesFinishedToolCalls: collapsesFinishedToolCalls)
+    }
+
+    private func fling(_ messages: [ACPMessage], label: String, collapsesFinishedToolCalls: Bool) async throws {
+        let bench = try BenchWindow(messages: messages, collapsesFinishedToolCalls: collapsesFinishedToolCalls)
         defer { bench.close() }
         try await bench.settle()
         // `ALAS_TRANSCRIPT_BENCH_POINTER=1` rests the pointer over the
@@ -42,11 +60,14 @@ struct ACPTranscriptFrameRateBenchmark {
         }
 
         // A brisk trackpad fling: ~2400pt/s up to the top of history and back.
+        // On a 60Hz panel, `ALAS_TRANSCRIPT_BENCH_SPEED=1200` moves each frame
+        // as far as 2400pt/s does at 120Hz, so its `work` is what a 120Hz frame costs.
+        let speed = ProcessInfo.processInfo.environment["ALAS_TRANSCRIPT_BENCH_SPEED"].flatMap(Double.init) ?? 2400
         var direction: CGFloat = -1
         var idleTicksAtTop = 0
         let stats = await bench.drive(maxFrames: 2400) { dt in
             let scroller = bench.scroller
-            let travel = 2400 * CGFloat(dt) * direction
+            let travel = speed * CGFloat(dt) * direction
             let maxY = max(0, scroller.contentHeight - scroller.viewportHeight)
             let target = min(max(0, scroller.scrollY + travel), maxY)
             bench.liveScroll(to: target)

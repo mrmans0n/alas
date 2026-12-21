@@ -6,6 +6,10 @@ import SwiftUI
 struct ACPRowEqualityToken {
     private let base: Any
     private let equalsBase: (Any) -> Bool
+    /// Copies of one token share it, so a mounted row checked against its own
+    /// spec on each scroll tick skips comparing its whole message.
+    private let identity = Identity()
+    private final class Identity {}
 
     init<T: Equatable>(_ value: T) {
         base = value
@@ -13,7 +17,7 @@ struct ACPRowEqualityToken {
     }
 
     func isEqual(to other: ACPRowEqualityToken) -> Bool {
-        equalsBase(other.base)
+        identity === other.identity || equalsBase(other.base)
     }
 }
 

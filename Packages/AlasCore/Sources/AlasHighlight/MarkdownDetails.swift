@@ -206,7 +206,9 @@ public enum MarkdownDetails: Sendable {
     }
 
     private static func opening(_ trimmed: String) -> (isOpen: Bool, rest: Substring)? {
-        guard let match = trimmed.prefixMatch(of: /<details(\s[^>]*)?>/.ignoresCase()) else { return nil }
+        // Asked of every line of every message; the regex is slow to start.
+        guard trimmed.utf8.first == UInt8(ascii: "<"),
+              let match = trimmed.prefixMatch(of: /<details(\s[^>]*)?>/.ignoresCase()) else { return nil }
         let attributes = match.1.map { String($0) } ?? ""
         let isOpen = attributes.range(of: #"(^|\s)open(\s|=|$)"#, options: [.regularExpression, .caseInsensitive]) != nil
         return (isOpen, trimmed[match.range.upperBound...].drop { $0.isWhitespace })

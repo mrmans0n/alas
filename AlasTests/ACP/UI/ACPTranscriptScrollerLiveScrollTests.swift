@@ -289,6 +289,42 @@ struct ACPTranscriptScrollerLiveScrollTests {
         withExtendedLifetime(coordinator) {}
     }
 
+    @Test("a long fling through history keeps a bounded window and the reading position")
+    func longFlingBoundsWindow() throws {
+        let session = ACPSession(id: "s", agentId: "claude", worktreeId: "w", title: "t")
+        let host = makeLiveScrollHost(session: session)
+        host.transcript.messages = (0..<1200).map { _ in .systemNotice(id: UUID(), text: "line") }
+        host.transcript.resetWindowToTail()
+        host.transcript.freezeVisibleTail()
+        session.followsTranscriptTail = false
+        let scroller = ACPTranscriptScrollerView(frame: NSRect(x: 0, y: 0, width: 600, height: 500))
+        let coordinator = ACPTranscriptScroller.Coordinator()
+        coordinator.attach(scroller: scroller, host: host)
+        scroller.layoutSubtreeIfNeeded()
+        let transcript = host.transcript
+
+        /// Scrolls by `step` until `done`, returning the widest window seen.
+        func fling(by step: CGFloat, until done: () -> Bool) throws -> Int {
+            var widest = 0
+            for _ in 0..<2000 where !done() {
+                let maxY = max(0, scroller.contentHeight - scroller.viewportHeight)
+                liveScroll(scroller, to: min(max(0, scroller.scrollY + step), maxY))
+                let top = try #require(coordinator.globalMessagePositionForTesting(at: scroller.scrollY))
+                coordinator.update(host: host)
+                let after = try #require(coordinator.globalMessagePositionForTesting(at: scroller.scrollY))
+                #expect(abs(after - top) < 0.5, "paging moved the reader from \(top) to \(after)")
+                widest = max(widest, transcript.visibleTailBound - transcript.visibleHead)
+            }
+            return widest
+        }
+        let limit = ACPTranscriptScroller.Coordinator.scrollingRowLimit + ACPTranscript.tailWindow
+
+        #expect(try fling(by: -200, until: { transcript.visibleHead == 0 && scroller.scrollY <= 0 }) <= limit)
+        #expect(transcript.visibleHead == 0)
+        #expect(try fling(by: 200, until: { transcript.visibleTailBound == 1200 }) <= limit)
+        #expect(transcript.visibleTailBound == 1200)
+    }
+
     @Test("returning to the tail keeps the history window until rubberband scrolling settles")
     func returningToTailDefersWindowCompaction() async throws {
         let (host, scroller, coordinator) = tailFollowingHost()

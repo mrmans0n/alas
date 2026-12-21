@@ -374,8 +374,21 @@ extension ACPTranscriptCoreTextRowView {
         return specs.compactMapValues { renderSymbol($0.name, pointSize: $0.size, weight: $0.weight, color: $0.color) }
     }
 
-    /// Draws a symbol once into a bitmap tinted `color`.
+    private struct SymbolKey: Hashable {
+        let name: String
+        let pointSize: CGFloat
+        let weight: NSFont.Weight
+        let color: NSColor
+    }
+
+    /// Rows draw a few icons in a few theme colours, so each is rendered once.
+    /// Emptied when themes and sizes have piled up.
+    private static var renderedSymbols: [SymbolKey: Symbol] = [:]
+
+    /// A symbol drawn into a bitmap tinted `color`.
     private static func renderSymbol(_ name: String, pointSize: CGFloat, weight: NSFont.Weight, color: NSColor) -> Symbol? {
+        let key = SymbolKey(name: name, pointSize: pointSize, weight: weight, color: color)
+        if let symbol = renderedSymbols[key] { return symbol }
         guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)),
             let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
@@ -392,7 +405,10 @@ extension ACPTranscriptCoreTextRowView {
         context.setBlendMode(.sourceIn)
         context.setFillColor(color.cgColor)
         context.fill(CGRect(origin: .zero, size: size))
-        return context.makeImage().map { Symbol(image: $0, size: size) }
+        guard let symbol = context.makeImage().map({ Symbol(image: $0, size: size) }) else { return nil }
+        if renderedSymbols.count >= 256 { renderedSymbols.removeAll() }
+        renderedSymbols[key] = symbol
+        return symbol
     }
 
     // MARK: - Palette

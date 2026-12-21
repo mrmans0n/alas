@@ -56,4 +56,19 @@ import Testing
             : .agent(id: UUID(), messageId: nil, StreamingText(text))
         #expect((ACPTranscriptNativeRows.content(for: message, isLive: false, isCommentary: false) != nil) == expected)
     }
+
+    /// Only the expanded card shows assets and terminal output, so a finished
+    /// call with either collapses to the same native line as any other.
+    @Test(arguments: [("completed", true), ("failed", true), ("in_progress", false)])
+    func finishedCallsWithAssetsOrTerminalsAreNative(status: String, expected: Bool) {
+        let message = ACPMessage.toolCall(.init(
+            toolCallId: "a", title: "swift test", kind: "execute", status: status,
+            assets: [.image(uri: "file:///tmp/a.png")], terminalIds: ["term-1"]
+        ))
+        func isNative(expanded: Bool) -> Bool {
+            ACPTranscriptNativeRows.content(for: message, isLive: false, isCommentary: false, isExpanded: expanded) != nil
+        }
+        #expect(isNative(expanded: false) == expected)
+        #expect(!isNative(expanded: true))
+    }
 }

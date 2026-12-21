@@ -5,25 +5,61 @@ import Foundation
 // signatures and build a lazy, memoized, fold-only source over `messages`
 // (no verbs: the fold never reads them).
 
+/// What the fold derives from each message, kept while `messages` is unchanged.
+/// Paging back through history refolds the whole grown window per page, and a
+/// tool call's facts take string searches and metadata decoding.
+@MainActor
+final class ACPTranscriptFoldFacts {
+    private var generation: UInt64?
+    private var hiddenToolCallIds: Set<String> = []
+    private var toolCalls: [Int: ACPTranscriptFoldItem] = [:]
+
+    /// The hidden ids of `messages`, dropping everything kept from another `generation`.
+    func hiddenToolCallIds(in messages: [ACPMessage], generation: UInt64) -> Set<String> {
+        if self.generation != generation {
+            self.generation = generation
+            toolCalls.removeAll(keepingCapacity: true)
+            hiddenToolCallIds = ACPToolCallPresentation.hiddenToolCallIds(in: messages)
+        }
+        return hiddenToolCallIds
+    }
+
+    /// Only tool calls are kept: an agent row's phase changes in place,
+    /// without a new generation, and the rest cost nothing to read.
+    fileprivate func item(at index: Int, in messages: [ACPMessage], hiddenToolCallIds: Set<String>) -> ACPTranscriptFoldItem {
+        if let item = toolCalls[index] { return item }
+        let item = ACPTranscriptFoldItem(messages[index], hiddenToolCallIds: hiddenToolCallIds, foldOnly: true)
+        if case .toolCall = item { toolCalls[index] = item }
+        return item
+    }
+}
+
 private extension ACPTranscriptFoldSource {
     @MainActor
     init(
         messages: [ACPMessage],
-        hiddenToolCallIds: Set<String> = [],
-        createdAt: @escaping (Int) -> Date? = { _ in nil }
+        hiddenToolCallIds: Set<String>,
+        facts: ACPTranscriptFoldFacts,
+        createdAt: @escaping (Int) -> Date?
     ) {
-        // The fold reads some indices several times per pass; map each once.
-        var items: [Int: ACPTranscriptFoldItem] = [:]
         self.init(
             count: messages.count,
-            item: { index in
-                if let item = items[index] { return item }
-                let item = ACPTranscriptFoldItem(messages[index], hiddenToolCallIds: hiddenToolCallIds, foldOnly: true)
-                items[index] = item
-                return item
-            },
+            item: { facts.item(at: $0, in: messages, hiddenToolCallIds: hiddenToolCallIds) },
             createdAt: createdAt
         )
+    }
+
+    /// Only who wrote each message. The grouping options are rebuilt on every
+    /// scroll tick and read nothing else.
+    @MainActor
+    init(authorsOf messages: [ACPMessage]) {
+        self.init(count: messages.count, item: { index in
+            switch messages[index] {
+            case .user: .user
+            case .agent(_, _, let buffer): .agent(isCommentary: buffer.phase == .commentary)
+            default: .other
+            }
+        })
     }
 }
 
@@ -35,7 +71,7 @@ extension ACPToolCallGrouping {
         isTurnActive: Bool
     ) -> Int? {
         currentTurnAnswerIndex(
-            source: ACPTranscriptFoldSource(messages: messages),
+            source: ACPTranscriptFoldSource(authorsOf: messages),
             currentTurnUserIndex: currentTurnUserIndex,
             isTurnActive: isTurnActive
         )
@@ -48,7 +84,7 @@ extension ACPToolCallGrouping {
         visibleRange: Range<Int>
     ) -> Set<Int> {
         priorCurrentTurnCommentaryIndices(
-            source: ACPTranscriptFoldSource(messages: messages),
+            source: ACPTranscriptFoldSource(authorsOf: messages),
             currentTurnUserIndex: currentTurnUserIndex,
             visibleRange: visibleRange
         )
@@ -60,13 +96,15 @@ extension ACPToolCallGrouping {
     }
 
     /// `hiddenToolCallIds` should be the set the rows were built with; when nil
-    /// it is linked over the rows' span.
+    /// it is linked over the rows' span. `facts` carries tool-call facts between
+    /// folds of the same messages and must have supplied `hiddenToolCallIds`.
     @MainActor
     static func fold(
         rows: [ACPTranscriptVisibleRow],
         messages: [ACPMessage],
         options: Options,
         hiddenToolCallIds: Set<String>? = nil,
+        facts: ACPTranscriptFoldFacts = ACPTranscriptFoldFacts(),
         messageCreatedAt: (Int) -> Date? = { _ in nil },
         isExpanded: (ACPTranscriptToolCallGroup) -> Bool = { _ in false },
         memberLimit: (ACPTranscriptToolCallGroup) -> Int? = { _ in nil }
@@ -85,6 +123,7 @@ extension ACPToolCallGrouping {
                 source: ACPTranscriptFoldSource(
                     messages: messages,
                     hiddenToolCallIds: hiddenToolCallIds,
+                    facts: facts,
                     createdAt: createdAt
                 ),
                 options: options,

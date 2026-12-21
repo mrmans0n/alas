@@ -84,8 +84,9 @@ enum ACPTranscriptNativeRows {
             guard !isExpanded else { return nil }
             return .thought(label: ACPThoughtView.inlineLabel(for: buffer.value) ?? "Thinking…")
         case .toolCall(let call):
+            // Assets and terminal output show only in the expanded card; the
+            // caller keeps a call whose terminal still runs in SwiftUI.
             guard !isExpanded, call.status == "completed" || call.status == "failed",
-                  call.assets.isEmpty, call.terminalIds.isEmpty,
                   ACPContextCompaction(toolCall: call) == nil,
                   ACPBackgroundTask(toolCall: call) == nil,
                   ACPSubagentRowDescriptor(toolCall: call) == nil,

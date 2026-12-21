@@ -68,6 +68,35 @@ struct ACPToolCallGroupingTests {
         #expect(folded.allSatisfy { if case .message = $0 { true } else { false } })
     }
 
+    @Test("facts kept between folds follow message changes and in-place phase changes")
+    func keptFactsStayCurrent() {
+        let answer = StreamingText("Looking")
+        var messages = [
+            tool("a"), .agent(id: UUID(), messageId: "note", answer), tool("b"), tool("c", status: "in_progress"),
+        ]
+        let facts = ACPTranscriptFoldFacts()
+        func fold(generation: UInt64) -> [ACPTranscriptRenderRow] {
+            let hidden = facts.hiddenToolCallIds(in: messages, generation: generation)
+            let rows = ACPTranscriptVisibleRow.rows(
+                messages: messages, visibleHead: 0, visibleTail: messages.count, hiddenToolCallIds: hidden, stableId: { $0.stableId }
+            )
+            let options = ACPToolCallGrouping.Options(enabled: true, priorCurrentTurnCommentaryIndices: [1])
+            return ACPToolCallGrouping.fold(
+                rows: rows, messages: messages, options: options, hiddenToolCallIds: hidden, facts: facts
+            )
+        }
+        func fresh() -> [ACPTranscriptRenderRow] {
+            self.fold(messages, priorCurrentTurnCommentaryIndices: [1])
+        }
+        #expect(fold(generation: 1) == fresh())
+
+        answer.adopt(phase: .commentary, metadata: nil)
+        #expect(fold(generation: 1) == fresh())
+
+        messages[3] = tool("c")
+        #expect(fold(generation: 2) == fresh())
+    }
+
     @Test("consecutive finished tool calls fold into one group")
     func consecutiveFinishedToolsFold() throws {
         let folded = fold([tool("a"), tool("b"), tool("c", status: "failed")])
