@@ -332,7 +332,7 @@ struct WorktreesView: View {
                         } header: {
                             VStack(spacing: 0) {
                                 if showsHosts, section.id == group.sections.first?.id { hostHeader(group) }
-                                repoHeader(section, presets: presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
+                                repoHeader(section, presets: section.isNoProject ? [] : presets([(hostID: group.host.id, projectId: section.worktrees.lazy.compactMap(\.projectId).first,
                                                                         projectName: section.title, worktreeId: section.worktrees.first?.id)]))
                             }
                             .listRowInsets(EdgeInsets())
@@ -374,7 +374,8 @@ struct WorktreesView: View {
                     repoHeader(group.title, icon: group.rows.lazy.compactMap { $0.worktree.summary?.projectIcon }.first,
                                worktrees: group.rows.map(\.worktree),
                                detail: spansMachines ? "\(group.hostIDs.count) machines" : group.rows.first?.hostName,
-                               presets: presets(group.placements.map { placement in
+                               isNoProject: group.isNoProject,
+                               presets: group.isNoProject ? [] : presets(group.placements.map { placement in
                                    (hostID: placement.hostID, projectId: Optional(placement.projectId),
                                     // That machine's name for the project, which may differ from the header's.
                                     projectName: group.rows.first { $0.hostID == placement.hostID }?.worktree.summary?.projectName ?? group.title,
@@ -389,7 +390,7 @@ struct WorktreesView: View {
 
     private func repoHeader(_ section: RemoteRepoSection, presets: [NewSessionPreset]) -> some View {
         repoHeader(section.title, icon: section.worktrees.lazy.compactMap { $0.summary?.projectIcon }.first,
-                   worktrees: section.worktrees, detail: nil, presets: presets)
+                   worktrees: section.worktrees, detail: nil, isNoProject: section.isNoProject, presets: presets)
     }
 
     /// Every icon image the lists carry. A list sends each once, on one
@@ -423,9 +424,9 @@ struct WorktreesView: View {
     }
 
     private func repoHeader(_ title: String, icon: RemoteProjectIcon?, worktrees: [RemoteWorktreeEntry], detail: String?,
-                            presets: [NewSessionPreset]) -> some View {
+                            isNoProject: Bool = false, presets: [NewSessionPreset]) -> some View {
         ProjectSectionHeader(title: title, icon: icon, images: iconImages, glance: RemoteProjectGlance(worktrees),
-                             detail: detail, onNewSession: presets.isEmpty ? nil : { startNewSession(in: presets) })
+                             detail: detail, isNoProject: isNoProject, onNewSession: presets.isEmpty ? nil : { startNewSession(in: presets) })
     }
 
     /// The catalog's id for a paired machine: its server id once known.
@@ -560,11 +561,22 @@ struct ProjectSectionHeader: View {
     let glance: RemoteProjectGlance
     /// The machine holding it, or how many do.
     let detail: String?
+    /// The Mac's "No project" entry: its sessions start in the home folder, so it draws as one.
+    var isNoProject = false
     let onNewSession: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            ProjectTile(icon: icon, name: title, images: images, size: 30)
+            if isNoProject {
+                Image(systemName: "square.dashed")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.secondary)
+                    .frame(width: 30, height: 30)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 30 * 0.29, style: .continuous))
+                    .accessibilityHidden(true)
+            } else {
+                ProjectTile(icon: icon, name: title, images: images, size: 30)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 // Concrete colours, not hierarchical styles: a section header dims those a level.
                 Text(title)
@@ -595,7 +607,9 @@ struct ProjectSectionHeader: View {
         .padding(.horizontal, 16)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background { ProjectHeaderWash(tint: ProjectTile.washColor(icon: icon, name: title, images: images)) }
+        .background {
+            ProjectHeaderWash(tint: isNoProject ? .gray : ProjectTile.washColor(icon: icon, name: title, images: images))
+        }
         .listRowInsets(EdgeInsets())
         .textCase(nil)
         .accessibilityElement(children: .combine)
@@ -610,8 +624,12 @@ struct ProjectSectionHeader: View {
     /// "3 worktrees · 1 working · 1 needs you · 1 in review · mini.local".
     private func glanceLine(detail: String?, showsReview: Bool, fixed: Bool = true) -> some View {
         HStack(spacing: 5) {
-            Text(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
-                .foregroundStyle(Color.secondary)
+            if isNoProject {
+                Text("~").monospaced().foregroundStyle(Color.secondary).accessibilityLabel("Home folder")
+            } else {
+                Text(glance.worktrees == 1 ? "1 worktree" : "\(glance.worktrees) worktrees")
+                    .foregroundStyle(Color.secondary)
+            }
             if glance.isIdle {
                 separator
                 Text("idle").foregroundStyle(Color.secondary)
