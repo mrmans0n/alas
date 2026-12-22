@@ -54,4 +54,11 @@ struct PairedMacPresence: Equatable {
         case .identityUnproven: (label, colorToken) = ("Identity unproven", "del")
         }
     }
+
+    private init(label: String, colorToken: String) {
+        self.label = label
+        self.colorToken = colorToken
+    }
+
+    static let disabled = PairedMacPresence(label: "Disabled", colorToken: "fg-faint")
 }

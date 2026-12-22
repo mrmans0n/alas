@@ -17,26 +17,36 @@ struct PeersView: View {
     var body: some View {
         NavigationStack {
             List {
-                if !hub.hosts.isEmpty {
+                if !hub.pairedHosts.isEmpty {
                     Section {
-                        ForEach(hub.hosts) { host in
+                        ForEach(hub.pairedHosts) { host in
                             PeerRow(
                                 host: host,
                                 state: hub.state(of: host.id),
                                 roundTrip: hub.roundTrips[host.id],
                                 sessionCount: hub.sessions(of: host.id).count,
                                 openDevices: hub.state(of: host.id) == .online && hub.supports(PeerDeviceCapability.v1, on: host.id)
-                                    ? { viewingDevices = host } : nil
-                            ) {
-                                pairRequest = PairRequest(origins: host.origins)
-                            }
+                                    ? { viewingDevices = host } : nil,
+                                pairAgain: { pairRequest = PairRequest(origins: host.origins) },
+                                enable: { hub.setDisabled(false, host.id) }
+                            )
                             .swipeActions {
                                 Button("Forget", systemImage: "trash", role: .destructive) { forgetting = host }
+                                if !host.isDisabled {
+                                    Button("Disable", systemImage: "pause.circle") { hub.setDisabled(true, host.id) }
+                                        .tint(.orange)
+                                }
+                            }
+                            .contextMenu {
+                                Button(host.isDisabled ? "Enable" : "Disable",
+                                       systemImage: host.isDisabled ? "play.circle" : "pause.circle") {
+                                    hub.setDisabled(!host.isDisabled, host.id)
+                                }
                             }
                         }
                     }
                 }
-                if let registrar = hub.registrar, !hub.hosts.isEmpty, !PushRegistrar.relayURL.isEmpty {
+                if let registrar = hub.registrar, !hub.pairedHosts.isEmpty, !PushRegistrar.relayURL.isEmpty {
                     NotificationKindsSection(registrar: registrar)
                 }
                 #if DEBUG
@@ -50,7 +60,7 @@ struct PeersView: View {
                 #endif
             }
             .overlay {
-                if hub.hosts.isEmpty {
+                if hub.pairedHosts.isEmpty {
                     ContentUnavailableView {
                         Label("No machines yet", systemImage: "laptopcomputer")
                     } description: {
@@ -87,7 +97,7 @@ struct PeersView: View {
     }
 
     private var summary: String {
-        guard !hub.hosts.isEmpty else { return "" }
+        guard !hub.hosts.isEmpty else { return hub.pairedHosts.isEmpty ? "" : "All disabled" }
         let online = hub.hosts.count { hub.state(of: $0.id) == .online }
         return online == hub.hosts.count ? "All online" : "\(online) of \(hub.hosts.count) online"
     }
@@ -100,19 +110,21 @@ private struct PeerRow: View {
     let sessionCount: Int
     let openDevices: (() -> Void)?
     let pairAgain: () -> Void
+    let enable: () -> Void
 
     var body: some View {
         HStack(spacing: 14) {
             PeerIconView(icon: host.icon ?? .laptop)
                 .font(.title2)
-                .foregroundStyle(state == .online ? Color.accentColor : .secondary)
+                .foregroundStyle(state == .online && !host.isDisabled ? Color.accentColor : .secondary)
                 .frame(width: 44, height: 44)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 11))
             VStack(alignment: .leading, spacing: 3) {
                 Text(host.name).font(.headline)
                 HStack(spacing: 6) {
-                    Circle().fill(dotColor).frame(width: 7, height: 7)
-                    Text([state.label, roundTrip?.roundTripLabel].compactMap(\.self).joined(separator: " · "))
+                    Circle().fill(host.isDisabled ? .gray : dotColor).frame(width: 7, height: 7)
+                    Text(host.isDisabled ? "Disabled"
+                        : [state.label, roundTrip?.roundTripLabel].compactMap(\.self).joined(separator: " · "))
                         .monospacedDigit()
                 }
                 .font(.subheadline)
@@ -133,7 +145,12 @@ private struct PeerRow: View {
                 }
             }
             Spacer(minLength: 0)
-            if state == .unauthorized {
+            if host.isDisabled {
+                Button("Enable", action: enable)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityLabel("Enable \(host.name)")
+            } else if state == .unauthorized {
                 Button("Pair again", action: pairAgain)
                     .buttonStyle(.bordered)
                     .controlSize(.small)

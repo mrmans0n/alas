@@ -999,6 +999,28 @@ struct RemotePeerManagerTests {
         #expect(pairing.validate(token: inbound.token) == nil)
     }
 
+    @Test func aDisabledPeerIsNotDialledUntilReenabled() throws {
+        let store = InMemoryPeerStore()
+        store.save([RemotePeer(id: "p", serverId: "srv-a", name: "A", origins: ["http://10.0.0.1:8765"],
+                               token: "t", publicKey: "key", addedAt: Date())])
+        let links = Links()
+        let manager = makeManager(store: store, pairer: pairer([:], requests: Requests()), links: links)
+        manager.connectAll()
+        let first = try #require(links.byPeerId["p"])
+
+        manager.setDisabled(true, peerId: "p")
+        #expect(first.disconnectCalls == 1)
+        #expect(store.saved.first?.isDisabled == true)
+        #expect(manager.helloPeers.map(\.state) == ["idle"])
+        links.byPeerId = [:]
+        manager.disconnectAll()
+        manager.connectAll()
+        #expect(links.byPeerId["p"] == nil)
+
+        manager.setDisabled(false, peerId: "p")
+        #expect(links.byPeerId["p"]?.connectCalls == 1)
+    }
+
     /// Children on that peer fail on this signal, so it says "this pairing is
     /// over" only once, and never about a token still being tried out.
     @Test func revokedSignalFiresOncePerTransitionAndOnForget() throws {

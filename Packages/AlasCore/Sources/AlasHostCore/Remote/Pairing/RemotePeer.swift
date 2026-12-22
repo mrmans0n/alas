@@ -42,6 +42,9 @@ public struct RemotePeer: Codable, Equatable, Identifiable, Sendable {
     /// host that paired with this Mac inbound-only and delegates back over
     /// this Mac's link: consent then has no device to live on. Nil is off.
     public var agentAccess: RemoteDeviceAgentAccess?
+    /// Set by this Mac's user to stop dialling the peer while keeping the
+    /// pairing. Pairing again clears it.
+    public var isDisabled = false
 
     /// Whether this record is bound to key material at all.
     ///
@@ -83,7 +86,7 @@ public struct RemotePeer: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, serverId, name, icon, iconOverride, origins, lastOrigin, token, publicKey, protocolVersion, localDeviceId, addedAt
-        case sshDestination, tokenScope, agentAccess
+        case sshDestination, tokenScope, agentAccess, isDisabled
     }
 
     // `FilePeerStore` drops every record when one fails to decode, so a value
@@ -113,6 +116,7 @@ public struct RemotePeer: Codable, Equatable, Identifiable, Sendable {
         }
         // A value only a newer build knows is no consent.
         agentAccess = (try? c.decodeIfPresent(RemoteDeviceAgentAccess.self, forKey: .agentAccess)) ?? nil
+        isDisabled = (try? c.decodeIfPresent(Bool.self, forKey: .isDisabled)) ?? false
     }
 }
 
