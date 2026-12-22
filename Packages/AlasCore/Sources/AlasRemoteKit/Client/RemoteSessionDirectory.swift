@@ -92,6 +92,12 @@ public struct RemoteRepoSection: Identifiable, Equatable, Sendable {
 
     /// The repository its worktrees report, when the host knows it.
     public var repositoryKey: String? { worktrees.lazy.compactMap { $0.summary?.repositoryKey }.first }
+
+    /// The project id of the Mac's built-in "No project" entry, whose sessions start in its home folder.
+    public static let noProjectID = "alas.no-project"
+
+    /// The Mac's "No project" entry, which its sidebar pins above the projects.
+    public var isNoProject: Bool { worktrees.first?.projectId == Self.noProjectID }
 }
 
 public enum RemoteSessionDirectory {
@@ -148,6 +154,8 @@ public enum RemoteSessionDirectory {
             }.sorted { ($0.recency, $1.title, $1.id) > ($1.recency, $0.title, $0.id) }
             return RemoteRepoSection(id: key, title: section.title, hostName: section.hostName, worktrees: worktrees)
         }.sorted {
+            // Pinned first, as the Mac's sidebar does.
+            if $0.isNoProject != $1.isNoProject { return $0.isNoProject }
             let (a, b) = ($0.worktrees.map(\.recency).max() ?? 0, $1.worktrees.map(\.recency).max() ?? 0)
             return a != b ? a > b : ($0.title, $0.id) < ($1.title, $1.id)
         }

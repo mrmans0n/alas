@@ -27,7 +27,10 @@ final class ListenerToken {
 /// screens never blank while a host reconnects.
 @MainActor @Observable
 final class HostHub {
-    private(set) var hosts: [PairedHost]
+    /// Every paired host, disabled ones included; only the Peers screen lists them all.
+    private(set) var pairedHosts: [PairedHost]
+    /// The hosts in use: everything but the disabled ones.
+    var hosts: [PairedHost] { pairedHosts.filter { !$0.isDisabled } }
     private var states: [UUID: PhoneConnection.State] = [:]
     /// The latest ping round trip of each online host.
     private(set) var roundTrips: [UUID: Duration] = [:]
@@ -65,9 +68,9 @@ final class HostHub {
     init(store: HostStore = HostStore()) {
         self.store = store
         store.migrateIfNeeded()
-        hosts = store.load()
+        pairedHosts = store.load()
         pendingUnregister = store.loadPendingUnregister()
-        for host in hosts {
+        for host in pairedHosts {
             sessionLists[host.id] = listCache.load(host.id)
         }
         attachConnections()
@@ -122,13 +125,13 @@ final class HostHub {
         let relayed = Dictionary(peers.compactMap { peer in peer.icon.map { (peer.serverId, $0) } },
                                  uniquingKeysWith: { first, _ in first })
         if rosterIcons[id] != relayed { rosterIcons[id] = relayed }
-        guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
-        var host = hosts[index]
+        guard let index = pairedHosts.firstIndex(where: { $0.id == id }) else { return }
+        var host = pairedHosts[index]
         if !name.isEmpty { host.name = name }
         if let icon { host.icon = icon }
-        guard host != hosts[index] else { return }
-        hosts[index] = host
-        store.save(hosts)
+        guard host != pairedHosts[index] else { return }
+        pairedHosts[index] = host
+        store.save(pairedHosts)
     }
 
     func pair(origins: [String], code: String) async throws(RemotePairingError) {
@@ -141,21 +144,23 @@ final class HostHub {
         let host: PairedHost
         // Pairing again with a Mac already on the list refreshes its record
         // instead of adding a second one, so screens holding its id keep it.
-        if let serverId = result.serverId, let index = hosts.firstIndex(where: { $0.serverId == serverId }) {
-            hosts[index].name = name
-            hosts[index].icon = result.icon ?? hosts[index].icon
-            hosts[index].origins = allOrigins
-            hosts[index].lastOrigin = result.origin
+        if let serverId = result.serverId, let index = pairedHosts.firstIndex(where: { $0.serverId == serverId }) {
+            pairedHosts[index].name = name
+            pairedHosts[index].icon = result.icon ?? pairedHosts[index].icon
+            pairedHosts[index].origins = allOrigins
+            pairedHosts[index].lastOrigin = result.origin
             // A reply without a key must not drop an existing pin.
-            hosts[index].publicKey = result.publicKey ?? hosts[index].publicKey
-            host = hosts[index]
+            pairedHosts[index].publicKey = result.publicKey ?? pairedHosts[index].publicKey
+            // Pairing again is asking to use it.
+            pairedHosts[index].disabled = nil
+            host = pairedHosts[index]
             connections[host.id]?.disconnect()
         } else {
             host = PairedHost(id: UUID(), name: name, serverId: result.serverId, origins: allOrigins,
                               lastOrigin: result.origin, publicKey: result.publicKey, icon: result.icon, addedAt: .now)
-            hosts.append(host)
+            pairedHosts.append(host)
         }
-        store.save(hosts)
+        store.save(pairedHosts)
         store.setToken(result.token, for: host.id)
         states[host.id] = nil
         let connection = makeConnection(for: host, token: result.token)
@@ -168,12 +173,12 @@ final class HostHub {
         // Online or not, the host may hold this phone's relay token: keep its
         // token until it is told to drop it, or it pushes forever.
         let pushes = registrar?.relayToken != nil
-        if pushes, let host = hosts.first(where: { $0.id == id }) {
+        if pushes, let host = pairedHosts.first(where: { $0.id == id }) {
             pendingUnregister.append(host)
             store.savePendingUnregister(pendingUnregister)
         }
         connections.removeValue(forKey: id)?.disconnect()
-        hosts.removeAll { $0.id == id }
+        pairedHosts.removeAll { $0.id == id }
         states[id] = nil
         roundTrips[id] = nil
         listedLive.remove(id)
@@ -185,12 +190,31 @@ final class HostHub {
         subscriptions[id] = nil
         runTracker(for: id).forget()
         runTrackers[id] = nil
-        store.save(hosts)
+        store.save(pairedHosts)
         if pushes { unregisterPending() } else { store.deleteToken(for: id) }
         let cache = listCache
         cacheSeq += 1
         let seq = cacheSeq
         Task.detached { await cache.delete(id, seq: seq) }
+    }
+
+    /// Stops or resumes using a host without unpairing it. A disabled host is
+    /// never dialled and drops out of `hosts`, so no screen shows its sessions.
+    func setDisabled(_ disabled: Bool, _ id: UUID) {
+        guard let index = pairedHosts.firstIndex(where: { $0.id == id }), pairedHosts[index].isDisabled != disabled else { return }
+        pairedHosts[index].disabled = disabled ? true : nil
+        store.save(pairedHosts)
+        if disabled {
+            connections.removeValue(forKey: id)?.disconnect()
+            states[id] = nil
+            roundTrips[id] = nil
+            listedLive.remove(id)
+            runTrackers[id]?.disconnect()
+            notifyDeviceListeners(.connectionChanged, on: id)
+        } else {
+            attachConnections()
+            connections[id]?.connect()
+        }
     }
 
     func connectAll() {
@@ -390,9 +414,9 @@ final class HostHub {
             self.capabilities[id] = Set(capabilities)
             adoptIdentity(name: name, icon: icon, peers: peers, of: id)
         case .originChanged(let origin):
-            guard let index = hosts.firstIndex(where: { $0.id == id }) else { return }
-            hosts[index].lastOrigin = origin
-            store.save(hosts)
+            guard let index = pairedHosts.firstIndex(where: { $0.id == id }) else { return }
+            pairedHosts[index].lastOrigin = origin
+            store.save(pairedHosts)
         case .roundTrip(let roundTrip):
             roundTrips[id] = roundTrip
         case .message(let message):

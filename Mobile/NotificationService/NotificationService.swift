@@ -68,7 +68,7 @@ private final class Job {
         }
         guard let serverId, let sessionId else { return finish() }
         let store = HostStore()
-        let hosts = store.load()
+        let hosts = store.load().filter { !$0.isDisabled }
         if let eventID { return startInbox(eventID, serverId: serverId, hosts: hosts, store: store) }
         // Ask every host: the Mac that owns the session may be out of reach from
         // this network while a gateway, listing it under its namespaced id, is not.
