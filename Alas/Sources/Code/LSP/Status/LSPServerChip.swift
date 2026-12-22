@@ -87,6 +87,12 @@ struct LSPServerChipPopoverBody: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 LSPServerStatusDetail(phase: status.phase)
+                if let note = status.note {
+                    Text(note)
+                        .font(scale.caption.font(weight: .regular))
+                        .foregroundColor(theme.color("fg-muted"))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 HStack(spacing: 8) {
                     Button("Restart server") {
                         Task { await appState.lsp.restart(status: status) }

@@ -19,7 +19,7 @@ public struct LanguageServerRegistry: Sendable {
             command: "sourcekit-lsp",
             args: [],
             env: [:],
-            rootMarkers: ["Package.swift", "*.xcodeproj", ".git"],
+            rootMarkers: ["buildServer.json", "Package.swift", "*.xcworkspace", "*.xcodeproj", ".git"],
             enabled: true
         ),
         LanguageServerConfig(
