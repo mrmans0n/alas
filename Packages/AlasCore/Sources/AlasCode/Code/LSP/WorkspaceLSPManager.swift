@@ -162,6 +162,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// attached to whichever holder currently serves the key. The language
     /// lets a restart respawn through an alias that is still enabled.
     @ObservationIgnored private var leaseIDsByKey: [Key: [UUID: String]] = [:]
+    @ObservationIgnored private var xcodeConfigAttempts: Set<String> = []
     private let sleep: @Sendable (Duration) async throws -> Void
 
     /// Bumping counter that lets `@Observable` consumers (the status badge)
@@ -287,7 +288,8 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         text: String,
         ownership: DocumentOwnership
     ) async -> LSPClient? {
-        guard let entry = registry.entry(forLanguage: languageId) else { return nil }
+        guard let configured = registry.entry(forLanguage: languageId) else { return nil }
+        let entry = xcodeRouted(configured, fileURL: fileURL, worktreeRoot: worktreeRoot)
         let target = await resolveKey(entry: entry, worktreeRoot: worktreeRoot, fileURL: fileURL)
         let key = target.key
         let uri = fileURL.lspURI
@@ -386,6 +388,55 @@ public final class WorkspaceLSPManager: DocumentFormatter {
             }
         }
         return client
+    }
+
+    /// In an Xcode project clangd has no compile flags. sourcekit-lsp gets them
+    /// from the build server and serves C-family files itself, so they join
+    /// the Swift server there. A customized C-family or Swift entry is left alone.
+    private func xcodeRouted(_ entry: LanguageServerConfig, fileURL: URL, worktreeRoot: URL) -> LanguageServerConfig {
+        guard RemoteHostRegistry.shared.host(forPath: worktreeRoot.path) == nil,
+              let swift = xcodeAlternative(to: entry) else { return entry }
+        let root = Self.resolveLSPRoot(fileURL: fileURL, worktreeRoot: worktreeRoot, markers: swift.rootMarkers)
+        return XcodeBuildServer.setup(atRoot: root) == .notXcode ? entry : swift
+    }
+
+    /// The Swift entry a built-in C-family `entry` may be served by instead.
+    private func xcodeAlternative(to entry: LanguageServerConfig) -> LanguageServerConfig? {
+        guard XcodeBuildServer.cFamily.contains(entry.language), LanguageServerRegistry.builtIns.contains(entry),
+              let swift = registry.entry(forLanguage: "swift"), swift.command == "sourcekit-lsp" else { return nil }
+        return swift
+    }
+
+    /// Explains what an Xcode project still needs and, when xcode-build-server
+    /// is installed, writes the missing `buildServer.json` in the background.
+    private func prepareXcodeProject(key: Key, lspRoot: URL, status: LSPServerStatus, availability: LanguageServerAvailability) {
+        let setup = XcodeBuildServer.setup(atRoot: lspRoot)
+        let probe = LanguageServerConfig(
+            language: "", extensions: [], command: XcodeBuildServer.command, args: [],
+            env: [:], rootMarkers: [], enabled: true
+        )
+        let tool = setup == .needsConfig ? availability.resolvedCommand(for: probe) : nil
+        // One attempt per root: a failed config must not restart the server in a loop.
+        guard let tool, xcodeConfigAttempts.insert(key.root).inserted else {
+            if tool == nil { status.note = XcodeBuildServer.note(for: setup, toolInstalled: false) }
+            return
+        }
+        status.note = XcodeBuildServer.note(for: setup, toolInstalled: true)
+        let environment = availability.launchEnvironment(for: probe)
+        Task { [weak self] in
+            guard await XcodeBuildServer.configure(root: lspRoot, executable: tool, environment: environment) else {
+                status.note = XcodeBuildServer.failureNote
+                return
+            }
+            // sourcekit-lsp reads buildServer.json only at launch. The restart
+            // comes back through here and refreshes the note.
+            guard let self, let existing = self.holders[key] else { return }
+            // Let opens still waiting on the first initialize attach before
+            // the restart: ending the client under them would make them return
+            // nil for a document the restart then reopens.
+            guard await existing.ready.value, let existing = self.holders[key] else { return }
+            await self.restartHolder(key: key, existing: existing, language: existing.client.language)
+        }
     }
 
     private enum HolderClaim {
@@ -510,6 +561,9 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         )
         statuses[key] = status
         status.reset()
+        if remoteHost == nil, entry.command == "sourcekit-lsp" {
+            prepareXcodeProject(key: key, lspRoot: lspRoot, status: status, availability: availability)
+        }
         subscribeLifecycle(of: newClient, key: key)
         let task = Task<Bool, Never> { [weak self] in
             await newClient.setConfigurationHandler { [weak self] scope, section in
@@ -1083,9 +1137,10 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// Keeps the server for `fileURL` running without opening the file. Returns
     /// as soon as the server is claimed so the caller can show it starting.
     public func retainServer(worktreeRoot: URL, fileURL: URL, languageId: String) async -> LSPServerRetainResult {
-        guard let entry = registry.allEntries().first(where: { $0.language == languageId }), entry.enabled else {
+        guard let configured = registry.allEntries().first(where: { $0.language == languageId }), configured.enabled else {
             return .unavailable(language: languageId, reason: .disabled)
         }
+        let entry = xcodeRouted(configured, fileURL: fileURL, worktreeRoot: worktreeRoot)
         let target = await resolveKey(entry: entry, worktreeRoot: worktreeRoot, fileURL: fileURL, offMainLocalProbe: true)
         let key = target.key
         // Record the lease before claiming so no teardown can see the holder
@@ -1435,11 +1490,12 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         let worktreePath = worktreeRoot.path
         let pathPrefix = worktreePath.hasSuffix("/") ? worktreePath : worktreePath + "/"
         let host = RemoteHostRegistry.shared.host(forPath: worktreePath)
+        // In an Xcode project the file's server is the Swift one (`xcodeRouted`).
+        let entries = [entry] + [xcodeAlternative(to: entry)].compactMap { $0 }
         for (key, holder) in holders {
-            guard key.command == entry.command,
-                  key.args == entry.args,
-                  key.env == entry.env,
-                  key.host == host else { continue }
+            guard key.host == host,
+                  entries.contains(where: { key.command == $0.command && key.args == $0.args && key.env == $0.env })
+            else { continue }
             // The holder's lspRoot may be the worktree itself or a nested
             // package directory inside it. Either way, its path must start
             // with the worktree path.

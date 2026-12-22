@@ -38,6 +38,8 @@ public final class LSPServerStatus {
     nonisolated public let root: String
     nonisolated public let remoteHost: String?
     public private(set) var phase: Phase = .starting
+    /// Something the project still needs for this server to work fully.
+    public var note: String?
 
     @ObservationIgnored private var initialized = false
     @ObservationIgnored private var tasks: [LSPClient.ProgressTask] = []
