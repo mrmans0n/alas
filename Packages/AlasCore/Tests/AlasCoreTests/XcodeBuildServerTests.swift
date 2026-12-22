@@ -31,4 +31,11 @@ struct XcodeBuildServerTests {
         }
         #expect(XcodeBuildServer.setup(atRoot: root) == expected)
     }
+
+    @Test("config names the workspace before a project")
+    func targetArguments() {
+        #expect(XcodeBuildServer.targetArguments(entries: ["B.xcodeproj", "A.xcodeproj", "src"]) == ["-project", "A.xcodeproj"])
+        #expect(XcodeBuildServer.targetArguments(entries: ["A.xcodeproj", "Z.xcworkspace"]) == ["-workspace", "Z.xcworkspace"])
+        #expect(XcodeBuildServer.targetArguments(entries: ["src"]) == nil)
+    }
 }

@@ -51,19 +51,32 @@ public enum XcodeBuildServer {
 
     static let failureNote = "Could not set up Xcode project support. Run “xcode-build-server config” in the project folder to see why."
 
+    /// The `config` arguments naming the project at `root`: the tool prints
+    /// usage and writes nothing when given none. A workspace wins over a
+    /// project because it is the one that knows about every project in it.
+    static func targetArguments(entries: [String]) -> [String]? {
+        // ponytail: first by name when a root holds several; add a picker if that guess is wrong often.
+        for (suffix, flag) in [(".xcworkspace", "-workspace"), (".xcodeproj", "-project")] {
+            if let name = entries.sorted().first(where: { $0.hasSuffix(suffix) }) { return [flag, name] }
+        }
+        return nil
+    }
+
     /// Writes `buildServer.json` into `root` and keeps it out of git: it holds
     /// absolute paths, so every worktree needs its own. Without a scheme
     /// argument the tool follows whichever scheme was built last.
     static func configure(root: URL, executable: String, environment: [String: String]) async -> Bool {
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        guard let target = targetArguments(entries: entries) else { return false }
         let script = """
-        cd "$1" && "$2" config >/dev/null && [ -f buildServer.json ] || exit 1
+        cd "$1" && "$2" config "$3" "$4" >/dev/null && [ -f buildServer.json ] || exit 1
         git check-ignore -q buildServer.json || { e=$(git rev-parse --git-path info/exclude) && mkdir -p "$(dirname "$e")" && echo buildServer.json >> "$e"; }
         exit 0
         """
         // `config` runs `xcodebuild -showBuildSettings`, which can resolve packages first.
         return await Task.detached {
             SubprocessRunner.system.run(
-                URL(fileURLWithPath: "/bin/sh"), ["-c", script, "sh", root.path, executable], environment, 300
+                URL(fileURLWithPath: "/bin/sh"), ["-c", script, "sh", root.path, executable] + target, environment, 300
             ).exitCode == 0
         }.value
     }

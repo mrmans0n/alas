@@ -394,7 +394,7 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// from the build server and serves C-family files itself, so they join
     /// the Swift server there. A customized C-family or Swift entry is left alone.
     private func xcodeRouted(_ entry: LanguageServerConfig, fileURL: URL, worktreeRoot: URL) -> LanguageServerConfig {
-        guard XcodeBuildServer.cFamily.contains(entry.language), entry.command == "clangd",
+        guard XcodeBuildServer.cFamily.contains(entry.language), LanguageServerRegistry.builtIns.contains(entry),
               RemoteHostRegistry.shared.host(forPath: worktreeRoot.path) == nil,
               let swift = registry.entry(forLanguage: "swift"), swift.command == "sourcekit-lsp" else { return entry }
         let root = Self.resolveLSPRoot(fileURL: fileURL, worktreeRoot: worktreeRoot, markers: swift.rootMarkers)
