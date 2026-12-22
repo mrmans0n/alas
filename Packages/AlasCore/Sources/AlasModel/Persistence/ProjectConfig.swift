@@ -1,5 +1,6 @@
 import Foundation
 import AlasFoundation
+import AlasRemoteKit
 
 private let projectConfigLogger = Logger(subsystem: "io.nlopez.alas", category: "project-config")
 
@@ -181,7 +182,7 @@ public struct ProjectConfig: Codable, Equatable, Identifiable, Sendable {
     public var isFolder: Bool { kind == .folder }
     /// The built-in folder project behind the sidebar's "No project" entry.
     /// It belongs to no space and is kept out of project lists and pickers.
-    public static let noProjectID = "alas.no-project"
+    public static let noProjectID = RemoteRepoSection.noProjectID
     public var isNoProject: Bool { id == Self.noProjectID }
     /// Per-project stacked-diffs (gg) mode. Defaults to `.auto`.
     public var ggMode: GGProjectMode = .auto
