@@ -293,7 +293,9 @@ struct ACPTranscriptScrollerLiveScrollTests {
     func longFlingBoundsWindow() throws {
         let session = ACPSession(id: "s", agentId: "claude", worktreeId: "w", title: "t")
         let host = makeLiveScrollHost(session: session)
-        host.transcript.messages = (0..<1200).map { _ in .systemNotice(id: UUID(), text: "line") }
+        // Over twice the scrolling window, and cheap enough for CI's 60 s per-test allowance.
+        let count = 700
+        host.transcript.messages = (0..<count).map { _ in .systemNotice(id: UUID(), text: "line") }
         host.transcript.resetWindowToTail()
         host.transcript.freezeVisibleTail()
         session.followsTranscriptTail = false
@@ -319,10 +321,10 @@ struct ACPTranscriptScrollerLiveScrollTests {
         }
         let limit = ACPTranscriptScroller.Coordinator.scrollingRowLimit + ACPTranscript.tailWindow
 
-        #expect(try fling(by: -200, until: { transcript.visibleHead == 0 && scroller.scrollY <= 0 }) <= limit)
+        #expect(try fling(by: -400, until: { transcript.visibleHead == 0 && scroller.scrollY <= 0 }) <= limit)
         #expect(transcript.visibleHead == 0)
-        #expect(try fling(by: 200, until: { transcript.visibleTailBound == 1200 }) <= limit)
-        #expect(transcript.visibleTailBound == 1200)
+        #expect(try fling(by: 400, until: { transcript.visibleTailBound == count }) <= limit)
+        #expect(transcript.visibleTailBound == count)
     }
 
     @Test("returning to the tail keeps the history window until rubberband scrolling settles")
