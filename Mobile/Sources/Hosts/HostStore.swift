@@ -15,6 +15,11 @@ struct PairedHost: Codable, Identifiable, Equatable {
     /// The icon the Mac chose; nil until it reports one.
     var icon: PeerIcon?
     let addedAt: Date
+    /// Turned off by the user: kept paired, never dialled, and its sessions
+    /// and worktrees hidden. Optional so records from older builds decode.
+    var disabled: Bool?
+
+    var isDisabled: Bool { disabled == true }
 }
 
 /// Storage the app shares with its extensions. Both read their ids from

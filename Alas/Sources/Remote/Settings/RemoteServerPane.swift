@@ -553,6 +553,7 @@ struct RemoteServerPane: View {
     }
 
     private func peerStatus(_ peer: RemotePeer) -> String {
+        guard !peer.isDisabled else { return "Disabled. This Mac doesn't connect to it." }
         let status: String
         switch state.remotePeers.states[peer.id] ?? .idle {
         case .online:
@@ -833,6 +834,13 @@ extension RemoteServerPane {
                     ) {
                         PeerIconTile(icon: entry.icon, presenceToken: presence(of: entry).colorToken, side: 30)
                     }
+                    .contextMenu {
+                        if let peer = entry.peer, !peer.isInboundOnly {
+                            Button(peer.isDisabled ? "Enable" : "Disable") {
+                                state.remotePeers.setDisabled(!peer.isDisabled, peerId: peer.id)
+                            }
+                        }
+                    }
                 }
                 if state.config.remote.enabled {
                     SettingsRow(name: "Add a Mac", desc: "Pick one nearby, paste its pairing link, or set one up over SSH.") {
@@ -906,6 +914,7 @@ extension RemoteServerPane {
 
     private func presence(of entry: PairedMacEntry) -> PairedMacPresence {
         if let peer = entry.peer, !peer.isInboundOnly {
+            if peer.isDisabled { return .disabled }
             return PairedMacPresence(state.remotePeers.states[peer.id], isVerified: peer.isVerified)
         }
         let connected = state.remoteConnectedDeviceCounts()
@@ -991,6 +1000,18 @@ extension RemoteServerPane {
         } content: {
             RemoteEntrySheetSection(title: "Connection") {
                 if let peer {
+                    HStack {
+                        Text("Connect to \(entry.name)")
+                            .font(scale.metaFont)
+                            .foregroundColor(theme.color("fg-dim"))
+                        Spacer(minLength: scale.space[3])
+                        AlasToggle(on: Binding(
+                            get: { !peer.isDisabled },
+                            set: { state.remotePeers.setDisabled(!$0, peerId: peer.id) }
+                        ))
+                        .accessibilityLabel("Connect to \(entry.name)")
+                    }
+                    .padding(.vertical, scale.space[1])
                     RemoteEntryFact(
                         label: peer.origins.count > 1 ? "Addresses" : "Address",
                         value: peer.origins.isEmpty ? "None" : peer.origins.joined(separator: "\n")

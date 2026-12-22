@@ -1045,6 +1045,26 @@ public final class RemotePeerManager {
         onFederationEvent?(.availabilityChanged(serverId: peers[index].serverId))
     }
 
+    /// Stops or resumes dialling `peerId`. A disabled peer keeps its pairing
+    /// but gets no link, so its sessions and worktrees leave this Mac.
+    public func setDisabled(_ disabled: Bool, peerId: String) {
+        guard let index = peers.firstIndex(where: { $0.id == peerId }), peers[index].isDisabled != disabled else { return }
+        peers[index].isDisabled = disabled
+        durableStateByServerId[peers[index].serverId] = peers[index]
+        savePeers()
+        let peer = peers[index]
+        if disabled {
+            connections.removeValue(forKey: peerId)?.disconnect()
+            states[peerId] = nil
+            roundTrips[peer.serverId] = nil
+            notifyDeviceListeners(.connectionChanged, serverId: peer.serverId)
+            onFederationEvent?(.availabilityChanged(serverId: peer.serverId))
+            onLinkChanged?(peerId)
+        } else if isActive && !isProvisional(peer.serverId) {
+            connect(peer)
+        }
+    }
+
     /// The peers as `alas-host peers list` shows them.
     public var summaries: [HostPeerSummary] {
         peers.map { peer in
@@ -1356,8 +1376,8 @@ public final class RemotePeerManager {
         connections[peer.id]?.disconnect()
         connections[peer.id] = nil
         // Every path to a link comes through here, and this record has no
-        // token to present.
-        guard !peer.isInboundOnly else { return }
+        // token to present, or the user turned it off.
+        guard !peer.isInboundOnly, !peer.isDisabled else { return }
         let id = peer.id
         let connection = makeConnection(peer) { [weak self] event in self?.handle(event, peerId: id) }
         connections[id] = connection
@@ -1574,6 +1594,7 @@ public final class RemotePeerManager {
             peers[index].tokenScope = tokenScope
             // A pairing is a new consent, as a new device's is.
             peers[index].agentAccess = nil
+            peers[index].isDisabled = false
             peer = peers[index]
         } else {
             peer = RemotePeer(id: UUID().uuidString, serverId: serverId, name: name, icon: icon, origins: origins,
