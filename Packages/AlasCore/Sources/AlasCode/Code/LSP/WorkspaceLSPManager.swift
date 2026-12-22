@@ -394,11 +394,17 @@ public final class WorkspaceLSPManager: DocumentFormatter {
     /// from the build server and serves C-family files itself, so they join
     /// the Swift server there. A customized C-family or Swift entry is left alone.
     private func xcodeRouted(_ entry: LanguageServerConfig, fileURL: URL, worktreeRoot: URL) -> LanguageServerConfig {
-        guard XcodeBuildServer.cFamily.contains(entry.language), LanguageServerRegistry.builtIns.contains(entry),
-              RemoteHostRegistry.shared.host(forPath: worktreeRoot.path) == nil,
-              let swift = registry.entry(forLanguage: "swift"), swift.command == "sourcekit-lsp" else { return entry }
+        guard RemoteHostRegistry.shared.host(forPath: worktreeRoot.path) == nil,
+              let swift = xcodeAlternative(to: entry) else { return entry }
         let root = Self.resolveLSPRoot(fileURL: fileURL, worktreeRoot: worktreeRoot, markers: swift.rootMarkers)
         return XcodeBuildServer.setup(atRoot: root) == .notXcode ? entry : swift
+    }
+
+    /// The Swift entry a built-in C-family `entry` may be served by instead.
+    private func xcodeAlternative(to entry: LanguageServerConfig) -> LanguageServerConfig? {
+        guard XcodeBuildServer.cFamily.contains(entry.language), LanguageServerRegistry.builtIns.contains(entry),
+              let swift = registry.entry(forLanguage: "swift"), swift.command == "sourcekit-lsp" else { return nil }
+        return swift
     }
 
     /// Explains what an Xcode project still needs and, when xcode-build-server
@@ -425,6 +431,10 @@ public final class WorkspaceLSPManager: DocumentFormatter {
             // sourcekit-lsp reads buildServer.json only at launch. The restart
             // comes back through here and refreshes the note.
             guard let self, let existing = self.holders[key] else { return }
+            // Let opens still waiting on the first initialize attach before
+            // the restart: ending the client under them would make them return
+            // nil for a document the restart then reopens.
+            guard await existing.ready.value, let existing = self.holders[key] else { return }
             await self.restartHolder(key: key, existing: existing, language: existing.client.language)
         }
     }
@@ -1480,11 +1490,12 @@ public final class WorkspaceLSPManager: DocumentFormatter {
         let worktreePath = worktreeRoot.path
         let pathPrefix = worktreePath.hasSuffix("/") ? worktreePath : worktreePath + "/"
         let host = RemoteHostRegistry.shared.host(forPath: worktreePath)
+        // In an Xcode project the file's server is the Swift one (`xcodeRouted`).
+        let entries = [entry] + [xcodeAlternative(to: entry)].compactMap { $0 }
         for (key, holder) in holders {
-            guard key.command == entry.command,
-                  key.args == entry.args,
-                  key.env == entry.env,
-                  key.host == host else { continue }
+            guard key.host == host,
+                  entries.contains(where: { key.command == $0.command && key.args == $0.args && key.env == $0.env })
+            else { continue }
             // The holder's lspRoot may be the worktree itself or a nested
             // package directory inside it. Either way, its path must start
             // with the worktree path.
