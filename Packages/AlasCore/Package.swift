@@ -27,7 +27,7 @@ let package = Package(
         // Pinned by revision: upstream deleted the 0.25.0 tag. Keep in step with project.yml.
         .package(url: "https://github.com/tree-sitter/swift-tree-sitter", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
         // swift-transformers currently caps the app graph below 5; the standalone package resolves 5.1.1.
-        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2"..<"6.0.0"),
+        .package(url: "https://github.com/apple/swift-crypto.git", "4.5.2"..<"5.4.0"),
     ],
     targets: [
         // The modules AlasCore is split into, bottom to top; see
