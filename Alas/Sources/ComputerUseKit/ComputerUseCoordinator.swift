@@ -1975,15 +1975,19 @@ public final class ComputerUseCoordinator {
         let count = named.compactMap { Int($0.dropFirst()) }.max() ?? 0
         let walk = (0 ..< count).map { (walkRef: "e\($0 + 1)", handle: read.refs["e\($0 + 1)"]) }
         var matches: [Int: Int] = [:]
-        if let before, !table.handles.isEmpty {
-            matches = system.matchElements(
-                before.handles, Array(table.handles.values), read.handles, Array(read.refs.values))
+        let oldHandles = table.handles.values
+        if let before, !oldHandles.isEmpty {
+            matches = system.matchElements(before.handles, Array(oldHandles), read.handles, Array(read.refs.values))
         }
+        // `stable` names every walk position up to the last named ref, so every listed and named
+        // ref has a stable one. Were one missing, the element keeps its walk ref in the listing and
+        // drops out of `refs` (a stale ref, never a crash or a ref naming two elements).
         let stable = table.assign(walk: walk, matches: matches)
         for index in read.elements.indices {
             read.elements[index].ref = stable[read.elements[index].ref] ?? read.elements[index].ref
         }
-        read.refs = Dictionary(uniqueKeysWithValues: read.refs.map { (stable[$0.key] ?? $0.key, $0.value) })
+        read.refs = Dictionary(
+            read.refs.compactMap { walkRef, handle in stable[walkRef].map { ($0, handle) } }, uniquingKeysWith: { first, _ in first })
         read.refTable = table
     }
 
@@ -2012,9 +2016,10 @@ public final class ComputerUseCoordinator {
 
     private func record(refs read: ElementRead, of window: ComputerUseWindow, context: CallContext) {
         // A query or limit only trims what the agent is shown: every element the read named stays
-        // usable. The ref table already ties a ref to the very element it named before; one the
-        // agent was shown but this read doesn't list must also still read as it saw it, or the
-        // ref now names content it never saw, and is dropped.
+        // usable. One the agent was shown but this read doesn't list must have been carried over by
+        // the ref table (the very element it named before, not a number reused after a restart)
+        // and still read as the agent saw it; otherwise the ref now names something it never saw,
+        // and is dropped.
         let previous = snapshot(of: window, context: context)?.refs ?? [:]
         let listed = Set(read.elements.map(\.ref))
         let origin = window.frame.origin
@@ -2028,7 +2033,8 @@ public final class ComputerUseCoordinator {
                     localScrollArea: identity.scrollArea.map(local), depth: identity.depth, inRow: identity.inRow,
                     shown: true)
             } else if let seen = previous[ref], seen.shown {
-                guard seen.role == identity.role, seen.title == identity.title else { continue }
+                guard read.refTable?.carried.contains(ref) == true, seen.role == identity.role, seen.title == identity.title
+                else { continue }
                 refs[ref] = ElementRef(
                     handle: handle, role: seen.role, title: seen.title, localFrame: local(identity.frame),
                     localScrollArea: identity.scrollArea.map(local), depth: identity.depth, inRow: identity.inRow,

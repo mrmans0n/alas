@@ -407,6 +407,7 @@ struct ComputerUseWebContentTests {
         _ = table.assign(walk: walk(0, 1, 2), matches: [:])
         let refs = table.assign(walk: walk(0, 9, 1, 2), matches: [0: 0, 1: 1, 2: 2])
         #expect(refs == ["e1": "e1", "e2": "e4", "e3": "e2", "e4": "e3"])
+        #expect(table.carried == ["e1", "e2", "e3"])
     }
 
     @Test func removedElementsRefIsNeverReused() {
@@ -436,5 +437,6 @@ struct ComputerUseWebContentTests {
         let refs = table.assign(walk: walk(0, 1_000_000), matches: [0: 0])
         #expect(refs == ["e1": "e1", "e2": "e2"])
         #expect(table.handles == ["e1": 0, "e2": 1_000_000])
+        #expect(table.carried.isEmpty)
     }
 }

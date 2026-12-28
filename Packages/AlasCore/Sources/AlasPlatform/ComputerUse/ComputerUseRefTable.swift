@@ -5,6 +5,10 @@ public struct ComputerUseRefTable: Sendable, Equatable {
     private var refByHandle: [Int: String] = [:]
     private var nextNumber = 1
 
+    /// Refs of the read last assigned that named the same element in the read before; empty after
+    /// a first read or a restart, when a ref's number says nothing about what it named before.
+    public private(set) var carried: Set<String> = []
+
     public init() {}
 
     /// Stable ref -> handle in the read last assigned.
@@ -35,6 +39,7 @@ public struct ComputerUseRefTable: Sendable, Equatable {
             nextNumber = 1
             reused = Array(repeating: nil, count: walk.count)
         }
+        carried = Set(reused.compactMap { $0 })
 
         var result: [String: String] = [:]
         var next: [Int: String] = [:]

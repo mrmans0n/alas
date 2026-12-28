@@ -865,20 +865,24 @@ struct ComputerUseCoordinatorTests {
         #expect(handle == 1)
     }
 
-    @Test func aNodeInsertedBeforeAnElementLeavesItsRefAlone() async throws {
+    /// `filtered`: the reread doesn't list Save, and the node inserted before it is a lookalike
+    /// Save; e2 still names the one the agent saw.
+    @Test(arguments: [false, true])
+    func aNodeInsertedBeforeAnElementLeavesItsRefAlone(filtered: Bool) async throws {
         let recorder = Recorder()
         let reads = Counter()
         let saveTree = Self.saveTree
         let withNew = Self.noteTree([
-            ComputerUseAXNode(role: "AXButton", title: "New", handle: 5), ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
+            ComputerUseAXNode(role: "AXButton", title: filtered ? "Save" : "New", handle: 5),
+            ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
         ])
         var system = Self.system(recorder: recorder)
         system.axTree = { _, _, _, _ in (reads.next() == 1 ? saveTree : withNew, nil, ComputerUseAXHandles()) }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
-        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
-        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"] == "e2")
-        let second = try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))
-        #expect(second["Save"] == "e2" && second["New"] == "e3")
+        #expect(try Self.refs(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s"))["Save"] == "e2")
+        let reread = ComputerUseCommand(action: .inspect, windowID: 1, query: filtered ? "Note" : nil)
+        let second = try Self.refs(await f.coordinator.perform(reread, sessionID: "s"))
+        #expect(filtered ? second == ["Note": "e1"] : second["Save"] == "e2" && second["New"] == "e3")
         _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
         guard case .click(.element(_, let handle), _, _) = try #require(recorder.inputs.first) else {
             Issue.record("expected an element click")
@@ -912,6 +916,27 @@ struct ComputerUseCoordinatorTests {
         #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"] == "e2")
         let save = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"])
         #expect(save != "e2")
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
+        #expect(recorder.inputs.isEmpty)
+    }
+
+    /// A read that runs the ref numbers out starts them over from e1: a shown ref it doesn't list,
+    /// whose number now lands on a lookalike, is stale rather than the lookalike's.
+    @Test func aShownRefWhoseNumberARestartReusedIsStale() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        // The first read uses up every number: the window, Save as e2, and filler up to a last
+        // named node. Filler without a handle still takes a number, and costs the read little.
+        let filler = Array(repeating: ComputerUseAXNode(role: "AXGroup"), count: ComputerUseRefTable.maxNumber - 3)
+        let full = Self.noteTree(
+            [ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1)] + filler + [ComputerUseAXNode(role: "AXGroup", handle: 2)])
+        let lookalike = Self.noteTree([ComputerUseAXNode(role: "AXButton", title: "Save", handle: 7)])
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in (reads.next() == 1 ? full : lookalike, nil, ComputerUseAXHandles()) }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        #expect(try Self.refs(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s"))["Save"] == "e2")
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Note"), sessionID: "s")
         #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
             == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
         #expect(recorder.inputs.isEmpty)
