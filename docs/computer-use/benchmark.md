@@ -13,7 +13,7 @@ Each scenario resolves its window from `computer_apps` by bundle id, inspects on
 | `finder` | Finder | `inspect`, `click` first row, `scroll` down and up |
 | `chrome` | Chrome | `inspect`, `click`, `type`, `screenshot` on the bench page |
 
-Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`.
+Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`; steps that act on the window also have a `settle_by` key next to the phases, with the count of each value.
 
 ## Phases
 
@@ -35,9 +35,23 @@ Output is one table per scenario step: median and p95 in milliseconds per phase,
 
 Refs name a position in one read and every action re-records them, so before each ref-targeted action the script takes a fresh `computer_inspect` and looks the element up again. Those lookups are not samples: only the scenario's own `inspect` step is recorded. If a step fails mid-scenario the script prints `stopped <scenario> at <step>: <error>`, keeps the samples so far, and moves on.
 
+## How each action settled
+
+While timings are on, the reply of an action (click, type, key, scroll, drag) also carries `settle_by`: why the window was read back when it was. The script prints the values it saw under the step's table, for example `settle_by: quiet 9, quiet+reread 1`.
+
+- `quiet`: the app reacted, then posted nothing new for a moment.
+- `ceiling`: the app reacted but never went quiet, so the window was read at the ceiling.
+- `no_events`: the app is observed but posted nothing after the input, so the old fixed delay passed.
+- `background_only`: everything it posted came from sources that were already busy before the input (a clock, a spinner), so the old fixed delay passed.
+- `no_baseline`: there was no complete read before the input to compare with, so the old fixed delay passed.
+- `unobserved`: the app's notifications aren't recorded, or the action is a drag, so the old fixed delay passed.
+- `+reread` after any of them: the early read couldn't tell whether anything changed, so the window was read again once the old fixed delay had passed.
+
+After a pointer retry it describes the first press; the retry's own settle isn't reported.
+
 ## Turning timings on and off
 
-`timing_ms` is gated by a hidden default. The default is read on every call, so it takes effect on the next call:
+`timing_ms` and `settle_by` are gated by a hidden default. The default is read on every call, so it takes effect on the next call:
 
 ```bash
 defaults write io.nlopez.alas computerUseTimings -bool YES
@@ -45,7 +59,7 @@ defaults write io.nlopez.alas computerUseTimings -bool YES
 
 Use `io.nlopez.alas.dev` for Alas Dev. Without it the script exits 2 with instructions.
 
-While the default is on, every agent session sees `timing_ms` in its replies. Turn it off after benchmarking:
+While the default is on, every agent session sees them in its replies. Turn it off after benchmarking:
 
 ```bash
 defaults delete io.nlopez.alas computerUseTimings

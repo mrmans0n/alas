@@ -21,8 +21,20 @@ public enum ComputerUseSettlePolicy {
     public static let backgroundLookback: Duration = .milliseconds(1500)
     public static let pollStep: Duration = .milliseconds(15)
 
+    /// Why the window is read now.
+    public enum Reason: String, Sendable {
+        /// The app reacted and went quiet.
+        case quiet
+        /// It never went quiet.
+        case ceiling
+        /// It posted nothing from the input's delivery on.
+        case noEvents = "no_events"
+        /// All it posted came from background sources.
+        case backgroundOnly = "background_only"
+    }
+
     public enum Decision: Sendable, Equatable {
-        case read
+        case read(Reason)
         /// Wait this long, then ask again.
         case wait(Duration)
     }
@@ -42,11 +54,11 @@ public enum ComputerUseSettlePolicy {
                 event.offset >= lookbackStart && event.offset < deliveryStarted
                     && !ownActivity.contains { $0.contains(event.offset) }
             }.map(\.source))
-        let lastReaction = events
-            .filter { $0.offset >= deliveryStarted && !background.contains($0.source) }
-            .map(\.offset)
-            .max()
-        let readAt = lastReaction.map { min(max($0 + quiet, .zero), ceiling) } ?? fallback
-        return waited >= readAt ? .read : .wait(min(readAt - waited, pollStep))
+        let sinceDelivery = events.filter { $0.offset >= deliveryStarted }
+        let quietAt = sinceDelivery.filter { !background.contains($0.source) }.map(\.offset).max().map { $0 + quiet }
+        let readAt = quietAt.map { min(max($0, .zero), ceiling) } ?? fallback
+        guard waited >= readAt else { return .wait(min(readAt - waited, pollStep)) }
+        guard let quietAt else { return .read(sinceDelivery.isEmpty ? .noEvents : .backgroundOnly) }
+        return .read(waited >= quietAt ? .quiet : .ceiling)
     }
 }

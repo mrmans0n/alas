@@ -73,7 +73,7 @@ public final class ComputerUseCoordinator {
     private let attention: @MainActor () -> Void
     private let appIsActive: @MainActor () -> Bool
     private let now: @MainActor () -> Date
-    /// Whether successful replies carry `timing_ms`, read once per call.
+    /// Whether successful replies carry `timing_ms`, and an action's `settle_by`, read once per call.
     private let reportsTimings: @MainActor () -> Bool
     /// When each card still up last asked for attention.
     @ObservationIgnored private var lastNudges: [UUID: Date] = [:]
@@ -1471,23 +1471,28 @@ public final class ComputerUseCoordinator {
 
     /// The wait of a settle that began at `start`, until `ComputerUseSettlePolicy` has the window
     /// read; `slept` adds up its sleeps. Without events to go by (`events` answers nil, as for an
-    /// app that isn't observed) it is the whole `settleDelay` in one sleep.
+    /// app that isn't observed) it is the whole `settleDelay` in one sleep. Returns the policy's
+    /// reason to read, nil without events.
+    @discardableResult
     private func waitToRead(
         since start: ContinuousClock.Instant, slept: inout Duration, deliveryStart: ContinuousClock.Instant,
         ownActivity: [ClosedRange<Duration>] = [], context: CallContext, events: () -> [ComputerUseSettleEvent]?
-    ) async throws {
+    ) async throws -> ComputerUseSettlePolicy.Reason? {
         while true {
             guard let posted = events() else {
                 let rest = Self.settleDelay - slept
                 if rest > .zero { await sleep(rest) }
                 slept = max(slept, Self.settleDelay)
-                return
+                return nil
             }
-            guard case .wait(let step) = ComputerUseSettlePolicy.decide(
+            switch ComputerUseSettlePolicy.decide(
                 events: posted, deliveryStarted: deliveryStart - start, waited: max(slept, ContinuousClock.now - start),
-                fallback: Self.settleDelay, ownActivity: ownActivity) else { return }
-            await sleep(step)
-            slept += step
+                fallback: Self.settleDelay, ownActivity: ownActivity) {
+            case .read(let reason): return reason
+            case .wait(let step):
+                await sleep(step)
+                slept += step
+            }
             try checkStillActive(context)
         }
     }
@@ -1553,7 +1558,7 @@ public final class ComputerUseCoordinator {
         let pid = window.app.pid
         let ownActivity = (inputActivity[pid] ?? []).map { ($0.lowerBound - start) ... ($0.upperBound - start) }
         defer { recordInputActivity(on: pid, since: deliveryStart, context: context) }
-        try await timed(.settleWait, context) {
+        let reason = try await timed(.settleWait, context) {
             // A drag is confirmed by its own re-reads below, from the fixed delay on. Without a
             // complete read before the input no early read can stand, so the one read waits.
             try await waitToRead(
@@ -1563,6 +1568,9 @@ public final class ComputerUseCoordinator {
             }
         }
         try checkStillActive(context)
+        // A pointer retry's context has no timings, so the reply keeps the first press's reason.
+        var settledBy = reason?.rawValue ?? (isDrag || before.contentHash != nil ? "unobserved" : "no_baseline")
+        if context.timings != nil { payload["settle_by"] = settledBy }
         let readStart = ContinuousClock.now
         // The input landed; a failed re-read must not report it as failed.
         do {
@@ -1576,6 +1584,8 @@ public final class ComputerUseCoordinator {
             if max(slept, readStart - start) < Self.settleDelay,
                !Self.earlyReadIsConclusive(before: before, after: verdict.after) {
                 // The window is read again once the whole delay has passed, and that read stands.
+                settledBy += "+reread"
+                if context.timings != nil { payload["settle_by"] = settledBy }
                 try await timed(.settleWait, context) {
                     try await waitToRead(since: start, slept: &slept, deliveryStart: deliveryStart, context: context) { [] }
                 }

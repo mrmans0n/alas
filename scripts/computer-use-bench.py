@@ -5,6 +5,7 @@ Run it from an agent session's shell while the turn is open. See
 docs/computer-use/benchmark.md.
 """
 import argparse
+import collections
 import json
 import math
 import os
@@ -91,9 +92,23 @@ def format_table(scenario, step, phases):
     return "\n".join(lines)
 
 
-def aggregate(raw):
-    """raw: {step: {phase: [ms]}} -> {step: {phase: summary}}"""
-    return {step: {ph: summarize(v) for ph, v in phases.items() if v} for step, phases in raw.items()}
+def aggregate(raw, settled):
+    """raw: {step: {phase: [ms]}}, settled: {step: {settle_by: count}}
+    -> {step: {phase: summary, "settle_by": counts}}, the latter only for steps that have it"""
+    results = {step: {ph: summarize(v) for ph, v in phases.items() if v} for step, phases in raw.items()}
+    for step, counts in settled.items():
+        results[step]["settle_by"] = dict(counts)
+    return results
+
+
+def format_step(scenario, step, stats):
+    """One step of aggregate(): its table, then how its actions settled, if it has that."""
+    text = format_table(scenario, step, {p: s for p, s in stats.items() if p != "settle_by"})
+    counts = stats.get("settle_by")
+    if counts:
+        ordered = sorted(counts.items(), key=lambda c: (-c[1], c[0]))
+        text += "\nsettle_by: " + ", ".join(f"{value} {n}" for value, n in ordered)
+    return text
 
 
 # ---- CLI calls --------------------------------------------------------------
@@ -102,6 +117,7 @@ class Driver:
     def __init__(self, alas):
         self.alas = alas
         self.raw = {}
+        self.settled = {}  # {step: Counter of settle_by}, for the steps that report it
         self.step = None  # step in progress, for error lines
 
     def call(self, tool, args, step=None):
@@ -139,6 +155,9 @@ class Driver:
             for phase, ms in timing.items():
                 bucket.setdefault(phase, []).append(ms)
             bucket.setdefault("wall", []).append(wall)
+            settle_by = reply.get("settle_by")
+            if isinstance(settle_by, str):
+                self.settled.setdefault(step, collections.Counter())[settle_by] += 1
         return reply
 
     def window(self, bundle_id, title_contains=None):
@@ -247,9 +266,9 @@ def main():
         except NoTiming:
             emit(NO_TIMING, file=sys.stderr)
             return 2
-        results[name] = aggregate(d.raw)
-        for step, phases in results[name].items():
-            emit(format_table(name, step, phases))
+        results[name] = aggregate(d.raw, d.settled)
+        for step, stats in results[name].items():
+            emit(format_step(name, step, stats))
             emit()
         # rewritten after every scenario so a killed run keeps what was measured
         if args.json:

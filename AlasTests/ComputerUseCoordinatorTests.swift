@@ -1107,13 +1107,16 @@ struct ComputerUseCoordinatorTests {
         let timing = try #require(reply["timing_ms"] as? [String: Int])
         #expect(Set(timing.keys).isSuperset(of: ["resolve", "before_read", "ref_recheck", "credential_probe",
                                                 "deliver", "settle_wait", "after_read", "total"]))
+        #expect(reply["settle_by"] as? String == "unobserved")
     }
 
     @Test func repliesCarryNoTimingsByDefault() async throws {
         let f = Self.fixture(allowed: [Self.notes])
-        let json = try #require(Self.text(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")))
-        let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        #expect(reply["timing_ms"] == nil)
+        for command in [ComputerUseCommand(action: .inspect, windowID: 1), .init(action: .click, windowID: 1, ref: "e2")] {
+            let json = try #require(Self.text(await f.coordinator.perform(command, sessionID: "s")))
+            let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            #expect(reply["timing_ms"] == nil && reply["settle_by"] == nil)
+        }
     }
 
     @Test func userTakingOverMidTypingStopsTheInput() async throws {
