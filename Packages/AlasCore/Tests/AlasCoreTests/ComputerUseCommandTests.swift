@@ -55,6 +55,20 @@ struct ComputerUseCommandTests {
         )))
     }
 
+    @Test func decodesABatchOfStepsWithDefaults() throws {
+        let batch = try decode(
+            "computer_steps",
+            #"{"window_id":3,"steps":[{"action":"click","find":"Save"},{"action":"type","text":"hi"},{"action":"key","keys":"tab"},{"action":"scroll","x":1,"y":2,"dy":3},{"action":"wait","query":"Done"}]}"#
+        )
+        #expect(batch.command == .computer(.init(action: .steps, windowID: 3, steps: [
+            .init(action: .click, windowID: 3, find: "Save"),
+            .init(action: .type, windowID: 3, text: "hi"),
+            .init(action: .key, windowID: 3, keys: "tab"),
+            .init(action: .scroll, windowID: 3, x: 1, y: 2, dy: 3),
+            .init(action: .wait, windowID: 3, query: "Done", maxDepth: 32),
+        ])))
+    }
+
     /// An inspect's or input action's read searches every level a read may walk when it has a
     /// query, and 12 without one; an explicit max_depth always wins.
     @Test(arguments: [
@@ -127,6 +141,19 @@ struct ComputerUseCommandTests {
         ("computer_cancel", "{}"),
         ("computer_cancel", #"{"call_id":"c","window_id":1}"#),
         ("computer_cancel", #"{"call_id":"c","limit":300}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[]}"#),
+        ("computer_steps", "{\"window_id\":1,\"steps\":[\(Array(repeating: #"{"action":"key","keys":"a"}"#, count: 13).joined(separator: ","))]}"),
+        ("computer_steps", #"{"steps":[{"action":"key","keys":"a"}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"drag","ref":"e1","to_ref":"e2"}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"open_app","name":"Notes"}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"steps","steps":[{"action":"key","keys":"a"}]}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"key","keys":"a","window_id":1}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"key","keys":"a","include_screenshot":true}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"key","keys":"a","limit":10}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"click","ref":"e1","find":"Save"}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"click","find":"  "}]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"wait","query":"Done","timeout_ms":5001}]}"#),
+        ("computer_click", #"{"window_id":1,"find":"Save"}"#),
     ])
     func rejectsInvalidRequests(command: String, params: String) {
         #expect(throws: AlasCLIRequestError.self) { try decode(command, params) }
@@ -180,6 +207,11 @@ struct ComputerUseCommandTests {
         ComputerUseCommand(action: .wait, windowID: 3, query: "Done", maxDepth: 32, condition: .disappear, timeoutMS: 9000),
         ComputerUseCommand(action: .apps),
         ComputerUseCommand(action: .cancel, callID: "42-1"),
+        ComputerUseCommand(action: .steps, windowID: 3, callID: "42-1", includeScreenshot: true, steps: [
+            .init(action: .click, windowID: 3, button: .right, count: 2, delivery: .direct, find: "Save"),
+            .init(action: .type, windowID: 3, text: "hi", mode: .replace, find: "Name"),
+            .init(action: .wait, windowID: 3, query: "Done", maxDepth: 32, condition: .disappear, timeoutMS: 900),
+        ]),
     ])
     func requestJSONRoundTrips(command: ComputerUseCommand) throws {
         let data = try command.requestJSON()

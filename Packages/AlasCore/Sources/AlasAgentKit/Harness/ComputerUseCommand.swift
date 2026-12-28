@@ -11,19 +11,21 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case click, type, key, scroll, drag
         case openApp = "open_app"
         case wait
+        /// A batch of click, type, key, scroll and wait steps on one window.
+        case steps
 
         /// Actions that operate a window and return a fresh read of it.
         var isInput: Bool {
             switch self {
             case .click, .type, .key, .scroll, .drag: true
-            default: false
+            case .apps, .screenshot, .inspect, .cancel, .openApp, .wait, .steps: false
             }
         }
 
         var defaultLimit: Int {
             switch self {
             case .apps, .screenshot, .inspect, .cancel: 300
-            case .click, .type, .key, .scroll, .drag, .openApp, .wait: 100
+            case .click, .type, .key, .scroll, .drag, .openApp, .wait, .steps: 100
             }
         }
     }
@@ -35,6 +37,10 @@ public struct ComputerUseCommand: Equatable, Sendable {
 
     /// The deepest tree a read may walk; the default depth stays 12.
     public static let maxDepthLimit = 32
+
+    public static let maxSteps = 12
+    /// A step's wait is capped well below a single wait's, so a batch cannot hold the window for minutes.
+    public static let stepWaitCapMS = 5000
 
     /// The depth a read walks when the request names none: an inspect's, a wait's or an input action's read
     /// with a query searches as deep as a read may go, since what it looks for may be anywhere.
@@ -77,6 +83,10 @@ public struct ComputerUseCommand: Equatable, Sendable {
     public var includeScreenshot: Bool
     /// Which of the worktree's VMs the host routes to; never forwarded to the guest.
     public var vm: VMGuestOS?
+    /// A step's target by name, instead of a ref or a point. Only a step may carry it.
+    public var find: String?
+    /// The steps of a `.steps` batch, each on the batch's window.
+    public var steps: [ComputerUseCommand]
 
     public init(
         action: Action, windowID: UInt32? = nil, query: String? = nil, limit: Int? = nil, maxDepth: Int = 12,
@@ -85,7 +95,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         modifiers: [ComputerUseKeyChord.Modifier] = [], button: Button = .left, count: Int = 1, text: String? = nil, mode: TypeMode = .insert,
         keys: String? = nil, dx: Int = 0, dy: Int = 0, delivery: Delivery = .background,
         name: String? = nil, bundleID: String? = nil, condition: WaitCondition = .appear,
-        timeoutMS: Int = 5000, includeScreenshot: Bool = false, vm: VMGuestOS? = nil
+        timeoutMS: Int = 5000, includeScreenshot: Bool = false, vm: VMGuestOS? = nil,
+        find: String? = nil, steps: [ComputerUseCommand] = []
     ) {
         self.action = action
         self.windowID = windowID
@@ -115,6 +126,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         self.timeoutMS = timeoutMS
         self.includeScreenshot = includeScreenshot
         self.vm = vm
+        self.find = find
+        self.steps = steps
     }
 
     private struct Params: Decodable {
@@ -145,6 +158,9 @@ public struct ComputerUseCommand: Equatable, Sendable {
         var timeout_ms: Int?
         var include_screenshot: Bool?
         var vm: String?
+        var action: String?
+        var find: String?
+        var steps: [Params]?
 
         /// Wire keys present in the request, for rejecting params an action does not take.
         var present: Set<String> {
@@ -177,6 +193,9 @@ public struct ComputerUseCommand: Equatable, Sendable {
             note("timeout_ms", timeout_ms)
             note("include_screenshot", include_screenshot)
             note("vm", vm)
+            note("action", action)
+            note("find", find)
+            note("steps", steps)
             return keys
         }
     }
@@ -196,7 +215,21 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case .drag: postAction.union(pointTarget).union(["to_window_id", "to_ref", "to_x", "to_y", "modifiers", "delivery"])
         case .openApp: ["name", "bundle_id", "call_id"]
         case .wait: ["window_id", "query", "condition", "timeout_ms", "limit", "call_id"]
+        case .steps: ["window_id", "steps", "include_screenshot", "call_id"]
         }
+    }
+
+    /// The keys a step of `action` takes, or nil when the action cannot be a step.
+    private static func allowedStepParams(for action: Action) -> Set<String>? {
+        let keys: Set<String>? = switch action {
+        case .click: pointTarget.union(["find", "button", "count", "delivery"])
+        case .type: ["text", "ref", "find", "mode", "delivery"]
+        case .key: ["keys", "delivery"]
+        case .scroll: pointTarget.union(["find", "dx", "dy", "delivery"])
+        case .wait: ["query", "condition", "timeout_ms"]
+        case .apps, .screenshot, .inspect, .cancel, .drag, .openApp, .steps: nil
+        }
+        return keys?.union(["action"])
     }
 
     public static func decode(action: Action, data: Data) throws -> Self {
@@ -205,7 +238,22 @@ public struct ComputerUseCommand: Equatable, Sendable {
         if let params, !params.present.isSubset(of: allowedParams(for: action).union(["vm"])) {
             throw AlasCLIRequestError.malformed
         }
-        let command = Self(
+        let command = try make(action: action, params: params)
+        try command.validate()
+        return command
+    }
+
+    private static func decodeStep(_ params: Params, windowID: UInt32?) throws -> Self {
+        guard let action = params.action.flatMap(Action.init(rawValue:)),
+              let allowed = allowedStepParams(for: action), params.present.isSubset(of: allowed)
+        else { throw AlasCLIRequestError.malformed }
+        var params = params
+        params.window_id = windowID
+        return try make(action: action, params: params)
+    }
+
+    private static func make(action: Action, params: Params?) throws -> Self {
+        try Self(
             action: action, windowID: params?.window_id, query: params?.query,
             limit: params?.limit,
             maxDepth: params?.max_depth ?? defaultMaxDepth(for: action, query: params?.query), callID: params?.call_id,
@@ -221,16 +269,24 @@ public struct ComputerUseCommand: Equatable, Sendable {
             name: params?.name, bundleID: params?.bundle_id,
             condition: params?.condition ?? .appear, timeoutMS: params?.timeout_ms ?? 5000,
             includeScreenshot: params?.include_screenshot ?? false,
-            vm: try AlasCLIRequest.targetVM(params?.vm)
+            vm: try AlasCLIRequest.targetVM(params?.vm),
+            find: params?.find,
+            steps: (params?.steps ?? []).map { try decodeStep($0, windowID: params?.window_id) }
         )
-        try command.validate()
-        return command
     }
 
     /// The `{"command":"computer_<action>","params":{…}}` request `decode(action:data:)` turns back into
     /// an equal command, apart from `vm`: the host has routed on it, and a guest helper that predates
     /// it would refuse the key. Only values that differ from the decode defaults are written.
     public func requestJSON() throws -> Data {
+        var object: [String: Any] = ["command": "computer_\(action.rawValue)"]
+        let params = wireParams
+        if !params.isEmpty { object["params"] = params }
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
+    /// The params that differ from the decode defaults, for a request or for one step of a batch.
+    private var wireParams: [String: Any] {
         var params: [String: Any] = [:]
         func put(_ key: String, _ value: Any?) { if let value { params[key] = value } }
         put("window_id", windowID)
@@ -259,12 +315,24 @@ public struct ComputerUseCommand: Equatable, Sendable {
         if condition != .appear { put("condition", condition.rawValue) }
         if timeoutMS != 5000 { put("timeout_ms", timeoutMS) }
         if includeScreenshot { put("include_screenshot", true) }
-        var object: [String: Any] = ["command": "computer_\(action.rawValue)"]
-        if !params.isEmpty { object["params"] = params }
-        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        put("find", find)
+        if !steps.isEmpty {
+            put("steps", steps.map { step in
+                var object = step.wireParams
+                // The batch names the window once.
+                object["window_id"] = nil
+                object["action"] = step.action.rawValue
+                return object
+            })
+        }
+        return params
     }
 
     public func validate() throws {
+        try validate(asStep: false)
+    }
+
+    private func validate(asStep: Bool) throws {
         func require(_ condition: Bool) throws {
             guard condition else { throw AlasCLIRequestError.malformed }
         }
@@ -281,13 +349,24 @@ public struct ComputerUseCommand: Equatable, Sendable {
             return true
         }
         func validCoordinate(_ value: Double) -> Bool { value.isFinite && (0...100_000).contains(value) }
-        /// Exactly one of a ref or an x+y pair.
-        func validTarget(ref: String?, x: Double?, y: Double?) -> Bool {
-            switch (ref, x, y) {
+        /// Exactly one of a ref, an x+y pair or a step's `find`.
+        func validTarget(ref: String?, x: Double?, y: Double?, find: String? = nil) -> Bool {
+            if find != nil { return ref == nil && x == nil && y == nil }
+            return switch (ref, x, y) {
             case let (ref?, nil, nil): validRef(ref)
             case let (nil, x?, y?): validCoordinate(x) && validCoordinate(y)
             default: false
             }
+        }
+        if asStep {
+            try require(Self.allowedStepParams(for: action) != nil && steps.isEmpty)
+            try require(callID == nil && vm == nil && !includeScreenshot)
+            if let find {
+                try require(Self.allowedStepParams(for: action)?.contains("find") == true)
+                try require(!isBlank(find) && find.utf8.count <= 256)
+            }
+        } else {
+            try require(find == nil && (action == .steps || steps.isEmpty))
         }
         if let callID {
             try require(!isBlank(callID) && callID.utf8.count <= 128)
@@ -312,20 +391,20 @@ public struct ComputerUseCommand: Equatable, Sendable {
             try validQuery()
             try require((1...3000).contains(limit) && (1...Self.maxDepthLimit).contains(maxDepth))
         case .click:
-            try require(validTarget(ref: ref, x: x, y: y))
+            try require(validTarget(ref: ref, x: x, y: y, find: find))
             try require((1...2).contains(count))
         case .type:
             guard let text else { throw AlasCLIRequestError.malformed }
             try require((1...10000).contains(text.unicodeScalars.count) && text.utf8.count <= 40000)
             if let ref { try require(validRef(ref)) }
-            try require(x == nil && y == nil)
-            try require(mode == .insert || ref != nil)
+            try require(x == nil && y == nil && (ref == nil || find == nil))
+            try require(mode == .insert || ref != nil || find != nil)
         case .key:
             guard let keys else { throw AlasCLIRequestError.malformed }
             // The chord syntax is parsed where the keys are posted.
             try require(!isBlank(keys) && keys.utf8.count <= 64)
         case .scroll:
-            try require(validTarget(ref: ref, x: x, y: y))
+            try require(validTarget(ref: ref, x: x, y: y, find: find))
             try require((-100...100).contains(dx) && (-100...100).contains(dy) && (dx != 0 || dy != 0))
         case .drag:
             try require(validTarget(ref: ref, x: x, y: y))
@@ -339,7 +418,13 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case .wait:
             guard let query else { throw AlasCLIRequestError.malformed }
             try require(!isBlank(query) && query.utf8.count <= 256)
-            try require((100...20000).contains(timeoutMS))
+            try require((100...(asStep ? Self.stepWaitCapMS : 20000)).contains(timeoutMS))
+        case .steps:
+            try require(windowID != nil && (1...Self.maxSteps).contains(steps.count))
+            for step in steps {
+                try require(step.windowID == windowID)
+                try step.validate(asStep: true)
+            }
         }
     }
 }
