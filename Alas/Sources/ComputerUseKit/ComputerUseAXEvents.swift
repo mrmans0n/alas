@@ -5,14 +5,16 @@ import Foundation
 /// Records when the driven apps post accessibility notifications, so a window can be read back
 /// once its app has reacted to an input. The Accessibility calls and the callbacks run on one
 /// thread of its own; callers only queue work for it or read what was recorded.
+/// An event's time is when its callback runs, which is late while the thread registers another
+/// app: one posted before an input can then look like a reaction to it.
 final class ComputerUseAXEvents: @unchecked Sendable {
     static let shared = ComputerUseAXEvents()
 
     /// Older events say nothing about the input being settled.
     private static let maxAge: Duration = .seconds(5)
     private static let maxEvents = 2_000
-    /// No further notification is added after this long: an app that stopped answering would hold
-    /// up the thread, and with it the other apps' events, once per notification.
+    /// Registering is given up after this long: an app that stopped answering would hold up the
+    /// thread, and with it the other apps' events, once per notification.
     private static let registrationLimit: Duration = .seconds(1)
 
     private static let notifications = [
@@ -135,11 +137,13 @@ final class ComputerUseAXEvents: @unchecked Sendable {
         let deadline = ContinuousClock.now + Self.registrationLimit
         var accepted = false
         for notification in Self.notifications {
-            guard ContinuousClock.now < deadline else { break }
             // An app may refuse some of them; the others still tell when it reacts.
             if AXObserverAddNotification(observer, application, notification as CFString, refcon) == .success {
                 accepted = true
             }
+            // With only the first ones added, a focus change would look like the whole reaction.
+            // Left unobserved, the app gets the fixed delay, and the next `observe` tries again.
+            guard ContinuousClock.now < deadline else { return }
         }
         guard accepted else { return }
         observers[pid] = observer
