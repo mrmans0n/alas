@@ -24,6 +24,11 @@ CALC_KEYS = [
 ]
 
 
+# approval values of an app that cannot be driven; an allowed app reports its grant scope
+# (turn, session or always)
+NOT_ALLOWED = ("blocked", "denied", "needs_approval")
+
+
 class Skip(Exception):
     pass
 
@@ -120,7 +125,7 @@ class Driver:
         for app in apps:
             if app.get("bundle_id") != bundle_id:
                 continue
-            if app.get("approval") not in (None, "allowed"):
+            if app.get("approval") in NOT_ALLOWED:
                 raise Skip(f"{app.get('name', bundle_id)} approval is {app.get('approval')}")
             for w in app.get("windows") or []:
                 if title_contains is None or title_contains in (w.get("title") or ""):
