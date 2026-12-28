@@ -253,6 +253,12 @@ public struct ComputerUseSystem: Sendable {
     /// Whether the app shows a drag and drop session's image (`ComputerUseBackgroundDrag.sessionActive`),
     /// read from the window list.
     var dragSessionActive: @Sendable (Int32) -> Bool = { _ in false }
+    /// Starts recording the app's accessibility notifications; returns at once. Safe to repeat.
+    var observeEvents: @Sendable (ComputerUseAppIdentity) -> Void = { _ in }
+    /// Stops recording for a pid and drops what was recorded.
+    var stopObservingEvents: @Sendable (Int32) -> Void = { _ in }
+    /// What the app posted lately, offsets relative to `start`; nil when the app is not observed.
+    var settleEvents: @Sendable (_ pid: Int32, _ start: ContinuousClock.Instant) -> [ComputerUseSettleEvent]? = { _, _ in nil }
 
     /// A Chromium browser or an Electron app, by any signal (`ComputerUseWebContent.isChromium`).
     func isChromium(_ app: ComputerUseAppIdentity) -> Bool {
@@ -308,7 +314,10 @@ public struct ComputerUseSystem: Sendable {
             processStart: { LiveComputerUseSystem.processStart($0) },
             displays: { LiveComputerUseSystem.displayFrames() },
             sheetFrames: { await ComputerUseAXReader.sheetFrames(pids: $0) },
-            dragSessionActive: { LiveComputerUseSystem.dragSessionActive(pid: $0) }
+            dragSessionActive: { LiveComputerUseSystem.dragSessionActive(pid: $0) },
+            observeEvents: { ComputerUseAXEvents.shared.observe($0) },
+            stopObservingEvents: { ComputerUseAXEvents.shared.stop($0) },
+            settleEvents: { ComputerUseAXEvents.shared.events($0, since: $1) }
         )
     }
 }
