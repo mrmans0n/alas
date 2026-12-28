@@ -914,7 +914,7 @@ fn computer_tools_without_vm() -> Vec<Value> {
         }),
         json!({
             "name": "computer_screenshot",
-            "description": "Capture a JPEG screenshot (PNG in a Linux VM) of one on-screen window by window_id (long edge at most 1280 px). Returns native MCP image content plus JSON metadata, including `scale` (image pixels per screen point). Its pixel coordinates hold for the current turn only: after a stop, a resume or a new turn, take a fresh screenshot before using x/y. The first use of each app asks the user for approval.",
+            "description": "Capture a screenshot of one on-screen window by window_id (long edge at most 1280 px). Returns native MCP image content plus JSON metadata, including `scale` (image pixels per screen point). Its pixel coordinates hold for the current turn only: after a stop, a resume or a new turn, take a fresh screenshot before using x/y. The first use of each app asks the user for approval.",
             "annotations": { "readOnlyHint": true },
             "inputSchema": {
                 "type": "object",
