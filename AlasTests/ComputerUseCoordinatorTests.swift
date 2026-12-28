@@ -39,6 +39,10 @@ struct ComputerUseCoordinatorTests {
             elementMatches: { _, _, _, _ in true },
             // The fake trees give each element one handle across reads.
             sameElement: { _, old, _, new in old == new },
+            matchElements: { _, old, _, new in
+                let kept = Set(old)
+                return Dictionary(uniqueKeysWithValues: new.filter(kept.contains).map { ($0, $0) })
+            },
             secondsSinceUserInput: { 60 },
             isFrontmost: { _ in false },
             resolveApp: { _, _ in notes },
@@ -136,6 +140,20 @@ struct ComputerUseCoordinatorTests {
     private static func text(_ response: AlasCLIResponse) -> String? {
         guard case .text(let lines) = response else { return nil }
         return lines.first
+    }
+
+    /// The listed elements' refs by title.
+    private static func refs(_ response: AlasCLIResponse) throws -> [String: String] {
+        let json = try #require(text(response))
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let elements = try #require(payload["elements"] as? [[String: Any]])
+        return Dictionary(uniqueKeysWithValues: elements.compactMap { element in
+            (element["title"] as? String).map { ($0, element["ref"] as? String ?? "") }
+        })
+    }
+
+    nonisolated private static func noteTree(_ children: [ComputerUseAXNode]) -> ComputerUseAXNode {
+        ComputerUseAXNode(role: "AXWindow", title: "Note", children: children, handle: 0)
     }
 
     @Test func approvalResumesTheWaitingCalls() async throws {
@@ -847,6 +865,77 @@ struct ComputerUseCoordinatorTests {
         #expect(handle == 1)
     }
 
+    @Test func aNodeInsertedBeforeAnElementLeavesItsRefAlone() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = Self.saveTree
+        let withNew = Self.noteTree([
+            ComputerUseAXNode(role: "AXButton", title: "New", handle: 5), ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
+        ])
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in (reads.next() == 1 ? saveTree : withNew, nil, ComputerUseAXHandles()) }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"] == "e2")
+        let second = try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))
+        #expect(second["Save"] == "e2" && second["New"] == "e3")
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        guard case .click(.element(_, let handle), _, _) = try #require(recorder.inputs.first) else {
+            Issue.record("expected an element click")
+            return
+        }
+        #expect(handle == 1)
+    }
+
+    @Test func aRemovedElementsRefIsStale() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = Self.saveTree
+        let empty = Self.noteTree([])
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in (reads.next() == 1 ? saveTree : empty, nil, ComputerUseAXHandles()) }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
+        #expect(recorder.inputs.isEmpty)
+    }
+
+    /// No element of the new read is one of the old read's: none keeps its ref.
+    @Test func aRebuiltTreeInvalidatesEarlierRefs() async throws {
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        system.matchElements = { _, _, _, _ in [:] }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"] == "e2")
+        let save = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"])
+        #expect(save != "e2")
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
+        #expect(recorder.inputs.isEmpty)
+    }
+
+    /// An app that reuses a row's element for other content: the ref follows the element and the
+    /// listing shows what it holds now.
+    @Test func aReusedRowKeepsItsRefAndShowsItsNewTitle() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in
+            let title = reads.next() == 1 ? "a.txt" : "b.txt"
+            return (Self.noteTree([ComputerUseAXNode(role: "AXRow", title: title, handle: 1)]), nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        let ref = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["a.txt"])
+        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["b.txt"] == ref)
+        let click = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
+        #expect(Self.text(click) != nil)
+        #expect(recorder.inputs.count == 1)
+    }
+
     enum WindowChange: CaseIterable {
         case none, elements, focus, target, truncatedBefore, truncatedAfter
         /// Elements past the call's `limit` changed: the listing is cut, the change check's read isn't.
@@ -1106,11 +1195,10 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.isEmpty)
     }
 
-    /// `filteredReadRetitledTheNode`: a read that doesn't list the shown element finds another
-    /// element in its place. `filteredReadShiftedALookalikeIn`: the tree shifted, and another
-    /// element with the same role and title now sits where the shown one was.
+    /// `filteredReadRetitledTheNode`: a read that doesn't list the shown element finds it
+    /// reading otherwise.
     enum RefExpiry: CaseIterable {
-        case turnEnd, reinspectWithoutTheNode, elementChanged, filteredReadRetitledTheNode, filteredReadShiftedALookalikeIn
+        case turnEnd, reinspectWithoutTheNode, elementChanged, filteredReadRetitledTheNode
     }
 
     @Test(arguments: RefExpiry.allCases)
@@ -1121,15 +1209,11 @@ struct ComputerUseCoordinatorTests {
         var system = Self.system(recorder: recorder)
         let retitled = ComputerUseAXNode(
             role: "AXWindow", title: "Note", children: [ComputerUseAXNode(role: "AXButton", title: "Delete", handle: 1)], handle: 0)
-        let shifted = ComputerUseAXNode(role: "AXWindow", title: "Note", children: [
-            ComputerUseAXNode(role: "AXButton", title: "Save", handle: 2), ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
-        ], handle: 0)
         // Only the first read still has the Save button.
         system.axTree = { _, _, _, _ in
             guard reads.next() > 1 else { return (saveTree, nil, ComputerUseAXHandles()) }
             let later = switch expiry {
             case .filteredReadRetitledTheNode: retitled
-            case .filteredReadShiftedALookalikeIn: shifted
             case .turnEnd, .reinspectWithoutTheNode, .elementChanged: ComputerUseAXNode(role: "AXWindow", title: "Note", handle: 0)
             }
             return (later, nil, ComputerUseAXHandles())
@@ -1140,8 +1224,6 @@ struct ComputerUseCoordinatorTests {
             case .elementChanged: false
             // The live element is the retitled one, so only the ref's expected identity can catch it.
             case .filteredReadRetitledTheNode: handle == 1 && role == "AXButton" && title == "Delete"
-            // Both buttons read as Save, so only the element's identity can tell them apart.
-            case .filteredReadShiftedALookalikeIn: role == "AXButton" && title == "Save"
             case .turnEnd, .reinspectWithoutTheNode: handle == 1 && role == "AXButton" && title == "Save"
             }
         }
@@ -1150,7 +1232,7 @@ struct ComputerUseCoordinatorTests {
         switch expiry {
         case .turnEnd: f.coordinator.turnEnded(sessionID: "s")
         case .reinspectWithoutTheNode: _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Save"), sessionID: "s")
-        case .filteredReadRetitledTheNode, .filteredReadShiftedALookalikeIn:
+        case .filteredReadRetitledTheNode:
             _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Note"), sessionID: "s")
         case .elementChanged: break
         }
