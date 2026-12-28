@@ -78,7 +78,8 @@ struct ComputerUseCoordinatorTests {
         recorder: Recorder = Recorder(), allowed: [ComputerUseAppIdentity] = [],
         sleep: (@Sendable (Duration) async -> Void)? = nil, cursor: ComputerUseCursor = .none,
         attention: @escaping @MainActor () -> Void = {}, now: @escaping @MainActor () -> Date = { Date() },
-        reportsTimings: @escaping @MainActor () -> Bool = { false }
+        reportsTimings: @escaping @MainActor () -> Bool = { false },
+        stepsBudget: (@MainActor (Duration) -> Duration)? = nil
     ) -> Fixture {
         let lockURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("alas-computer-use-\(UUID().uuidString)/computer-use.lock")
@@ -96,7 +97,8 @@ struct ComputerUseCoordinatorTests {
             cursor: cursor,
             attention: attention,
             now: now,
-            reportsTimings: reportsTimings
+            reportsTimings: reportsTimings,
+            stepsBudget: stepsBudget ?? { ComputerUseSteps.budget(elapsedBeforeSteps: $0) }
         )
         for app in allowed {
             access.record(.allowForSession, for: app, session: "s")
@@ -2274,6 +2276,226 @@ struct ComputerUseCoordinatorTests {
                 == .error("computer_stale: The element ref e1 is no longer valid. Call computer_inspect on window 1 again."))
             #expect(recorder.inputs.isEmpty)
         }
+    }
+
+    // MARK: - Batches
+
+    private static func json(_ response: AlasCLIResponse) throws -> [String: Any] {
+        let body = try #require(text(response), "\(response)")
+        return try #require(try JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+    }
+
+    private static func batch(_ steps: [ComputerUseCommand], includeScreenshot: Bool = false) -> ComputerUseCommand {
+        ComputerUseCommand(action: .steps, windowID: 1, includeScreenshot: includeScreenshot, steps: steps)
+    }
+
+    /// Notes with `children` and a counter of the inputs, so each input visibly changes the window.
+    private static func reactingSystem(
+        _ recorder: Recorder, children: @escaping @Sendable (_ inputs: Int) -> [ComputerUseAXNode]
+    ) -> ComputerUseSystem {
+        var system = system(recorder: recorder)
+        system.axTree = { _, _, _, _ in
+            let inputs = recorder.inputs.count
+            let counter = ComputerUseAXNode(role: "AXStaticText", title: "\(inputs) inputs", handle: 9)
+            return (Self.noteTree(children(inputs) + [counter]), nil, ComputerUseAXHandles())
+        }
+        return system
+    }
+
+    nonisolated private static func button(_ title: String, handle: Int, children: [ComputerUseAXNode] = []) -> ComputerUseAXNode {
+        ComputerUseAXNode(role: "AXButton", title: title, children: children, handle: handle)
+    }
+
+    /// `node` below the 12 levels a read without a query walks.
+    nonisolated private static func buried(_ node: ComputerUseAXNode) -> ComputerUseAXNode {
+        (0 ..< 14).reduce(node) { inner, _ in ComputerUseAXNode(role: "AXGroup", children: [inner]) }
+    }
+
+    /// The handle of the element the last click went to.
+    private static func clickedHandle(_ recorder: Recorder) -> Int? {
+        guard case .click(.element(_, let handle), _, _)? = recorder.inputs.last else { return nil }
+        return handle
+    }
+
+    @Test func aBatchDeliversItsStepsInOrderAndAnswersOnce() async throws {
+        let recorder = Recorder()
+        let system = Self.reactingSystem(recorder) { _ in [Self.button("Save", handle: 1)] }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let reply = try Self.json(await f.coordinator.perform(Self.batch([
+            .init(action: .click, windowID: 1, ref: "e2"),
+            .init(action: .key, windowID: 1, keys: "cmd+s"),
+            .init(action: .type, windowID: 1, ref: "e2", text: "x"),
+        ], includeScreenshot: true), sessionID: "s"))
+        #expect(recorder.inputs.map(Self.name(of:)) == ["click", "key", "type"])
+        let steps = try #require(reply["steps"] as? [[String: Any]])
+        #expect(steps.map { $0["action"] as? String } == ["click", "key", "type"])
+        #expect(steps.allSatisfy { $0["status"] as? String == "ok" && $0["delivery"] as? String == "ax" && $0["elements"] == nil })
+        #expect(reply["action"] as? String == "steps" && reply["warning"] == nil && reply["image"] != nil)
+        let titles = try #require(reply["elements"] as? [[String: Any]]).compactMap { $0["title"] as? String }
+        #expect(titles == ["Note", "Save", "3 inputs"])
+    }
+
+    enum BatchStop {
+        case staleRef, unchangedClick, unchangedKey, deliveryWarning, credentialPrompt, windowCloses, waitTimesOut, noBudget
+    }
+
+    @Test(arguments: [
+        (.staleRef, ["ok", "failed", "not_run"], nil,
+         "Step 2 of 3 failed: computer_stale: The element ref e2 is no longer valid. "
+             + "Call computer_inspect on window 1 again. Step 3 was not run."),
+        (.unchangedClick, ["ok", "not_run", "not_run"], "unchanged",
+         "Stopped after step 1 of 3 (unchanged). Steps 2-3 were not run."),
+        (.unchangedKey, ["ok", "ok", "ok"], nil, nil),
+        (.deliveryWarning, ["ok", "not_run", "not_run"], "delivery_warning",
+         "Stopped after step 1 of 3 (delivery_warning). Steps 2-3 were not run."),
+        (.credentialPrompt, ["ok", "not_run", "not_run"], "credential_prompt",
+         "Stopped after step 1 of 3 (credential_prompt). Steps 2-3 were not run."),
+        (.windowCloses, ["ok", "failed", "not_run"], nil,
+         "Step 2 of 3 failed: computer_window_not_found: No on-screen window 1. Call computer_apps again. Step 3 was not run."),
+        (.waitTimesOut, ["ok", "failed", "not_run"], nil,
+         #"Step 2 of 3 failed: computer_wait_timeout: Nothing matching "done" appeared in window 1 within 1000 ms. "#
+             + "Step 3 was not run."),
+        (.noBudget, ["not_run", "not_run", "not_run"], nil,
+         "The time budget ran out after step 0 of 3. Steps 1-3 were not run."),
+    ] as [(BatchStop, [String], String?, String?)])
+    func aBatchStopsWhereAStepNeedsALook(
+        _ stop: BatchStop, statuses: [String], stopped: String?, warning: String?
+    ) async throws {
+        let recorder = Recorder()
+        let lookups = Counter()
+        let window = Self.windows[1]!
+        // A stale element is gone from the tree as well, so the re-check can't find it again.
+        var system = [.unchangedClick, .unchangedKey].contains(stop) ? Self.system(recorder: recorder)
+            : Self.reactingSystem(recorder) { inputs in
+                stop == .staleRef && inputs > 0 ? [] : [Self.button("Save", handle: 1)]
+            }
+        switch stop {
+        case .staleRef: system.elementMatches = { _, _, _, _ in recorder.inputs.isEmpty }
+        case .deliveryWarning:
+            system.perform = { input, _, _, _ in
+                recorder.record(input)
+                return ComputerUseDelivered(delivery: .ax, warning: "The app didn't answer in time.")
+            }
+        case .credentialPrompt: system.credentialPrompts = { recorder.inputs.isEmpty ? [:] : Self.showing($0) }
+        // Lookups 1 to 3 are the inspect, the batch and step 1's read; the next one is step 2's.
+        case .windowCloses: system.window = { _ in lookups.next() <= 3 ? window : nil }
+        case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget: break
+        }
+        let f = Self.fixture(
+            system: system, recorder: recorder, allowed: [Self.notes], stepsBudget: stop == .noBudget ? { _ in .zero } : nil)
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let click = ComputerUseCommand(action: .click, windowID: 1, ref: "e2")
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        let steps: [ComputerUseCommand] = switch stop {
+        case .unchangedKey: [key, key, key]
+        case .waitTimesOut: [click, .init(action: .wait, windowID: 1, query: "done", timeoutMS: 1000), key]
+        default: [click, click, key]
+        }
+        let reply = try Self.json(await f.coordinator.perform(
+            Self.batch(steps, includeScreenshot: stop == .credentialPrompt), sessionID: "s"))
+
+        let entries = try #require(reply["steps"] as? [[String: Any]])
+        #expect(entries.map { $0["status"] as? String } == statuses)
+        #expect(entries.compactMap { $0["stopped"] as? String }.first == stopped)
+        #expect(reply["warning"] as? String == warning)
+        #expect(recorder.inputs.count == statuses.filter { $0 == "ok" }.count)
+        let withheld = [.credentialPrompt, .windowCloses].contains(stop)
+        #expect((reply["elements"] as? [Any])?.isEmpty == withheld)
+        #expect((reply["credential_prompt"] as? Bool == true) == (stop == .credentialPrompt) && reply["image"] == nil)
+        #expect((reply["post_state_error"] != nil) == (stop == .windowCloses))
+    }
+
+    @Test(arguments: Interruption.allCases)
+    func anInterruptionDuringAStepEndsTheBatch(_ interruption: Interruption) async throws {
+        let gate = TreeGate()
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        system.perform = { input, _, _, _ in
+            recorder.record(input)
+            await gate.enter(1)
+            return .ax
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        let call = Task { await f.coordinator.perform(Self.batch([key, key]), sessionID: "s") }
+        try await eventually("step 1") { gate.entered == [1] }
+        switch interruption {
+        case .stop: await f.coordinator.stop(sessionID: "s")
+        case .turnEnd: f.coordinator.turnEnded(sessionID: "s")
+        }
+        gate.open(1)
+        let expected = interruption == .stop ? ComputerUseCoordinator.Message.stopped : ComputerUseCoordinator.Message.cancelled
+        #expect(await call.value == .error(expected))
+        #expect(recorder.inputs.count == 1)
+    }
+
+    /// Step 1's read stops above the button and drops its ref; step 2 still clicks it.
+    @Test func aStepsRefOutlivesTheReadsOfTheStepsBeforeIt() async throws {
+        let recorder = Recorder()
+        let system = Self.reactingSystem(recorder) { _ in [Self.buried(Self.button("Save", handle: 1))] }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(
+            action: .inspect, windowID: 1, query: "Save", maxDepth: ComputerUseCommand.maxDepthLimit)
+        let ref = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"])
+        let click = ComputerUseCommand(action: .click, windowID: 1, ref: ref)
+        let reply = try Self.json(await f.coordinator.perform(Self.batch([click, click]), sessionID: "s"))
+        #expect((reply["steps"] as? [[String: Any]])?.map { $0["status"] as? String } == ["ok", "ok"])
+        #expect(recorder.inputs.count == 2 && Self.clickedHandle(recorder) == 1)
+    }
+
+    enum Find { case appearsAfterStep1, buttonWithTextChild, twoMatches, noMatch }
+
+    @Test(arguments: [
+        (.appearsAfterStep1, nil), (.buttonWithTextChild, nil),
+        (.twoMatches, #"computer_ambiguous: 2 enabled elements match "done" in window 1; use the ref of one of the candidates."#),
+        (.noMatch, #"computer_not_found: No enabled element matches "done" in window 1."#),
+    ] as [(Find, String?)])
+    func findNamesAnElementOfTheWindowAsItIsAtItsStep(_ find: Find, error: String?) async throws {
+        let recorder = Recorder()
+        let system = Self.reactingSystem(recorder) { inputs in
+            guard inputs > 0 else { return [] }
+            switch find {
+            case .appearsAfterStep1: return [Self.button("Done", handle: 3)]
+            case .buttonWithTextChild:
+                return [Self.button("Done", handle: 3, children: [ComputerUseAXNode(role: "AXStaticText", value: "Done", handle: 4)])]
+            // Deeper than the state read goes: the candidates' refs have to survive it.
+            case .twoMatches: return [Self.buried(Self.button("Done", handle: 3)), Self.buried(Self.button("Done", handle: 4))]
+            case .noMatch: return []
+            }
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let reply = try Self.json(await f.coordinator.perform(Self.batch([
+            .init(action: .key, windowID: 1, keys: "down"), .init(action: .click, windowID: 1, find: "done"),
+        ]), sessionID: "s"))
+        let step = try #require((reply["steps"] as? [[String: Any]])?.last)
+        #expect(step["status"] as? String == (error == nil ? "ok" : "failed"))
+        #expect(step["error"] as? String == error)
+        #expect(recorder.inputs.count == (error == nil ? 2 : 1))
+        #expect(Self.clickedHandle(recorder) == (error == nil ? 3 : nil))
+        let candidates = step["candidates"] as? [[String: Any]]
+        #expect(candidates?.count == (find == .twoMatches ? 2 : nil))
+        if let ref = candidates?.last?["ref"] as? String {
+            _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
+            #expect(Self.clickedHandle(recorder) == 4)
+        }
+    }
+
+    @Test(arguments: [
+        (ComputerUseCommand(action: .key, windowID: 1, keys: "nope"), #"computer_action_failed: "nope" is not a key chord."#),
+        (.init(action: .click, windowID: 1, ref: "e9"),
+         "computer_stale: The element ref e9 is no longer valid. Call computer_inspect on window 1 again."),
+        (.init(action: .click, windowID: 1, x: 10, y: 10),
+         "computer_needs_screenshot: x/y are pixels in a screenshot of window 1. Call computer_screenshot first."),
+    ])
+    func aBatchThatCannotWorkSendsNothing(_ step: ComputerUseCommand, error: String) async throws {
+        let recorder = Recorder()
+        let f = Self.fixture(system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        #expect(await f.coordinator.perform(Self.batch([key, key, step]), sessionID: "s")
+            == .error("\(error) (step 3; nothing was run)"))
+        #expect(recorder.inputs.isEmpty)
     }
 }
 
