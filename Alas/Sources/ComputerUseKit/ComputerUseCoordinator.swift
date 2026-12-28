@@ -14,20 +14,25 @@ public struct ComputerUsePendingApproval: Identifiable, Equatable {
 /// The drawn agent cursor the coordinator moves before each pointer input; `.none` draws nothing.
 public struct ComputerUseCursor: Sendable {
     public var present: @MainActor @Sendable (ComputerUseWindow) -> Void
+    /// Plays a cue and returns when its motion has finished.
     public var perform: @MainActor @Sendable (ComputerUseCursorCue) async -> Void
+    /// Starts a cue and returns at once; a later cue or a dismiss ends it where it is.
+    public var begin: @MainActor @Sendable (ComputerUseCursorCue) -> Void
     public var dismiss: @MainActor @Sendable () -> Void
 
     public init(
         present: @escaping @MainActor @Sendable (ComputerUseWindow) -> Void,
         perform: @escaping @MainActor @Sendable (ComputerUseCursorCue) async -> Void,
+        begin: @escaping @MainActor @Sendable (ComputerUseCursorCue) -> Void,
         dismiss: @escaping @MainActor @Sendable () -> Void
     ) {
         self.present = present
         self.perform = perform
+        self.begin = begin
         self.dismiss = dismiss
     }
 
-    public static let none = ComputerUseCursor(present: { _ in }, perform: { _ in }, dismiss: {})
+    public static let none = ComputerUseCursor(present: { _ in }, perform: { _ in }, begin: { _ in }, dismiss: {})
 }
 
 /// Serves `computer_*` calls from ACP sessions: readiness, per-app approval,
@@ -817,12 +822,29 @@ public final class ComputerUseCoordinator {
         cursor.dismiss()
     }
 
-    /// Shows the cursor over `window` and plays `cue`; a stop or turn end during it delivers nothing.
-    private func moveCursor(_ cue: ComputerUseCursorCue, over window: ComputerUseWindow, context: CallContext) async throws {
+    /// Shows the cursor over `window` and plays `cue`; a stop or turn end by the time it returns
+    /// delivers nothing. Without `waits` the cue only starts: the input goes while the cursor is
+    /// still on its way, and the later checks catch a stop meanwhile.
+    private func moveCursor(
+        _ cue: ComputerUseCursorCue, over window: ComputerUseWindow, context: CallContext, waits: Bool
+    ) async throws {
         cursorSession = context.sessionID
         cursor.present(window)
-        await cursor.perform(cue)
+        if waits {
+            await cursor.perform(cue)
+        } else {
+            cursor.begin(cue)
+        }
         try checkStillActive(context)
+    }
+
+    /// A click or scroll lands where the glide is heading, so it needn't wait for it. A drag's
+    /// cue hides the cursor before the button goes down, and a type or key cue is instant.
+    private static func cursorWaits(for input: ComputerUseInput) -> Bool {
+        switch input {
+        case .click, .pointerClick, .scroll: false
+        case .type, .key, .drag: true
+        }
     }
 
     /// An element's cue goes to the part of it inside its clips in `window`.
@@ -1123,7 +1145,9 @@ public final class ComputerUseCoordinator {
         // The cursor moves before the takeover wait. Its pointer is window-local, so a remap after
         // the wait still lands under it.
         let cue = Self.cursorCue(for: input, element: targetRef, in: window)
-        try await timed(.cursor, context) { try await moveCursor(cue, over: window, context: context) }
+        try await timed(.cursor, context) {
+            try await moveCursor(cue, over: window, context: context, waits: Self.cursorWaits(for: input))
+        }
         if try await timed(.takeoverWait, context, { try await waitForUserIdle(in: window, direct: direct, context: context) }) {
             // The window may have moved or closed while the user had it: map points against where it is now.
             window = try await currentWindow(window)
@@ -1148,7 +1172,8 @@ public final class ComputerUseCoordinator {
         // delivered: skipped when the call was stopped meanwhile, and the settle's check decides.
         if case .drag(_, .point(let drop), _, _) = input, (try? checkStillActive(context)) != nil {
             try? await timed(.cursor, context) {
-                try await moveCursor(.jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context)
+                try await moveCursor(
+                    .jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context, waits: true)
             }
         }
         if command.action == .drag { try await refuseIfDragMovedWindow(window) }
@@ -1239,7 +1264,7 @@ public final class ComputerUseCoordinator {
         try checkStillActive(context)
         let retry = ComputerUseInput.pointerClick(.element(target.0, target.1))
         let retryCue = Self.cursorCue(for: retry, element: ref, in: window)
-        try await moveCursor(retryCue, over: window, context: context)
+        try await moveCursor(retryCue, over: window, context: context, waits: Self.cursorWaits(for: retry))
         if try await waitForUserIdle(in: window, direct: false, context: context) { window = try await currentWindow(window) }
         try checkStillActive(context)
         guard await system.elementMatches(target.0, target.1, ref.role, ref.title) else {

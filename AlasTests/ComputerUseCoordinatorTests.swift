@@ -114,15 +114,13 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
-    /// Logs "present", "cue:<case>" and "dismiss" into the recorder's events, next to the fake
-    /// system's "perform:<input>"; a glide waits for `gate` window 1 when there is one.
-    private static func cursor(_ recorder: Recorder, holdingGlidesAt gate: TreeGate? = nil) -> ComputerUseCursor {
+    /// Logs "present", "cue:<case>" (awaited), "begin:<case>" and "dismiss" into the recorder's
+    /// events, next to the fake system's "perform:<input>".
+    private static func cursor(_ recorder: Recorder) -> ComputerUseCursor {
         ComputerUseCursor(
             present: { _ in recorder.recordEvent("present") },
-            perform: { cue in
-                recorder.recordEvent("cue:\(Self.name(of: cue))")
-                if case .glide = cue { await gate?.enter(1) }
-            },
+            perform: { recorder.recordEvent("cue:\(Self.name(of: $0))") },
+            begin: { recorder.recordEvent("begin:\(Self.name(of: $0))") },
             dismiss: { recorder.recordEvent("dismiss") }
         )
     }
@@ -1787,7 +1785,10 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
-    @Test func turnEndDuringTheTakeoverWaitSendsNothing() async throws {
+    /// The click's glide has already begun by the wait: the interruption still sends nothing and
+    /// takes the cursor down.
+    @Test(arguments: Interruption.allCases)
+    func anInterruptionDuringTheTakeoverWaitSendsNothing(_ interruption: Interruption) async throws {
         let gate = TreeGate()
         let recorder = Recorder()
         let polls = Counter()
@@ -1795,12 +1796,20 @@ struct ComputerUseCoordinatorTests {
         system.isFrontmost = { $0 == 101 }
         // Busy for the first poll, idle after it.
         system.secondsSinceUserInput = { polls.next() == 1 ? 0.5 : 60 }
-        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes]) { _ in await gate.enter(1) }
-        let call = Task { await f.coordinator.perform(.init(action: .key, windowID: 1, keys: "cmd+s"), sessionID: "s") }
+        let f = Self.fixture(
+            system: system, recorder: recorder, allowed: [Self.notes], sleep: { _ in await gate.enter(1) },
+            cursor: Self.cursor(recorder))
+        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
+        let call = Task { await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s") }
         try await eventually("takeover wait") { gate.entered == [1] }
-        f.coordinator.turnEnded(sessionID: "s")
+        switch interruption {
+        case .stop: await f.coordinator.stop(sessionID: "s")
+        case .turnEnd: f.coordinator.turnEnded(sessionID: "s")
+        }
         gate.open(1)
-        #expect(await call.value == .error("computer_cancelled: The call was cancelled."))
+        let expected = interruption == .stop ? ComputerUseCoordinator.Message.stopped : ComputerUseCoordinator.Message.cancelled
+        #expect(await call.value == .error(expected))
+        #expect(recorder.events == ["present", "begin:glide", "dismiss"])
         #expect(recorder.inputs.isEmpty)
     }
 
@@ -1933,7 +1942,18 @@ struct ComputerUseCoordinatorTests {
         _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
         #expect(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s")) != nil)
         // The takeover poll, the input, then the post-action settle.
-        #expect(recorder.events == ["present", "cue:glide", "sleep", "perform:click", "sleep"])
+        #expect(recorder.events == ["present", "begin:glide", "sleep", "perform:click", "sleep"])
+    }
+
+    /// Like a click, a targeted scroll only starts its glide: the input lands where the cursor is heading.
+    @Test func aScrollIsDeliveredWithoutWaitingForTheGlide() async throws {
+        let recorder = Recorder()
+        let f = Self.fixture(
+            system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes], cursor: Self.cursor(recorder))
+        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
+        let scroll = ComputerUseCommand(action: .scroll, windowID: 1, x: 200, y: 100, dy: 3)
+        #expect(Self.text(await f.coordinator.perform(scroll, sessionID: "s")) != nil)
+        #expect(recorder.events.prefix(3) == ["present", "begin:glide", "perform:scroll"])
     }
 
     /// The element's frame is kept relative to its window, so the cue follows a window that moved
@@ -1955,28 +1975,14 @@ struct ComputerUseCoordinatorTests {
         // The inspect resolves the original frame; the window has moved by the click.
         system.window = { [moved] _ in lookups.next() <= 1 ? original : moved }
         system.axTree = { _, _, _, _ in (tree, nil, ComputerUseAXHandles()) }
-        let cursor = ComputerUseCursor(present: { _ in }, perform: { recorder.recordEvent("\($0)") }, dismiss: {})
+        let cursor = ComputerUseCursor(
+            present: { _ in }, perform: { _ in }, begin: { recorder.recordEvent("\($0)") }, dismiss: {})
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes], cursor: cursor)
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Save"), sessionID: "s")
         #expect(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e3"), sessionID: "s")) != nil)
         let expected = ComputerUseCursorCue.glide(
             to: CGPoint(x: 335, y: 165), outline: CGRect(x: 310, y: 160, width: 50, height: 20), click: true)
         #expect(recorder.events.first == "\(expected)")
-    }
-
-    @Test func aStopDuringTheGlideDeliversNothing() async throws {
-        let recorder = Recorder()
-        let gate = TreeGate()
-        let f = Self.fixture(
-            system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes],
-            cursor: Self.cursor(recorder, holdingGlidesAt: gate))
-        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
-        let call = Task { await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s") }
-        try await eventually("gliding") { gate.entered == [1] }
-        await f.coordinator.stop(sessionID: "s")
-        gate.open(1)
-        #expect(await call.value == .error(ComputerUseCoordinator.Message.stopped))
-        #expect(!recorder.events.contains { $0.hasPrefix("perform:") })
     }
 
     @Test(arguments: ["stop", "turnEnded", "sessionEnded"])

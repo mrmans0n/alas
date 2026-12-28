@@ -25,7 +25,8 @@ extension AppState {
         overlayRef = overlay
         let cursor = ComputerUseCursor(
             present: { overlay.present(over: $0) },
-            perform: { await overlay.perform($0) },
+            perform: { await overlay.performAwaited($0) },
+            begin: { overlay.begin($0) },
             dismiss: { overlay.dismiss() }
         )
         let coordinator = ComputerUseCoordinator(
