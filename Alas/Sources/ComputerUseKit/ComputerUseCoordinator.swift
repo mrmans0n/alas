@@ -465,6 +465,10 @@ public final class ComputerUseCoordinator {
             "computer_ambiguous: Window \(windowID) couldn't be read completely, so \"\(text)\" may match more than "
                 + "the candidates; use a ref."
         }
+        static func notFoundUnsure(_ text: String, windowID: UInt32) -> String {
+            "computer_not_found: Window \(windowID) couldn't be read completely, and no enabled element matching "
+                + "\"\(text)\" was found in what was read; inspect and use a ref."
+        }
     }
 
     // MARK: - Calls
@@ -1343,7 +1347,8 @@ public final class ComputerUseCoordinator {
         return try await act(step, in: window, toWindow: nil, context: context, payload: &payload)
     }
 
-    /// The ref of the one enabled element that matches `text` in the window as it is now.
+    /// The ref of the one enabled element `text` names (`ComputerUseSteps.resolve`) in the window
+    /// as it is now. The read's query matches at least what the resolver does.
     private func ref(finding text: String, in window: ComputerUseWindow, context: CallContext) async throws -> String {
         let read = try await timed(.read, context) {
             try await readElements(
@@ -1354,19 +1359,27 @@ public final class ComputerUseCoordinator {
             let wanted = Set(handles)
             return Array(listed.filter { wanted.contains($0.handle) }.map(\.element).prefix(Self.maxCandidates))
         }
+        let found = ComputerUseSteps.resolve(
+            find: text,
+            among: listed.map { handle, element in
+                ComputerUseSteps.FindCandidate(
+                    handle: handle, depth: element.depth, role: element.role, isEnabled: element.isEnabled,
+                    title: element.title, description: element.description, value: element.value)
+            },
+            parents: read.parents, complete: !read.truncated && !read.depthLimited)
         let failure: FindFailure
-        switch ComputerUseSteps.resolve(
-            matches: listed.map { (handle: $0.handle, isEnabled: $0.element.isEnabled) }, parents: read.parents,
-            complete: !read.truncated && !read.depthLimited) {
+        switch found {
         case .one(let handle):
-            if let found = elements([handle]).first { return found.ref }
+            if let named = elements([handle]).first { return named.ref }
             failure = FindFailure(message: Message.notFound(text, windowID: window.windowID))
-        case .none:
+        case .noMatch:
             failure = FindFailure(message: Message.notFound(text, windowID: window.windowID))
         case .several(let handles):
             failure = FindFailure(
                 message: Message.ambiguous(text, count: handles.count, windowID: window.windowID),
                 candidates: elements(handles))
+        case .unsure(let handles) where handles.isEmpty:
+            failure = FindFailure(message: Message.notFoundUnsure(text, windowID: window.windowID))
         case .unsure(let handles):
             failure = FindFailure(
                 message: Message.findUnsure(text, windowID: window.windowID), candidates: elements(handles))

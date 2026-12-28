@@ -25,9 +25,11 @@ When you are sure of several steps in one window, send them as one
 `computer_steps` call: up to 12 `click`, `type`, `key`, `scroll` and `wait`
 steps, in order, with a `wait` step where something must appear. Give a step
 `find` (the element's text) instead of a ref when an earlier step is what makes
-the element appear; it must match exactly one enabled element. The batch stops
-at the first step that fails or warns, and after a click or scroll that changed
-nothing. Read the result once: each step's status, then the window's elements.
+the element appear. It is looked up in titles, descriptions and values, an
+exact match wins over a partial one, and it must name exactly one enabled
+control; windows, lists, groups and other containers never match. The batch
+stops at the first step that fails or warns, and after a click or scroll that
+changed nothing. Read the result once: each step's status, then the window's elements.
 Drags are not steps, and Linux VMs cannot run batches. To open a menu and
 choose an item:
 

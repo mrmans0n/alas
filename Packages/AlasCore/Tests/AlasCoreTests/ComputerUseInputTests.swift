@@ -809,27 +809,43 @@ struct ComputerUseInputTests {
             ComputerUseSteps.waitTimeoutMS(requested: requested, remaining: .milliseconds(remainingMs)) == timeout)
     }
 
-    /// Name, matches as (handle, enabled), parents, read complete, expected.
-    private typealias FindCase = (String, [(Int, Bool)], [Int: Int], Bool, ComputerUseSteps.Found)
+    /// Name, elements besides the window's root (handle 0), parents, read complete, expected; the text is "paste".
+    private typealias FindCase = (String, [Steps.FindCandidate], [Int: Int], Bool, Steps.Found)
+    private static func element(
+        _ handle: Int, _ role: String, _ title: String?, enabled: Bool = true
+    ) -> ComputerUseSteps.FindCandidate {
+        .init(handle: handle, depth: 1, role: role, isEnabled: enabled, title: title)
+    }
     private static let findCases: [FindCase] = [
-        ("no match", [], [:], true, .none),
-        ("only a disabled match", [(1, false)], [:], true, .none),
-        ("no match, incomplete read", [], [:], false, .unsure([])),
-        ("button and its text child", [(1, true), (2, true)], [2: 1], true, .one(1)),
-        ("nested through an unmatched element", [(3, true), (1, true)], [3: 2, 2: 1], true, .one(1)),
-        ("two siblings", [(2, true), (3, true)], [2: 1, 3: 1], true, .several([2, 3])),
-        ("a disabled twin", [(2, false), (3, true)], [2: 1, 3: 1], true, .one(3)),
-        ("a nested pair and a sibling", [(1, true), (2, true), (3, true)], [2: 1], true, .several([1, 2, 3])),
-        ("one, incomplete read", [(1, true), (2, true)], [2: 1], false, .unsure([1, 2])),
-        ("several, incomplete read", [(1, true), (2, true)], [:], false, .several([1, 2])),
+        ("a button and its text child", [element(1, "AXButton", "Paste"), element(2, "AXStaticText", "Paste")],
+         [1: 0, 2: 1], true, .one(1)),
+        ("the window's title has the text too", [element(1, "AXButton", " Paste ")], [1: 0], true, .one(1)),
+        ("only the window", [], [:], true, .noMatch),
+        ("only a container", [element(1, "AXGroup", "Paste")], [1: 0], true, .noMatch),
+        ("only a role name", [element(1, "AXPasteButton", nil)], [1: 0], true, .noMatch),
+        ("disabled exact, enabled partial",
+         [element(1, "AXMenuItem", "Paste", enabled: false), element(2, "AXMenuItem", "Paste and Match Style")],
+         [1: 0, 2: 0], true, .noMatch),
+        ("enabled exact, enabled partial",
+         [element(1, "AXMenuItem", "Paste and Match Style"), element(2, "AXMenuItem", "Paste")],
+         [1: 0, 2: 0], true, .one(2)),
+        ("a disabled button's text child",
+         [element(1, "AXButton", "Paste", enabled: false), element(2, "AXStaticText", "Paste")], [1: 0, 2: 1], true, .noMatch),
+        ("two sibling buttons", [element(1, "AXButton", "Paste"), element(2, "AXButton", "Paste")],
+         [1: 0, 2: 0], true, .several([1, 2])),
+        ("a link in a heading", [element(1, "AXHeading", "Paste"), element(2, "AXLink", "Paste")],
+         [1: 0, 2: 1], true, .several([1, 2])),
+        ("one, incomplete read", [element(1, "AXButton", "Paste")], [1: 0], false, .unsure([1])),
     ]
 
     @Test(arguments: findCases)
     func findNamesOneElementOrSaysWhyNot(
-        name: String, matches: [(Int, Bool)], parents: [Int: Int], complete: Bool, expected: ComputerUseSteps.Found
+        name: String, elements: [ComputerUseSteps.FindCandidate], parents: [Int: Int], complete: Bool,
+        expected: ComputerUseSteps.Found
     ) {
+        let window = ComputerUseSteps.FindCandidate(handle: 0, depth: 0, role: "AXUnknown", isEnabled: true, title: "Paste")
         let found = ComputerUseSteps.resolve(
-            matches: matches.map { (handle: $0.0, isEnabled: $0.1) }, parents: parents, complete: complete)
+            find: "paste", among: [window] + elements, parents: parents, complete: complete)
         #expect(found == expected, "\(name)")
     }
 }

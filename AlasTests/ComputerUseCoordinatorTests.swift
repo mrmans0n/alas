@@ -2469,10 +2469,10 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.count == 2 && Self.clickedHandle(recorder) == 1)
     }
 
-    enum Find { case appearsAfterStep1, buttonWithTextChild, twoMatches, noMatch }
+    enum Find { case appearsAfterStep1, textInWindowTitle, buttonWithTextChild, twoMatches, noMatch }
 
     @Test(arguments: [
-        (.appearsAfterStep1, nil), (.buttonWithTextChild, nil),
+        (.appearsAfterStep1, nil), (.textInWindowTitle, nil), (.buttonWithTextChild, nil),
         (.twoMatches, #"computer_ambiguous: 2 enabled elements match "done" in window 1; use the ref of one of the candidates."#),
         (.noMatch, #"computer_not_found: No enabled element matches "done" in window 1."#),
     ] as [(Find, String?)])
@@ -2482,6 +2482,8 @@ struct ComputerUseCoordinatorTests {
             guard inputs > 0 else { return [] }
             switch find {
             case .appearsAfterStep1: return [Self.button("Done", handle: 3)]
+            // As the window itself.
+            case .textInWindowTitle: return [Self.button("Note", handle: 3)]
             case .buttonWithTextChild:
                 return [Self.button("Done", handle: 3, children: [ComputerUseAXNode(role: "AXStaticText", value: "Done", handle: 4)])]
             // Deeper than the state read goes: the candidates' refs have to survive it.
@@ -2490,8 +2492,9 @@ struct ComputerUseCoordinatorTests {
             }
         }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let text = find == .textInWindowTitle ? "note" : "done"
         let reply = try Self.json(await f.coordinator.perform(Self.batch([
-            .init(action: .key, windowID: 1, keys: "down"), .init(action: .click, windowID: 1, find: "done"),
+            .init(action: .key, windowID: 1, keys: "down"), .init(action: .click, windowID: 1, find: text),
         ]), sessionID: "s"))
         let step = try #require((reply["steps"] as? [[String: Any]])?.last)
         #expect(step["status"] as? String == (error == nil ? "ok" : "failed"))

@@ -1,3 +1,5 @@
+import Foundation
+
 /// The rules of a `computer_steps` batch that need no app: when it stops, how long it may run,
 /// and which element a `find` names.
 public enum ComputerUseSteps {
@@ -65,25 +67,77 @@ public enum ComputerUseSteps {
 
     public enum Found: Equatable, Sendable {
         case one(Int)            // handle
-        case none
+        case noMatch
         case several([Int])      // handles, in read order
         case unsure([Int])       // the read was incomplete: what it did find
     }
 
-    /// `matches`: the elements a query read listed, in read order, with a handle. `parents`:
-    /// handle -> handle of its nearest ancestor that has one. Only enabled matches count. When
-    /// every one of them is inside one of them (a button and its text child), that outermost one
-    /// is taken. `complete` is false when the read was cut short or depth limited.
-    public static func resolve(
-        matches: [(handle: Int, isEnabled: Bool)], parents: [Int: Int], complete: Bool
-    ) -> Found {
-        let enabled = matches.filter(\.isEnabled).map(\.handle)
-        if enabled.isEmpty { return complete ? .none : .unsure([]) }
-        let matched = Set(enabled)
-        let outermost = enabled.filter { handle in
-            !sequence(first: handle, next: { parents[$0] }).dropFirst().contains(where: matched.contains)
+    /// An element of the window's read, as a `find` looks at it.
+    public struct FindCandidate: Sendable, Equatable {
+        public var handle: Int
+        /// 0 for the window's root element.
+        public var depth: Int
+        public var role: String
+        public var isEnabled: Bool
+        public var title: String?
+        public var description: String?
+        public var value: String?
+
+        public init(
+            handle: Int, depth: Int, role: String, isEnabled: Bool,
+            title: String? = nil, description: String? = nil, value: String? = nil
+        ) {
+            self.handle = handle
+            self.depth = depth
+            self.role = role
+            self.isEnabled = isEnabled
+            self.title = title
+            self.description = description
+            self.value = value
         }
-        guard outermost.count == 1 else { return .several(enabled) }
-        return complete ? .one(outermost[0]) : .unsure(enabled)
+    }
+
+    /// Roles a `find` never names: an input there goes to whatever is at their middle.
+    public static let findContainerRoles = ComputerUseClickTarget.stopRoles.union([
+        "AXGroup", "AXRadioGroup", "AXMenu", "AXMenuBar",
+    ])
+    private static let labelRoles: Set<String> = ["AXStaticText", "AXImage"]
+
+    /// The one enabled element `text` names among `elements`, a window's read in read order.
+    /// `parents`: handle -> handle of its nearest ancestor that has one. `complete` is false when
+    /// the read was cut short or depth limited.
+    ///
+    /// The text is looked for in titles, descriptions and values, case-insensitively, and an
+    /// element that is exactly the text hides the ones that only contain it. A disabled element
+    /// takes part until the end, so it leaves no match rather than passing the input on to its
+    /// label or to a partial match.
+    public static func resolve(
+        find text: String, among elements: [FindCandidate], parents: [Int: Int], complete: Bool
+    ) -> Found {
+        func normalized(_ string: String) -> String {
+            string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        func fields(_ element: FindCandidate) -> [String] {
+            [element.title, element.description, element.value].compactMap { $0 }
+        }
+        let needle = text.lowercased()
+        var matches = elements.filter { element in
+            element.depth > 0 && !findContainerRoles.contains(element.role)
+                && fields(element).contains { $0.lowercased().contains(needle) }
+        }
+        // A label stands for the control it is in.
+        let matched = Set(matches.map(\.handle))
+        matches.removeAll { element in
+            guard labelRoles.contains(element.role), let parent = parents[element.handle] else { return false }
+            return matched.contains(parent) || parents[parent].map(matched.contains) == true
+        }
+        let exact = matches.filter { fields($0).contains { normalized($0) == normalized(text) } }
+        if !exact.isEmpty { matches = exact }
+        let enabled = matches.filter(\.isEnabled).map(\.handle)
+        switch enabled.count {
+        case 0: return complete ? .noMatch : .unsure([])
+        case 1: return complete ? .one(enabled[0]) : .unsure(enabled)
+        default: return .several(enabled)
+        }
     }
 }
