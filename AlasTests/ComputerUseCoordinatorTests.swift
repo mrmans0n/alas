@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Alas
 @testable import AlasComputerUseKit
@@ -1063,6 +1064,138 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
+    /// What makes a click's early read say nothing of the change: it reads the same as before, only
+    /// the focus moved, or the read before the click was cut short.
+    enum EarlyRead { case unchanged, focusMoved, incompleteBefore }
+
+    /// Clicks Save in Notes, observed and having posted `posted`; read `changesAtRead` after the
+    /// click (none when nil) and the ones after it show a sheet too. `reads` counts the ones after the click.
+    private static func settledClick(
+        posting posted: [ComputerUseSettleEvent], changesAtRead: Int?, early: EarlyRead = .unchanged
+    ) async throws -> (reply: [String: Any], sleeps: [Duration], reads: Int, elapsed: Duration) {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = saveTree
+        var system = system(recorder: recorder)
+        system.settleEvents = { _, _ in posted }
+        system.axTree = { _, _, _, _ in
+            var tree = saveTree
+            if recorder.inputs.isEmpty { return (tree, early == .incompleteBefore ? .timeLimit : nil, ComputerUseAXHandles()) }
+            recorder.recordEvent("read")
+            if early == .focusMoved { tree.children[0].isFocused = true }
+            if let changesAtRead, reads.next() >= changesAtRead {
+                tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2))
+            }
+            return (tree, nil, ComputerUseAXHandles())
+        }
+        let f = fixture(system: system, recorder: recorder, allowed: [notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let start = ContinuousClock.now
+        let json = try #require(text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
+        return (try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]),
+                recorder.sleeps, recorder.events.filter { $0 == "read" }.count, ContinuousClock.now - start)
+    }
+
+    /// Whether the sleeps add up to `total`. Real time counts as waited too, so on a stalled
+    /// runner they may add up to less, by no more than the call took.
+    private static func sleeps(_ sleeps: [Duration], addUpTo total: Duration, elapsed: Duration) -> Bool {
+        let sum = sleeps.reduce(.zero, +)
+        return sum <= total && sum + elapsed >= total
+    }
+
+    nonisolated private static let reaction = ComputerUseSettleEvent(offset: .milliseconds(20), source: 1)
+
+    @Test func anAppThatReactsIsReadAfterItGoesQuiet() async throws {
+        let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: 1)
+        #expect(Self.sleeps(click.sleeps, addUpTo: .milliseconds(80), elapsed: click.elapsed))
+        #expect(click.reads == 1 && (click.reply["elements"] as? [Any])?.count == 3)
+    }
+
+    /// What the element posted for the first click doesn't make it background for the second one.
+    @Test func aSecondActionOnTheSameElementStillSettlesEarly() async throws {
+        let recorder = Recorder()
+        let delivered = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: [])
+        let saveTree = Self.saveTree
+        var system = Self.system(recorder: recorder)
+        system.perform = { input, _, _, _ in
+            recorder.record(input)
+            delivered.withLock { $0.append(.now) }
+            return .ax
+        }
+        // The same source posts as each click is delivered.
+        system.settleEvents = { _, start in
+            delivered.withLock { $0 }.map { ComputerUseSettleEvent(offset: $0 - start, source: 1) }
+        }
+        // Each click adds an image.
+        system.axTree = { _, _, _, _ in
+            var tree = saveTree
+            for click in recorder.inputs.indices {
+                tree.children.append(ComputerUseAXNode(role: "AXImage", handle: 2 + click))
+            }
+            return (tree, nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        let sleepsBefore = recorder.sleeps.count
+        let start = ContinuousClock.now
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        #expect(recorder.inputs.count == 2)
+        #expect(Self.sleeps(
+            Array(recorder.sleeps.dropFirst(sleepsBefore)), addUpTo: ComputerUseSettlePolicy.quiet,
+            elapsed: ContinuousClock.now - start))
+    }
+
+    @Test func anObservedAppThatPostsNothingWaitsTheOldDelay() async throws {
+        let click = try await Self.settledClick(posting: [], changesAtRead: nil)
+        #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
+        #expect(click.reads == 1)
+    }
+
+    /// An early read that shows no change, or only a moved focus, isn't the last word: the app may
+    /// show it a moment later. Without a complete read before the click no early read can show one,
+    /// so the only read waits for the old delay.
+    @Test(arguments: [(EarlyRead.unchanged, true), (.unchanged, false), (.focusMoved, true), (.incompleteBefore, false)])
+    func nothingChangedAfterAnEarlyReadWaitsOutTheOldDelayAndReadsAgain(early: EarlyRead, changesLater: Bool) async throws {
+        let click = try await Self.settledClick(
+            posting: [Self.reaction], changesAtRead: changesLater ? 2 : nil, early: early)
+        #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
+        // Only a runner that stalled past the old delay before the first read reads once.
+        let expectedReads = early == .incompleteBefore ? 1 : 2
+        #expect(click.reads == expectedReads || (click.reads == 1 && click.elapsed >= ComputerUseCoordinator.settleDelay))
+        let showsChange = changesLater && click.reads == 2
+        #expect((click.reply["elements"] as? [Any])?.count == (showsChange ? 3 : 2))
+        // Only two complete reads that agree can say that nothing changed.
+        #expect(click.reply["warning"] as? String == (early == .unchanged && !showsChange ? Warnings.noChange : nil))
+    }
+
+    @Test func observingStopsWhenTheLastSessionUsingTheAppEnds() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = Self.saveTree
+        var system = Self.system()
+        system.observeEvents = { recorder.recordEvent("observe \($0.pid)") }
+        system.stopObservingEvents = { recorder.recordEvent("stop \($0)") }
+        // The first session's read fails, which hands the driver lock on with its turn still going.
+        system.axTree = { _, _, _, _ in
+            if reads.next() == 1 { throw ComputerUseSystemError.appNotResponding("Notes") }
+            return (saveTree, nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, allowed: [Self.notes])
+        f.access.record(.allowForSession, for: Self.notes, session: "t")
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        for _ in 1 ... 2 {
+            #expect(Self.text(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "t")) != nil)
+        }
+        // Once per session, however often it reads.
+        #expect(recorder.events == ["observe 101", "observe 101"])
+        f.coordinator.turnEnded(sessionID: "s")
+        #expect(!recorder.events.contains("stop 101"))
+        f.coordinator.turnEnded(sessionID: "t")
+        f.coordinator.sessionEnded(sessionID: "t")
+        #expect(recorder.events.filter { $0 == "stop 101" }.count == 1)
+    }
+
     @Test func clickReportsPhaseTimingsWhenTheDefaultIsOn() async throws {
         let f = Self.fixture(allowed: [Self.notes], reportsTimings: { true })
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
@@ -1071,13 +1204,16 @@ struct ComputerUseCoordinatorTests {
         let timing = try #require(reply["timing_ms"] as? [String: Int])
         #expect(Set(timing.keys).isSuperset(of: ["resolve", "before_read", "ref_recheck", "credential_probe",
                                                 "deliver", "settle_wait", "after_read", "total"]))
+        #expect(reply["settle_by"] as? String == "unobserved")
     }
 
     @Test func repliesCarryNoTimingsByDefault() async throws {
         let f = Self.fixture(allowed: [Self.notes])
-        let json = try #require(Self.text(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")))
-        let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
-        #expect(reply["timing_ms"] == nil)
+        for command in [ComputerUseCommand(action: .inspect, windowID: 1), .init(action: .click, windowID: 1, ref: "e2")] {
+            let json = try #require(Self.text(await f.coordinator.perform(command, sessionID: "s")))
+            let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            #expect(reply["timing_ms"] == nil && reply["settle_by"] == nil)
+        }
     }
 
     @Test func userTakingOverMidTypingStopsTheInput() async throws {
@@ -1559,6 +1695,7 @@ struct ComputerUseCoordinatorTests {
         } else {
             system.focusState = { _ in recorder.inputs.isEmpty ? nil : .init(role: "AXRow", title: "move-me.txt") }
         }
+        system.settleEvents = { _, _ in [Self.reaction] }
         system.perform = { input, _, _, _ in
             recorder.record(input)
             return .activation
@@ -1574,6 +1711,8 @@ struct ComputerUseCoordinatorTests {
         if !intoOtherWindow { #expect((payload["elements"] as? [Any])?.count == 1) }
         // Moving: read 3 differs from read 2, read 4 agrees with read 3 at the settle.
         #expect(recorder.sleeps.filter { $0 == ComputerUseCoordinator.dragConfirmPoll }.count == 2)
+        // A drag's first read keeps the fixed delay, whatever the app posted.
+        #expect(recorder.sleeps.first == ComputerUseCoordinator.settleDelay && recorder.sleeps.count == 3)
     }
 
     /// A drag that grabbed the window itself moved it: that is a failure, not a drop.
@@ -1705,18 +1844,29 @@ struct ComputerUseCoordinatorTests {
     }
 
     /// A pointer retry that left the window looking the same, or whose read can't tell, is no
-    /// success: the no-change warning stays next to `retried`.
-    @Test(arguments: [true, false])
-    func pointerRetryThatShowsNoChangeKeepsTheWarning(retryReadTruncated: Bool) async throws {
+    /// success: the no-change warning stays next to `retried`. Such a read made early, because the
+    /// app `reacts`, is made again after the old delay, and the change it shows then drops the warning.
+    @Test(arguments: [true, false], [false, true])
+    func pointerRetryThatShowsNoChangeKeepsTheWarning(retryReadTruncated: Bool, reacts: Bool) async throws {
         let recorder = Recorder()
-        let reads = Counter()
+        let retryReads = Recorder()
         var system = Self.system(recorder: recorder)
         system.usesManualAccessibility = { _ in true }
-        // Read 1 is the inspect, 2 the window before the press, 3 after it, 4 after the retry.
+        if reacts { system.settleEvents = { _, _ in [Self.reaction] } }
         var saveTree = Self.saveTree
         // Its web content is built already.
         saveTree.children.append(ComputerUseAXNode(role: "AXWebArea", children: [ComputerUseAXNode(role: "AXGroup")]))
-        system.axTree = { [saveTree] _, _, _, _ in (saveTree, retryReadTruncated && reads.next() >= 4 ? .timeLimit : nil, ComputerUseAXHandles()) }
+        // The first read after the retry is cut short; a second one shows a sheet.
+        system.axTree = { [saveTree] _, _, _, _ in
+            guard recorder.inputs.count > 1 else { return (saveTree, nil, ComputerUseAXHandles()) }
+            retryReads.recordEvent("read")
+            var tree = saveTree
+            let first = retryReads.events.count == 1
+            // As in a real app, whose listing marks the focused element.
+            if reacts, !retryReadTruncated { tree.children[0].isFocused = true }
+            if !first { tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2)) }
+            return (tree, first && retryReadTruncated ? .timeLimit : nil, ComputerUseAXHandles())
+        }
         // Otherwise only the focus moves with the pointer click.
         system.focusState = { _ in
             !retryReadTruncated && recorder.inputs.count > 1 ? .init(role: "AXButton", title: "Save") : nil
@@ -1728,10 +1878,15 @@ struct ComputerUseCoordinatorTests {
         }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let start = ContinuousClock.now
         let json = try #require(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(recorder.inputs.count == 2)
-        #expect(payload["retried"] as? String == "pointer" && payload["warning"] as? String == Warnings.noChange)
+        let readAgain = retryReads.events.count == 2
+        // Only a runner that stalled past the old delay before the retry's first read reads once.
+        #expect(readAgain == reacts || (reacts && ContinuousClock.now - start >= ComputerUseCoordinator.settleDelay))
+        #expect(payload["retried"] as? String == "pointer"
+            && payload["warning"] as? String == (readAgain ? nil : Warnings.noChange))
     }
 
     /// An app still opening what the input showed (a sheet) may not answer the first read back.

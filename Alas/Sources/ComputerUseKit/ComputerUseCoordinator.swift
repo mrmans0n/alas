@@ -78,7 +78,7 @@ public final class ComputerUseCoordinator {
     private let attention: @MainActor () -> Void
     private let appIsActive: @MainActor () -> Bool
     private let now: @MainActor () -> Date
-    /// Whether successful replies carry `timing_ms`, read once per call.
+    /// Whether successful replies carry `timing_ms`, and an action's `settle_by`, read once per call.
     private let reportsTimings: @MainActor () -> Bool
     /// When each card still up last asked for attention.
     @ObservationIgnored private var lastNudges: [UUID: Date] = [:]
@@ -126,6 +126,13 @@ public final class ComputerUseCoordinator {
     /// Per session, the apps whose AXEnhancedUserInterface Alas turned on: turned off again at its
     /// stop, turn end or session end.
     @ObservationIgnored private var enhancedUserInterface: [String: [Int32: ComputerUseAppIdentity]] = [:]
+    /// Per session, the pids of the apps whose notifications its reads had recorded: no longer
+    /// recorded after the stop, turn end or session end of the last session using the app.
+    @ObservationIgnored private var observedApps: [String: Set<Int32>] = [:]
+    /// Per pid, when recent inputs were being delivered and settled, whichever session sent them:
+    /// what the app posted then doesn't count as background for the next one's settle. Forgotten
+    /// when the app is no longer observed.
+    @ObservationIgnored private var inputActivity: [Int32: [ClosedRange<ContinuousClock.Instant>]] = [:]
 
     /// A process by pid and start time (`ComputerUseSystem.processStart`), nil when unreadable.
     private struct WokenProcess: Hashable {
@@ -239,7 +246,8 @@ public final class ComputerUseCoordinator {
     /// A launched Chromium or Electron app's first contact (`wakeWebContent`), when its front
     /// window shows no web content yet; true when it waited.
     private func awaitWebContent(afterOpening window: ComputerUseWindow, context: CallContext) async throws -> Bool {
-        try await wakeWebContent(window, shown: nil, context: context)
+        observeEvents(of: window.app, context: context)
+        return try await wakeWebContent(window, shown: nil, context: context)
     }
 
     /// Whether the window shows a web area with content, as the wait for it looks
@@ -726,6 +734,7 @@ public final class ComputerUseCoordinator {
         syncPending()
         let release = releaseBackgroundFocus(of: sessionID)
         let restore = restoreWebContent(of: sessionID)
+        stopObservingEvents(of: sessionID)
         await interrupt(sessionID)
         await release.value
         await restore.value
@@ -751,6 +760,7 @@ public final class ComputerUseCoordinator {
         syncPending()
         releaseBackgroundFocus(of: sessionID)
         restoreWebContent(of: sessionID)
+        stopObservingEvents(of: sessionID)
     }
 
     /// Idempotent: the manager may report a runtime end more than once (detach, reconnect).
@@ -764,6 +774,7 @@ public final class ComputerUseCoordinator {
         syncPending()
         releaseBackgroundFocus(of: sessionID)
         restoreWebContent(of: sessionID)
+        stopObservingEvents(of: sessionID)
     }
 
     /// Turns AXEnhancedUserInterface off again in the apps the session's reads turned it on in.
@@ -785,6 +796,35 @@ public final class ComputerUseCoordinator {
                 await system.restoreWebContent(app, ComputerUseWebContent.enhancedUserInterface)
             }
         }
+    }
+
+    /// Has the app's notifications recorded from the session's first read of it in a turn, for the
+    /// settle after an input. Returns at once: an app not observed yet settles by the clock.
+    private func observeEvents(of app: ComputerUseAppIdentity, context: CallContext) {
+        // A call whose turn ended may still read; nothing would stop what it started.
+        guard (try? checkStillActive(context)) != nil,
+              observedApps[context.sessionID, default: []].insert(app.pid).inserted else { return }
+        system.observeEvents(app)
+    }
+
+    /// Stops recording the apps the session read, except those another session still uses.
+    private func stopObservingEvents(of sessionID: String) {
+        let pids = observedApps.removeValue(forKey: sessionID) ?? []
+        let stillUsed = Set(observedApps.values.flatMap { $0 })
+        for pid in pids.subtracting(stillUsed) {
+            system.stopObservingEvents(pid)
+            inputActivity[pid] = nil
+        }
+    }
+
+    /// Records that an input on the app was being delivered and settled from `start` until now,
+    /// and drops what is too old to matter to a later one.
+    private func recordInputActivity(on pid: Int32, since start: ContinuousClock.Instant, context: CallContext) {
+        // A call whose turn ended must not bring back what its end forgot.
+        guard context.generation == generations[context.sessionID, default: 0] else { return }
+        let oldest = start - ComputerUseSettlePolicy.backgroundLookback
+        inputActivity[pid, default: []].removeAll { $0.upperBound < oldest }
+        inputActivity[pid, default: []].append(start ... ContinuousClock.now)
     }
 
     /// Hands back the key windows the session's inputs still hold. They are taken out at once,
@@ -1165,6 +1205,7 @@ public final class ComputerUseCoordinator {
             throw Refusal(Message.credentialPrompt(window.app))
         }
         try checkStillActive(context)
+        let deliveryStart = ContinuousClock.now
         let delivered = try await timed(.deliver, context) {
             try await deliver(input, of: command, to: window, toWindow: toWindow, direct: direct, context: context)
         }
@@ -1178,7 +1219,7 @@ public final class ComputerUseCoordinator {
         }
         if command.action == .drag { try await refuseIfDragMovedWindow(window) }
         let changeWarning = try await settle(
-            after: delivered, of: command, in: &window, target: target, before: before,
+            after: delivered, since: deliveryStart, of: command, in: &window, target: target, before: before,
             end: toWindow.map { ($0, beforeEnd) }, context: context, payload: &payload).warning
         // The input may have brought the prompt up (an unlock button): it went through, but what
         // the window shows now is withheld, and nothing is pressed again.
@@ -1271,9 +1312,10 @@ public final class ComputerUseCoordinator {
             throw Refusal(Message.stale(command.ref ?? "", windowID: window.windowID))
         }
         try checkStillActive(context)
+        let deliveryStart = ContinuousClock.now
         let retried = try await deliver(retry, of: command, to: window, toWindow: nil, direct: false, context: context)
-        let settled = try await settle(after: retried, of: command, in: &window, target: target, before: before,
-                                       end: nil, context: context, payload: &payload)
+        let settled = try await settle(after: retried, since: deliveryStart, of: command, in: &window, target: target,
+                                       before: before, end: nil, context: context, payload: &payload)
         // A read that failed reports its error instead; one that can't tell is no success either.
         guard let after = settled.after, !ComputerUseChangeCheck.retryChanged(before: before, after: after) else { return }
         Self.report(
@@ -1339,7 +1381,8 @@ public final class ComputerUseCoordinator {
     /// settle and the read, which see the window as the input left it, and handed back after them.
     @discardableResult
     private func settle(
-        after delivered: ComputerUseDelivered, of command: ComputerUseCommand, in window: inout ComputerUseWindow,
+        after delivered: ComputerUseDelivered, since deliveryStart: ContinuousClock.Instant,
+        of command: ComputerUseCommand, in window: inout ComputerUseWindow,
         target: (ComputerUseAXHandles, Int)?, before: ComputerUseWindowFingerprint,
         end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)?, context: CallContext,
         payload: inout [String: Any]
@@ -1348,8 +1391,8 @@ public final class ComputerUseCoordinator {
         if let keyedWindow { backgroundKeyed[context.sessionID, default: [:]][keyedWindow.windowID] = keyedWindow }
         let settled: Settled
         do {
-            settled = try await settleAndRead(after: delivered, of: command, in: &window, target: target, before: before,
-                                                    end: end, context: context, payload: &payload)
+            settled = try await settleAndRead(after: delivered, since: deliveryStart, of: command, in: &window,
+                                              target: target, before: before, end: end, context: context, payload: &payload)
         } catch {
             if let keyedWindow { await releaseBackgroundFocus(of: keyedWindow, sessionID: context.sessionID) }
             throw error
@@ -1453,11 +1496,80 @@ public final class ComputerUseCoordinator {
         "AXCheckBox", "AXSwitch", "AXRadioButton", "AXMenuItem", "AXMenuBarItem", "AXToggle",
     ]
 
+    /// The wait of a settle that began at `start`, until `ComputerUseSettlePolicy` has the window
+    /// read; `slept` adds up its sleeps. Without events to go by (`events` answers nil, as for an
+    /// app that isn't observed) it is the whole `settleDelay` in one sleep. Returns the policy's
+    /// reason to read, nil without events.
+    @discardableResult
+    private func waitToRead(
+        since start: ContinuousClock.Instant, slept: inout Duration, deliveryStart: ContinuousClock.Instant,
+        ownActivity: [ClosedRange<Duration>] = [], context: CallContext, events: () -> [ComputerUseSettleEvent]?
+    ) async throws -> ComputerUseSettlePolicy.Reason? {
+        while true {
+            guard let posted = events() else {
+                let rest = Self.settleDelay - slept
+                if rest > .zero { await sleep(rest) }
+                slept = max(slept, Self.settleDelay)
+                return nil
+            }
+            switch ComputerUseSettlePolicy.decide(
+                events: posted, deliveryStarted: deliveryStart - start, waited: max(slept, ContinuousClock.now - start),
+                fallback: Self.settleDelay, ownActivity: ownActivity) {
+            case .read(let reason): return reason
+            case .wait(let step):
+                await sleep(step)
+                slept += step
+            }
+            try checkStillActive(context)
+        }
+    }
+
+    /// Whether a read that began before `settleDelay` had passed can stand: only when it shows a
+    /// change, with both it and the read before the input complete. A moved focus is none, since
+    /// delivering the input moves it before the app reacts, nor is a target state that couldn't be
+    /// read; a cut-short read can't tell.
+    private static func earlyReadIsConclusive(
+        before: ComputerUseWindowFingerprint, after: ComputerUseWindowFingerprint?
+    ) -> Bool {
+        guard let after, let oldContent = before.contentHash, let newContent = after.contentHash else { return false }
+        if oldContent != newContent || before.windowTitle != after.windowTitle { return true }
+        guard let oldTarget = before.targetHash, let newTarget = after.targetHash else { return false }
+        return oldTarget != newTarget
+    }
+
+    /// Reads the window back after an input, once more a moment later when the app didn't answer;
+    /// that wait is added to `slept`.
+    private func readBack(
+        _ window: inout ComputerUseWindow, slept: inout Duration, for command: ComputerUseCommand, context: CallContext
+    ) async throws -> ElementRead {
+        do {
+            // The action may have moved or resized the window; the read matches it by its frame.
+            return try await timed(.afterRead, context) {
+                window = try await currentWindow(window)
+                return try await readElements(
+                    window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
+                    forChangeCheck: true)
+            }
+        } catch ComputerUseSystemError.appNotResponding {
+            // An app still busy with what the input opened (a sheet sliding in) answers a moment later.
+            await timed(.settleWait, context) { await sleep(Self.postReadRetryDelay) }
+            slept += Self.postReadRetryDelay
+            try checkStillActive(context)
+            return try await timed(.afterRead, context) {
+                window = try await currentWindow(window)
+                return try await readElements(
+                    window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
+                    forChangeCheck: true)
+            }
+        }
+    }
+
     /// Reports the delivered input, waits for the app to handle it and reads the window back.
     private func settleAndRead(
-        after delivered: ComputerUseDelivered, of command: ComputerUseCommand, in window: inout ComputerUseWindow,
+        after delivered: ComputerUseDelivered, since deliveryStart: ContinuousClock.Instant,
+        of command: ComputerUseCommand, in window: inout ComputerUseWindow,
         target: (ComputerUseAXHandles, Int)?, before: ComputerUseWindowFingerprint,
-        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)? = nil, context: CallContext,
+        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)?, context: CallContext,
         payload: inout [String: Any]
     ) async throws -> Settled {
         // Stopped mid-sequence: the input finished its events, but nothing more happens.
@@ -1467,37 +1579,53 @@ public final class ComputerUseCoordinator {
         payload["menu_item"] = delivered.menuItem
         payload["button"] = delivered.button
 
-        await timed(.settleWait, context) { await sleep(Self.settleDelay) }
+        let start = ContinuousClock.now
+        var slept = Duration.zero
+        let isDrag = command.action == .drag
+        let pid = window.app.pid
+        let ownActivity = (inputActivity[pid] ?? []).map { ($0.lowerBound - start) ... ($0.upperBound - start) }
+        defer { recordInputActivity(on: pid, since: deliveryStart, context: context) }
+        let reason = try await timed(.settleWait, context) {
+            // A drag is confirmed by its own re-reads below, from the fixed delay on. Without a
+            // complete read before the input no early read can stand, so the one read waits.
+            try await waitToRead(
+                since: start, slept: &slept, deliveryStart: deliveryStart, ownActivity: ownActivity, context: context
+            ) {
+                isDrag || before.contentHash == nil ? nil : system.settleEvents(pid, start)
+            }
+        }
         try checkStillActive(context)
+        // A pointer retry's context has no timings, so the reply keeps the first press's reason.
+        var settledBy = reason?.rawValue ?? (isDrag || before.contentHash != nil ? "unobserved" : "no_baseline")
+        if context.timings != nil { payload["settle_by"] = settledBy }
+        let readStart = ContinuousClock.now
         // The input landed; a failed re-read must not report it as failed.
         do {
-            var read: ElementRead
-            do {
-                // The action may have moved or resized the window; the read matches it by its frame.
-                read = try await timed(.afterRead, context) {
-                    window = try await currentWindow(window)
-                    return try await readElements(
-                        window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
-                        forChangeCheck: true)
-                }
-            } catch ComputerUseSystemError.appNotResponding {
-                // An app still busy with what the input opened (a sheet sliding in) answers a moment later.
-                await timed(.settleWait, context) { await sleep(Self.postReadRetryDelay) }
-                try checkStillActive(context)
-                read = try await timed(.afterRead, context) {
-                    window = try await currentWindow(window)
-                    return try await readElements(
-                        window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
-                        forChangeCheck: true)
-                }
-            }
+            var read = try await readBack(&window, slept: &slept, for: command, context: context)
             var verdict = try await timed(.afterRead, context) {
                 try await check(
                     read, of: window, after: delivered, of: command, target: target, before: before, end: end,
                     context: context, payload: &payload)
             }
+            // `slept` has the wait before a second try, so a read that needed one isn't early.
+            if max(slept, readStart - start) < Self.settleDelay,
+               !Self.earlyReadIsConclusive(before: before, after: verdict.after) {
+                // The window is read again once the whole delay has passed, and that read stands.
+                settledBy += "+reread"
+                if context.timings != nil { payload["settle_by"] = settledBy }
+                try await timed(.settleWait, context) {
+                    try await waitToRead(since: start, slept: &slept, deliveryStart: deliveryStart, context: context) { [] }
+                }
+                try checkStillActive(context)
+                read = try await readBack(&window, slept: &slept, for: command, context: context)
+                verdict = try await timed(.afterRead, context) {
+                    try await check(
+                        read, of: window, after: delivered, of: command, target: target, before: before, end: end,
+                        context: context, payload: &payload)
+                }
+            }
             var titleNote: String?
-            if command.action == .drag {
+            if isDrag {
                 // Finder and others show a drop a moment later: a drag that seems to have changed
                 // nothing is read again until it shows, or the deadline passes. Slow reads count too.
                 let clock = ContinuousClock()
@@ -1658,6 +1786,8 @@ public final class ComputerUseCoordinator {
         }
     }
 
+    /// The settle of a drag, of an app that isn't observed or posts nothing, and of a window with
+    /// no complete read before the input; "nothing changed" is never concluded from a read before it.
     static let settleDelay: Duration = .milliseconds(300)
     /// Before the one retry of a post-action read the app didn't answer.
     static let postReadRetryDelay: Duration = .milliseconds(300)
@@ -1927,6 +2057,7 @@ public final class ComputerUseCoordinator {
         _ window: ComputerUseWindow, query: String?, limit: Int, maxDepth: Int, context: CallContext, recordRefs: Bool = true,
         nodeBudget: Int = .max, timeLimit: Duration = ComputerUseAXReader.deadline, forChangeCheck: Bool = false
     ) async throws -> ElementRead {
+        observeEvents(of: window.app, context: context)
         // Without a query the walk only needs one node past what it lists to report truncation.
         let fingerprintLimit = forChangeCheck ? max(limit, Self.fingerprintNodeBudget) : limit
         let budget = min(query == nil ? fingerprintLimit + 1 : Self.queryNodeBudget, nodeBudget)

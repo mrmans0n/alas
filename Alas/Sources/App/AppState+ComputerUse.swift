@@ -47,7 +47,7 @@ extension AppState {
             // Only bounces the Dock icon while Alas isn't the active app.
             attention: { _ = NSApp.requestUserAttention(.informationalRequest) },
             appIsActive: { NSApp.isActive },
-            // Hidden: per-phase `timing_ms` in replies, for scripts/computer-use-bench.py.
+            // Hidden: per-phase `timing_ms` and `settle_by` in replies, for scripts/computer-use-bench.py.
             reportsTimings: { UserDefaults.standard.bool(forKey: "computerUseTimings") }
         )
         coordinator.transcript = { link.state?.session(for: $0)?.transcript }
