@@ -141,6 +141,7 @@ struct ComputerUseCommandTests {
         ("computer_cancel", "{}"),
         ("computer_cancel", #"{"call_id":"c","window_id":1}"#),
         ("computer_cancel", #"{"call_id":"c","limit":300}"#),
+        ("computer_click", #"{"window_id":1,"ref":"e1","elapsed_ms":5}"#),
         ("computer_steps", #"{"window_id":1,"steps":[]}"#),
         ("computer_steps", "{\"window_id\":1,\"steps\":[\(Array(repeating: #"{"action":"key","keys":"a"}"#, count: 13).joined(separator: ","))]}"),
         ("computer_steps", #"{"steps":[{"action":"key","keys":"a"}]}"#),
@@ -211,7 +212,7 @@ struct ComputerUseCommandTests {
             .init(action: .click, windowID: 3, button: .right, count: 2, delivery: .direct, find: "Save"),
             .init(action: .type, windowID: 3, text: "hi", mode: .replace, find: "Name"),
             .init(action: .wait, windowID: 3, query: "Done", maxDepth: 32, condition: .disappear, timeoutMS: 900),
-        ]),
+        ], elapsedMS: 42_000),
     ])
     func requestJSONRoundTrips(command: ComputerUseCommand) throws {
         let data = try command.requestJSON()

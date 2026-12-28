@@ -2372,7 +2372,7 @@ struct ComputerUseCoordinatorTests {
          #"Step 2 of 3 failed: computer_wait_timeout: Nothing matching "done" appeared in window 1 within 1000 ms. "#
              + "Step 3 was not run."),
         (.noBudget, ["not_run", "not_run", "not_run"], nil,
-         "The time budget ran out after step 0 of 3. Steps 1-3 were not run."),
+         "The call had no time left when the steps could start; nothing was run. Send the batch again."),
         (.appBlocked, ["ok", "failed", "not_run"], nil,
          "Step 2 of 3 failed: computer_blocked: Keychain Access can't be used by agents. Step 3 was not run."),
         (.promptBeforeStep2, ["ok", "failed", "not_run"], nil,
@@ -2441,7 +2441,8 @@ struct ComputerUseCoordinatorTests {
         case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget, .elementLeaves: break
         }
         var budget: (@MainActor (Duration) -> Duration)?
-        if stop == .noBudget { budget = { _ in Duration.zero } }
+        // The minute the batch had already waited on its host counts.
+        if stop == .noBudget { budget = { $0 >= .seconds(60) ? Duration.zero : .seconds(30) } }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes], stepsBudget: budget)
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
         let click = ComputerUseCommand(action: .click, windowID: 1, ref: "e2")
@@ -2454,8 +2455,9 @@ struct ComputerUseCoordinatorTests {
         case .promptDuringStateRead: [click, .init(action: .click, windowID: 1, find: "done"), key]
         default: [click, click, key]
         }
-        let reply = try Self.json(await f.coordinator.perform(
-            Self.batch(steps, includeScreenshot: [.credentialPrompt, .promptBeforeScreenshot].contains(stop)), sessionID: "s"))
+        var batch = Self.batch(steps, includeScreenshot: [.credentialPrompt, .promptBeforeScreenshot].contains(stop))
+        if stop == .noBudget { batch.elapsedMS = 60_000 }
+        let reply = try Self.json(await f.coordinator.perform(batch, sessionID: "s"))
 
         let entries = try #require(reply["steps"] as? [[String: Any]])
         #expect(entries.map { $0["status"] as? String } == statuses)

@@ -41,6 +41,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
     public static let maxSteps = 12
     /// A step's wait is capped well below a single wait's, so a batch cannot hold the window for minutes.
     public static let stepWaitCapMS = 5000
+    public static let maxElapsedMS = 600_000
 
     /// The depth a read walks when the request names none: an inspect's, a wait's or an input action's read
     /// with a query searches as deep as a read may go, since what it looks for may be anywhere.
@@ -87,6 +88,9 @@ public struct ComputerUseCommand: Equatable, Sendable {
     public var find: String?
     /// The steps of a `.steps` batch, each on the batch's window.
     public var steps: [ComputerUseCommand]
+    /// How long a batch's call had already run before it reached this process: the host sets it for
+    /// a VM's helper, whose steps get only what the call has left.
+    public var elapsedMS: Int
 
     public init(
         action: Action, windowID: UInt32? = nil, query: String? = nil, limit: Int? = nil, maxDepth: Int = 12,
@@ -96,7 +100,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         keys: String? = nil, dx: Int = 0, dy: Int = 0, delivery: Delivery = .background,
         name: String? = nil, bundleID: String? = nil, condition: WaitCondition = .appear,
         timeoutMS: Int = 5000, includeScreenshot: Bool = false, vm: VMGuestOS? = nil,
-        find: String? = nil, steps: [ComputerUseCommand] = []
+        find: String? = nil, steps: [ComputerUseCommand] = [], elapsedMS: Int = 0
     ) {
         self.action = action
         self.windowID = windowID
@@ -128,6 +132,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         self.vm = vm
         self.find = find
         self.steps = steps
+        self.elapsedMS = elapsedMS
     }
 
     private struct Params: Decodable {
@@ -161,6 +166,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         var action: String?
         var find: String?
         var steps: [Params]?
+        var elapsed_ms: Int?
 
         /// Wire keys present in the request, for rejecting params an action does not take.
         var present: Set<String> {
@@ -196,6 +202,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
             note("action", action)
             note("find", find)
             note("steps", steps)
+            note("elapsed_ms", elapsed_ms)
             return keys
         }
     }
@@ -215,7 +222,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case .drag: postAction.union(pointTarget).union(["to_window_id", "to_ref", "to_x", "to_y", "modifiers", "delivery"])
         case .openApp: ["name", "bundle_id", "call_id"]
         case .wait: ["window_id", "query", "condition", "timeout_ms", "limit", "call_id"]
-        case .steps: ["window_id", "steps", "include_screenshot", "call_id"]
+        case .steps: ["window_id", "steps", "include_screenshot", "call_id", "elapsed_ms"]
         }
     }
 
@@ -271,7 +278,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
             includeScreenshot: params?.include_screenshot ?? false,
             vm: try AlasCLIRequest.targetVM(params?.vm),
             find: params?.find,
-            steps: (params?.steps ?? []).map { try decodeStep($0, windowID: params?.window_id) }
+            steps: (params?.steps ?? []).map { try decodeStep($0, windowID: params?.window_id) },
+            elapsedMS: params?.elapsed_ms ?? 0
         )
     }
 
@@ -316,6 +324,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         if timeoutMS != 5000 { put("timeout_ms", timeoutMS) }
         if includeScreenshot { put("include_screenshot", true) }
         put("find", find)
+        if elapsedMS != 0 { put("elapsed_ms", elapsedMS) }
         if !steps.isEmpty {
             put("steps", steps.map { step in
                 var object = step.wireParams
@@ -360,13 +369,14 @@ public struct ComputerUseCommand: Equatable, Sendable {
         }
         if asStep {
             try require(Self.allowedStepParams(for: action) != nil && steps.isEmpty)
-            try require(callID == nil && vm == nil && !includeScreenshot)
+            try require(callID == nil && vm == nil && !includeScreenshot && elapsedMS == 0)
             if let find {
                 try require(Self.allowedStepParams(for: action)?.contains("find") == true)
                 try require(!isBlank(find) && find.utf8.count <= 256)
             }
         } else {
-            try require(find == nil && (action == .steps || steps.isEmpty))
+            try require(find == nil && (action == .steps || (steps.isEmpty && elapsedMS == 0)))
+            try require((0...Self.maxElapsedMS).contains(elapsedMS))
         }
         if let callID {
             try require(!isBlank(callID) && callID.utf8.count <= 128)

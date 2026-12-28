@@ -202,6 +202,7 @@ public final class ComputerUseCoordinator {
         var generation: Int
         /// Where the call's time went, when `reportsTimings` is on; nil otherwise.
         var timings: TimingsBox?
+        /// When the call began, on the host for a batch in a VM (`ComputerUseCommand.elapsedMS`).
         var began = ContinuousClock.now
         /// What the refs of a batch's steps named when it began; nil for every other call.
         var pins: PinBox?
@@ -499,7 +500,7 @@ public final class ComputerUseCoordinator {
         if command.action == .apps { return await listApps(sessionID: sessionID, timings: timings) }
         let context = CallContext(
             sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0],
-            timings: timings)
+            timings: timings, began: ContinuousClock.now - .milliseconds(command.elapsedMS))
         if command.action == .openApp { return await openApp(command, context: context) }
 
         guard let windowID = command.windowID else { return .error(Message.windowNotFound(0)) }
@@ -1224,7 +1225,9 @@ public final class ComputerUseCoordinator {
             try checkStillActive(context)
             let elapsed = ContinuousClock.now - start
             guard elapsed < budget else {
-                ending = "The time budget ran out after step \(index) of \(total)."
+                ending = index == 0
+                    ? "The call had no time left when the steps could start; nothing was run. Send the batch again."
+                    : "The time budget ran out after step \(index) of \(total)."
                 break
             }
             var entry: [String: Any] = ["action": step.action.rawValue]
@@ -1273,7 +1276,7 @@ public final class ComputerUseCoordinator {
 
         let reached = entries.count
         entries += command.steps.dropFirst(reached).map { ["action": $0.action.rawValue, "status": "not_run"] }
-        if reached < total {
+        if reached > 0, reached < total {
             let unrun = total - reached == 1 ? " Step \(total) was not run." : " Steps \(reached + 1)-\(total) were not run."
             ending = ending.map { $0 + unrun }
         }
