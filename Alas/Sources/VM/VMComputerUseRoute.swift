@@ -51,9 +51,10 @@ enum VMComputerUseRoute: Equatable {
     static func stepsRefusal(guest: VMGuestOS, capabilities: [String]?) -> String? {
         // A Linux guest's driver takes no batches, whatever its helper lists.
         guard guest == .macOS else { return stepsUnsupportedMessage }
-        // An older helper would answer the unknown action as a malformed request.
+        // An older helper would answer the unknown action as a malformed request. Its VM tab offers
+        // Update helper (`WorktreeVMManager.helperNeedsUpdate`).
         guard capabilities?.contains(VMGuestHello.stepsCapability) == true else {
-            return stepsUnsupportedMessage + " Its helper is older than this Alas."
+            return stepsUnsupportedMessage + " Its helper is older than this Alas: click Update helper in its VM tab."
         }
         return nil
     }
