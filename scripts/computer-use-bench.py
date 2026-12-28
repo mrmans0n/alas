@@ -7,6 +7,7 @@ docs/computer-use/benchmark.md.
 import argparse
 import json
 import math
+import os
 import statistics
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import time
 
 NO_TIMING = (
     "No timing_ms in replies. Run: defaults write <bundle id> computerUseTimings -bool YES "
-    "(io.nlopez.alas, or io.nlopez.alas.dev for Alas Dev), then start a new agent turn."
+    "(io.nlopez.alas, or io.nlopez.alas.dev for Alas Dev)."
 )
 
 CALC_KEYS = [
@@ -35,6 +36,11 @@ class Skip(Exception):
 
 class NoTiming(Exception):
     pass
+
+
+def emit(text="", file=None):
+    """Print and flush at once, so a run that is killed or piped keeps what it showed."""
+    print(text, file=file or sys.stdout, flush=True)
 
 
 # ---- pure parts -------------------------------------------------------------
@@ -110,6 +116,13 @@ class Driver:
             raise Skip(f"{tool}: {first or proc.stderr.strip() or 'empty reply'}")
         if not isinstance(reply, dict):
             raise Skip(f"{tool}: unexpected reply {first[:80]}")
+        # the CLI writes each screenshot to a temporary file and names it in the reply
+        image_path = reply.get("image_path")
+        if tool == "computer_screenshot" and isinstance(image_path, str):
+            try:
+                os.remove(image_path)
+            except OSError:
+                pass
         if step is not None:
             timing = reply.get("timing_ms")
             if not isinstance(timing, dict):
@@ -133,10 +146,16 @@ class Driver:
         raise Skip(f"no window for {bundle_id}" + (f" titled {title_contains!r}" if title_contains else ""))
 
 
-def fresh_ref(d, wid, names, what, role=None):
+def fresh_ref(d, wid, names, what, role=None, query=None):
     """Refs name a position in one read and every action re-records them, so look the
-    element up in a fresh inspect before each ref-targeted action. Not a sample."""
-    e = find_element(d.call("computer_inspect", {"window_id": wid}), names, role)
+    element up in a fresh inspect before each ref-targeted action. Not a sample.
+    A query filters the read and searches as deep as a read may go (page elements can
+    sit below the default depth)."""
+    args = {"window_id": wid}
+    if query:
+        args["query"] = query
+        args["max_depth"] = 32
+    e = find_element(d.call("computer_inspect", args), names, role)
     if e is None:
         raise Skip(f"element not found: {what}")
     return e["ref"]
@@ -174,10 +193,10 @@ def run_finder(d, wid):
 def run_chrome(d, wid):
     d.call("computer_inspect", {"window_id": wid}, "inspect")
     d.step = "click"
-    ref = fresh_ref(d, wid, ("Bench button",), "Bench button")
+    ref = fresh_ref(d, wid, ("Bench button",), "Bench button", query="Bench")
     d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
     d.step = "type"
-    ref = fresh_ref(d, wid, ("Bench field",), "Bench field")
+    ref = fresh_ref(d, wid, ("Bench field",), "Bench field", query="Bench")
     d.call("computer_type", {"window_id": wid, "ref": ref, "text": "benchmark"}, "type")
     d.call("computer_screenshot", {"window_id": wid}, "screenshot")
 
@@ -197,6 +216,8 @@ def main():
     ap.add_argument("--json", metavar="PATH")
     ap.add_argument("--alas", default="alas", metavar="PATH")
     args = ap.parse_args()
+    if args.runs < 1:
+        ap.error("--runs must be at least 1")
     names = [n for n in args.only.split(",") if n] or list(SCENARIOS)
     unknown = [n for n in names if n not in SCENARIOS]
     if unknown:
@@ -211,20 +232,21 @@ def main():
                 fn(d, d.window(bundle, title))
         except Skip as e:
             if d.raw:
-                print(f"stopped {name} at {d.step}: {e}")
+                emit(f"stopped {name} at {d.step}: {e}")
             else:
-                print(f"skipped {name}: {e}")
+                emit(f"skipped {name}: {e}")
                 continue
         except NoTiming:
-            print(NO_TIMING, file=sys.stderr)
+            emit(NO_TIMING, file=sys.stderr)
             return 2
         results[name] = aggregate(d.raw)
         for step, phases in results[name].items():
-            print(format_table(name, step, phases))
-            print()
-    if args.json:
-        with open(args.json, "w") as f:
-            json.dump(results, f, indent=2)
+            emit(format_table(name, step, phases))
+            emit()
+        # rewritten after every scenario so a killed run keeps what was measured
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(results, f, indent=2)
     return 0
 
 

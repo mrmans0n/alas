@@ -1,5 +1,3 @@
-import Foundation
-
 /// Accumulates how long each phase of a computer-use call took, so a call can report where
 /// its time went. A phase entered more than once is summed.
 public struct ComputerUsePhaseTimings: Sendable, Equatable {
