@@ -30,6 +30,8 @@ final class ComputerUseCursorOverlay: NSObject {
 
     private var followTask: Task<Void, Never>?
     private var idleTask: Task<Void, Never>?
+    /// The cue `begin` started; a later cue or a dismiss stops it where it is.
+    private var cueTask: Task<Void, Never>?
     /// Bumped whenever a pending fade-out must not order the panel out.
     private var fadeGeneration = 0
 
@@ -79,6 +81,7 @@ final class ComputerUseCursorOverlay: NSObject {
 
     /// Hides at once and stops following the target window.
     func dismiss() {
+        cancelBegunCue()
         followTask?.cancel()
         followTask = nil
         idleTask?.cancel()
@@ -98,9 +101,33 @@ final class ComputerUseCursorOverlay: NSObject {
 
     // MARK: - Cues
 
+    /// Starts `cue` and returns at once.
+    func begin(_ cue: ComputerUseCursorCue) {
+        cancelBegunCue()
+        cueTask = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            await self.perform(cue)
+        }
+    }
+
+    /// Plays `cue` after stopping a begun one, so the begun one can't move or ripple after it.
+    func performAwaited(_ cue: ComputerUseCursorCue) async {
+        cancelBegunCue()
+        await perform(cue)
+    }
+
+    /// Ends the motion now rather than on the cancellation handler's hop, which could let it
+    /// arrive (and ripple) after the cue that replaced it.
+    private func cancelBegunCue() {
+        guard let cueTask else { return }
+        cueTask.cancel()
+        self.cueTask = nil
+        finishMotion()
+    }
+
     /// Returns when a glide or jump has finished moving (or the task is cancelled);
     /// the ripple and outline keep animating afterwards.
-    func perform(_ cue: ComputerUseCursorCue) async {
+    private func perform(_ cue: ComputerUseCursorCue) async {
         guard target != nil, let panel, panel.isVisible else { return }
         cancelFade()
         restartIdleTimer()
