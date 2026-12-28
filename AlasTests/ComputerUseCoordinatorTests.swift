@@ -2513,11 +2513,13 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.count == 2 && Self.clickedHandle(recorder) == 1)
     }
 
-    enum Find { case appearsAfterStep1, textInWindowTitle, buttonWithTextChild, twoMatches, noMatch }
+    enum Find { case appearsAfterStep1, textInWindowTitle, buttonWithTextChild, twoMatches, matchPastTheListingsCut, noMatch }
 
     @Test(arguments: [
         (.appearsAfterStep1, nil), (.textInWindowTitle, nil), (.buttonWithTextChild, nil),
         (.twoMatches, #"computer_ambiguous: 2 enabled elements match "done" in window 1; use the ref of one of the candidates."#),
+        (.matchPastTheListingsCut,
+         #"computer_ambiguous: 2 enabled elements match "done" in window 1; use the ref of one of the candidates."#),
         (.noMatch, #"computer_not_found: No enabled element matches "done" in window 1."#),
     ] as [(Find, String?)])
     func findNamesAnElementOfTheWindowAsItIsAtItsStep(_ find: Find, error: String?) async throws {
@@ -2532,6 +2534,9 @@ struct ComputerUseCoordinatorTests {
                 return [Self.button("Done", handle: 3, children: [ComputerUseAXNode(role: "AXStaticText", value: "Done", handle: 4)])]
             // Deeper than the state read goes: the candidates' refs have to survive it.
             case .twoMatches: return [Self.buried(Self.button("Done", handle: 3)), Self.buried(Self.button("Done", handle: 4))]
+            // The listing cuts a name at 200 characters; the match after that still counts.
+            case .matchPastTheListingsCut:
+                return [Self.button(String(repeating: "x", count: 210) + " done", handle: 3), Self.button("Done now", handle: 4)]
             case .noMatch: return []
             }
         }
@@ -2546,7 +2551,7 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.count == (error == nil ? 2 : 1))
         #expect(Self.clickedHandle(recorder) == (error == nil ? 3 : nil))
         let candidates = step["candidates"] as? [[String: Any]]
-        #expect(candidates?.count == (find == .twoMatches ? 2 : nil))
+        #expect(candidates?.count == ([.twoMatches, .matchPastTheListingsCut].contains(find) ? 2 : nil))
         if let ref = candidates?.last?["ref"] as? String {
             _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
             #expect(Self.clickedHandle(recorder) == 4)
