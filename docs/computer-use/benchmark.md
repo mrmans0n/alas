@@ -17,19 +17,22 @@ Output is one table per scenario step: median and p95 in milliseconds per phase,
 
 ## Phases
 
-- `resolve`: finding the window and target app.
-- `approval_wait`: waiting on an approval decision.
-- `before_read`, `after_read`: reading the window's elements before and after the action.
-- `cursor`: cursor handling around the action.
+- `resolve`: finding the window and checking access.
+- `approval_wait`: waiting for the user to answer an approval card.
+- `credential_probe`: checks for a system password prompt (several per action, summed).
+- `before_read`: the read of the window taken before an action, for the change check.
+- `cursor`: the drawn cursor's move, which the action waits for.
 - `takeover_wait`: waiting for the user to stop using the app.
-- `ref_recheck`: re-validating the ref against the live element.
-- `credential_probe`: checking for a system password prompt.
-- `deliver`: sending the click, text or keys.
-- `settle_wait`: waiting for the window to settle after the action.
-- `retry`: time spent on retried deliveries.
-- `read`: reading elements for `computer_inspect`.
-- `capture`, `encode`: taking and encoding a screenshot.
-- `total`: the whole tool call.
+- `ref_recheck`: confirming the ref still names the element.
+- `deliver`: sending the input.
+- `settle_wait`: the pause between the input and reading the result.
+- `after_read`: reading the window after the action.
+- `retry`: a second, pointer-based press when the first changed nothing.
+- `read`: the tree read of `computer_inspect`, or the whole of `computer_wait`.
+- `capture`, `encode`: taking a screenshot and encoding it.
+- `total`: the whole call inside Alas; `wall` in the table is the script's own clock around the CLI call.
+
+Refs name a position in one read and every action re-records them, so before each ref-targeted action the script takes a fresh `computer_inspect` and looks the element up again. Those lookups are not samples: only the scenario's own `inspect` step is recorded. If a step fails mid-scenario the script prints `stopped <scenario> at <step>: <error>`, keeps the samples so far, and moves on.
 
 ## Turning timings on and off
 

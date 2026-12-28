@@ -83,8 +83,11 @@ class Driver:
     def __init__(self, alas):
         self.alas = alas
         self.raw = {}
+        self.step = None  # step in progress, for error lines
 
     def call(self, tool, args, step=None):
+        if step is not None:
+            self.step = step
         started = time.monotonic()
         try:
             proc = subprocess.run([self.alas, "tool", "call", tool, json.dumps(args)],
@@ -125,45 +128,52 @@ class Driver:
         raise Skip(f"no window for {bundle_id}" + (f" titled {title_contains!r}" if title_contains else ""))
 
 
-def need(reply, names, what, role=None):
-    e = find_element(reply, names, role)
+def fresh_ref(d, wid, names, what, role=None):
+    """Refs name a position in one read and every action re-records them, so look the
+    element up in a fresh inspect before each ref-targeted action. Not a sample."""
+    e = find_element(d.call("computer_inspect", {"window_id": wid}), names, role)
     if e is None:
         raise Skip(f"element not found: {what}")
     return e["ref"]
 
 
-# ---- scenarios --------------------------------------------------------------
-
 def run_calculator(d, wid):
-    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
+    d.call("computer_inspect", {"window_id": wid}, "inspect")
     d.call("computer_screenshot", {"window_id": wid}, "screenshot")
-    refs = [need(reply, names, names[0]) for names in CALC_KEYS]
-    for ref in refs:
+    for names in CALC_KEYS:
+        d.step = "click"
+        ref = fresh_ref(d, wid, names, names[0])
         d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
 
 
 def run_textedit(d, wid):
-    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
-    ref = need(reply, (), "text area", role="AXTextArea")
+    d.call("computer_inspect", {"window_id": wid}, "inspect")
+    d.step = "type"
+    ref = fresh_ref(d, wid, (), "text area", role="AXTextArea")
     d.call("computer_type", {"window_id": wid, "ref": ref, "text": "The quick brown fox", "mode": "replace"}, "type")
     d.call("computer_key", {"window_id": wid, "keys": "cmd+a"}, "key cmd+a")
     d.call("computer_key", {"window_id": wid, "keys": "right"}, "key right")
 
 
 def run_finder(d, wid):
-    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
-    ref = need(reply, (), "first row", role="AXRow")
-    d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
-    d.call("computer_scroll", {"window_id": wid, "ref": ref, "dy": 5}, "scroll down")
-    d.call("computer_scroll", {"window_id": wid, "ref": ref, "dy": -5}, "scroll up")
+    d.call("computer_inspect", {"window_id": wid}, "inspect")
+    for step, extra in (("click", None), ("scroll down", 5), ("scroll up", -5)):
+        d.step = step
+        ref = fresh_ref(d, wid, (), "first row", role="AXRow")
+        if extra is None:
+            d.call("computer_click", {"window_id": wid, "ref": ref}, step)
+        else:
+            d.call("computer_scroll", {"window_id": wid, "ref": ref, "dy": extra}, step)
 
 
 def run_chrome(d, wid):
-    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
-    button = need(reply, ("Bench button",), "Bench button")
-    field = need(reply, ("Bench field",), "Bench field")
-    d.call("computer_click", {"window_id": wid, "ref": button}, "click")
-    d.call("computer_type", {"window_id": wid, "ref": field, "text": "benchmark"}, "type")
+    d.call("computer_inspect", {"window_id": wid}, "inspect")
+    d.step = "click"
+    ref = fresh_ref(d, wid, ("Bench button",), "Bench button")
+    d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
+    d.step = "type"
+    ref = fresh_ref(d, wid, ("Bench field",), "Bench field")
+    d.call("computer_type", {"window_id": wid, "ref": ref, "text": "benchmark"}, "type")
     d.call("computer_screenshot", {"window_id": wid}, "screenshot")
 
 
@@ -195,8 +205,11 @@ def main():
             for _ in range(args.runs):
                 fn(d, d.window(bundle, title))
         except Skip as e:
-            print(f"skipped {name}: {e}")
-            continue
+            if d.raw:
+                print(f"stopped {name} at {d.step}: {e}")
+            else:
+                print(f"skipped {name}: {e}")
+                continue
         except NoTiming:
             print(NO_TIMING, file=sys.stderr)
             return 2
