@@ -1373,9 +1373,13 @@ public final class ComputerUseCoordinator {
         let found = ComputerUseSteps.resolve(
             find: text,
             among: listed.map { handle, element in
-                ComputerUseSteps.FindCandidate(
+                // The whole strings: the read's query matched them, and a name cut at the listing's
+                // length would drop a match past it. A value the listing withholds stays withheld.
+                let whole = read.identities[handle]
+                return ComputerUseSteps.FindCandidate(
                     handle: handle, depth: element.depth, role: element.role, isEnabled: element.isEnabled,
-                    title: element.title, description: element.description, value: element.value)
+                    title: whole?.title ?? element.title, description: whole?.description ?? element.description,
+                    value: element.value == nil ? nil : whole?.value ?? element.value)
             },
             parents: read.parents, complete: !read.truncated && !read.depthLimited, typing: typing)
         let failure: FindFailure
@@ -2424,6 +2428,9 @@ public final class ComputerUseCoordinator {
     private struct Identity {
         var role: String
         var title: String?
+        /// As read, where the listing clips long strings: what a `find` is matched against.
+        var description: String?
+        var value: String?
         var frame: CGRect
         var scrollArea: CGRect?
         var depth: Int
@@ -2476,7 +2483,7 @@ public final class ComputerUseCoordinator {
                 parents[handle] = parent
                 let area = above.last { $0.role == "AXScrollArea" }?.frame
                 identities[handle] = Identity(
-                    role: node.role, title: node.title, frame: node.frame,
+                    role: node.role, title: node.title, description: node.description, value: node.value, frame: node.frame,
                     scrollArea: area.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }, depth: depth, inRow: inRow)
             }
             let next = Array((above + [(node.role, node.frame)]).suffix(ComputerUseAXActions.scrollAncestorLevels + 1))
