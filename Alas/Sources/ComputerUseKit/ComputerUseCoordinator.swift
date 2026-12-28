@@ -159,6 +159,11 @@ public final class ComputerUseCoordinator {
         /// A read of the window showed web content, a recorded one or not (the read before an
         /// input counts): a later read without it lacks it (`ComputerUseWebContent.mayLackContent`).
         var showedWebContent = false
+        /// The agent's picture of the window: each ref it was sent, with a hash of the element as
+        /// last sent. Only a reply that reached the agent moves it (`withDriverLock`), never a read.
+        var sent: [String: Int] = [:]
+        /// Counts the writes of `sent`: a call it moved under can't answer with changes.
+        var sentVersion = 0
     }
 
     /// An element as read: an action re-checks it before using the handle, since an app may
@@ -202,6 +207,7 @@ public final class ComputerUseCoordinator {
         var generation: Int
         /// Where the call's time went, when `reportsTimings` is on; nil otherwise.
         var timings: TimingsBox?
+        var baselines: BaselineBox
         /// When the call began, on the host for a batch in a VM (`ComputerUseCommand.elapsedMS`).
         var began = ContinuousClock.now
         /// What the refs of a batch's steps named when it began; nil for every other call.
@@ -226,6 +232,13 @@ public final class ComputerUseCoordinator {
 
         /// The reply's `timing_ms`, with `total` measured from the call's start.
         func payload() -> [String: Int] { timings.payload(total: ContinuousClock.now - start) }
+    }
+
+    /// What the agent will have been sent about each window once the call's reply reaches it, by
+    /// window id, shared by the copies of the call's context.
+    @MainActor
+    private final class BaselineBox {
+        var pending: [UInt32: (window: ComputerUseWindow, sent: [String: Int])] = [:]
     }
 
     static let resultLimit = 12 * 1024 * 1024
@@ -500,7 +513,7 @@ public final class ComputerUseCoordinator {
         if command.action == .apps { return await listApps(sessionID: sessionID, timings: timings) }
         let context = CallContext(
             sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0],
-            timings: timings, began: ContinuousClock.now - .milliseconds(command.elapsedMS))
+            timings: timings, baselines: BaselineBox(), began: ContinuousClock.now - .milliseconds(command.elapsedMS))
         if command.action == .openApp { return await openApp(command, context: context) }
 
         guard let windowID = command.windowID else { return .error(Message.windowNotFound(0)) }
@@ -558,7 +571,7 @@ public final class ComputerUseCoordinator {
             }
         }
 
-        return await withDriverLock(sessionID: sessionID, app: window.app, epoch: epoch, timings: timings) { [toWindow] in
+        return await withDriverLock(app: window.app, context: context) { [toWindow] in
             (try await run(command, window: window, toWindow: toWindow, context: context), window.app)
         }
     }
@@ -566,9 +579,11 @@ public final class ComputerUseCoordinator {
     /// Runs `body` holding the driver lock, with the driver published before the system call.
     /// `body` returns the payload and the app the call ended up driving.
     private func withDriverLock(
-        sessionID: String, app: ComputerUseAppIdentity, epoch: Int, timings: TimingsBox?,
+        app: ComputerUseAppIdentity, context: CallContext,
         _ body: () async throws -> (payload: [String: Any], app: ComputerUseAppIdentity)
     ) async -> AlasCLIResponse {
+        let sessionID = context.sessionID
+        let epoch = context.epoch
         if case .failure(let failure) = takeDriverLock(for: sessionID) { return .error(failure.message) }
         let heldLock = lock
         lockedCalls[sessionID, default: 0] += 1
@@ -599,8 +614,21 @@ public final class ComputerUseCoordinator {
             confirmedApp = result.app
         }
         var payload = result.payload
-        if let timings { payload["timing_ms"] = timings.payload() }
-        return Self.serialize(payload)
+        if let timings = context.timings { payload["timing_ms"] = timings.payload() }
+        let response = Self.serialize(payload)
+        // Only here is the reply sure to go out: every other way out leaves the agent's picture as
+        // it was. No await since `run` compared it, so no other call can have moved it meanwhile.
+        if case .text = response { commitBaselines(of: context) }
+        return response
+    }
+
+    private func commitBaselines(of context: CallContext) {
+        for (window, sent) in context.baselines.pending.values where snapshot(of: window, context: context) != nil {
+            updateSnapshot(of: window, context: context) {
+                $0.sent = sent
+                $0.sentVersion += 1
+            }
+        }
     }
 
     /// Runs `body`, adding how long it took to `phase` when the call reports timings. A phase
@@ -704,7 +732,7 @@ public final class ComputerUseCoordinator {
         case .allowed: break
         case .answered: if let refused = accessAfterAnswer(for: identity, sessionID: sessionID, input: true) { return refused }
         }
-        return await withDriverLock(sessionID: sessionID, app: identity, epoch: context.epoch, timings: context.timings) {
+        return await withDriverLock(app: identity, context: context) {
             let running = try await system.openApp(identity)
             // What launched may not be what was approved; a blocked app's windows stay private.
             if access.access(for: running, session: sessionID, input: true) == .blocked {
@@ -1158,6 +1186,7 @@ public final class ComputerUseCoordinator {
             "window_id": Int(window.windowID),
             "app": Self.app(window.app),
         ]
+        let sentVersion = snapshot(of: window, context: context)?.sentVersion ?? 0
         switch command.action {
         case .apps, .cancel, .openApp:
             preconditionFailure("computer_apps, computer_cancel and computer_open_app return before window resolution")
@@ -1186,7 +1215,54 @@ public final class ComputerUseCoordinator {
         case .steps:
             payload.merge(try await runSteps(command, window: window, context: context)) { $1 }
         }
+        switch command.action {
+        case .apps, .cancel, .openApp, .screenshot:
+            break
+        case .inspect, .wait, .drag:
+            noteBaseline(after: payload, of: window, context: context)
+            // A withheld drop window has no elements either.
+            if let toWindow {
+                noteBaseline(after: payload["to_window"] as? [String: Any] ?? [:], of: toWindow, context: context)
+            }
+        case .click, .type, .key, .scroll, .steps:
+            noteBaseline(after: payload, of: window, context: context)
+            reportChanges(in: window, since: sentVersion, context: context, payload: &payload)
+        }
         return payload
+    }
+
+    /// Notes what the agent will have been sent about a window once `state`, its part of the reply,
+    /// goes out: nothing when it withholds the window or couldn't read it, which cleared the refs.
+    private func noteBaseline(after state: [String: Any], of window: ComputerUseWindow, context: CallContext) {
+        var sent: [String: Int] = [:]
+        if state["credential_prompt"] == nil, state["post_state_error"] == nil,
+           let elements = state["elements"] as? [[String: Any]] {
+            let snapshot = snapshot(of: window, context: context)
+            sent = ComputerUseReplyDiff.baseline(
+                after: Self.listed(elements), sent: snapshot?.sent ?? [:], valid: Set((snapshot?.refs ?? [:]).keys))
+        }
+        context.baselines.pending[window.windowID] = (window, sent)
+    }
+
+    /// Replaces an action's `elements` with what changed since the agent last heard of the window.
+    /// The list stays when it is withheld or cut short, when another call's reply moved the agent's
+    /// picture since this one began (`sentVersion`), or when the changes would not be smaller.
+    private func reportChanges(
+        in window: ComputerUseWindow, since sentVersion: Int, context: CallContext, payload: inout [String: Any]
+    ) {
+        guard payload["credential_prompt"] == nil, payload["post_state_error"] == nil,
+              [nil, "limit"].contains(payload["truncated_by"] as? String),
+              let elements = payload["elements"] as? [[String: Any]],
+              let snapshot = snapshot(of: window, context: context), snapshot.sentVersion == sentVersion,
+              let changes = ComputerUseReplyDiff.changes(
+                listing: Self.listed(elements), sent: snapshot.sent, valid: Set(snapshot.refs.keys))
+        else { return }
+        payload["elements"] = nil
+        payload["changes"] = [
+            "added": changes.added.map { elements[$0] },
+            "changed": changes.changed.map { elements[$0] },
+            "removed": changes.removed,
+        ] as [String: Any]
     }
 
     // MARK: - Batches
@@ -2725,6 +2801,25 @@ public final class ComputerUseCoordinator {
         object["description"] = element.description
         if !element.isVisible { object["visible"] = false }
         return object
+    }
+
+    /// The elements of a reply (`element`), each with a hash of all it says.
+    private static func listed(_ elements: [[String: Any]]) -> [ComputerUseReplyDiff.Listed] {
+        elements.map { ComputerUseReplyDiff.Listed(ref: $0["ref"] as? String ?? "", hash: contentHash($0)) }
+    }
+
+    /// Equal for equal objects within one run of the app, whatever order their keys come in.
+    private static func contentHash(_ object: [String: Any]) -> Int {
+        var hasher = Hasher()
+        for (key, value) in object.sorted(by: { $0.key < $1.key }) {
+            hasher.combine(key)
+            if let nested = value as? [String: Any] {
+                hasher.combine(contentHash(nested))
+            } else {
+                hasher.combine(String(describing: value))
+            }
+        }
+        return hasher.finalize()
     }
 }
 

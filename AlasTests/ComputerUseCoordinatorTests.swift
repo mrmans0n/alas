@@ -847,7 +847,8 @@ struct ComputerUseCoordinatorTests {
         }
         #expect(handle == 1 && button == .left && count == 1)
         #expect(json.contains(#""delivery":"ax""#) && json.contains(#""action":"click""#))
-        #expect(json.contains(#""elements":[{"#) && json.contains(#""title":"Save""#))
+        // The inspect listed only Save, so the window around it is news.
+        #expect(json.contains(#""added":[{"#) && json.contains(#""title":"Note""#))
         // The post-action settle, and no takeover wait while the user is idle.
         #expect(recorder.sleeps == [.milliseconds(300)])
     }
@@ -1110,7 +1111,8 @@ struct ComputerUseCoordinatorTests {
     @Test func anAppThatReactsIsReadAfterItGoesQuiet() async throws {
         let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: 1)
         #expect(Self.sleeps(click.sleeps, addUpTo: .milliseconds(80), elapsed: click.elapsed))
-        #expect(click.reads == 1 && (click.reply["elements"] as? [Any])?.count == 3)
+        #expect(click.reads == 1)
+        #expect(try Self.changes(click.reply).added.map { $0["role"] as? String } == ["AXSheet"])
     }
 
     /// What the element posted for the first click doesn't make it background for the second one.
@@ -1166,7 +1168,7 @@ struct ComputerUseCoordinatorTests {
         let expectedReads = early == .incompleteBefore ? 1 : 2
         #expect(click.reads == expectedReads || (click.reads == 1 && click.elapsed >= ComputerUseCoordinator.settleDelay))
         let showsChange = changesLater && click.reads == 2
-        #expect((click.reply["elements"] as? [Any])?.count == (showsChange ? 3 : 2))
+        #expect(try Self.changes(click.reply).added.map { $0["role"] as? String } == (showsChange ? ["AXSheet"] : []))
         // Only two complete reads that agree can say that nothing changed.
         #expect(click.reply["warning"] as? String == (early == .unchanged && !showsChange ? Warnings.noChange : nil))
     }
@@ -1288,21 +1290,27 @@ struct ComputerUseCoordinatorTests {
         #expect((unchecked["windows"] as? [Any])?.isEmpty == true)
     }
 
-    /// A click that brings the prompt up went through, but the window's elements and refs are withheld.
+    /// A click that brings the prompt up went through, but the window's elements and refs are
+    /// withheld; the first action once the prompt is gone lists the window whole.
     @Test func anInputThatBringsUpACredentialPromptWithholdsTheWindow() async throws {
         let recorder = Recorder()
         var system = Self.system(recorder: recorder)
-        system.credentialPrompts = { [recorder] pids in recorder.inputs.isEmpty ? [:] : Self.showing(pids) }
+        system.credentialPrompts = { [recorder] pids in
+            recorder.inputs.isEmpty || recorder.events.contains("answered") ? [:] : Self.showing(pids)
+        }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
         let json = try #require(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(payload["delivery"] as? String == "ax")
         #expect(payload["credential_prompt"] as? Bool == true)
-        #expect((payload["elements"] as? [Any])?.isEmpty == true)
+        #expect((payload["elements"] as? [Any])?.isEmpty == true && payload["changes"] == nil)
         let again = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
         #expect(again == .error("computer_blocked: A system password prompt is showing in Notes; ask the user to answer it."))
         #expect(recorder.inputs.count == 1)
+        recorder.recordEvent("answered")
+        let after = try Self.json(await f.coordinator.perform(.init(action: .key, windowID: 1, keys: "down"), sessionID: "s"))
+        #expect((after["elements"] as? [Any])?.count == 2 && after["changes"] == nil)
     }
 
     /// An Electron press that changed nothing is retried as a pointer click; when that click brings
@@ -1907,7 +1915,9 @@ struct ComputerUseCoordinatorTests {
         let json = try #require(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(payload["post_state_error"] == nil)
-        #expect((payload["elements"] as? [[String: Any]])?.isEmpty == false)
+        // Changes come only from a read that listed the window; it reads as the inspect left it.
+        let changes = try Self.changes(payload)
+        #expect(changes.added.isEmpty && changes.changed.isEmpty && changes.removed.isEmpty)
         #expect(recorder.sleeps.contains(ComputerUseCoordinator.postReadRetryDelay))
     }
 
@@ -2278,6 +2288,135 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
+    // MARK: - Changes
+
+    /// What an action's reply says changed; it never lists the window next to it.
+    private static func changes(
+        _ reply: [String: Any]
+    ) throws -> (added: [[String: Any]], changed: [[String: Any]], removed: [String]) {
+        #expect(reply["elements"] == nil)
+        let changes = try #require(reply["changes"] as? [String: Any], "\(reply)")
+        let added = try #require(changes["added"] as? [[String: Any]])
+        let changed = try #require(changes["changed"] as? [[String: Any]])
+        let removed = try #require(changes["removed"] as? [String])
+        return (added, changed, removed)
+    }
+
+    /// Not async, so `withUnsafeCurrentTask` can't resolve to its async overload.
+    nonisolated private static func cancelCurrentTask() {
+        withUnsafeCurrentTask { $0?.cancel() }
+    }
+
+    @Test(arguments: [
+        ComputerUseCommand(action: .click, windowID: 1, ref: "e2"),
+        .init(action: .key, windowID: 1, keys: "return"),
+        .init(action: .steps, windowID: 1, steps: [
+            .init(action: .click, windowID: 1, ref: "e2"), .init(action: .key, windowID: 1, keys: "down"),
+        ]),
+    ])
+    func anActionAnswersWithWhatChangedSinceTheInspect(_ action: ComputerUseCommand) async throws {
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        // The first input disables Save and opens a sheet.
+        system.axTree = { _, _, _, _ in
+            var save = Self.button("Save", handle: 1)
+            var children = [Self.button("Cancel", handle: 2)]
+            if !recorder.inputs.isEmpty {
+                save.isEnabled = false
+                children.append(ComputerUseAXNode(role: "AXSheet", handle: 3))
+            }
+            return (Self.noteTree([save] + children), nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let changes = try Self.changes(Self.json(await f.coordinator.perform(action, sessionID: "s")))
+        #expect(changes.added.map { $0["ref"] as? String } == ["e4"] && changes.added.first?["role"] as? String == "AXSheet")
+        #expect(changes.changed.map { $0["ref"] as? String } == ["e2"] && changes.changed.first?["enabled"] as? Bool == false)
+        #expect(changes.removed.isEmpty)
+    }
+
+    enum WholeList: CaseIterable { case noInspect, cutShort, allNew, drag, wait }
+
+    @Test(arguments: WholeList.allCases)
+    func theWindowIsListedWholeWhenChangesWouldNotDo(_ reason: WholeList) async throws {
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        let saveTree = Self.saveTree
+        system.axTree = { _, _, _, _ in
+            guard !recorder.inputs.isEmpty else { return (saveTree, nil, ComputerUseAXHandles()) }
+            var tree = saveTree
+            if reason == .allNew {
+                tree.handle = 10
+                tree.children[0].handle = 11
+            }
+            return (tree, reason == .cutShort ? .timeLimit : nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        if reason != .noInspect { _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s") }
+        let command: ComputerUseCommand = switch reason {
+        case .noInspect, .cutShort, .allNew: .init(action: .key, windowID: 1, keys: "down")
+        case .drag: .init(action: .drag, windowID: 1, ref: "e2", toRef: "e1")
+        case .wait: .init(action: .wait, windowID: 1, query: "save")
+        }
+        let reply = try Self.json(await f.coordinator.perform(command, sessionID: "s"))
+        // A wait lists what it waited for.
+        #expect((reply["elements"] as? [Any])?.count == (reason == .wait ? 1 : 2))
+        #expect(reply["changes"] == nil)
+    }
+
+    /// The read after an action stops at 12 levels: what it no longer names is reported gone.
+    @Test func aRefTheReadAfterAnActionDoesNotReachIsRemoved() async throws {
+        let recorder = Recorder()
+        // Handles on the groups too, so they keep their refs from read to read.
+        let deep = (0 ..< 14).reduce(Self.button("Save", handle: 1)) { inner, level in
+            ComputerUseAXNode(role: "AXGroup", children: [inner], handle: 100 + level)
+        }
+        let system = Self.reactingSystem(recorder) { _ in [deep] }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let search = ComputerUseCommand(
+            action: .inspect, windowID: 1, query: "Save", maxDepth: ComputerUseCommand.maxDepthLimit)
+        let ref = try #require(try Self.refs(await f.coordinator.perform(search, sessionID: "s"))["Save"])
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        #expect(try Self.changes(Self.json(await f.coordinator.perform(key, sessionID: "s"))).removed == [ref])
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
+            == .error("computer_stale: The element ref \(ref) is no longer valid. Call computer_inspect on window 1 again."))
+    }
+
+    /// The first key adds a button. The agent hears of it from that key's reply or a later inspect;
+    /// when the key's call was cancelled and nothing told it since, the second key's reply says so.
+    @Test(arguments: [(true, false, ["Done"]), (false, false, []), (true, true, [])] as [(Bool, Bool, [String])])
+    func changesAreMeasuredFromWhatTheAgentWasLastSent(
+        cancelsFirst: Bool, inspectsBetween: Bool, added: [String]
+    ) async throws {
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in
+            let children = [Self.button("Save", handle: 1)] + (recorder.inputs.isEmpty ? [] : [Self.button("Done", handle: 2)])
+            return (Self.noteTree(children), nil, ComputerUseAXHandles())
+        }
+        // The first probe after an input follows the read of the window: the call is cancelled with
+        // its answer ready.
+        system.credentialPrompts = { _ in
+            if cancelsFirst, !recorder.inputs.isEmpty, !recorder.events.contains("cancelled") {
+                recorder.recordEvent("cancelled")
+                Self.cancelCurrentTask()
+            }
+            return [:]
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        _ = await f.coordinator.perform(inspect, sessionID: "s")
+        let first = await Task { await f.coordinator.perform(key, sessionID: "s") }.value
+        #expect((first == .error(ComputerUseCoordinator.Message.cancelled)) == cancelsFirst)
+        if inspectsBetween { _ = await f.coordinator.perform(inspect, sessionID: "s") }
+        let changes = try Self.changes(Self.json(await f.coordinator.perform(key, sessionID: "s")))
+        #expect(changes.added.map { $0["title"] as? String } == added)
+        #expect(changes.changed.isEmpty && changes.removed.isEmpty)
+        #expect(recorder.inputs.count == 2)
+    }
+
     // MARK: - Batches
 
     private static func json(_ response: AlasCLIResponse) throws -> [String: Any] {
@@ -2335,8 +2474,9 @@ struct ComputerUseCoordinatorTests {
         #expect(steps.map { $0["delivery"] as? String } == ["ax", "ax", "ax", nil])
         #expect(reply["action"] as? String == "steps" && reply["warning"] == nil && reply["image"] != nil)
         // The whole window, not only what the wait looked for.
-        let titles = try #require(reply["elements"] as? [[String: Any]]).compactMap { $0["title"] as? String }
-        #expect(titles == ["Note", "Save", "3 inputs"])
+        let changes = try Self.changes(reply)
+        #expect(changes.changed.map { $0["title"] as? String } == ["3 inputs"])
+        #expect(changes.added.isEmpty && changes.removed.isEmpty)
     }
 
     enum BatchStop {
@@ -2467,7 +2607,9 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.count == statuses.filter { $0 == "ok" }.count + (stop == .retried ? 1 : 0))
         let prompted = [.credentialPrompt, .promptBeforeStep2, .promptDuringStateRead, .promptBeforeScreenshot].contains(stop)
         let unreadable = [.windowCloses, .appBlocked, .readFails].contains(stop)
-        #expect((reply["elements"] as? [Any])?.isEmpty == (prompted || unreadable))
+        // The window is reported as changes, or as an empty list when it is withheld or unreadable.
+        #expect((reply["elements"] as? [Any])?.isEmpty == (prompted || unreadable ? true : nil))
+        #expect((reply["changes"] == nil) == (prompted || unreadable))
         #expect((reply["credential_prompt"] as? Bool == true) == prompted && reply["image"] == nil)
         #expect((reply["post_state_error"] != nil) == unreadable)
     }
