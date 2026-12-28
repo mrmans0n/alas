@@ -29,13 +29,19 @@ public enum ComputerUseSettlePolicy {
 
     /// `events`: what the app posted, any order. `deliveryStarted`: when the input began to be
     /// delivered, relative to the settle's start (zero or negative). `waited`: time since the
-    /// settle's start. `fallback`: when to read if the app posts nothing.
+    /// settle's start. `fallback`: when to read if the app posts nothing. `ownActivity`: when
+    /// earlier inputs of ours on this app were being delivered and settled. What a source posted
+    /// then may be a reaction to them, so it doesn't make the source background.
     public static func decide(
-        events: [ComputerUseSettleEvent], deliveryStarted: Duration, waited: Duration, fallback: Duration
+        events: [ComputerUseSettleEvent], deliveryStarted: Duration, waited: Duration, fallback: Duration,
+        ownActivity: [ClosedRange<Duration>] = []
     ) -> Decision {
         let lookbackStart = deliveryStarted - backgroundLookback
         let background = Set(
-            events.filter { $0.offset >= lookbackStart && $0.offset < deliveryStarted }.map(\.source))
+            events.filter { event in
+                event.offset >= lookbackStart && event.offset < deliveryStarted
+                    && !ownActivity.contains { $0.contains(event.offset) }
+            }.map(\.source))
         let lastReaction = events
             .filter { $0.offset >= deliveryStarted && !background.contains($0.source) }
             .map(\.offset)

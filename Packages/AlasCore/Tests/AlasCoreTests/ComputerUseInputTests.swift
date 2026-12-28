@@ -1105,37 +1105,43 @@ struct ComputerUseInputTests {
         #expect(ComputerUseBackgroundDrag.readsSettled(previous: read(previous), current: read(current)) == settled)
     }
 
-    /// Name, events as (offset ms, source), delivery start ms, waited ms, expected.
-    private typealias SettleCase = (String, [(Int, Int)], Int, Int, ComputerUseSettlePolicy.Decision)
+    /// Name, events as (offset ms, source), our own earlier activity (ms), delivery start ms, waited ms, expected.
+    private typealias SettleCase = (String, [(Int, Int)], [ClosedRange<Int>], Int, Int, ComputerUseSettlePolicy.Decision)
     private static let endlessReactions = stride(from: 0, through: 650, by: 50).map { ($0, 1) }
     private static let settleCases: [SettleCase] = [
-        ("silence at the start", [], 0, 0, .wait(.milliseconds(15))),
-        ("silence close to the fallback", [], 0, 290, .wait(.milliseconds(10))),
-        ("silence at the fallback", [], 0, 300, .read),
-        ("reaction still fresh", [(20, 1)], 0, 30, .wait(.milliseconds(15))),
-        ("reaction almost quiet", [(20, 1)], 0, 70, .wait(.milliseconds(10))),
-        ("reaction quiet", [(20, 1)], 0, 80, .read),
-        ("reaction during delivery, quiet", [(-5, 1)], -13, 55, .read),
-        ("reaction during delivery, still fresh", [(-5, 1)], -13, 40, .wait(.milliseconds(15))),
-        ("endless reactions before the ceiling", endlessReactions, 0, 590, .wait(.milliseconds(10))),
-        ("endless reactions at the ceiling", endlessReactions, 0, 600, .read),
-        ("only background, before the fallback", [(-900, 7), (-400, 7), (100, 7)], 0, 200,
+        ("silence at the start", [], [], 0, 0, .wait(.milliseconds(15))),
+        ("silence close to the fallback", [], [], 0, 290, .wait(.milliseconds(10))),
+        ("silence at the fallback", [], [], 0, 300, .read),
+        ("reaction still fresh", [(20, 1)], [], 0, 30, .wait(.milliseconds(15))),
+        ("reaction almost quiet", [(20, 1)], [], 0, 70, .wait(.milliseconds(10))),
+        ("reaction quiet", [(20, 1)], [], 0, 80, .read),
+        ("reaction during delivery, quiet", [(-5, 1)], [], -13, 55, .read),
+        ("reaction during delivery, still fresh", [(-5, 1)], [], -13, 40, .wait(.milliseconds(15))),
+        ("endless reactions before the ceiling", endlessReactions, [], 0, 590, .wait(.milliseconds(10))),
+        ("endless reactions at the ceiling", endlessReactions, [], 0, 600, .read),
+        ("only background, before the fallback", [(-900, 7), (-400, 7), (100, 7)], [], 0, 200,
          .wait(.milliseconds(15))),
-        ("only background, at the fallback", [(-900, 7), (-400, 7), (100, 7)], 0, 300, .read),
-        ("background and a reaction", [(-900, 7), (-400, 7), (100, 7), (30, 2)], 0, 90, .read),
-        ("source older than the lookback", [(-2000, 7), (30, 7)], 0, 90, .read),
+        ("only background, at the fallback", [(-900, 7), (-400, 7), (100, 7)], [], 0, 300, .read),
+        ("background and a reaction", [(-900, 7), (-400, 7), (100, 7), (30, 2)], [], 0, 90, .read),
+        ("source older than the lookback", [(-2000, 7), (30, 7)], [], 0, 90, .read),
+        ("posted before only during our own input", [(-400, 1), (30, 1)], [-450 ... -300], 0, 90, .read),
+        ("also posted outside our own input, before the fallback", [(-900, 1), (-400, 1), (30, 1)],
+         [-450 ... -300], 0, 200, .wait(.milliseconds(15))),
+        ("also posted outside our own input, at the fallback", [(-900, 1), (-400, 1), (30, 1)],
+         [-450 ... -300], 0, 300, .read),
     ]
 
     /// The fallback is 300 ms.
     @Test(arguments: settleCases)
     func settlePolicyDecides(
-        name: String, events: [(Int, Int)], deliveryStartedMs: Int, waitedMs: Int,
+        name: String, events: [(Int, Int)], ownActivityMs: [ClosedRange<Int>], deliveryStartedMs: Int, waitedMs: Int,
         expected: ComputerUseSettlePolicy.Decision
     ) {
         let decision = ComputerUseSettlePolicy.decide(
             events: events.map { .init(offset: .milliseconds($0.0), source: $0.1) },
             deliveryStarted: .milliseconds(deliveryStartedMs), waited: .milliseconds(waitedMs),
-            fallback: .milliseconds(300))
+            fallback: .milliseconds(300),
+            ownActivity: ownActivityMs.map { .milliseconds($0.lowerBound) ... .milliseconds($0.upperBound) })
         #expect(decision == expected, "\(name)")
     }
 }

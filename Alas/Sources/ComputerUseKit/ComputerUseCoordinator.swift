@@ -124,6 +124,10 @@ public final class ComputerUseCoordinator {
     /// Per session, the pids of the apps whose notifications its reads had recorded: no longer
     /// recorded after the stop, turn end or session end of the last session using the app.
     @ObservationIgnored private var observedApps: [String: Set<Int32>] = [:]
+    /// Per pid, when recent inputs were being delivered and settled, whichever session sent them:
+    /// what the app posted then doesn't count as background for the next one's settle. Forgotten
+    /// when the app is no longer observed.
+    @ObservationIgnored private var inputActivity: [Int32: [ClosedRange<ContinuousClock.Instant>]] = [:]
 
     /// A process by pid and start time (`ComputerUseSystem.processStart`), nil when unreadable.
     private struct WokenProcess: Hashable {
@@ -800,7 +804,20 @@ public final class ComputerUseCoordinator {
     private func stopObservingEvents(of sessionID: String) {
         let pids = observedApps.removeValue(forKey: sessionID) ?? []
         let stillUsed = Set(observedApps.values.flatMap { $0 })
-        for pid in pids.subtracting(stillUsed) { system.stopObservingEvents(pid) }
+        for pid in pids.subtracting(stillUsed) {
+            system.stopObservingEvents(pid)
+            inputActivity[pid] = nil
+        }
+    }
+
+    /// Records that an input on the app was being delivered and settled from `start` until now,
+    /// and drops what is too old to matter to a later one.
+    private func recordInputActivity(on pid: Int32, since start: ContinuousClock.Instant, context: CallContext) {
+        // A call whose turn ended must not bring back what its end forgot.
+        guard context.generation == generations[context.sessionID, default: 0] else { return }
+        let oldest = start - ComputerUseSettlePolicy.backgroundLookback
+        inputActivity[pid, default: []].removeAll { $0.upperBound < oldest }
+        inputActivity[pid, default: []].append(start ... ContinuousClock.now)
     }
 
     /// Hands back the key windows the session's inputs still hold. They are taken out at once,
@@ -1457,7 +1474,7 @@ public final class ComputerUseCoordinator {
     /// app that isn't observed) it is the whole `settleDelay` in one sleep.
     private func waitToRead(
         since start: ContinuousClock.Instant, slept: inout Duration, deliveryStart: ContinuousClock.Instant,
-        context: CallContext, events: () -> [ComputerUseSettleEvent]?
+        ownActivity: [ClosedRange<Duration>] = [], context: CallContext, events: () -> [ComputerUseSettleEvent]?
     ) async throws {
         while true {
             guard let posted = events() else {
@@ -1468,7 +1485,7 @@ public final class ComputerUseCoordinator {
             }
             guard case .wait(let step) = ComputerUseSettlePolicy.decide(
                 events: posted, deliveryStarted: deliveryStart - start, waited: max(slept, ContinuousClock.now - start),
-                fallback: Self.settleDelay) else { return }
+                fallback: Self.settleDelay, ownActivity: ownActivity) else { return }
             await sleep(step)
             slept += step
             try checkStillActive(context)
@@ -1534,10 +1551,14 @@ public final class ComputerUseCoordinator {
         var slept = Duration.zero
         let isDrag = command.action == .drag
         let pid = window.app.pid
+        let ownActivity = (inputActivity[pid] ?? []).map { ($0.lowerBound - start) ... ($0.upperBound - start) }
+        defer { recordInputActivity(on: pid, since: deliveryStart, context: context) }
         try await timed(.settleWait, context) {
             // A drag is confirmed by its own re-reads below, from the fixed delay on. Without a
             // complete read before the input no early read can stand, so the one read waits.
-            try await waitToRead(since: start, slept: &slept, deliveryStart: deliveryStart, context: context) {
+            try await waitToRead(
+                since: start, slept: &slept, deliveryStart: deliveryStart, ownActivity: ownActivity, context: context
+            ) {
                 isDrag || before.contentHash == nil ? nil : system.settleEvents(pid, start)
             }
         }

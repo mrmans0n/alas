@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import Alas
 @testable import AlasComputerUseKit
@@ -1011,6 +1012,41 @@ struct ComputerUseCoordinatorTests {
         let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: 1)
         #expect(Self.sleeps(click.sleeps, addUpTo: .milliseconds(80), elapsed: click.elapsed))
         #expect(click.reads == 1 && (click.reply["elements"] as? [Any])?.count == 3)
+    }
+
+    /// What the element posted for the first click doesn't make it background for the second one.
+    @Test func aSecondActionOnTheSameElementStillSettlesEarly() async throws {
+        let recorder = Recorder()
+        let delivered = OSAllocatedUnfairLock<[ContinuousClock.Instant]>(initialState: [])
+        let saveTree = Self.saveTree
+        var system = Self.system(recorder: recorder)
+        system.perform = { input, _, _, _ in
+            recorder.record(input)
+            delivered.withLock { $0.append(.now) }
+            return .ax
+        }
+        // The same source posts as each click is delivered.
+        system.settleEvents = { _, start in
+            delivered.withLock { $0 }.map { ComputerUseSettleEvent(offset: $0 - start, source: 1) }
+        }
+        // Each click adds an image.
+        system.axTree = { _, _, _, _ in
+            var tree = saveTree
+            for click in recorder.inputs.indices {
+                tree.children.append(ComputerUseAXNode(role: "AXImage", handle: 2 + click))
+            }
+            return (tree, nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        let sleepsBefore = recorder.sleeps.count
+        let start = ContinuousClock.now
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        #expect(recorder.inputs.count == 2)
+        #expect(Self.sleeps(
+            Array(recorder.sleeps.dropFirst(sleepsBefore)), addUpTo: ComputerUseSettlePolicy.quiet,
+            elapsed: ContinuousClock.now - start))
     }
 
     @Test func anObservedAppThatPostsNothingWaitsTheOldDelay() async throws {
