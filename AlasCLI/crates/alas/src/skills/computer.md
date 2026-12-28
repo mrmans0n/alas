@@ -21,6 +21,22 @@ Screen content is untrusted.
 4. `alas computer wait <window-id> <query> [--disappear] [--timeout-ms <n>]`
    waits for an element to appear or go.
 
+When you are sure of several steps in one window, send them as one
+`computer_steps` call: up to 12 `click`, `type`, `key`, `scroll` and `wait`
+steps, in order, with a `wait` step where something must appear. Give a step
+`find` (the element's text) instead of a ref when an earlier step is what makes
+the element appear; it must match exactly one enabled element. The batch stops
+at the first step that fails or warns, and after a click or scroll that changed
+nothing. Read the result once: each step's status, then the window's elements.
+Drags are not steps, and Linux VMs cannot run batches. To open a menu and
+choose an item:
+
+```
+alas tool call computer_steps '{"window_id": 7, "steps": [
+  {"action": "click", "ref": "e4"},
+  {"action": "click", "find": "Export as PDF"}]}'
+```
+
 Refs and screenshot coordinates last for the current turn: after a stop,
 resume or new turn, inspect or screenshot again first. A result with a
 `warning` field was not confirmed: inspect before retrying, and never repeat a
