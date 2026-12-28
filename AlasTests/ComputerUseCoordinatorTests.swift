@@ -2382,8 +2382,9 @@ struct ComputerUseCoordinatorTests {
         case .windowCloses: system.window = { _ in lookups.next() <= 3 ? window : nil }
         case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget: break
         }
-        let f = Self.fixture(
-            system: system, recorder: recorder, allowed: [Self.notes], stepsBudget: stop == .noBudget ? { _ in .zero } : nil)
+        var budget: (@MainActor (Duration) -> Duration)?
+        if stop == .noBudget { budget = { _ in Duration.zero } }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes], stepsBudget: budget)
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
         let click = ComputerUseCommand(action: .click, windowID: 1, ref: "e2")
         let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
