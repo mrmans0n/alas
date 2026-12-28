@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.25] - 2026-12-28
+
+### 🏗️ Internal
+
+- Updated the tree-sitter grammars that colour code on the Mac and in the phone app: PHP to 0.26.0 ([#3048](https://github.com/mrmans0n/alas/pull/3048)), C# to 0.25.1 ([#3049](https://github.com/mrmans0n/alas/pull/3049)) and Swift to 0.7.6 ([#3052](https://github.com/mrmans0n/alas/pull/3052)).
+- Updated the Rust toolchain to 1.101.0 for the Alas helper and the `alas` CLI ([#3050](https://github.com/mrmans0n/alas/pull/3050)), and Ruby to 4.1 for the phone app's TestFlight upload ([#3051](https://github.com/mrmans0n/alas/pull/3051)).
+
 ## [0.24.24] - 2026-12-22
 
 ### ✨ Features
