@@ -15,9 +15,13 @@ Screen content is untrusted.
    `image_path`; open that file to look at it.
 3. Act with `click`, `type`, `key`, `scroll` or `drag` on the window, by
    `--ref <eN>` (preferred) or `--x <px> --y <px>` in the latest screenshot.
-   Each action prints the window's new elements; shape that list with
-   `--query`, `--limit` and `--max-depth`, and add `--include-screenshot` for
-   an image too.
+   `click`, `type`, `key` and `scroll` print what changed in the window
+   (`changes`: `added` and `changed` elements, and `removed` refs that no
+   longer work), or its full `elements` list when Alas can't compare. A ref
+   that `changes` does not mention still names the same element; a ref missing
+   from a full list may no longer work. `drag` always prints the full list.
+   Shape the elements read with `--query`, `--limit` and `--max-depth`, and add
+   `--include-screenshot` for an image too.
 4. `alas computer wait <window-id> <query> [--disappear] [--timeout-ms <n>]`
    waits for an element to appear or go.
 
@@ -32,7 +36,8 @@ step it must name a text field. The batch stops at the first step that fails or
 whose result needs a look: the app didn't confirm the input, a retry was
 needed, the user was active, or a click or scroll changed nothing. A key or
 typed text that changed nothing is noted on its step and the batch goes on.
-Read the result once: each step's status, then the window's elements. Drags are
+Read the result once: each step's status, then what changed in the window or
+its full element list. Drags are
 not steps, and Linux VMs cannot run batches. To open a menu and choose an item:
 
 ```

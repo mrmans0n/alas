@@ -27,6 +27,10 @@ CALC_KEYS = [
 ]
 
 
+# per-step byte sizes, each a column of the table and a key of the JSON
+SIZES = ("reply_bytes", "image_bytes")
+
+
 # approval values of an app that cannot be driven; an allowed app reports its grant scope
 # (turn, session or always)
 NOT_ALLOWED = ("blocked", "denied", "needs_approval")
@@ -89,28 +93,41 @@ def check_batch(reply, count):
         raise Skip(f"computer_steps: {reply.get('warning') or 'not every step ran'}")
 
 
-def format_table(scenario, step, phases):
-    """phases: {phase: {"median","p95","n"}}; returns the text of one table."""
+def format_table(scenario, step, phases, sizes=None):
+    """phases: {phase: {"median","p95","n"}}, sizes: {"reply_bytes"|"image_bytes": median};
+    returns the text of one table. A size belongs to the whole step, so it is shown once,
+    on the last row."""
+    sizes = sizes or {}
     order = [p for p in phases if p not in ("total", "wall")] + [p for p in ("total", "wall") if p in phases]
     n = max((phases[p]["n"] for p in order), default=0)
-    lines = [f"{scenario} / {step} (n={n})", f"{'phase':<18}{'median ms':>10}{'p95 ms':>10}"]
+    lines = [f"{scenario} / {step} (n={n})",
+             f"{'phase':<18}{'median ms':>10}{'p95 ms':>10}" + "".join(f"{k:>13}" for k in SIZES)]
     for p in order:
-        lines.append(f"{p:<18}{phases[p]['median']:>10.1f}{phases[p]['p95']:>10.1f}")
+        row = f"{p:<18}{phases[p]['median']:>10.1f}{phases[p]['p95']:>10.1f}"
+        if p == order[-1]:
+            row += "".join(f"{sizes[k]:>13.0f}" if k in sizes else " " * 13 for k in SIZES)
+        lines.append(row.rstrip())
     return "\n".join(lines)
 
 
-def aggregate(raw, settled):
-    """raw: {step: {phase: [ms]}}, settled: {step: {settle_by: count}}
-    -> {step: {phase: summary, "settle_by": counts}}, the latter only for steps that have it"""
+def aggregate(raw, settled, sizes):
+    """raw: {step: {phase: [ms]}}, settled: {step: {settle_by: count}},
+    sizes: {step: {"reply_bytes"|"image_bytes": [bytes]}}
+    -> {step: {phase: summary, "settle_by": counts, "reply_bytes": median, "image_bytes": median}},
+    the last three only for steps that have them"""
     results = {step: {ph: summarize(v) for ph, v in phases.items() if v} for step, phases in raw.items()}
     for step, counts in settled.items():
         results[step]["settle_by"] = dict(counts)
+    for step, samples in sizes.items():
+        results[step].update({k: statistics.median(v) for k, v in samples.items()})
     return results
 
 
 def format_step(scenario, step, stats):
     """One step of aggregate(): its table, then how its actions settled, if it has that."""
-    text = format_table(scenario, step, {p: s for p, s in stats.items() if p != "settle_by"})
+    text = format_table(scenario, step,
+                        {p: s for p, s in stats.items() if p != "settle_by" and p not in SIZES},
+                        {k: stats[k] for k in SIZES if k in stats})
     counts = stats.get("settle_by")
     if counts:
         ordered = sorted(counts.items(), key=lambda c: (-c[1], c[0]))
@@ -125,6 +142,7 @@ class Driver:
         self.alas = alas
         self.raw = {}
         self.settled = {}  # {step: Counter of settle_by}, for the steps that report it
+        self.sizes = {}  # {step: {"reply_bytes"|"image_bytes": [bytes]}}
         self.step = None  # step in progress, for error lines
 
     def call(self, tool, args, step=None, check=None):
@@ -149,7 +167,14 @@ class Driver:
             raise Skip(f"{tool}: unexpected reply {first[:80]}")
         # the CLI writes each screenshot to a temporary file and names it in the reply
         image_path = reply.get("image_path")
-        if tool == "computer_screenshot" and isinstance(image_path, str) and is_temp_file(image_path):
+        image_bytes = None
+        saved = isinstance(image_path, str) and is_temp_file(image_path)
+        if saved:
+            try:
+                image_bytes = os.path.getsize(image_path)
+            except OSError:
+                pass
+        if tool == "computer_screenshot" and saved:
             try:
                 os.remove(image_path)
             except OSError:
@@ -164,6 +189,10 @@ class Driver:
             for phase, ms in timing.items():
                 bucket.setdefault(phase, []).append(ms)
             bucket.setdefault("wall", []).append(wall)
+            sizes = self.sizes.setdefault(step, {})
+            sizes.setdefault("reply_bytes", []).append(len(first.encode("utf-8")))
+            if image_bytes is not None:
+                sizes.setdefault("image_bytes", []).append(image_bytes)
             settle_by = reply.get("settle_by")
             if isinstance(settle_by, str):
                 self.settled.setdefault(step, collections.Counter())[settle_by] += 1
@@ -289,7 +318,7 @@ def main():
         except NoTiming:
             emit(NO_TIMING, file=sys.stderr)
             return 2
-        results[name] = aggregate(d.raw, d.settled)
+        results[name] = aggregate(d.raw, d.settled, d.sizes)
         for step, stats in results[name].items():
             emit(format_step(name, step, stats))
             emit()
