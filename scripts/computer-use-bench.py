@@ -11,6 +11,7 @@ import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 NO_TIMING = (
@@ -28,6 +29,13 @@ CALC_KEYS = [
 # approval values of an app that cannot be driven; an allowed app reports its grant scope
 # (turn, session or always)
 NOT_ALLOWED = ("blocked", "denied", "needs_approval")
+
+
+def is_temp_file(path):
+    """True for a regular file (not a link) inside the temporary directory."""
+    root = os.path.realpath(tempfile.gettempdir()) + os.sep
+    return (os.path.isfile(path) and not os.path.islink(path)
+            and os.path.realpath(path).startswith(root))
 
 
 class Skip(Exception):
@@ -118,7 +126,7 @@ class Driver:
             raise Skip(f"{tool}: unexpected reply {first[:80]}")
         # the CLI writes each screenshot to a temporary file and names it in the reply
         image_path = reply.get("image_path")
-        if tool == "computer_screenshot" and isinstance(image_path, str):
+        if tool == "computer_screenshot" and isinstance(image_path, str) and is_temp_file(image_path):
             try:
                 os.remove(image_path)
             except OSError:
@@ -245,8 +253,9 @@ def main():
             emit()
         # rewritten after every scenario so a killed run keeps what was measured
         if args.json:
-            with open(args.json, "w") as f:
+            with open(args.json + ".tmp", "w") as f:
                 json.dump(results, f, indent=2)
+            os.replace(args.json + ".tmp", args.json)
     return 0
 
 
