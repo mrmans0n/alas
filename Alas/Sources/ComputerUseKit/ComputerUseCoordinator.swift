@@ -2783,7 +2783,7 @@ public final class ComputerUseCoordinator {
     }
 
     private static func image(_ shot: ComputerUseScreenshot) -> [String: String] {
-        ["mime_type": "image/png", "data": shot.png.base64EncodedString()]
+        ["mime_type": "image/jpeg", "data": shot.jpeg.base64EncodedString()]
     }
 
     /// An app may report a NaN or infinite position or size; it reads as 0.

@@ -3,9 +3,11 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import CoreGraphics
+import ImageIO
 import os
 import ScreenCaptureKit
 import Synchronization
+import UniformTypeIdentifiers
 
 /// An on-screen window of a running app, below the menu bar's layer: a normal window or a panel.
 public struct ComputerUseWindow: Sendable, Equatable {
@@ -17,11 +19,11 @@ public struct ComputerUseWindow: Sendable, Equatable {
 }
 
 struct ComputerUseScreenshot: Sendable {
-    var png: Data
+    var jpeg: Data
     var pixelSize: CGSize
     /// Output pixels per point.
     var scale: CGFloat
-    /// How long the capture and the PNG encoding took, when measured (`computerUseTimings`).
+    /// How long the capture and the JPEG encoding took, when measured (`computerUseTimings`).
     var captureTime: Duration? = nil
     var encodeTime: Duration? = nil
 }
@@ -430,7 +432,9 @@ enum ComputerUseAppKind {
 
 private enum LiveComputerUseSystem {
     /// Same cap as preview_capture.
-    static let maxPNGBytes = 8 * 1024 * 1024
+    static let maxScreenshotBytes = 8 * 1024 * 1024
+    /// The quality a window's small text stays readable at.
+    static let screenshotJPEGQuality: CGFloat = 0.8
 
     /// The kernel's start time of the process, in seconds since 1970.
     static func processStart(_ pid: Int32) -> TimeInterval? {
@@ -560,23 +564,37 @@ private enum LiveComputerUseSystem {
         }
         let encodeStart = ContinuousClock.now
         let captureTime = encodeStart - captureStart
-        guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-            throw ComputerUseSystemError.captureFailed("PNG encoding failed")
+        guard let jpeg = jpegData(image) else {
+            throw ComputerUseSystemError.captureFailed("JPEG encoding failed")
         }
         let encodeTime = ContinuousClock.now - encodeStart
-        guard png.count <= maxPNGBytes else {
-            throw ComputerUseSystemError.captureFailed("PNG exceeds 8 MiB")
+        guard jpeg.count <= maxScreenshotBytes else {
+            throw ComputerUseSystemError.captureFailed("JPEG exceeds 8 MiB")
         }
         // Derived from the delivered image so the pixel-to-point mapping holds
         // even if ScreenCaptureKit does not honor the requested size exactly.
         let scale = window.frame.width > 0 ? CGFloat(image.width) / window.frame.width : geometry.scale
         return ComputerUseScreenshot(
-            png: png,
+            jpeg: jpeg,
             pixelSize: CGSize(width: image.width, height: image.height),
             scale: scale,
             captureTime: captureTime,
             encodeTime: encodeTime
         )
+    }
+
+    private static func jpegData(_ image: CGImage) -> Data? {
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        let properties: [CFString: Any] = [
+            kCGImageDestinationLossyCompressionQuality: screenshotJPEGQuality,
+            // JPEG has no alpha: a window's transparent corners would otherwise turn black.
+            kCGImageDestinationBackgroundColor: CGColor(gray: 1, alpha: 1),
+        ]
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+        return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
 
     @MainActor

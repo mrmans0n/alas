@@ -28,7 +28,7 @@ struct ComputerUseCoordinatorTests {
         return ComputerUseSystem(
             runningApps: { windows.values.map { (app: $0.app, windows: [$0]) } },
             window: { windows[$0] },
-            screenshot: { _ in ComputerUseScreenshot(png: Data([0x89]), pixelSize: CGSize(width: 800, height: 600), scale: 2) },
+            screenshot: { _ in ComputerUseScreenshot(jpeg: Data([0x89]), pixelSize: CGSize(width: 800, height: 600), scale: 2) },
             axTree: { _, _, _, _ in (saveTree, treeComplete ? nil : .timeLimit, ComputerUseAXHandles()) },
             perform: { input, _, _, _ in
                 recorder?.record(input)
