@@ -162,6 +162,21 @@ struct VMComputerUseRouteTests {
         #expect(decision.refusal == refusal)
     }
 
+    private static let stepsRefused =
+        "computer_steps_unsupported: computer_steps isn't available in this VM; use single actions."
+
+    /// A batch goes only to a macOS helper that says it runs them.
+    @Test(arguments: [
+        (VMGuestOS.linux, nil, stepsRefused),
+        (.linux, ["run", "computer_use", "steps"], stepsRefused),
+        (.macOS, nil, stepsRefused + " Its helper is older than this Alas: click Update helper in its VM tab."),
+        (.macOS, ["run", "computer_use"], stepsRefused + " Its helper is older than this Alas: click Update helper in its VM tab."),
+        (.macOS, ["run", "computer_use", "steps"], nil),
+    ] as [(VMGuestOS, [String]?, String?)])
+    func stepsRefusal(guest: VMGuestOS, capabilities: [String]?, expected: String?) {
+        #expect(VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: capabilities) == expected)
+    }
+
     private static func linuxHello(_ capabilities: [String]?, revision: Int = VMGuestProtocol.revision) -> VMGuestHello {
         VMGuestHello(guestVersion: "0.1", accessibility: false, screenRecording: false, protocolRevision: revision,
                      guestKind: "linux", capabilities: capabilities)
@@ -169,7 +184,7 @@ struct VMComputerUseRouteTests {
 
     /// Update helper shows for a Linux helper only when it answers at this build's revision and
     /// either isn't the helper this build shares or can't do computer use; a macOS helper is
-    /// updated when it is missing or of another revision.
+    /// updated when it is missing, of another revision, or can't run `computer_steps`.
     @Test(arguments: [
         ("Linux, only runs commands", .linux, .success(linuxHello(["run"])), false, true),
         ("Linux, does computer use", .linux, .success(linuxHello(["run", "computer_use"])), false, false),
@@ -180,6 +195,13 @@ struct VMComputerUseRouteTests {
          .success(VMGuestHello(guestVersion: "1", accessibility: true, screenRecording: true,
                                protocolRevision: VMGuestProtocol.revision - 1)), false, true),
         ("macOS, helper missing", .macOS, .failure(.helperMissing), false, true),
+        ("macOS, from before computer_steps", .macOS,
+         .success(VMGuestHello(guestVersion: "1", accessibility: true, screenRecording: true,
+                               protocolRevision: VMGuestProtocol.revision)), false, true),
+        ("macOS, runs computer_steps", .macOS,
+         .success(VMGuestHello(guestVersion: "1", accessibility: true, screenRecording: true,
+                               protocolRevision: VMGuestProtocol.revision,
+                               capabilities: ["run", "computer_use", VMGuestHello.stepsCapability])), false, false),
     ] as [(String, VMGuestOS, Result<VMGuestHello, VMGuestClient.Failure>, Bool, Bool)])
     func helperNeedsUpdate(
         _ name: String, guest: VMGuestOS, result: Result<VMGuestHello, VMGuestClient.Failure>, differs: Bool, expected: Bool

@@ -121,9 +121,10 @@ extension AppState {
 
     /// Routes one call: a session whose worktree has a VM talks to its guest and never reaches
     /// the host coordinator, so no host readiness, approvals, driver lock, or overlay apply.
-    /// `autoStarted` is set on the pass after this call started its VM.
+    /// `autoStarted` is set on the pass after this call started its VM; `began` is when the call came in.
     func performComputerUse(
-        _ command: ComputerUseCommand, sessionID: String, worktreeID: String?, autoStarted: Bool = false
+        _ command: ComputerUseCommand, sessionID: String, worktreeID: String?, autoStarted: Bool = false,
+        began: ContinuousClock.Instant = .now
     ) async -> AlasCLIResponse {
         var route = vmRoute(worktreeID: worktreeID, requested: command.vm)
         let baseGuests = route.projectBaseGuests(vmRun: false)
@@ -152,7 +153,8 @@ extension AppState {
             ) {
                 return .error(refusal)
             }
-            return await performComputerUse(command, sessionID: sessionID, worktreeID: worktreeID, autoStarted: true)
+            return await performComputerUse(
+                command, sessionID: sessionID, worktreeID: worktreeID, autoStarted: true, began: began)
         case .vmStateUnreadable:
             return .error(VMComputerUseRoute.vmStateUnreadableMessage)
         case .guest(let worktreeID, let guest):
@@ -180,6 +182,21 @@ extension AppState {
                     return .error((error as? VMGuestClient.Failure ?? .stopped).message(for: .linux))
                 }
                 // The user may have stopped the session while it waited.
+                if vmStoppedSessions.contains(sessionID) || computerUse.isStopped(sessionID: sessionID) {
+                    return .error(ComputerUseCoordinator.stoppedMessage)
+                }
+            }
+            // Refused before the hold: a batch the VM can't run never waits for a hand back.
+            if command.action == .steps {
+                do {
+                    let hello = try await client.hello()
+                    if let refusal = VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: hello.capabilities) {
+                        return .error(refusal)
+                    }
+                } catch {
+                    return .error((error as? VMGuestClient.Failure ?? .stopped).message(for: guest))
+                }
+                // The user may have stopped the session while it connected.
                 if vmStoppedSessions.contains(sessionID) || computerUse.isStopped(sessionID: sessionID) {
                     return .error(ComputerUseCoordinator.stoppedMessage)
                 }
@@ -225,7 +242,13 @@ extension AppState {
             }
             // Awaited in the request's own task, so a client disconnect cancels it and the
             // client tells the guest to cancel the call.
-            let performed = await client.perform(command, sessionID: sessionID, guest: guest)
+            var sent = command
+            if command.action == .steps {
+                // Starting the VM and waiting for a hand back used up part of the call's time.
+                let elapsed = Int((ContinuousClock.now - began) / .milliseconds(1))
+                sent.elapsedMS = min(elapsed, ComputerUseCommand.maxElapsedMS)
+            }
+            let performed = await client.perform(sent, sessionID: sessionID, guest: guest)
             let response = VMTakeOvers.afterCall(
                 action: command.action, takenOver: vmTakenOver.contains(recordID), response: performed
             )

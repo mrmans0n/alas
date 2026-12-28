@@ -315,7 +315,7 @@ struct ACPMCPPromptPreambleTests {
             "preview_resize", "preview_wait", "preview_cancel",
             "computer_apps", "computer_screenshot", "computer_inspect",
             "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_drag",
-            "computer_open_app", "computer_wait",
+            "computer_open_app", "computer_wait", "computer_steps",
             "vm_run", "vm_status",
             "device_list", "device_open", "device_snapshot", "device_screenshot",
             "device_tap", "device_swipe", "device_type", "device_button", "device_install", "device_launch",

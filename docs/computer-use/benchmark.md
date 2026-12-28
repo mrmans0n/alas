@@ -9,11 +9,12 @@ Each scenario resolves its window from `computer_apps` by bundle id, inspects on
 | Scenario | App | Steps timed |
 |---|---|---|
 | `calculator` | Calculator | `inspect`, `screenshot`, 12 `click`s |
+| `calculator-steps` | Calculator | one `computer_steps` call of the same 12 `click`s (`steps12`) |
 | `textedit` | TextEdit | `inspect`, `type` (replace), `key cmd+a`, `key right` |
 | `finder` | Finder | `inspect`, `click` first row, `scroll` down and up |
 | `chrome` | Chrome | `inspect`, `click`, `type`, `screenshot` on the bench page |
 
-Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`; steps that act on the window also have a `settle_by` key next to the phases, with the count of each value.
+Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `calculator-steps`, `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`; steps that act on the window also have a `settle_by` key next to the phases, with the count of each value.
 
 ## Phases
 
@@ -33,7 +34,9 @@ Output is one table per scenario step: median and p95 in milliseconds per phase,
 - `total`: the whole call inside Alas, excluding encoding the reply (that part shows up only in `wall`).
 - `wall`: the script's own clock around the CLI call. On screenshot steps it also includes the CLI decoding the image and writing it to a temporary file (the script deletes that file afterwards).
 
-Refs name a position in one read and every action re-records them, so before each ref-targeted action the script takes a fresh `computer_inspect` and looks the element up again. Those lookups are not samples: only the scenario's own `inspect` step is recorded. If a step fails mid-scenario the script prints `stopped <scenario> at <step>: <error>`, keeps the samples so far, and moves on.
+A batch's `timing_ms` sums each phase over its steps, and its `total` is the whole call, so compare the `total` of `steps12` with twelve times the `click` total of `calculator`. A batch reports `settle_by` on each step, which the script does not count.
+
+Before each single ref-targeted action the script takes a fresh `computer_inspect` and looks the element up again. `calculator-steps` inspects once and takes all 12 refs from that read. Those lookups are not samples: only the scenario's own `inspect` step is recorded. If a step fails mid-scenario the script prints `stopped <scenario> at <step>: <error>`, keeps the samples so far, and moves on. A batch with any step that is not `ok` is such a failure, and its timings are not sampled.
 
 ## How each action settled
 

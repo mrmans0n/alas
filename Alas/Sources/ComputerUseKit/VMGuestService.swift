@@ -84,7 +84,8 @@ public final class VMGuestService {
             let grants = permissions()
             return .helloReply(
                 guestVersion: version, protocolRevision: VMGuestProtocol.revision,
-                accessibility: grants.accessibility, screenRecording: grants.screenRecording)
+                accessibility: grants.accessibility, screenRecording: grants.screenRecording,
+                capabilities: ["run", "computer_use", "steps"])
         case let .command(id, sessionID, request):
             sessions[connection, default: []].insert(sessionID)
             let command: ComputerUseCommand

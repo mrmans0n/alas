@@ -96,7 +96,8 @@ struct VMGuestServiceTests {
         let reply = await service.handle(.hello(hostVersion: "9.9.9"))
         #expect(reply == .helloReply(
             guestVersion: "1.2.3", protocolRevision: VMGuestProtocol.revision,
-            accessibility: accessibility, screenRecording: screenRecording))
+            accessibility: accessibility, screenRecording: screenRecording,
+            capabilities: ["run", "computer_use", "steps"]))
     }
 
     @Test(arguments: [

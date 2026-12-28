@@ -80,6 +80,8 @@ public final class ComputerUseCoordinator {
     private let now: @MainActor () -> Date
     /// Whether successful replies carry `timing_ms`, and an action's `settle_by`, read once per call.
     private let reportsTimings: @MainActor () -> Bool
+    /// How long a batch's steps may take, given how long the call had run before them.
+    private let stepsBudget: @MainActor (Duration) -> Duration
     /// When each card still up last asked for attention.
     @ObservationIgnored private var lastNudges: [UUID: Date] = [:]
     /// The session that last presented the cursor; its stop, turn end or session end dismisses it.
@@ -178,6 +180,9 @@ public final class ComputerUseCoordinator {
         /// Listed to the agent at some point: a later read that doesn't list it must still find
         /// the element the agent saw there, not whatever took its place.
         var shown: Bool
+        /// The table `handle` indexes when it isn't its snapshot's: set for a candidate kept from
+        /// the read before (`readState`).
+        var ownHandles: ComputerUseAXHandles?
 
         /// The element's frame in global points, with its window where it is now.
         func frame(in window: ComputerUseWindow) -> CGRect {
@@ -197,6 +202,20 @@ public final class ComputerUseCoordinator {
         var generation: Int
         /// Where the call's time went, when `reportsTimings` is on; nil otherwise.
         var timings: TimingsBox?
+        /// When the call began, on the host for a batch in a VM (`ComputerUseCommand.elapsedMS`).
+        var began = ContinuousClock.now
+        /// What the refs of a batch's steps named when it began; nil for every other call.
+        var pins: PinBox?
+        /// Whether a depth-limited read's warning says how to read deeper; off in a batch, whose
+        /// steps take neither a max_depth nor a query.
+        var depthHints = true
+    }
+
+    /// The elements a batch's steps name by ref, held for the whole call: the read after each step
+    /// replaces the window's refs, and may not reach an element the agent got from a deeper one.
+    @MainActor
+    private final class PinBox {
+        var elements: [String: (handles: ComputerUseAXHandles, element: ElementRef)] = [:]
     }
 
     /// One call's phase timings, shared by the copies of its context.
@@ -225,7 +244,8 @@ public final class ComputerUseCoordinator {
         attention: @escaping @MainActor () -> Void = {},
         appIsActive: @escaping @MainActor () -> Bool = { false },
         now: @escaping @MainActor () -> Date = { Date() },
-        reportsTimings: @escaping @MainActor () -> Bool = { false }
+        reportsTimings: @escaping @MainActor () -> Bool = { false },
+        stepsBudget: @escaping @MainActor (Duration) -> Duration = { ComputerUseSteps.budget(elapsedBeforeSteps: $0) }
     ) {
         self.system = system
         self.access = access
@@ -241,6 +261,7 @@ public final class ComputerUseCoordinator {
         self.appIsActive = appIsActive
         self.now = now
         self.reportsTimings = reportsTimings
+        self.stepsBudget = stepsBudget
     }
 
     /// A launched Chromium or Electron app's first contact (`wakeWebContent`), when its front
@@ -434,6 +455,21 @@ public final class ComputerUseCoordinator {
             "computer_wait_timeout: Couldn't confirm that \"\(query)\" disappeared from window \(windowID) within \(ms) ms: "
                 + "the window's accessibility tree couldn't be read completely, so it may still be there."
         }
+        static func notFound(_ text: String, windowID: UInt32) -> String {
+            "computer_not_found: No enabled element matches \"\(text)\" in window \(windowID)."
+        }
+        static func ambiguous(_ text: String, count: Int, windowID: UInt32) -> String {
+            "computer_ambiguous: \(count) enabled elements match \"\(text)\" in window \(windowID); "
+                + "use the ref of one of the candidates."
+        }
+        static func findUnsure(_ text: String, windowID: UInt32) -> String {
+            "computer_ambiguous: Window \(windowID) couldn't be read completely, so \"\(text)\" may match more than "
+                + "the candidates; use a ref."
+        }
+        static func notFoundUnsure(_ text: String, windowID: UInt32) -> String {
+            "computer_not_found: Window \(windowID) couldn't be read completely, and no enabled element matching "
+                + "\"\(text)\" was found in what was read; inspect and use a ref."
+        }
     }
 
     // MARK: - Calls
@@ -464,7 +500,7 @@ public final class ComputerUseCoordinator {
         if command.action == .apps { return await listApps(sessionID: sessionID, timings: timings) }
         let context = CallContext(
             sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0],
-            timings: timings)
+            timings: timings, began: ContinuousClock.now - .milliseconds(command.elapsedMS))
         if command.action == .openApp { return await openApp(command, context: context) }
 
         guard let windowID = command.windowID else { return .error(Message.windowNotFound(0)) }
@@ -601,7 +637,7 @@ public final class ComputerUseCoordinator {
     /// Calls that drive the app rather than look at it; other Alas builds refuse them.
     private static func isInput(_ action: ComputerUseCommand.Action) -> Bool {
         switch action {
-        case .click, .type, .key, .scroll, .drag, .openApp: true
+        case .click, .type, .key, .scroll, .drag, .openApp, .steps: true
         case .apps, .screenshot, .inspect, .wait, .cancel: false
         }
     }
@@ -988,6 +1024,13 @@ public final class ComputerUseCoordinator {
         init(_ message: String) { self.message = message }
     }
 
+    /// A step's `find` that named no single element; `candidates` are the ones it may mean, nil
+    /// when nothing matched.
+    private struct FindFailure: Error {
+        var message: String
+        var candidates: [ComputerUseInspectElement]?
+    }
+
     // MARK: - Approvals
 
     /// Calls currently waiting on an approval card.
@@ -1134,26 +1177,305 @@ public final class ComputerUseCoordinator {
                 try await readElements(
                     window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context)
             }
-            payload["truncated"] = read.truncated
-            payload["truncated_by"] = read.truncatedBy
-            payload["elements"] = read.elements.map(Self.element)
-            Self.report(depthLimited: read.depthLimited, warning: nil, for: command, into: &payload)
+            Self.report(read, for: command, into: &payload)
         case .wait:
             let read = try await timed(.read, context) { try await waitFor(command, in: window, context: context) }
-            payload["truncated"] = read.truncated
-            payload["truncated_by"] = read.truncatedBy
-            payload["elements"] = read.elements.map(Self.element)
-            Self.report(depthLimited: read.depthLimited, warning: nil, for: command, into: &payload)
+            Self.report(read, for: command, into: &payload)
         case .click, .type, .key, .scroll, .drag:
             try await act(command, in: window, toWindow: toWindow, context: context, payload: &payload)
+        case .steps:
+            payload.merge(try await runSteps(command, window: window, context: context)) { $1 }
         }
         return payload
     }
 
+    // MARK: - Batches
+
+    /// What a step's payload says about the input itself, kept in its entry of the reply.
+    private static let stepKeys: Set<String> = [
+        "delivery", "menu_item", "button", "warning", "retried", "retry_error", "settle_by",
+    ]
+    /// What a payload says about the window, reported once for the batch.
+    private static let stateKeys: Set<String> = [
+        "elements", "truncated", "truncated_by", "depth_limited", "credential_prompt", "post_state_error",
+    ]
+    private static let maxCandidates = 20
+
+    /// Runs a batch's steps in order, each through `act` or `waitFor` like the single action it is,
+    /// until one fails, leaves something to look at (`ComputerUseSteps.stop`) or the budget is
+    /// spent. The reply has an entry per step and the window's state once.
+    private func runSteps(
+        _ command: ComputerUseCommand, window: ComputerUseWindow, context: CallContext
+    ) async throws -> [String: Any] {
+        var context = context
+        context.pins = try preflight(command.steps, in: window, context: context)
+        context.depthHints = false
+        var window = window
+        let budget = stepsBudget(ContinuousClock.now - context.began)
+        let start = ContinuousClock.now
+        let total = command.steps.count
+        var entries: [[String: Any]] = []
+        // The window after the last step, when that one completed; a wait lists only its matches.
+        var state: [String: Any]?
+        var candidates: [String] = []
+        // Why the batch ended before its last step, or that the last one failed.
+        var ending: String?
+
+        for (index, step) in command.steps.enumerated() {
+            try checkStillActive(context)
+            let elapsed = ContinuousClock.now - start
+            guard elapsed < budget else {
+                ending = index == 0
+                    ? "The call had no time left when the steps could start; nothing was run. Send the batch again."
+                    : "The time budget ran out after step \(index) of \(total)."
+                break
+            }
+            var entry: [String: Any] = ["action": step.action.rawValue]
+            // Scratch: what an action reports is split between the step's entry and the window's state.
+            var result: [String: Any] = [:]
+            let outcome: ComputerUseSteps.Outcome
+            do {
+                if index > 0 {
+                    window = try await drivableWindow(window, context: context)
+                    if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
+                        throw Refusal(Message.credentialPrompt(window.app))
+                    }
+                }
+                outcome = try await run(
+                    step: step, in: window, remaining: budget - elapsed, context: context, payload: &result)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // A turn end refuses the step too, but ends the whole call.
+                try checkStillActive(context)
+                let message = Self.message(for: error)
+                entry["status"] = "failed"
+                entry["error"] = message
+                if let found = (error as? FindFailure)?.candidates {
+                    entry["candidates"] = found.map(Self.element)
+                    candidates = found.map(\.ref)
+                }
+                entries.append(entry)
+                state = nil
+                ending = "Step \(index + 1) of \(total) failed: \(message)" + (message.hasSuffix(".") ? "" : ".")
+                break
+            }
+            entry["status"] = "ok"
+            entry.merge(result.filter { Self.stepKeys.contains($0.key) }) { $1 }
+            state = step.action == .wait ? nil : result.filter { Self.stateKeys.contains($0.key) }
+            let stop = ComputerUseSteps.stop(after: Self.stepKind(step.action), outcome: outcome)
+            entry["stopped"] = stop?.rawValue
+            entries.append(entry)
+            if let stop {
+                if index + 1 < total { ending = "Stopped after step \(index + 1) of \(total) (\(stop.rawValue))." }
+                break
+            }
+        }
+        // The turn may have ended after the last check a step makes.
+        try checkStillActive(context)
+
+        let reached = entries.count
+        entries += command.steps.dropFirst(reached).map { ["action": $0.action.rawValue, "status": "not_run"] }
+        if reached > 0, reached < total {
+            let unrun = total - reached == 1 ? " Step \(total) was not run." : " Steps \(reached + 1)-\(total) were not run."
+            ending = ending.map { $0 + unrun }
+        }
+
+        var payload: [String: Any]
+        if let state {
+            payload = state
+        } else {
+            payload = try await readState(of: window, for: command, keeping: candidates, context: context)
+        }
+        if command.includeScreenshot, payload["credential_prompt"] == nil, payload["post_state_error"] == nil {
+            do {
+                let current = try await drivableWindow(window, context: context)
+                if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
+                    withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
+                } else {
+                    try await attachScreenshot(of: current, context: context, payload: &payload)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try checkStillActive(context)
+                payload["screenshot_error"] = Self.message(for: error)
+            }
+        }
+        payload["action"] = command.action.rawValue
+        payload["steps"] = entries
+        // Also over the warning a withheld window came with: `credential_prompt` says that.
+        payload["warning"] = ending
+        return payload
+    }
+
+    /// What can be told to fail before anything is sent: a chord, a ref or a point no step could
+    /// use. Returns the elements the steps' refs name now.
+    private func preflight(
+        _ steps: [ComputerUseCommand], in window: ComputerUseWindow, context: CallContext
+    ) throws -> PinBox {
+        let pins = PinBox()
+        for (index, step) in steps.enumerated() {
+            do {
+                if step.action == .key { _ = try Self.chord(of: step) }
+                if let ref = step.ref {
+                    guard let named = element(ref, of: window, context: context) else {
+                        throw Refusal(Message.stale(ref, windowID: window.windowID))
+                    }
+                    pins.elements[ref] = named
+                }
+                if step.x != nil, snapshot(of: window, context: context)?.lastScreenshot == nil {
+                    throw Refusal(Message.needsScreenshot(window.windowID))
+                }
+            } catch {
+                throw Refusal(Self.message(for: error) + " (step \(index + 1); nothing was run)")
+            }
+        }
+        return pins
+    }
+
+    /// One step, its result reported into `payload` as the single action's.
+    private func run(
+        step: ComputerUseCommand, in window: ComputerUseWindow, remaining: Duration, context: CallContext,
+        payload: inout [String: Any]
+    ) async throws -> ComputerUseSteps.Outcome {
+        var step = step
+        var context = context
+        if step.action == .wait {
+            step.timeoutMS = ComputerUseSteps.waitTimeoutMS(requested: step.timeoutMS, remaining: remaining)
+            let read = try await timed(.read, context) { [step] in try await waitFor(step, in: window, context: context) }
+            Self.report(read, for: step, hints: context.depthHints, into: &payload)
+            return ComputerUseSteps.Outcome()
+        }
+        if let text = step.find {
+            step.ref = try await ref(finding: text, typing: step.action == .type, in: window, context: context)
+            step.find = nil
+            // This ref names what the read just found, also if a pin goes by the same one.
+            context.pins = nil
+        }
+        return try await act(step, in: window, toWindow: nil, context: context, payload: &payload)
+    }
+
+    /// The ref of the one enabled element `text` names (`ComputerUseSteps.resolve`) in the window
+    /// as it is now. The read's query matches at least what the resolver does.
+    private func ref(
+        finding text: String, typing: Bool, in window: ComputerUseWindow, context: CallContext
+    ) async throws -> String {
+        let read = try await timed(.read, context) {
+            try await readElements(
+                window, query: text, limit: 100, maxDepth: ComputerUseCommand.maxDepthLimit, context: context)
+        }
+        let listed = read.elements.compactMap { found in found.handle.map { (handle: $0, element: found) } }
+        func elements(_ handles: [Int]) -> [ComputerUseInspectElement] {
+            let wanted = Set(handles)
+            return Array(listed.filter { wanted.contains($0.handle) }.map(\.element).prefix(Self.maxCandidates))
+        }
+        let found = ComputerUseSteps.resolve(
+            find: text,
+            among: listed.map { handle, element in
+                ComputerUseSteps.FindCandidate(
+                    handle: handle, depth: element.depth, role: element.role, isEnabled: element.isEnabled,
+                    title: element.title, description: element.description, value: element.value)
+            },
+            parents: read.parents, complete: !read.truncated && !read.depthLimited, typing: typing)
+        let failure: FindFailure
+        switch found {
+        case .one(let handle):
+            if let named = elements([handle]).first { return named.ref }
+            failure = FindFailure(message: Message.notFound(text, windowID: window.windowID))
+        case .noMatch:
+            failure = FindFailure(message: Message.notFound(text, windowID: window.windowID))
+        case .several(let handles):
+            failure = FindFailure(
+                message: Message.ambiguous(text, count: handles.count, windowID: window.windowID),
+                candidates: elements(handles))
+        case .unsure(let handles) where handles.isEmpty:
+            failure = FindFailure(message: Message.notFoundUnsure(text, windowID: window.windowID))
+        case .unsure(let handles):
+            failure = FindFailure(
+                message: Message.findUnsure(text, windowID: window.windowID), candidates: elements(handles))
+        }
+        // A prompt that came up during the read may be among the candidates.
+        if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
+            throw Refusal(Message.credentialPrompt(window.app))
+        }
+        throw failure
+    }
+
+    /// The window as it is now, while its app may still be driven.
+    private func drivableWindow(_ window: ComputerUseWindow, context: CallContext) async throws -> ComputerUseWindow {
+        let current = try await timed(.resolve, context) { try await currentWindow(window) }
+        if case .error(let refusal)? = accessAfterAnswer(for: current.app, sessionID: context.sessionID, input: true) {
+            throw Refusal(refusal)
+        }
+        return current
+    }
+
+    /// The window's state for a batch whose last step left none to report. Steps may have been
+    /// delivered, so a read that fails is reported in it. `keeping`: refs of a failed `find`'s
+    /// candidates, which stay usable where this shallower read doesn't reach them.
+    private func readState(
+        of window: ComputerUseWindow, for command: ComputerUseCommand, keeping candidates: [String], context: CallContext
+    ) async throws -> [String: Any] {
+        var payload: [String: Any] = [:]
+        do {
+            let current = try await drivableWindow(window, context: context)
+            if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
+                withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
+                return payload
+            }
+            // The candidates' refs name what the find read, also if a pin goes by the same one.
+            var unpinned = context
+            unpinned.pins = nil
+            let found = candidates.compactMap { [unpinned] ref in
+                element(ref, of: current, context: unpinned).map { (ref, $0) }
+            }
+            let read = try await timed(.read, context) {
+                try await readElements(current, query: nil, limit: 100, maxDepth: 12, context: context)
+            }
+            updateSnapshot(of: current, context: context) { snapshot in
+                // A ref this read reissued to another element (after about 100,000 refs) stays that one's.
+                for (ref, named) in found where snapshot.refs[ref] == nil {
+                    snapshot.refs[ref] = named.element
+                    snapshot.refs[ref]?.ownHandles = named.handles
+                }
+            }
+            Self.report(read, for: command, hints: context.depthHints, into: &payload)
+            try checkStillActive(context)
+            // The prompt may have come up during the read, from an input delivered just before it.
+            if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
+                withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            try checkStillActive(context)
+            // As after an action whose read failed: what the window shows now is unknown.
+            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            payload["elements"] = [[String: Any]]()
+            payload["truncated"] = true
+            payload["post_state_error"] = (error as? Refusal)?.message ?? error.localizedDescription
+        }
+        return payload
+    }
+
+    private static func stepKind(_ action: ComputerUseCommand.Action) -> ComputerUseSteps.Kind {
+        switch action {
+        case .type: .type
+        case .key: .key
+        case .scroll: .scroll
+        case .wait: .wait
+        default: .click
+        }
+    }
+
+    // MARK: - Actions
+
+    @discardableResult
     private func act(
         _ command: ComputerUseCommand, in window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext,
         payload: inout [String: Any]
-    ) async throws {
+    ) async throws -> ComputerUseSteps.Outcome {
         var window = window
         var toWindow = toWindow
         var input = try input(for: command, in: window, toWindow: toWindow, context: context)
@@ -1161,9 +1483,9 @@ public final class ComputerUseCoordinator {
         // Read first, so the takeover wait and the ref re-check are the last steps before the input.
         var target: (ComputerUseAXHandles, Int)?
         var targetRef: ElementRef?
-        if let ref = command.ref, let snapshot = snapshot(of: window, context: context), let element = snapshot.refs[ref] {
-            target = (snapshot.handles, element.handle)
-            targetRef = element
+        if let ref = command.ref, let named = element(ref, of: window, context: context) {
+            target = (named.handles, named.element.handle)
+            targetRef = named.element
         }
         let before = await timed(.beforeRead, context) {
             await fingerprint(of: window, for: command, target: target, context: context)
@@ -1188,7 +1510,10 @@ public final class ComputerUseCoordinator {
         try await timed(.cursor, context) {
             try await moveCursor(cue, over: window, context: context, waits: Self.cursorWaits(for: input))
         }
-        if try await timed(.takeoverWait, context, { try await waitForUserIdle(in: window, direct: direct, context: context) }) {
+        let waitedForUser = try await timed(.takeoverWait, context) {
+            try await waitForUserIdle(in: window, direct: direct, context: context)
+        }
+        if waitedForUser {
             // The window may have moved or closed while the user had it: map points against where it is now.
             window = try await currentWindow(window)
             if let end = toWindow { toWindow = try await currentWindow(end) }
@@ -1199,7 +1524,7 @@ public final class ComputerUseCoordinator {
             try await recheckRefs(of: command, in: window, toWindow: toWindow, context: context)
         }
         // The re-check may have taken how the element reads now.
-        if let ref = command.ref, let element = snapshot(of: window, context: context)?.refs[ref] { targetRef = element }
+        if let ref = command.ref, let named = element(ref, of: window, context: context) { targetRef = named.element }
         // The prompt may have come up during the takeover wait.
         if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
             throw Refusal(Message.credentialPrompt(window.app))
@@ -1221,14 +1546,18 @@ public final class ComputerUseCoordinator {
         let changeWarning = try await settle(
             after: delivered, since: deliveryStart, of: command, in: &window, target: target, before: before,
             end: toWindow.map { ($0, beforeEnd) }, context: context, payload: &payload).warning
+        // A read that left elements out for depth may have missed the press's effect, and a second press could undo it.
+        let unchanged = changeWarning != nil && payload["depth_limited"] == nil
+        var outcome = ComputerUseSteps.Outcome(
+            deliveryWarning: delivered.warning != nil, unchanged: unchanged,
+            readFailed: payload["post_state_error"] != nil, waitedForUser: waitedForUser)
         // The input may have brought the prompt up (an unlock button): it went through, but what
         // the window shows now is withheld, and nothing is pressed again.
         if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
             withholdElements(of: window, toWindow: toWindow, context: context, payload: &payload)
-            return
+            outcome.credentialPrompt = true
+            return outcome
         }
-        // A read that left elements out for depth may have missed the press's effect, and a second press could undo it.
-        let unchanged = changeWarning != nil && payload["depth_limited"] == nil
         // A press the app didn't confirm most likely happened: pressing again could undo it.
         var retried = false
         if let target, let targetRef, delivered.warning == nil, Self.retriesWithPointer(
@@ -1255,14 +1584,25 @@ public final class ComputerUseCoordinator {
                 payload["retry_error"] = Self.message(for: error)
             }
         }
+        outcome.retried = retried
+        outcome.readFailed = payload["post_state_error"] != nil
         // The retry's click may have brought the prompt up, and it may have come up since the
         // check above: neither the retry's read nor a screenshot shows it.
         if retried || command.includeScreenshot,
            await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
             withholdElements(of: window, toWindow: toWindow, context: context, payload: &payload)
-            return
+            outcome.credentialPrompt = true
+            return outcome
         }
-        guard command.includeScreenshot else { return }
+        if command.includeScreenshot { try await attachScreenshot(of: window, context: context, payload: &payload) }
+        return outcome
+    }
+
+    /// A screenshot of the window as it is now, next to the elements; one that fails says why in
+    /// `screenshot_error`. The caller has probed for a system password prompt.
+    private func attachScreenshot(
+        of window: ComputerUseWindow, context: CallContext, payload: inout [String: Any]
+    ) async throws {
         do {
             let current = await system.window(window.windowID).flatMap { $0.app.pid == window.app.pid ? $0 : nil } ?? window
             let shot = try await system.screenshot(current)
@@ -1320,7 +1660,7 @@ public final class ComputerUseCoordinator {
         guard let after = settled.after, !ComputerUseChangeCheck.retryChanged(before: before, after: after) else { return }
         Self.report(
             depthLimited: payload["depth_limited"] != nil, warning: settled.warning ?? firstWarning, for: command,
-            into: &payload)
+            hints: context.depthHints, into: &payload)
     }
 
     /// A drag that grabbed the window instead of an item moves it; the button is already up then.
@@ -1422,12 +1762,24 @@ public final class ComputerUseCoordinator {
         return present.isEmpty ? nil : present.joined(separator: " ")
     }
 
-    /// `depth_limited` when the read left elements out for depth, with the hint appended to the warning.
+    /// What an inspect, a wait or a batch's own read found.
     private static func report(
-        depthLimited: Bool, warning: String?, for command: ComputerUseCommand, into payload: inout [String: Any]
+        _ read: ElementRead, for command: ComputerUseCommand, hints: Bool = true, into payload: inout [String: Any]
+    ) {
+        payload["truncated"] = read.truncated
+        payload["truncated_by"] = read.truncatedBy
+        payload["elements"] = read.elements.map(Self.element)
+        report(depthLimited: read.depthLimited, warning: nil, for: command, hints: hints, into: &payload)
+    }
+
+    /// `depth_limited` when the read left elements out for depth, with the hint appended to the warning
+    /// unless `hints` is off.
+    private static func report(
+        depthLimited: Bool, warning: String?, for command: ComputerUseCommand, hints: Bool = true,
+        into payload: inout [String: Any]
     ) {
         payload["depth_limited"] = depthLimited ? true : nil
-        guard depthLimited else {
+        guard depthLimited, hints else {
             payload["warning"] = warning
             return
         }
@@ -1699,7 +2051,7 @@ public final class ComputerUseCoordinator {
             }
             Self.report(
                 depthLimited: read.depthLimited, warning: Self.joined(delivered.warning, verdict.warning, titleNote),
-                for: command, into: &payload)
+                for: command, hints: context.depthHints, into: &payload)
             return verdict
         } catch is CancellationError {
             throw CancellationError()
@@ -1847,29 +2199,59 @@ public final class ComputerUseCoordinator {
     /// One that reads otherwise now (a page turned a search field into a combo box for its
     /// suggestions) is looked for once in the window as it is: the very same element there is
     /// still the one the agent was shown, and the ref takes how it reads now. A lookalike never is.
+    /// An element only a batch's pin still names is always looked for this way: the reads since may
+    /// just not reach it, or it left the window and its app keeps it alive.
     private func recheckRefs(
         of command: ComputerUseCommand, in window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext
     ) async throws {
         for (ref, window) in [(command.ref, window), (command.toRef, toWindow ?? window)] {
             guard let ref else { continue }
-            guard let snapshot = snapshot(of: window, context: context), let element = snapshot.refs[ref]
+            guard let named = element(ref, of: window, context: context)
             else { throw Refusal(Message.stale(ref, windowID: window.windowID)) }
-            if await system.elementMatches(snapshot.handles, element.handle, element.role, element.title) { continue }
+            let onlyPinned = context.pins?.elements[ref] != nil && snapshot(of: window, context: context)?.refs[ref] == nil
+            if !onlyPinned,
+               await system.elementMatches(named.handles, named.element.handle, named.element.role, named.element.title) {
+                continue
+            }
             let tree = try await system.axTree(
                 window, ComputerUseCommand.maxDepthLimit, Self.queryNodeBudget, ComputerUseAXReader.deadline)
             try checkStillActive(context)
             func same(_ node: ComputerUseAXNode) -> ComputerUseAXNode? {
-                if let handle = node.handle, system.sameElement(snapshot.handles, element.handle, tree.handles, handle) {
+                if let handle = node.handle, system.sameElement(named.handles, named.element.handle, tree.handles, handle) {
                     return node
                 }
                 return node.children.lazy.compactMap(same).first
             }
             guard let now = same(tree.root) else { throw Refusal(Message.stale(ref, windowID: window.windowID)) }
-            updateSnapshot(of: window, context: context) {
-                $0.refs[ref]?.role = now.role
-                $0.refs[ref]?.title = now.title
+            if let pins = context.pins, pins.elements[ref] != nil {
+                pins.elements[ref]?.element.role = now.role
+                pins.elements[ref]?.element.title = now.title
+            } else {
+                updateSnapshot(of: window, context: context) {
+                    $0.refs[ref]?.role = now.role
+                    $0.refs[ref]?.title = now.title
+                }
             }
         }
+    }
+
+    /// The element a ref names for this call: the one pinned when a batch began, else the one the
+    /// window's latest recorded read named.
+    private func element(
+        _ ref: String, of window: ComputerUseWindow, context: CallContext
+    ) -> (handles: ComputerUseAXHandles, element: ElementRef)? {
+        if let pinned = context.pins?.elements[ref] { return pinned }
+        guard let snapshot = snapshot(of: window, context: context), let named = snapshot.refs[ref] else { return nil }
+        return (named.ownHandles ?? snapshot.handles, named)
+    }
+
+    /// The key chord of a key action; one that doesn't parse, or quits the app, is refused.
+    private static func chord(of command: ComputerUseCommand) throws -> ComputerUseKeyChord {
+        guard let keys = command.keys, let chord = ComputerUseKeyChord.parse(keys) else {
+            throw Refusal(Message.actionFailed("\"\(command.keys ?? "")\" is not a key chord."))
+        }
+        if ComputerUseMenuShortcut.isQuit(chord) { throw Refusal(Message.actionFailed(Message.noQuitting)) }
+        return chord
     }
 
     private func input(
@@ -1885,11 +2267,7 @@ public final class ComputerUseCoordinator {
             let element = try command.ref.map { try target($0, nil, nil) }
             return .type(command.text ?? "", target: element, replace: command.mode == .replace)
         case .key:
-            guard let keys = command.keys, let chord = ComputerUseKeyChord.parse(keys) else {
-                throw Refusal(Message.actionFailed("\"\(command.keys ?? "")\" is not a key chord."))
-            }
-            if ComputerUseMenuShortcut.isQuit(chord) { throw Refusal(Message.actionFailed(Message.noQuitting)) }
-            return .key(chord)
+            return .key(try Self.chord(of: command))
         case .scroll:
             return try .scroll(target(command.ref, command.x, command.y), dx: command.dx, dy: command.dy)
         case .drag:
@@ -1898,7 +2276,7 @@ public final class ComputerUseCoordinator {
             return try .drag(
                 from: target(command.ref, command.x, command.y), to: end, toWindow: toWindow,
                 modifiers: Set(command.modifiers))
-        case .apps, .screenshot, .inspect, .cancel, .openApp, .wait:
+        case .apps, .screenshot, .inspect, .cancel, .openApp, .wait, .steps:
             preconditionFailure("\(command.action.rawValue) is not an input action")
         }
     }
@@ -1906,13 +2284,14 @@ public final class ComputerUseCoordinator {
     private func target(
         ref: String?, x: Double?, y: Double?, in window: ComputerUseWindow, context: CallContext
     ) throws -> ComputerUseInputTarget {
-        let snapshot = snapshot(of: window, context: context)
         if let ref {
-            guard let snapshot, let element = snapshot.refs[ref] else { throw Refusal(Message.stale(ref, windowID: window.windowID)) }
-            return .element(snapshot.handles, element.handle)
+            guard let named = element(ref, of: window, context: context) else {
+                throw Refusal(Message.stale(ref, windowID: window.windowID))
+            }
+            return .element(named.handles, named.element.handle)
         }
         guard let x, let y else { throw Refusal(Message.actionFailed("The action needs a ref or x and y.")) }
-        guard let screenshot = snapshot?.lastScreenshot else { throw Refusal(Message.needsScreenshot(window.windowID)) }
+        guard let screenshot = snapshot(of: window, context: context)?.lastScreenshot else { throw Refusal(Message.needsScreenshot(window.windowID)) }
         if ComputerUseInputGeometry.screenshotStale(screenshotFrame: screenshot.frame, currentFrame: window.frame) {
             throw Refusal(Message.screenshotMoved(window.windowID))
         }
@@ -2033,6 +2412,8 @@ public final class ComputerUseCoordinator {
         var refs: [String: Int]
         /// Role, title, frame and scroll area by handle, before the inspect output clips them.
         var identities: [Int: Identity]
+        /// Handle to the handle of its nearest ancestor that has one.
+        var parents: [Int: Int]
         /// The window's ref table after `assignStableRefs`; nil while `elements` and `refs` still
         /// name walk positions.
         var refTable: ComputerUseRefTable?
@@ -2085,19 +2466,25 @@ public final class ComputerUseCoordinator {
         try Task.checkCancellation()
         // A partial read may have missed elements even when the limit was not reached.
         var identities: [Int: Identity] = [:]
+        var parents: [Int: Int] = [:]
         // Ancestors nearest last, as many as `ComputerUseAXActions.visibleCenter` climbs from the parent.
-        func collect(_ node: ComputerUseAXNode, above: [(role: String, frame: CGRect)], depth: Int, rowAbove: Bool) {
+        func collect(
+            _ node: ComputerUseAXNode, above: [(role: String, frame: CGRect)], parent: Int?, depth: Int, rowAbove: Bool
+        ) {
             let inRow = rowAbove || node.role == "AXRow"
             if let handle = node.handle {
+                parents[handle] = parent
                 let area = above.last { $0.role == "AXScrollArea" }?.frame
                 identities[handle] = Identity(
                     role: node.role, title: node.title, frame: node.frame,
                     scrollArea: area.flatMap { $0.width > 0 && $0.height > 0 ? $0 : nil }, depth: depth, inRow: inRow)
             }
             let next = Array((above + [(node.role, node.frame)]).suffix(ComputerUseAXActions.scrollAncestorLevels + 1))
-            for child in node.children { collect(child, above: next, depth: depth + 1, rowAbove: inRow) }
+            for child in node.children {
+                collect(child, above: next, parent: node.handle ?? parent, depth: depth + 1, rowAbove: inRow)
+            }
         }
-        collect(tree.root, above: [], depth: 0, rowAbove: false)
+        collect(tree.root, above: [], parent: nil, depth: 0, rowAbove: false)
         var read = ElementRead(
             truncated: flat.truncated || cut != nil,
             truncatedBy: ComputerUseInspectTree.truncation(limitReached: flat.truncated, cut: cut),
@@ -2110,7 +2497,7 @@ public final class ComputerUseCoordinator {
                 ? ComputerUseChangeCheck.prefixHashes(
                     tree.root, cut: cut, maxDepth: maxDepth, limit: Self.fingerprintNodeBudget + 1)
                 : nil,
-            handles: tree.handles, refs: flat.refs, identities: identities)
+            handles: tree.handles, refs: flat.refs, identities: identities, parents: parents)
         if recordRefs {
             assignStableRefs(&read, of: window, context: context)
             record(refs: read, of: window, context: context)
@@ -2280,6 +2667,7 @@ public final class ComputerUseCoordinator {
             Message.actionFailed(reason)
         case ComputerUseSystemError.openFailed(let reason): Message.openFailed(reason)
         case let refusal as Refusal: refusal.message
+        case let failure as FindFailure: failure.message
         case is CancellationError: Message.cancelled
         default: Message.captureFailed(error.localizedDescription)
         }

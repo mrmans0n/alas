@@ -1,6 +1,6 @@
 # Computer use: app matrix
 
-Results of the manual app-by-app pass over the Computer use tools (`computer_apps`, `computer_screenshot`, `computer_inspect`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`, `computer_open_app`, `computer_wait`). Each cell is the final state after all fixes from the pass. Use it as a regression checklist when touching input, clipboard, approval or window-enumeration code.
+Results of the manual app-by-app pass over the Computer use tools (`computer_apps`, `computer_screenshot`, `computer_inspect`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`, `computer_open_app`, `computer_wait`). `computer_steps` came later and is not part of this pass. Each cell is the final state after all fixes from the pass. Use it as a regression checklist when touching input, clipboard, approval or window-enumeration code.
 
 ## When and how it was checked
 

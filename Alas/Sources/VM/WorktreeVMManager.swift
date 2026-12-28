@@ -1728,7 +1728,8 @@ final class WorktreeVMManager {
     // MARK: - Guest helper
 
     /// Records what the guest helper of a VM running here answered: missing
-    /// or unresponsive, or of another protocol revision, offers an update.
+    /// or unresponsive, of another protocol revision, or from before
+    /// `computer_steps`, offers an update.
     /// `linuxHelperDiffers` is nil from a check that didn't compare the
     /// installed Linux helper, which keeps the last comparison.
     func noteHelperCheck(
@@ -1751,7 +1752,9 @@ final class WorktreeVMManager {
     /// or a cancelled check says nothing about the helper. A Linux helper is
     /// updated through itself, so only one that answers calls for it: when
     /// it isn't the helper this build shares (`linuxHelperDiffers`), or
-    /// can't do computer use yet.
+    /// can't do computer use yet. A macOS helper that answers also calls for
+    /// it when it can't run `computer_steps` batches: it is this revision's,
+    /// from a build before them.
     nonisolated static func helperNeedsUpdate(
         _ result: Result<VMGuestHello, VMGuestClient.Failure>, guest: VMGuestOS = .macOS,
         linuxHelperDiffers: Bool = false
@@ -1761,7 +1764,9 @@ final class WorktreeVMManager {
             return linuxHelperDiffers || VMComputerUseRoute.linuxComputerUse(capabilities: hello.capabilities) == .outdated
         }
         return switch result {
-        case .success(let hello): hello.protocolRevision != VMGuestProtocol.revision
+        case .success(let hello):
+            hello.protocolRevision != VMGuestProtocol.revision
+                || VMComputerUseRoute.stepsRefusal(guest: .macOS, capabilities: hello.capabilities) != nil
         case .failure(.helperMissing), .failure(.helperUnresponsive), .failure(.outdated): true
         case .failure: false
         }

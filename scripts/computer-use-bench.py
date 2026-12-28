@@ -82,6 +82,13 @@ def find_element(reply, names=(), role=None):
     return None
 
 
+def check_batch(reply, count):
+    """A batch that stopped short is faster than the one asked for, so it is no sample."""
+    steps = reply.get("steps") or []
+    if len(steps) != count or any(s.get("status") != "ok" for s in steps):
+        raise Skip(f"computer_steps: {reply.get('warning') or 'not every step ran'}")
+
+
 def format_table(scenario, step, phases):
     """phases: {phase: {"median","p95","n"}}; returns the text of one table."""
     order = [p for p in phases if p not in ("total", "wall")] + [p for p in ("total", "wall") if p in phases]
@@ -120,7 +127,7 @@ class Driver:
         self.settled = {}  # {step: Counter of settle_by}, for the steps that report it
         self.step = None  # step in progress, for error lines
 
-    def call(self, tool, args, step=None):
+    def call(self, tool, args, step=None, check=None):
         if step is not None:
             self.step = step
         started = time.monotonic()
@@ -147,6 +154,8 @@ class Driver:
                 os.remove(image_path)
             except OSError:
                 pass
+        if check is not None:
+            check(reply)
         if step is not None:
             timing = reply.get("timing_ms")
             if not isinstance(timing, dict):
@@ -197,6 +206,19 @@ def run_calculator(d, wid):
         d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
 
 
+def run_calculator_steps(d, wid):
+    d.step = "steps12"
+    reply = d.call("computer_inspect", {"window_id": wid})
+    steps = []
+    for names in CALC_KEYS:
+        e = find_element(reply, names)
+        if e is None:
+            raise Skip(f"element not found: {names[0]}")
+        steps.append({"action": "click", "ref": e["ref"]})
+    d.call("computer_steps", {"window_id": wid, "steps": steps}, "steps12",
+           check=lambda r: check_batch(r, len(steps)))
+
+
 def run_textedit(d, wid):
     d.call("computer_inspect", {"window_id": wid}, "inspect")
     d.step = "type"
@@ -230,6 +252,7 @@ def run_chrome(d, wid):
 
 SCENARIOS = {
     "calculator": ("com.apple.calculator", None, run_calculator),
+    "calculator-steps": ("com.apple.calculator", None, run_calculator_steps),
     "textedit": ("com.apple.TextEdit", None, run_textedit),
     "finder": ("com.apple.finder", None, run_finder),
     "chrome": ("com.google.Chrome", "Computer use bench", run_chrome),

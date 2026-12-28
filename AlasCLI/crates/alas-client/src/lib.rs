@@ -452,9 +452,61 @@ pub enum ComputerCommand {
         limit: u64,
         call_id: Option<String>,
     },
+    /// Several actions on one window in one call.
+    Steps {
+        window_id: u32,
+        steps: Vec<ComputerStep>,
+        include_screenshot: bool,
+        call_id: Option<String>,
+    },
     Cancel {
         call_id: String,
     },
+}
+
+/// One action of [`ComputerCommand::Steps`]: the single action's fields
+/// without the window and what it returns afterwards.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ComputerStep {
+    Click {
+        target: ComputerStepTarget,
+        /// `left` or `right`.
+        button: String,
+        /// 1 or 2.
+        count: u64,
+        direct: bool,
+    },
+    Type {
+        text: String,
+        /// A ref or a find, never a point.
+        target: Option<ComputerStepTarget>,
+        replace: bool,
+        direct: bool,
+    },
+    Key {
+        keys: String,
+        direct: bool,
+    },
+    Scroll {
+        target: ComputerStepTarget,
+        dx: i64,
+        dy: i64,
+        direct: bool,
+    },
+    Wait {
+        query: String,
+        disappear: bool,
+        timeout_ms: u64,
+    },
+}
+
+/// Where a step lands.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ComputerStepTarget {
+    Ref(String),
+    Point { x: f64, y: f64 },
+    /// Text of an element that may only appear after an earlier step.
+    Find(String),
 }
 
 /// Where an action lands: an element ref from `computer_inspect`, or pixels
@@ -731,7 +783,8 @@ impl ComputerCommand {
             | ComputerCommand::Scroll { call_id, .. }
             | ComputerCommand::Drag { call_id, .. }
             | ComputerCommand::OpenApp { call_id, .. }
-            | ComputerCommand::Wait { call_id, .. } => call_id.as_deref(),
+            | ComputerCommand::Wait { call_id, .. }
+            | ComputerCommand::Steps { call_id, .. } => call_id.as_deref(),
             ComputerCommand::Cancel { .. } => None,
         }
     }
@@ -747,7 +800,8 @@ impl ComputerCommand {
             | ComputerCommand::Scroll { call_id, .. }
             | ComputerCommand::Drag { call_id, .. }
             | ComputerCommand::OpenApp { call_id, .. }
-            | ComputerCommand::Wait { call_id, .. } => *call_id = Some(id),
+            | ComputerCommand::Wait { call_id, .. }
+            | ComputerCommand::Steps { call_id, .. } => *call_id = Some(id),
             ComputerCommand::Cancel { .. } => {}
         }
     }
@@ -761,6 +815,9 @@ impl ComputerCommand {
             | ComputerCommand::Key { post, .. }
             | ComputerCommand::Scroll { post, .. }
             | ComputerCommand::Drag { post, .. } => post.include_screenshot,
+            ComputerCommand::Steps {
+                include_screenshot, ..
+            } => *include_screenshot,
             _ => false,
         }
     }
@@ -1733,6 +1790,22 @@ fn computer_request(command: &ComputerCommand) -> Request {
             }
             "computer_wait"
         }
+        ComputerCommand::Steps {
+            window_id,
+            steps,
+            include_screenshot,
+            ..
+        } => {
+            params.insert("window_id".into(), serde_json::Value::from(*window_id));
+            params.insert(
+                "steps".into(),
+                serde_json::Value::Array(steps.iter().map(computer_step_params).collect()),
+            );
+            if *include_screenshot {
+                params.insert("include_screenshot".into(), serde_json::Value::Bool(true));
+            }
+            "computer_steps"
+        }
         ComputerCommand::Cancel { call_id } => {
             params.insert("call_id".into(), serde_json::Value::String(call_id.clone()));
             "computer_cancel"
@@ -1744,6 +1817,100 @@ fn computer_request(command: &ComputerCommand) -> Request {
     let mut request = Request::new(name);
     request.params = Some(serde_json::Value::Object(params));
     request
+}
+
+/// Like the single action's params, non-default values only, plus `action`.
+fn computer_step_params(step: &ComputerStep) -> serde_json::Value {
+    let mut params = serde_json::Map::new();
+    let action = match step {
+        ComputerStep::Click {
+            target,
+            button,
+            count,
+            direct,
+        } => {
+            insert_step_target(&mut params, target);
+            if button != "left" {
+                params.insert("button".into(), serde_json::Value::String(button.clone()));
+            }
+            if *count != 1 {
+                params.insert("count".into(), serde_json::Value::from(*count));
+            }
+            insert_direct(&mut params, *direct);
+            "click"
+        }
+        ComputerStep::Type {
+            text,
+            target,
+            replace,
+            direct,
+        } => {
+            params.insert("text".into(), serde_json::Value::String(text.clone()));
+            if let Some(target) = target {
+                insert_step_target(&mut params, target);
+            }
+            if *replace {
+                params.insert("mode".into(), serde_json::Value::String("replace".into()));
+            }
+            insert_direct(&mut params, *direct);
+            "type"
+        }
+        ComputerStep::Key { keys, direct } => {
+            params.insert("keys".into(), serde_json::Value::String(keys.clone()));
+            insert_direct(&mut params, *direct);
+            "key"
+        }
+        ComputerStep::Scroll {
+            target,
+            dx,
+            dy,
+            direct,
+        } => {
+            insert_step_target(&mut params, target);
+            if *dx != 0 {
+                params.insert("dx".into(), serde_json::Value::from(*dx));
+            }
+            if *dy != 0 {
+                params.insert("dy".into(), serde_json::Value::from(*dy));
+            }
+            insert_direct(&mut params, *direct);
+            "scroll"
+        }
+        ComputerStep::Wait {
+            query,
+            disappear,
+            timeout_ms,
+        } => {
+            params.insert("query".into(), serde_json::Value::String(query.clone()));
+            if *disappear {
+                params.insert(
+                    "condition".into(),
+                    serde_json::Value::String("disappear".into()),
+                );
+            }
+            if *timeout_ms != 5000 {
+                params.insert("timeout_ms".into(), serde_json::Value::from(*timeout_ms));
+            }
+            "wait"
+        }
+    };
+    params.insert("action".into(), serde_json::Value::String(action.into()));
+    serde_json::Value::Object(params)
+}
+
+fn insert_step_target(
+    params: &mut serde_json::Map<String, serde_json::Value>,
+    target: &ComputerStepTarget,
+) {
+    let target = match target {
+        ComputerStepTarget::Ref(element) => ComputerTarget::Ref(element.clone()),
+        ComputerStepTarget::Point { x, y } => ComputerTarget::Point { x: *x, y: *y },
+        ComputerStepTarget::Find(text) => {
+            params.insert("find".into(), serde_json::Value::String(text.clone()));
+            return;
+        }
+    };
+    insert_target(params, &target, "ref", "x", "y");
 }
 
 fn insert_target(
@@ -3420,6 +3587,65 @@ mod tests {
         assert_eq!(
             open_app.params,
             Some(serde_json::json!({ "bundle_id": "com.apple.TextEdit" }))
+        );
+
+        let batch = |include_screenshot| ComputerCommand::Steps {
+            window_id: 7,
+            steps: vec![
+                ComputerStep::Click {
+                    target: ComputerStepTarget::Ref("e12".into()),
+                    button: "left".into(),
+                    count: 1,
+                    direct: false,
+                },
+                ComputerStep::Click {
+                    target: ComputerStepTarget::Point { x: 10.5, y: 20.0 },
+                    button: "right".into(),
+                    count: 2,
+                    direct: true,
+                },
+                ComputerStep::Type {
+                    text: "a".into(),
+                    target: Some(ComputerStepTarget::Find("Name".into())),
+                    replace: true,
+                    direct: false,
+                },
+                ComputerStep::Key {
+                    keys: "return".into(),
+                    direct: false,
+                },
+                ComputerStep::Scroll {
+                    target: ComputerStepTarget::Find("List".into()),
+                    dx: 0,
+                    dy: 3,
+                    direct: false,
+                },
+                ComputerStep::Wait {
+                    query: "Done".into(),
+                    disappear: false,
+                    timeout_ms: 5000,
+                },
+            ],
+            include_screenshot,
+            call_id: Some("42-3".into()),
+        };
+        assert!(batch(true).includes_screenshot());
+        assert!(!batch(false).includes_screenshot());
+        let steps = build_request(&Command::Computer(batch(true), None), None, None);
+        assert_eq!(steps.command, "computer_steps");
+        assert_eq!(
+            steps.params,
+            Some(serde_json::json!({
+                "window_id": 7, "include_screenshot": true, "call_id": "42-3",
+                "steps": [
+                    { "action": "click", "ref": "e12" },
+                    { "action": "click", "x": 10.5, "y": 20.0, "button": "right", "count": 2, "delivery": "direct" },
+                    { "action": "type", "text": "a", "find": "Name", "mode": "replace" },
+                    { "action": "key", "keys": "return" },
+                    { "action": "scroll", "find": "List", "dy": 3 },
+                    { "action": "wait", "query": "Done" }
+                ]
+            }))
         );
 
         let cancel = build_request(

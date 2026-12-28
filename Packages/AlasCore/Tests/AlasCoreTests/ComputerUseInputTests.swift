@@ -767,6 +767,100 @@ struct ComputerUseInputTests {
         timings.add(.deliver, .microseconds(1_600))
         #expect(timings.payload(total: .milliseconds(20)) == ["credential_probe": 10, "deliver": 2, "total": 20])
     }
+
+    private typealias Steps = ComputerUseSteps
+
+    private static let stopCases: [(Steps.Kind, Steps.Outcome, Steps.StopReason?)] = [
+        (.click, .init(), nil),
+        (.click, .init(credentialPrompt: true), .credentialPrompt),
+        (.wait, .init(readFailed: true), .readFailed),
+        (.type, .init(deliveryWarning: true), .deliveryWarning),
+        (.key, .init(retried: true), .retried),
+        (.scroll, .init(waitedForUser: true), .userActive),
+        (.click, .init(unchanged: true), .unchanged),
+        (.scroll, .init(unchanged: true), .unchanged),
+        (.type, .init(unchanged: true), nil),
+        (.key, .init(unchanged: true), nil),
+        (.wait, .init(unchanged: true), nil),
+        // Two flags: the earlier reason is the one reported.
+        (.click, .init(credentialPrompt: true, readFailed: true), .credentialPrompt),
+        (.click, .init(deliveryWarning: true, readFailed: true), .readFailed),
+        (.click, .init(deliveryWarning: true, retried: true), .deliveryWarning),
+        (.click, .init(retried: true, waitedForUser: true), .retried),
+        (.click, .init(unchanged: true, waitedForUser: true), .userActive),
+    ]
+
+    @Test(arguments: stopCases)
+    func aBatchStopsForTheFirstReasonThatApplies(
+        kind: ComputerUseSteps.Kind, outcome: ComputerUseSteps.Outcome, reason: ComputerUseSteps.StopReason?
+    ) {
+        #expect(ComputerUseSteps.stop(after: kind, outcome: outcome) == reason)
+    }
+
+    @Test(arguments: [(0, 30), (20, 30), (30, 25), (50, 5), (60, 0)])
+    func theStepsGetWhatTheCallHasLeft(elapsed: Int, budget: Int) {
+        #expect(ComputerUseSteps.budget(elapsedBeforeSteps: .seconds(elapsed)) == .seconds(budget))
+    }
+
+    /// Columns: requested, remaining budget ms, timeout.
+    @Test(arguments: [(2000, 9000, 2000), (5000, 1200, 1200), (5000, 40, 100), (5000, -500, 100)])
+    func aWaitIsCutToTheRemainingBudget(requested: Int, remainingMs: Int, timeout: Int) {
+        #expect(
+            ComputerUseSteps.waitTimeoutMS(requested: requested, remaining: .milliseconds(remainingMs)) == timeout)
+    }
+
+    /// Name, elements besides the window's root (handle 0), parents, read complete, for a type step, expected; the text is "paste".
+    private typealias FindCase = (String, [Steps.FindCandidate], [Int: Int], Bool, Bool, Steps.Found)
+    private static func element(
+        _ handle: Int, _ role: String, _ title: String?, enabled: Bool = true
+    ) -> ComputerUseSteps.FindCandidate {
+        .init(handle: handle, depth: 1, role: role, isEnabled: enabled, title: title)
+    }
+    private static let findCases: [FindCase] = [
+        ("a button and its text child", [element(1, "AXButton", "Paste"), element(2, "AXStaticText", "Paste")],
+         [1: 0, 2: 1], true, false, .one(1)),
+        ("the window's title has the text too", [element(1, "AXButton", " Paste ")], [1: 0], true, false, .one(1)),
+        ("only the window", [], [:], true, false, .noMatch),
+        ("only a container", [element(1, "AXGroup", "Paste")], [1: 0], true, false, .noMatch),
+        ("only a role name", [element(1, "AXPasteButton", nil)], [1: 0], true, false, .noMatch),
+        ("disabled exact, enabled partial",
+         [element(1, "AXMenuItem", "Paste", enabled: false), element(2, "AXMenuItem", "Paste and Match Style")],
+         [1: 0, 2: 0], true, false, .noMatch),
+        ("enabled exact but for a space, enabled partial",
+         [element(1, "AXMenuItem", "Paste and Match Style"), element(2, "AXMenuItem", "Paste ")],
+         [1: 0, 2: 0], true, false, .one(2)),
+        ("a disabled button's text child",
+         [element(1, "AXButton", "Paste", enabled: false), element(2, "AXStaticText", "Paste")], [1: 0, 2: 1], true, false, .noMatch),
+        ("two sibling buttons", [element(1, "AXButton", "Paste"), element(2, "AXButton", "Paste")],
+         [1: 0, 2: 0], true, false, .several([1, 2])),
+        ("a link in a heading", [element(1, "AXHeading", "Paste"), element(2, "AXLink", "Paste")],
+         [1: 0, 2: 1], true, false, .several([1, 2])),
+        ("one, incomplete read", [element(1, "AXButton", "Paste")], [1: 0], false, false, .unsure([1])),
+        ("a document that has the word in it",
+         [.init(handle: 1, depth: 1, role: "AXTextArea", isEnabled: true, value: "Copy, then paste it here")],
+         [1: 0], true, false, .noMatch),
+        ("a text whose words are its value",
+         [.init(handle: 1, depth: 1, role: "AXStaticText", isEnabled: true, value: "Paste")], [1: 0], true, false, .one(1)),
+        ("a label beside an untitled field, clicked",
+         [element(1, "AXStaticText", "Paste"), element(2, "AXTextField", nil)], [1: 0, 2: 0], true, false, .one(1)),
+        ("a label beside an untitled field, typed into",
+         [element(1, "AXStaticText", "Paste"), element(2, "AXTextField", nil)], [1: 0, 2: 0], true, true, .noMatch),
+        ("a label beside a described field, typed into",
+         [element(1, "AXStaticText", "Paste"),
+          .init(handle: 2, depth: 1, role: "AXTextField", isEnabled: true, description: "Paste")],
+         [1: 0, 2: 0], true, true, .one(2)),
+    ]
+
+    @Test(arguments: findCases)
+    func findNamesOneElementOrSaysWhyNot(
+        name: String, elements: [ComputerUseSteps.FindCandidate], parents: [Int: Int], complete: Bool,
+        typing: Bool, expected: ComputerUseSteps.Found
+    ) {
+        let window = ComputerUseSteps.FindCandidate(handle: 0, depth: 0, role: "AXUnknown", isEnabled: true, title: "Paste")
+        let found = ComputerUseSteps.resolve(
+            find: "paste", among: [window] + elements, parents: parents, complete: complete, typing: typing)
+        #expect(found == expected, "\(name)")
+    }
 }
 
 @Suite struct ComputerUseCursorMotionTests {

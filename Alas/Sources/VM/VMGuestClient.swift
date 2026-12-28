@@ -20,11 +20,14 @@ struct VMGuestHello: Equatable, Sendable {
     var protocolRevision: Int
     /// `"linux"` for the Linux helper; nil from a macOS helper, which never sends it.
     var guestKind: String? = nil
-    /// What the helper can do, such as `"run"`; nil from a macOS helper, which can do everything.
+    /// What the helper can do, such as `"run"`; nil from a macOS helper older than the list, which
+    /// runs commands and takes single actions.
     var capabilities: [String]? = nil
 
     /// The capability a Linux helper lists once it answers `computer_*` calls.
     static let computerUseCapability = "computer_use"
+    /// The capability a macOS helper lists once it runs `computer_steps` batches.
+    static let stepsCapability = "steps"
 }
 
 /// Talks to the Alas VM Guest helper over one connection at a time, multiplexing requests by id.

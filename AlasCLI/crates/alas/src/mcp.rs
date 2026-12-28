@@ -1050,6 +1050,26 @@ fn computer_tools_without_vm() -> Vec<Value> {
                 "required": ["window_id", "query"]
             }
         }),
+        json!({
+            "name": "computer_steps",
+            "description": "Run up to 12 actions on one window in a single call, when you are sure of each one: `click`, `type`, `key`, `scroll` and `wait` steps, in order. Target a step with `ref`, with `x` and `y`, or with `find`: the text of an element that has no ref yet because an earlier step makes it appear (a menu item, a sheet button). It is looked up in titles, descriptions and values (not in what a text field holds), an exact match wins over a partial one, and it must name exactly one enabled control; windows, lists, groups and other containers never match. For a `type` step it must name a text field. Put a `wait` step where something must appear before the next step. The batch stops at the first step that fails or whose result needs a look (the app didn't confirm the input, a retry was needed, the user was active, a click or scroll changed nothing); later steps answer `not_run`. A key or typed text that changed nothing is noted on its step and the batch goes on. Returns each step's status, then the window's elements once, as they are after the last step that ran. Drags and opening apps are not steps. Not available in Linux VMs. The first use of each app asks the user for approval.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "window_id": { "type": "integer", "minimum": 0, "maximum": 4294967295u64, "description": "A window_id from computer_apps." },
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": COMPUTER_MAX_STEPS,
+                        "description": "The actions, run in order.",
+                        "items": computer_step_schema()
+                    },
+                    "include_screenshot": { "type": "boolean", "description": "Also return a screenshot of the window after the last step. Default: false." }
+                },
+                "required": ["window_id", "steps"]
+            }
+        }),
     ]
 }
 
@@ -1556,6 +1576,35 @@ fn computer_action_schema(extra: Value, required: &[&str]) -> Value {
     let mut required = required.to_vec();
     required.insert(0, "window_id");
     json!({ "type": "object", "properties": properties, "required": required })
+}
+
+/// The most steps one `computer_steps` call may hold.
+const COMPUTER_MAX_STEPS: usize = 12;
+
+/// One `computer_steps` step: `action` and the union of the actions' keys.
+fn computer_step_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "action": { "type": "string", "enum": ["click", "type", "key", "scroll", "wait"] },
+            "ref": computer_ref_property("click, type, scroll: the element to act on."),
+            "x": computer_pixel_property("click, scroll: pixels from the left edge of the latest screenshot. Use with y."),
+            "y": computer_pixel_property("click, scroll: pixels from the top edge of the latest screenshot. Use with x."),
+            "find": { "type": "string", "minLength": 1, "maxLength": 256, "description": "click, type, scroll: text of the element to act on, instead of ref or x and y." },
+            "button": { "type": "string", "enum": ["left", "right"], "description": "click. Default: left." },
+            "count": { "type": "integer", "minimum": 1, "maximum": 2, "description": "click: 2 double-clicks. Default: 1." },
+            "text": { "type": "string", "minLength": 1, "maxLength": 10000, "description": "type: the text to type (at most 40000 UTF-8 bytes)." },
+            "mode": { "type": "string", "enum": ["insert", "replace"], "description": "type: replace sets the element's whole value and needs ref or find. Default: insert." },
+            "keys": { "type": "string", "minLength": 1, "maxLength": 64, "description": "key: a key or chord, for example `cmd+s`." },
+            "dx": { "type": "integer", "minimum": -100, "maximum": 100, "description": "scroll: horizontal lines. Default: 0." },
+            "dy": { "type": "integer", "minimum": -100, "maximum": 100, "description": "scroll: vertical lines. Default: 0. dx and dy are not both 0." },
+            "delivery": computer_delivery_property(),
+            "query": { "type": "string", "minLength": 1, "maxLength": 256, "description": "wait: text to look for in element role, title and value." },
+            "condition": { "type": "string", "enum": ["appear", "disappear"], "description": "wait. Default: appear." },
+            "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 5000, "description": "wait. Default: 5000." }
+        },
+        "required": ["action"]
+    })
 }
 
 fn computer_ref_property(description: &str) -> Value {
@@ -2197,12 +2246,7 @@ pub fn command_for_tool(name: &str, args: &Value, worktree_dir: &str) -> Result<
                     "vm",
                 ],
             )?;
-            let keys = match args.get("keys") {
-                Some(Value::String(keys)) if !keys.trim().is_empty() && keys.len() <= 64 => {
-                    keys.clone()
-                }
-                _ => return Err("keys must be a non-blank string of at most 64 bytes".into()),
-            };
+            let keys = required_computer_keys(args)?;
             Ok(Command::Computer(
                 alas_client::ComputerCommand::Key {
                     window_id: required_window_id(args)?,
@@ -2233,11 +2277,7 @@ pub fn command_for_tool(name: &str, args: &Value, worktree_dir: &str) -> Result<
                     "vm",
                 ],
             )?;
-            let dx = optional_bounded_i64(args, "dx", -100, 100)?.unwrap_or(0);
-            let dy = optional_bounded_i64(args, "dy", -100, 100)?.unwrap_or(0);
-            if dx == 0 && dy == 0 {
-                return Err("dx and dy must not both be 0".into());
-            }
+            let (dx, dy) = computer_scroll_delta(args)?;
             Ok(Command::Computer(
                 alas_client::ComputerCommand::Scroll {
                     window_id: required_window_id(args)?,
@@ -2348,6 +2388,23 @@ pub fn command_for_tool(name: &str, args: &Value, worktree_dir: &str) -> Result<
                     timeout_ms: optional_bounded_u64(args, "timeout_ms", 100, 20000)?
                         .unwrap_or(5000),
                     limit: optional_bounded_u64(args, "limit", 1, 3000)?.unwrap_or(100),
+                    call_id: None,
+                },
+                optional_vm(args)?,
+            ))
+        }
+        "computer_steps" => {
+            reject_arguments(
+                args,
+                name,
+                &["window_id", "steps", "include_screenshot", "vm"],
+            )?;
+            Ok(Command::Computer(
+                alas_client::ComputerCommand::Steps {
+                    window_id: required_window_id(args)?,
+                    steps: computer_steps(args)?,
+                    include_screenshot: optional_bool(args, "include_screenshot")?
+                        .unwrap_or(false),
                     call_id: None,
                 },
                 optional_vm(args)?,
@@ -3276,6 +3333,130 @@ fn required_computer_text(args: &Value) -> Result<String, String> {
         }
         _ => Err("text must be 1 to 10000 characters and at most 40000 bytes".into()),
     }
+}
+
+fn required_computer_keys(args: &Value) -> Result<String, String> {
+    match args.get("keys") {
+        Some(Value::String(keys)) if !keys.trim().is_empty() && keys.len() <= 64 => {
+            Ok(keys.clone())
+        }
+        _ => Err("keys must be a non-blank string of at most 64 bytes".into()),
+    }
+}
+
+fn computer_scroll_delta(args: &Value) -> Result<(i64, i64), String> {
+    let dx = optional_bounded_i64(args, "dx", -100, 100)?.unwrap_or(0);
+    let dy = optional_bounded_i64(args, "dy", -100, 100)?.unwrap_or(0);
+    if dx == 0 && dy == 0 {
+        return Err("dx and dy must not both be 0".into());
+    }
+    Ok((dx, dy))
+}
+
+fn computer_steps(args: &Value) -> Result<Vec<alas_client::ComputerStep>, String> {
+    let steps = args
+        .get("steps")
+        .and_then(Value::as_array)
+        .filter(|steps| (1..=COMPUTER_MAX_STEPS).contains(&steps.len()))
+        .ok_or_else(|| format!("steps must list 1 to {COMPUTER_MAX_STEPS} steps"))?;
+    steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            computer_step(step).map_err(|error| format!("step {}: {error}", index + 1))
+        })
+        .collect()
+}
+
+fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
+    use alas_client::{ComputerStep, ComputerStepTarget};
+    if !step.is_object() {
+        return Err("a step must be an object".into());
+    }
+    let actions = ["click", "type", "key", "scroll", "wait"];
+    let action = optional_enum(step, "action", &actions)?
+        .ok_or_else(|| format!("action must be one of {}", actions.join(", ")))?;
+    let keys: &[&str] = match action {
+        "click" => &["action", "ref", "x", "y", "find", "button", "count", "delivery"],
+        "type" => &["action", "text", "ref", "find", "mode", "delivery"],
+        "key" => &["action", "keys", "delivery"],
+        "scroll" => &["action", "ref", "x", "y", "find", "dx", "dy", "delivery"],
+        "wait" => &["action", "query", "condition", "timeout_ms"],
+        _ => unreachable!("optional_enum returns only the listed actions"),
+    };
+    reject_arguments(step, &format!("a {action} step"), keys)?;
+    Ok(match action {
+        "click" => ComputerStep::Click {
+            target: computer_step_target(step)?,
+            button: optional_enum(step, "button", &["left", "right"])?
+                .unwrap_or("left")
+                .into(),
+            count: optional_bounded_u64(step, "count", 1, 2)?.unwrap_or(1),
+            direct: computer_direct(step)?,
+        },
+        "type" => {
+            let element = optional_computer_ref(step, "ref")?;
+            let find = optional_limited_string_raw(step, "find", 256)?;
+            let target = match (element, find) {
+                (Some(_), Some(_)) => return Err("give at most one of ref and find".into()),
+                (Some(element), None) => Some(ComputerStepTarget::Ref(element)),
+                (None, find) => find.map(ComputerStepTarget::Find),
+            };
+            let replace = optional_enum(step, "mode", &["insert", "replace"])? == Some("replace");
+            if replace && target.is_none() {
+                return Err("mode replace needs a ref or find".into());
+            }
+            ComputerStep::Type {
+                text: required_computer_text(step)?,
+                target,
+                replace,
+                direct: computer_direct(step)?,
+            }
+        }
+        "key" => ComputerStep::Key {
+            keys: required_computer_keys(step)?,
+            direct: computer_direct(step)?,
+        },
+        "scroll" => {
+            let (dx, dy) = computer_scroll_delta(step)?;
+            ComputerStep::Scroll {
+                target: computer_step_target(step)?,
+                dx,
+                dy,
+                direct: computer_direct(step)?,
+            }
+        }
+        "wait" => ComputerStep::Wait {
+            query: optional_limited_string_raw(step, "query", 256)?
+                .ok_or_else(|| "query is required".to_string())?,
+            disappear: optional_enum(step, "condition", &["appear", "disappear"])?
+                == Some("disappear"),
+            timeout_ms: optional_bounded_u64(step, "timeout_ms", 100, 5000)?.unwrap_or(5000),
+        },
+        _ => unreachable!("optional_enum returns only the listed actions"),
+    })
+}
+
+/// Exactly one of a ref, an x+y pair or a find.
+fn computer_step_target(step: &Value) -> Result<alas_client::ComputerStepTarget, String> {
+    use alas_client::{ComputerStepTarget, ComputerTarget};
+    const ONE_TARGET: &str = "give exactly one target: ref, x and y, or find";
+    let given = |key: &str| !matches!(step.get(key), None | Some(Value::Null));
+    if let Some(find) = optional_limited_string_raw(step, "find", 256)? {
+        if given("ref") || given("x") || given("y") {
+            return Err(ONE_TARGET.into());
+        }
+        return Ok(ComputerStepTarget::Find(find));
+    }
+    let (element, x, y) = (given("ref"), given("x"), given("y"));
+    // A ref alone or a full point; `computer_target` then checks the values.
+    if !(element && !x && !y || !element && x && y) {
+        return Err(ONE_TARGET.into());
+    }
+    Ok(match computer_target(step, "ref", "x", "y")? {
+        ComputerTarget::Ref(element) => ComputerStepTarget::Ref(element),
+        ComputerTarget::Point { x, y } => ComputerStepTarget::Point { x, y },
+    })
 }
 
 fn computer_direct(args: &Value) -> Result<bool, String> {
@@ -5088,6 +5269,7 @@ mod tests {
                 "computer_drag",
                 "computer_open_app",
                 "computer_wait",
+                "computer_steps",
                 "vm_run",
                 "vm_status",
                 "device_list",
@@ -6302,7 +6484,7 @@ mod tests {
             .into_iter()
             .chain(super::vm_tool_definitions())
             .collect();
-        assert_eq!(tools.len(), 12);
+        assert_eq!(tools.len(), 13);
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
             let schema = &tool["inputSchema"];
@@ -6343,6 +6525,10 @@ mod tests {
             ),
             ("computer_open_app", json!({ "name": "Notes" })),
             ("computer_wait", json!({ "window_id": 7, "query": "x" })),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "key", "keys": "a" }] }),
+            ),
         ] {
             let mut named = args.clone();
             named["vm"] = json!("linux");
@@ -6360,7 +6546,7 @@ mod tests {
 
     #[test]
     fn computer_tools_validate_arguments_and_map_to_commands() {
-        use alas_client::ComputerCommand;
+        use alas_client::{ComputerCommand, ComputerStep, ComputerStepTarget};
         assert_eq!(
             command_for_tool("computer_apps", &json!({}), "/wt").unwrap(),
             Command::Computer(ComputerCommand::Apps { call_id: None }, None)
@@ -6516,6 +6702,64 @@ mod tests {
                     disappear: true,
                     timeout_ms: 100,
                     limit: 100,
+                    call_id: None,
+                },
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "include_screenshot": true, "steps": [
+                    { "action": "click", "ref": "e1" },
+                    { "action": "click", "x": 1, "y": 2, "button": "right", "count": 2, "delivery": "direct" },
+                    { "action": "type", "text": "a", "find": "Name", "mode": "replace" },
+                    { "action": "type", "text": "b" },
+                    { "action": "key", "keys": "return" },
+                    { "action": "scroll", "find": "List", "dy": 3 },
+                    { "action": "wait", "query": "Done", "condition": "disappear", "timeout_ms": 100 }
+                ] }),
+                ComputerCommand::Steps {
+                    window_id: 7,
+                    steps: vec![
+                        ComputerStep::Click {
+                            target: ComputerStepTarget::Ref("e1".into()),
+                            button: "left".into(),
+                            count: 1,
+                            direct: false,
+                        },
+                        ComputerStep::Click {
+                            target: ComputerStepTarget::Point { x: 1.0, y: 2.0 },
+                            button: "right".into(),
+                            count: 2,
+                            direct: true,
+                        },
+                        ComputerStep::Type {
+                            text: "a".into(),
+                            target: Some(ComputerStepTarget::Find("Name".into())),
+                            replace: true,
+                            direct: false,
+                        },
+                        ComputerStep::Type {
+                            text: "b".into(),
+                            target: None,
+                            replace: false,
+                            direct: false,
+                        },
+                        ComputerStep::Key {
+                            keys: "return".into(),
+                            direct: false,
+                        },
+                        ComputerStep::Scroll {
+                            target: ComputerStepTarget::Find("List".into()),
+                            dx: 0,
+                            dy: 3,
+                            direct: false,
+                        },
+                        ComputerStep::Wait {
+                            query: "Done".into(),
+                            disappear: true,
+                            timeout_ms: 100,
+                        },
+                    ],
+                    include_screenshot: true,
                     call_id: None,
                 },
             ),
@@ -6716,6 +6960,47 @@ mod tests {
                 "computer_open_app",
                 json!({ "name": "Notes", "max_depth": 12 }),
             ),
+            ("computer_steps", json!({ "window_id": 7, "steps": [] })),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": vec![json!({ "action": "key", "keys": "a" }); 13] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "drag", "ref": "e1", "to_ref": "e2" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "ref": "e1", "window_id": 7 }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "ref": "e1", "find": "Save" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "wait", "query": "x", "timeout_ms": 5001 }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "type", "text": "a", "ref": "e1", "find": "Name" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "type", "text": "a", "mode": "replace" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "find": "  " }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "find": long_query }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "query": "x", "steps": [{ "action": "key", "keys": "a" }] }),
+            ),
             ("computer_apps", json!({ "vm": "ubuntu" })),
             ("computer_apps", json!({ "vm": "macOS" })),
         ] {
@@ -6723,6 +7008,15 @@ mod tests {
                 command_for_tool(tool, &args, "/wt").is_err(),
                 "{tool} {args}"
             );
+        }
+    }
+
+    #[test]
+    fn computer_steps_errors_name_the_step() {
+        for step in [json!("key"), json!({ "action": "key" })] {
+            let args = json!({ "window_id": 7, "steps": [{ "action": "key", "keys": "a" }, step] });
+            let error = command_for_tool("computer_steps", &args, "/wt").unwrap_err();
+            assert!(error.starts_with("step 2: "), "{error}");
         }
     }
 
@@ -6816,6 +7110,7 @@ mod tests {
             "computer_drag",
             "computer_open_app",
             "computer_wait",
+            "computer_steps",
         ] {
             assert_eq!(annotation(name, "readOnlyHint"), json!(false), "{name}");
             assert_eq!(annotation(name, "destructiveHint"), json!(true), "{name}");
