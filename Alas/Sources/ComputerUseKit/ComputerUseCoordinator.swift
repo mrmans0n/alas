@@ -205,6 +205,9 @@ public final class ComputerUseCoordinator {
         var began = ContinuousClock.now
         /// What the refs of a batch's steps named when it began; nil for every other call.
         var pins: PinBox?
+        /// Whether a depth-limited read's warning says how to read deeper; off in a batch, whose
+        /// steps take neither a max_depth nor a query.
+        var depthHints = true
     }
 
     /// The elements a batch's steps name by ref, held for the whole call: the read after each step
@@ -1201,6 +1204,7 @@ public final class ComputerUseCoordinator {
     ) async throws -> [String: Any] {
         var context = context
         context.pins = try preflight(command.steps, in: window, context: context)
+        context.depthHints = false
         var window = window
         let budget = stepsBudget(ContinuousClock.now - context.began)
         let start = ContinuousClock.now
@@ -1327,7 +1331,7 @@ public final class ComputerUseCoordinator {
         if step.action == .wait {
             step.timeoutMS = ComputerUseSteps.waitTimeoutMS(requested: step.timeoutMS, remaining: remaining)
             let read = try await timed(.read, context) { [step] in try await waitFor(step, in: window, context: context) }
-            Self.report(read, for: step, into: &payload)
+            Self.report(read, for: step, hints: context.depthHints, into: &payload)
             return ComputerUseSteps.Outcome()
         }
         if let text = step.find {
@@ -1396,17 +1400,28 @@ public final class ComputerUseCoordinator {
                 withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
                 return payload
             }
-            let found = candidates.compactMap { ref in element(ref, of: current, context: context).map { (ref, $0) } }
+            // The candidates' refs name what the find read, also if a pin goes by the same one.
+            var unpinned = context
+            unpinned.pins = nil
+            let found = candidates.compactMap { [unpinned] ref in
+                element(ref, of: current, context: unpinned).map { (ref, $0) }
+            }
             let read = try await timed(.read, context) {
                 try await readElements(current, query: nil, limit: 100, maxDepth: 12, context: context)
             }
             updateSnapshot(of: current, context: context) { snapshot in
+                // A ref this read reissued to another element (after about 100,000 refs) stays that one's.
                 for (ref, named) in found where snapshot.refs[ref] == nil {
                     snapshot.refs[ref] = named.element
                     snapshot.refs[ref]?.ownHandles = named.handles
                 }
             }
             Self.report(read, for: command, into: &payload)
+            try checkStillActive(context)
+            // The prompt may have come up during the read, from an input delivered just before it.
+            if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
+                withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
+            }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -1621,7 +1636,7 @@ public final class ComputerUseCoordinator {
         guard let after = settled.after, !ComputerUseChangeCheck.retryChanged(before: before, after: after) else { return }
         Self.report(
             depthLimited: payload["depth_limited"] != nil, warning: settled.warning ?? firstWarning, for: command,
-            into: &payload)
+            hints: context.depthHints, into: &payload)
     }
 
     /// A drag that grabbed the window instead of an item moves it; the button is already up then.
@@ -1724,19 +1739,23 @@ public final class ComputerUseCoordinator {
     }
 
     /// What an inspect, a wait or a batch's own read found.
-    private static func report(_ read: ElementRead, for command: ComputerUseCommand, into payload: inout [String: Any]) {
+    private static func report(
+        _ read: ElementRead, for command: ComputerUseCommand, hints: Bool = true, into payload: inout [String: Any]
+    ) {
         payload["truncated"] = read.truncated
         payload["truncated_by"] = read.truncatedBy
         payload["elements"] = read.elements.map(Self.element)
-        report(depthLimited: read.depthLimited, warning: nil, for: command, into: &payload)
+        report(depthLimited: read.depthLimited, warning: nil, for: command, hints: hints, into: &payload)
     }
 
-    /// `depth_limited` when the read left elements out for depth, with the hint appended to the warning.
+    /// `depth_limited` when the read left elements out for depth, with the hint appended to the warning
+    /// unless `hints` is off.
     private static func report(
-        depthLimited: Bool, warning: String?, for command: ComputerUseCommand, into payload: inout [String: Any]
+        depthLimited: Bool, warning: String?, for command: ComputerUseCommand, hints: Bool = true,
+        into payload: inout [String: Any]
     ) {
         payload["depth_limited"] = depthLimited ? true : nil
-        guard depthLimited else {
+        guard depthLimited, hints else {
             payload["warning"] = warning
             return
         }
@@ -2008,7 +2027,7 @@ public final class ComputerUseCoordinator {
             }
             Self.report(
                 depthLimited: read.depthLimited, warning: Self.joined(delivered.warning, verdict.warning, titleNote),
-                for: command, into: &payload)
+                for: command, hints: context.depthHints, into: &payload)
             return verdict
         } catch is CancellationError {
             throw CancellationError()

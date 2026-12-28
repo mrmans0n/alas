@@ -2338,6 +2338,7 @@ struct ComputerUseCoordinatorTests {
 
     enum BatchStop {
         case staleRef, unchangedClick, unchangedKey, deliveryWarning, credentialPrompt, windowCloses, waitTimesOut, noBudget
+        case appBlocked, promptBeforeStep2, promptDuringStateRead
     }
 
     @Test(arguments: [
@@ -2358,13 +2359,24 @@ struct ComputerUseCoordinatorTests {
              + "Step 3 was not run."),
         (.noBudget, ["not_run", "not_run", "not_run"], nil,
          "The time budget ran out after step 0 of 3. Steps 1-3 were not run."),
+        (.appBlocked, ["ok", "failed", "not_run"], nil,
+         "Step 2 of 3 failed: computer_blocked: Keychain Access can't be used by agents. Step 3 was not run."),
+        (.promptBeforeStep2, ["ok", "failed", "not_run"], nil,
+         "Step 2 of 3 failed: computer_blocked: A system password prompt is showing in Notes; ask the user to answer it. "
+             + "Step 3 was not run."),
+        (.promptDuringStateRead, ["ok", "failed", "not_run"], nil,
+         #"Step 2 of 3 failed: computer_not_found: No enabled element matches "done" in window 1. Step 3 was not run."#),
     ] as [(BatchStop, [String], String?, String?)])
     func aBatchStopsWhereAStepNeedsALook(
         _ stop: BatchStop, statuses: [String], stopped: String?, warning: String?
     ) async throws {
         let recorder = Recorder()
         let lookups = Counter()
+        let probes = Counter()
         let window = Self.windows[1]!
+        // The same process, now going by a blocked app's identity.
+        var blocked = window
+        blocked.app = ComputerUseAppIdentity(name: "Keychain Access", bundleID: "com.apple.keychainaccess", pid: 101)
         // A stale element is gone from the tree as well, so the re-check can't find it again.
         var system = [.unchangedClick, .unchangedKey].contains(stop) ? Self.system(recorder: recorder)
             : Self.reactingSystem(recorder) { inputs in
@@ -2380,6 +2392,11 @@ struct ComputerUseCoordinatorTests {
         case .credentialPrompt: system.credentialPrompts = { recorder.inputs.isEmpty ? [:] : Self.showing($0) }
         // Lookups 1 to 3 are the inspect, the batch and step 1's read; the next one is step 2's.
         case .windowCloses: system.window = { _ in lookups.next() <= 3 ? window : nil }
+        case .appBlocked: system.window = { [blocked] _ in lookups.next() <= 3 ? window : blocked }
+        // Probes 1 to 4 are the inspect, the batch and step 1's two; 5 is the one before step 2.
+        case .promptBeforeStep2: system.credentialPrompts = { probes.next() <= 4 ? [:] : Self.showing($0) }
+        // 6 is the failed find's and 7 the one before the state read.
+        case .promptDuringStateRead: system.credentialPrompts = { probes.next() <= 7 ? [:] : Self.showing($0) }
         case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget: break
         }
         var budget: (@MainActor (Duration) -> Duration)?
@@ -2390,7 +2407,10 @@ struct ComputerUseCoordinatorTests {
         let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
         let steps: [ComputerUseCommand] = switch stop {
         case .unchangedKey: [key, key, key]
-        case .waitTimesOut: [click, .init(action: .wait, windowID: 1, query: "done", timeoutMS: 1000), key]
+        // A wait probes only when it is met, so the prompt before step 2 is not its own to find.
+        case .waitTimesOut, .promptBeforeStep2:
+            [click, .init(action: .wait, windowID: 1, query: "done", timeoutMS: 1000), key]
+        case .promptDuringStateRead: [click, .init(action: .click, windowID: 1, find: "done"), key]
         default: [click, click, key]
         }
         let reply = try Self.json(await f.coordinator.perform(
@@ -2401,10 +2421,11 @@ struct ComputerUseCoordinatorTests {
         #expect(entries.compactMap { $0["stopped"] as? String }.first == stopped)
         #expect(reply["warning"] as? String == warning)
         #expect(recorder.inputs.count == statuses.filter { $0 == "ok" }.count)
-        let withheld = [.credentialPrompt, .windowCloses].contains(stop)
-        #expect((reply["elements"] as? [Any])?.isEmpty == withheld)
-        #expect((reply["credential_prompt"] as? Bool == true) == (stop == .credentialPrompt) && reply["image"] == nil)
-        #expect((reply["post_state_error"] != nil) == (stop == .windowCloses))
+        let prompted = [.credentialPrompt, .promptBeforeStep2, .promptDuringStateRead].contains(stop)
+        let unreadable = [.windowCloses, .appBlocked].contains(stop)
+        #expect((reply["elements"] as? [Any])?.isEmpty == (prompted || unreadable))
+        #expect((reply["credential_prompt"] as? Bool == true) == prompted && reply["image"] == nil)
+        #expect((reply["post_state_error"] != nil) == unreadable)
     }
 
     @Test(arguments: Interruption.allCases)
@@ -2431,7 +2452,8 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.count == 1)
     }
 
-    /// Step 1's read stops above the button and drops its ref; step 2 still clicks it.
+    /// Step 1's read stops above the button and drops its ref; step 2 still clicks it. Such a read
+    /// is no warning on a step, which takes no max_depth to read deeper with.
     @Test func aStepsRefOutlivesTheReadsOfTheStepsBeforeIt() async throws {
         let recorder = Recorder()
         let system = Self.reactingSystem(recorder) { _ in [Self.buried(Self.button("Save", handle: 1))] }
@@ -2441,7 +2463,9 @@ struct ComputerUseCoordinatorTests {
         let ref = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"])
         let click = ComputerUseCommand(action: .click, windowID: 1, ref: ref)
         let reply = try Self.json(await f.coordinator.perform(Self.batch([click, click]), sessionID: "s"))
-        #expect((reply["steps"] as? [[String: Any]])?.map { $0["status"] as? String } == ["ok", "ok"])
+        let steps = try #require(reply["steps"] as? [[String: Any]])
+        #expect(steps.map { $0["status"] as? String } == ["ok", "ok"] && steps.allSatisfy { $0["warning"] == nil })
+        #expect(reply["depth_limited"] as? Bool == true)
         #expect(recorder.inputs.count == 2 && Self.clickedHandle(recorder) == 1)
     }
 
