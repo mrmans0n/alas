@@ -820,8 +820,9 @@ public final class ComputerUseCoordinator {
         cursor.dismiss()
     }
 
-    /// Shows the cursor over `window` and plays `cue`; a stop or turn end during it delivers nothing.
-    /// Without `waits` the cue only starts: the input goes while the cursor is still on its way.
+    /// Shows the cursor over `window` and plays `cue`; a stop or turn end by the time it returns
+    /// delivers nothing. Without `waits` the cue only starts: the input goes while the cursor is
+    /// still on its way, and the later checks catch a stop meanwhile.
     private func moveCursor(
         _ cue: ComputerUseCursorCue, over window: ComputerUseWindow, context: CallContext, waits: Bool
     ) async throws {

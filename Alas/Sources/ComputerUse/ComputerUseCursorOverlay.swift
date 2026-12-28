@@ -125,8 +125,9 @@ final class ComputerUseCursorOverlay: NSObject {
         finishMotion()
     }
 
-    /// Returns when a glide or jump has finished moving (or the task is cancelled);
-    /// the ripple and outline keep animating afterwards.
+    /// Returns when a glide or jump has finished moving (or the task is cancelled), which only
+    /// `performAwaited` waits for: `begin` runs it in `cueTask`. The ripple and outline keep
+    /// animating afterwards.
     private func perform(_ cue: ComputerUseCursorCue) async {
         guard target != nil, let panel, panel.isVisible else { return }
         cancelFade()

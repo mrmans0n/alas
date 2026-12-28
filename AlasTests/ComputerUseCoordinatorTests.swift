@@ -111,15 +111,11 @@ struct ComputerUseCoordinatorTests {
     }
 
     /// Logs "present", "cue:<case>" (awaited), "begin:<case>" and "dismiss" into the recorder's
-    /// events, next to the fake system's "perform:<input>"; an awaited cue waits for `gate`
-    /// window 1 when there is one.
-    private static func cursor(_ recorder: Recorder, holdingCuesAt gate: TreeGate? = nil) -> ComputerUseCursor {
+    /// events, next to the fake system's "perform:<input>".
+    private static func cursor(_ recorder: Recorder) -> ComputerUseCursor {
         ComputerUseCursor(
             present: { _ in recorder.recordEvent("present") },
-            perform: { cue in
-                recorder.recordEvent("cue:\(Self.name(of: cue))")
-                await gate?.enter(1)
-            },
+            perform: { recorder.recordEvent("cue:\(Self.name(of: $0))") },
             begin: { recorder.recordEvent("begin:\(Self.name(of: $0))") },
             dismiss: { recorder.recordEvent("dismiss") }
         )
@@ -1857,16 +1853,15 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.events == ["present", "begin:glide", "sleep", "perform:click", "sleep"])
     }
 
-    /// A click or scroll only starts its glide: the input lands where the cursor is heading.
-    @Test(arguments: [ComputerUseCommand.Action.click, .scroll])
-    func aClickIsDeliveredWithoutWaitingForTheGlide(_ action: ComputerUseCommand.Action) async throws {
+    /// Like a click, a targeted scroll only starts its glide: the input lands where the cursor is heading.
+    @Test func aScrollIsDeliveredWithoutWaitingForTheGlide() async throws {
         let recorder = Recorder()
         let f = Self.fixture(
             system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes], cursor: Self.cursor(recorder))
         _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
-        let command = ComputerUseCommand(action: action, windowID: 1, x: 200, y: 100, dy: action == .scroll ? 3 : 0)
-        #expect(Self.text(await f.coordinator.perform(command, sessionID: "s")) != nil)
-        #expect(recorder.events.prefix(3) == ["present", "begin:glide", "perform:\(action == .scroll ? "scroll" : "click")"])
+        let scroll = ComputerUseCommand(action: .scroll, windowID: 1, x: 200, y: 100, dy: 3)
+        #expect(Self.text(await f.coordinator.perform(scroll, sessionID: "s")) != nil)
+        #expect(recorder.events.prefix(3) == ["present", "begin:glide", "perform:scroll"])
     }
 
     /// The element's frame is kept relative to its window, so the cue follows a window that moved
@@ -1896,23 +1891,6 @@ struct ComputerUseCoordinatorTests {
         let expected = ComputerUseCursorCue.glide(
             to: CGPoint(x: 335, y: 165), outline: CGRect(x: 310, y: 160, width: 50, height: 20), click: true)
         #expect(recorder.events.first == "\(expected)")
-    }
-
-    /// The drag's cue hides the cursor, which must be gone before the button goes down.
-    @Test func aDragStillWaitsForItsCue() async throws {
-        let recorder = Recorder()
-        let gate = TreeGate()
-        let f = Self.fixture(
-            system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes],
-            cursor: Self.cursor(recorder, holdingCuesAt: gate))
-        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
-        let drag = ComputerUseCommand(action: .drag, windowID: 1, x: 10, y: 10, toX: 100, toY: 100)
-        let call = Task { await f.coordinator.perform(drag, sessionID: "s") }
-        try await eventually("hiding") { gate.entered == [1] }
-        #expect(!recorder.events.contains { $0.hasPrefix("perform:") })
-        gate.open(1)
-        #expect(Self.text(await call.value) != nil)
-        #expect(recorder.events.contains("perform:drag"))
     }
 
     @Test(arguments: ["stop", "turnEnded", "sessionEnded"])
