@@ -2197,8 +2197,8 @@ public final class ComputerUseCoordinator {
     /// One that reads otherwise now (a page turned a search field into a combo box for its
     /// suggestions) is looked for once in the window as it is: the very same element there is
     /// still the one the agent was shown, and the ref takes how it reads now. A lookalike never is.
-    /// So is one only a batch's pin still names: the reads since may not reach it, but it may also
-    /// have left the window while its app keeps it alive.
+    /// An element only a batch's pin still names is always looked for this way: the reads since may
+    /// just not reach it, or it left the window and its app keeps it alive.
     private func recheckRefs(
         of command: ComputerUseCommand, in window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext
     ) async throws {
