@@ -43,7 +43,9 @@ public enum ComputerUseSettlePolicy {
     /// delivered, relative to the settle's start (zero or negative). `waited`: time since the
     /// settle's start. `fallback`: when to read if the app posts nothing. `ownActivity`: when
     /// earlier inputs of ours on this app were being delivered and settled. What a source posted
-    /// then may be a reaction to them, so it doesn't make the source background.
+    /// then may be a reaction to them, so it doesn't make the source background. The cost: a
+    /// slow ticker whose only recent posts fell inside those intervals counts as a reaction at
+    /// its next tick, and a read right after it can miss a later, real one.
     public static func decide(
         events: [ComputerUseSettleEvent], deliveryStarted: Duration, waited: Duration, fallback: Duration,
         ownActivity: [ClosedRange<Duration>] = []

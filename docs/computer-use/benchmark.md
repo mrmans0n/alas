@@ -45,7 +45,9 @@ While timings are on, the reply of an action (click, type, key, scroll, drag) al
 - `background_only`: everything it posted came from sources that were already busy before the input (a clock, a spinner), so the old fixed delay passed.
 - `no_baseline`: there was no complete read before the input to compare with, so the old fixed delay passed.
 - `unobserved`: the app's notifications aren't recorded, or the action is a drag, so the old fixed delay passed.
-- `+reread` after any of them: the early read couldn't tell whether anything changed, so the window was read again once the old fixed delay had passed.
+- `+reread` after `quiet`: the early read couldn't tell whether anything changed, so the window was read again once the old fixed delay had passed. The other values are only reached at that delay or later, so they never carry it.
+
+The value says why the first read began. A read the app didn't answer is tried once more 300 ms later, so `quiet` can sit next to a long `settle_wait`.
 
 After a pointer retry it describes the first press; the retry's own settle isn't reported.
 
