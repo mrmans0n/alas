@@ -809,8 +809,8 @@ struct ComputerUseInputTests {
             ComputerUseSteps.waitTimeoutMS(requested: requested, remaining: .milliseconds(remainingMs)) == timeout)
     }
 
-    /// Name, elements besides the window's root (handle 0), parents, read complete, expected; the text is "paste".
-    private typealias FindCase = (String, [Steps.FindCandidate], [Int: Int], Bool, Steps.Found)
+    /// Name, elements besides the window's root (handle 0), parents, read complete, for a type step, expected; the text is "paste".
+    private typealias FindCase = (String, [Steps.FindCandidate], [Int: Int], Bool, Bool, Steps.Found)
     private static func element(
         _ handle: Int, _ role: String, _ title: String?, enabled: Bool = true
     ) -> ComputerUseSteps.FindCandidate {
@@ -818,34 +818,42 @@ struct ComputerUseInputTests {
     }
     private static let findCases: [FindCase] = [
         ("a button and its text child", [element(1, "AXButton", "Paste"), element(2, "AXStaticText", "Paste")],
-         [1: 0, 2: 1], true, .one(1)),
-        ("the window's title has the text too", [element(1, "AXButton", " Paste ")], [1: 0], true, .one(1)),
-        ("only the window", [], [:], true, .noMatch),
-        ("only a container", [element(1, "AXGroup", "Paste")], [1: 0], true, .noMatch),
-        ("only a role name", [element(1, "AXPasteButton", nil)], [1: 0], true, .noMatch),
+         [1: 0, 2: 1], true, false, .one(1)),
+        ("the window's title has the text too", [element(1, "AXButton", " Paste ")], [1: 0], true, false, .one(1)),
+        ("only the window", [], [:], true, false, .noMatch),
+        ("only a container", [element(1, "AXGroup", "Paste")], [1: 0], true, false, .noMatch),
+        ("only a role name", [element(1, "AXPasteButton", nil)], [1: 0], true, false, .noMatch),
         ("disabled exact, enabled partial",
          [element(1, "AXMenuItem", "Paste", enabled: false), element(2, "AXMenuItem", "Paste and Match Style")],
-         [1: 0, 2: 0], true, .noMatch),
+         [1: 0, 2: 0], true, false, .noMatch),
         ("enabled exact, enabled partial",
          [element(1, "AXMenuItem", "Paste and Match Style"), element(2, "AXMenuItem", "Paste")],
-         [1: 0, 2: 0], true, .one(2)),
+         [1: 0, 2: 0], true, false, .one(2)),
         ("a disabled button's text child",
-         [element(1, "AXButton", "Paste", enabled: false), element(2, "AXStaticText", "Paste")], [1: 0, 2: 1], true, .noMatch),
+         [element(1, "AXButton", "Paste", enabled: false), element(2, "AXStaticText", "Paste")], [1: 0, 2: 1], true, false, .noMatch),
         ("two sibling buttons", [element(1, "AXButton", "Paste"), element(2, "AXButton", "Paste")],
-         [1: 0, 2: 0], true, .several([1, 2])),
+         [1: 0, 2: 0], true, false, .several([1, 2])),
         ("a link in a heading", [element(1, "AXHeading", "Paste"), element(2, "AXLink", "Paste")],
-         [1: 0, 2: 1], true, .several([1, 2])),
-        ("one, incomplete read", [element(1, "AXButton", "Paste")], [1: 0], false, .unsure([1])),
+         [1: 0, 2: 1], true, false, .several([1, 2])),
+        ("one, incomplete read", [element(1, "AXButton", "Paste")], [1: 0], false, false, .unsure([1])),
+        ("a label beside an untitled field, clicked",
+         [element(1, "AXStaticText", "Paste"), element(2, "AXTextField", nil)], [1: 0, 2: 0], true, false, .one(1)),
+        ("a label beside an untitled field, typed into",
+         [element(1, "AXStaticText", "Paste"), element(2, "AXTextField", nil)], [1: 0, 2: 0], true, true, .noMatch),
+        ("a label beside a described field, typed into",
+         [element(1, "AXStaticText", "Paste"),
+          .init(handle: 2, depth: 1, role: "AXTextField", isEnabled: true, description: "Paste")],
+         [1: 0, 2: 0], true, true, .one(2)),
     ]
 
     @Test(arguments: findCases)
     func findNamesOneElementOrSaysWhyNot(
         name: String, elements: [ComputerUseSteps.FindCandidate], parents: [Int: Int], complete: Bool,
-        expected: ComputerUseSteps.Found
+        typing: Bool, expected: ComputerUseSteps.Found
     ) {
         let window = ComputerUseSteps.FindCandidate(handle: 0, depth: 0, role: "AXUnknown", isEnabled: true, title: "Paste")
         let found = ComputerUseSteps.resolve(
-            find: "paste", among: [window] + elements, parents: parents, complete: complete)
+            find: "paste", among: [window] + elements, parents: parents, complete: complete, typing: typing)
         #expect(found == expected, "\(name)")
     }
 }

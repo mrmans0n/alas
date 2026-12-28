@@ -1348,7 +1348,7 @@ public final class ComputerUseCoordinator {
             return ComputerUseSteps.Outcome()
         }
         if let text = step.find {
-            step.ref = try await ref(finding: text, in: window, context: context)
+            step.ref = try await ref(finding: text, typing: step.action == .type, in: window, context: context)
             step.find = nil
             // This ref names what the read just found, also if a pin goes by the same one.
             context.pins = nil
@@ -1358,7 +1358,9 @@ public final class ComputerUseCoordinator {
 
     /// The ref of the one enabled element `text` names (`ComputerUseSteps.resolve`) in the window
     /// as it is now. The read's query matches at least what the resolver does.
-    private func ref(finding text: String, in window: ComputerUseWindow, context: CallContext) async throws -> String {
+    private func ref(
+        finding text: String, typing: Bool, in window: ComputerUseWindow, context: CallContext
+    ) async throws -> String {
         let read = try await timed(.read, context) {
             try await readElements(
                 window, query: text, limit: 100, maxDepth: ComputerUseCommand.maxDepthLimit, context: context)
@@ -1375,7 +1377,7 @@ public final class ComputerUseCoordinator {
                     handle: handle, depth: element.depth, role: element.role, isEnabled: element.isEnabled,
                     title: element.title, description: element.description, value: element.value)
             },
-            parents: read.parents, complete: !read.truncated && !read.depthLimited)
+            parents: read.parents, complete: !read.truncated && !read.depthLimited, typing: typing)
         let failure: FindFailure
         switch found {
         case .one(let handle):

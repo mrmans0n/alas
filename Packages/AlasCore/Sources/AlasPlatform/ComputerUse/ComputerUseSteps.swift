@@ -101,18 +101,21 @@ public enum ComputerUseSteps {
     public static let findContainerRoles = ComputerUseClickTarget.stopRoles.union([
         "AXGroup", "AXRadioGroup", "AXMenu", "AXMenuBar",
     ])
+    /// The only roles a type step's `find` names: text sent at anything else, such as the label
+    /// beside an untitled field, goes to whatever has focus.
+    public static let findTextEntryRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"]
     private static let labelRoles: Set<String> = ["AXStaticText", "AXImage"]
 
     /// The one enabled element `text` names among `elements`, a window's read in read order.
     /// `parents`: handle -> handle of its nearest ancestor that has one. `complete` is false when
-    /// the read was cut short or depth limited.
+    /// the read was cut short or depth limited. `typing`: for a type step.
     ///
     /// The text is looked for in titles, descriptions and values, case-insensitively, and an
     /// element that is exactly the text hides the ones that only contain it. A disabled element
     /// takes part until the end, so it leaves no match rather than passing the input on to its
     /// label or to a partial match.
     public static func resolve(
-        find text: String, among elements: [FindCandidate], parents: [Int: Int], complete: Bool
+        find text: String, among elements: [FindCandidate], parents: [Int: Int], complete: Bool, typing: Bool
     ) -> Found {
         func normalized(_ string: String) -> String {
             string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -123,6 +126,7 @@ public enum ComputerUseSteps {
         let needle = text.lowercased()
         var matches = elements.filter { element in
             element.depth > 0 && !findContainerRoles.contains(element.role)
+                && (!typing || findTextEntryRoles.contains(element.role))
                 && fields(element).contains { $0.lowercased().contains(needle) }
         }
         // A label stands for the control it is in.
