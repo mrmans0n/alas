@@ -72,7 +72,8 @@ struct ComputerUseCoordinatorTests {
         system: ComputerUseSystem = system(), approvalWait: Duration = .seconds(60),
         recorder: Recorder = Recorder(), allowed: [ComputerUseAppIdentity] = [],
         sleep: (@Sendable (Duration) async -> Void)? = nil, cursor: ComputerUseCursor = .none,
-        attention: @escaping @MainActor () -> Void = {}, now: @escaping @MainActor () -> Date = { Date() }
+        attention: @escaping @MainActor () -> Void = {}, now: @escaping @MainActor () -> Date = { Date() },
+        reportsTimings: @escaping @MainActor () -> Bool = { false }
     ) -> Fixture {
         let lockURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("alas-computer-use-\(UUID().uuidString)/computer-use.lock")
@@ -89,7 +90,8 @@ struct ComputerUseCoordinatorTests {
             sleep: sleep ?? { recorder.recordSleep($0) },
             cursor: cursor,
             attention: attention,
-            now: now
+            now: now,
+            reportsTimings: reportsTimings
         )
         for app in allowed {
             access.record(.allowForSession, for: app, session: "s")
@@ -953,12 +955,32 @@ struct ComputerUseCoordinatorTests {
     func deliveryFailuresMapToTheirToolErrors(_ error: ComputerUseSystemError, drag: Bool, expected: String) async throws {
         var system = Self.system()
         system.perform = { _, _, _, _ in throw error }
-        let f = Self.fixture(system: system, allowed: [Self.notes])
+        // A failed call answers the same error with timings on: it carries none.
+        for timings in [false, true] {
+            let f = Self.fixture(system: system, allowed: [Self.notes], reportsTimings: { timings })
+            _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+            let command: ComputerUseCommand = drag
+                ? .init(action: .drag, windowID: 1, ref: "e2", toRef: "e1")
+                : .init(action: .click, windowID: 1, ref: "e2")
+            #expect(await f.coordinator.perform(command, sessionID: "s") == .error(expected))
+        }
+    }
+
+    @Test func clickReportsPhaseTimingsWhenTheDefaultIsOn() async throws {
+        let f = Self.fixture(allowed: [Self.notes], reportsTimings: { true })
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
-        let command: ComputerUseCommand = drag
-            ? .init(action: .drag, windowID: 1, ref: "e2", toRef: "e1")
-            : .init(action: .click, windowID: 1, ref: "e2")
-        #expect(await f.coordinator.perform(command, sessionID: "s") == .error(expected))
+        let json = try #require(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let timing = try #require(reply["timing_ms"] as? [String: Int])
+        #expect(Set(timing.keys).isSuperset(of: ["resolve", "before_read", "ref_recheck", "credential_probe",
+                                                "deliver", "settle_wait", "after_read", "total"]))
+    }
+
+    @Test func repliesCarryNoTimingsByDefault() async throws {
+        let f = Self.fixture(allowed: [Self.notes])
+        let json = try #require(Self.text(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")))
+        let reply = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        #expect(reply["timing_ms"] == nil)
     }
 
     @Test func userTakingOverMidTypingStopsTheInput() async throws {
