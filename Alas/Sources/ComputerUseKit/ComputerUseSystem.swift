@@ -21,6 +21,9 @@ struct ComputerUseScreenshot: Sendable {
     var pixelSize: CGSize
     /// Output pixels per point.
     var scale: CGFloat
+    /// How long the capture and the PNG encoding took, when measured (`computerUseTimings`).
+    var captureTime: Duration? = nil
+    var encodeTime: Duration? = nil
 }
 
 /// Retained AX elements from one read; index = `ComputerUseAXNode.handle`.
@@ -495,6 +498,7 @@ private enum LiveComputerUseSystem {
     }
 
     static func screenshot(_ window: ComputerUseWindow) async throws -> ComputerUseScreenshot {
+        let captureStart = ContinuousClock.now
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -526,9 +530,12 @@ private enum LiveComputerUseSystem {
         } catch {
             throw ComputerUseSystemError.captureFailed(error.localizedDescription)
         }
+        let encodeStart = ContinuousClock.now
+        let captureTime = encodeStart - captureStart
         guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw ComputerUseSystemError.captureFailed("PNG encoding failed")
         }
+        let encodeTime = ContinuousClock.now - encodeStart
         guard png.count <= maxPNGBytes else {
             throw ComputerUseSystemError.captureFailed("PNG exceeds 8 MiB")
         }
@@ -538,7 +545,9 @@ private enum LiveComputerUseSystem {
         return ComputerUseScreenshot(
             png: png,
             pixelSize: CGSize(width: image.width, height: image.height),
-            scale: scale
+            scale: scale,
+            captureTime: captureTime,
+            encodeTime: encodeTime
         )
     }
 

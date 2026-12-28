@@ -73,6 +73,8 @@ public final class ComputerUseCoordinator {
     private let attention: @MainActor () -> Void
     private let appIsActive: @MainActor () -> Bool
     private let now: @MainActor () -> Date
+    /// Whether successful replies carry `timing_ms`, read once per call.
+    private let reportsTimings: @MainActor () -> Bool
     /// When each card still up last asked for attention.
     @ObservationIgnored private var lastNudges: [UUID: Date] = [:]
     /// The session that last presented the cursor; its stop, turn end or session end dismisses it.
@@ -179,6 +181,18 @@ public final class ComputerUseCoordinator {
         var sessionID: String
         var epoch: Int
         var generation: Int
+        /// Where the call's time went, when `reportsTimings` is on; nil otherwise.
+        var timings: TimingsBox?
+    }
+
+    /// One call's phase timings, shared by the copies of its context.
+    @MainActor
+    private final class TimingsBox {
+        let start = ContinuousClock.now
+        var timings = ComputerUsePhaseTimings()
+
+        /// The reply's `timing_ms`, with `total` measured from the call's start.
+        func payload() -> [String: Int] { timings.payload(total: ContinuousClock.now - start) }
     }
 
     static let resultLimit = 12 * 1024 * 1024
@@ -196,7 +210,8 @@ public final class ComputerUseCoordinator {
         cursor: ComputerUseCursor = .none,
         attention: @escaping @MainActor () -> Void = {},
         appIsActive: @escaping @MainActor () -> Bool = { false },
-        now: @escaping @MainActor () -> Date = { Date() }
+        now: @escaping @MainActor () -> Date = { Date() },
+        reportsTimings: @escaping @MainActor () -> Bool = { false }
     ) {
         self.system = system
         self.access = access
@@ -211,6 +226,7 @@ public final class ComputerUseCoordinator {
         self.attention = attention
         self.appIsActive = appIsActive
         self.now = now
+        self.reportsTimings = reportsTimings
     }
 
     /// A launched Chromium or Electron app's first contact (`wakeWebContent`), when its front
@@ -427,55 +443,71 @@ public final class ComputerUseCoordinator {
     }
 
     private func execute(_ command: ComputerUseCommand, sessionID: String) async -> AlasCLIResponse {
+        let timings = reportsTimings() ? TimingsBox() : nil
         if let error = readiness().toolError { return .error(error) }
         if access.isStopped(session: sessionID) { return .error(Message.stopped) }
-        if command.action == .apps { return await listApps(sessionID: sessionID) }
+        if command.action == .apps { return await listApps(sessionID: sessionID, timings: timings) }
         let context = CallContext(
-            sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0])
+            sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0],
+            timings: timings)
         if command.action == .openApp { return await openApp(command, context: context) }
 
         guard let windowID = command.windowID else { return .error(Message.windowNotFound(0)) }
         let epoch = context.epoch
-        guard var window = await system.window(windowID) else { return .error(Message.windowNotFound(windowID)) }
+        guard var window = await timed(.resolve, context, { await system.window(windowID) }) else {
+            return .error(Message.windowNotFound(windowID))
+        }
         if let overtaken = overtaken(sessionID, since: epoch) { return overtaken }
         let input = Self.isInput(command.action)
         // A blocked app is refused as blocked, prompt or not, and costs no probe.
-        if access.access(for: window.app, session: sessionID, input: input) == .blocked {
+        if await timed(.resolve, context, { access.access(for: window.app, session: sessionID, input: input) }) == .blocked {
             return .error(Message.blocked(window.app))
         }
         // Before any card: the prompt's text and field show in the app's own windows.
-        if await system.credentialPrompt(window.app.pid) { return .error(Message.credentialPrompt(window.app)) }
+        if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
+            return .error(Message.credentialPrompt(window.app))
+        }
         // A drop into another window of the same app; another app's window is refused before any card.
         var toWindow: ComputerUseWindow?
         if command.action == .drag, let toID = command.toWindowID, toID != windowID {
-            guard let end = await system.window(toID) else { return .error(Message.windowNotFound(toID)) }
+            guard let end = await timed(.resolve, context, { await system.window(toID) }) else {
+                return .error(Message.windowNotFound(toID))
+            }
             guard end.app.pid == window.app.pid else { return .error(Message.actionFailed(Message.noCrossAppDrag)) }
             toWindow = end
         }
 
-        switch await approval(for: window.app, sessionID: sessionID, epoch: epoch, input: input) {
+        switch await timed(.approvalWait, context, {
+            await approval(for: window.app, sessionID: sessionID, epoch: epoch, input: input)
+        }) {
         case .refused(let response):
             return response
         case .allowed:
             break
         case .answered:
             // The window may have closed or moved while the card was up, or its id gone to another app.
-            guard let current = await system.window(windowID), current.app.pid == window.app.pid else {
+            guard let current = await timed(.resolve, context, { await system.window(windowID) }),
+                  current.app.pid == window.app.pid else {
                 return .error(Message.windowNotFound(windowID))
             }
             window = current
             if let overtaken = overtaken(sessionID, since: epoch) { return overtaken }
-            if let refused = accessAfterAnswer(for: window.app, sessionID: sessionID, input: input) { return refused }
-            if await system.credentialPrompt(window.app.pid) { return .error(Message.credentialPrompt(window.app)) }
+            if let refused = await timed(.resolve, context, {
+                accessAfterAnswer(for: window.app, sessionID: sessionID, input: input)
+            }) { return refused }
+            if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
+                return .error(Message.credentialPrompt(window.app))
+            }
             if let end = toWindow {
-                guard let current = await system.window(end.windowID), current.app.pid == end.app.pid else {
+                guard let current = await timed(.resolve, context, { await system.window(end.windowID) }),
+                      current.app.pid == end.app.pid else {
                     return .error(Message.windowNotFound(end.windowID))
                 }
                 toWindow = current
             }
         }
 
-        return await withDriverLock(sessionID: sessionID, app: window.app, epoch: epoch) { [toWindow] in
+        return await withDriverLock(sessionID: sessionID, app: window.app, epoch: epoch, timings: timings) { [toWindow] in
             (try await run(command, window: window, toWindow: toWindow, context: context), window.app)
         }
     }
@@ -483,7 +515,7 @@ public final class ComputerUseCoordinator {
     /// Runs `body` holding the driver lock, with the driver published before the system call.
     /// `body` returns the payload and the app the call ended up driving.
     private func withDriverLock(
-        sessionID: String, app: ComputerUseAppIdentity, epoch: Int,
+        sessionID: String, app: ComputerUseAppIdentity, epoch: Int, timings: TimingsBox?,
         _ body: () async throws -> (payload: [String: Any], app: ComputerUseAppIdentity)
     ) async -> AlasCLIResponse {
         if case .failure(let failure) = takeDriverLock(for: sessionID) { return .error(failure.message) }
@@ -515,7 +547,33 @@ public final class ComputerUseCoordinator {
             driver = (sessionID, result.app)
             confirmedApp = result.app
         }
-        return Self.serialize(result.payload)
+        var payload = result.payload
+        if let timings { payload["timing_ms"] = timings.payload() }
+        return Self.serialize(payload)
+    }
+
+    /// Runs `body`, adding how long it took to `phase` when the call reports timings. A phase
+    /// entered more than once adds up; one that throws still counts.
+    private func timed<T>(
+        _ phase: ComputerUsePhaseTimings.Phase, _ context: CallContext, _ body: () async throws -> T
+    ) async rethrows -> T {
+        try await timed(phase, context.timings, body)
+    }
+
+    private func timed<T>(
+        _ phase: ComputerUsePhaseTimings.Phase, _ timings: TimingsBox?, _ body: () async throws -> T
+    ) async rethrows -> T {
+        guard let timings else { return try await body() }
+        let start = ContinuousClock.now
+        defer { timings.timings.add(phase, ContinuousClock.now - start) }
+        return try await body()
+    }
+
+    /// Adds a screenshot's capture and encode times, when it measured them.
+    private func recordTimings(of shot: ComputerUseScreenshot, context: CallContext) {
+        guard let timings = context.timings else { return }
+        if let capture = shot.captureTime { timings.timings.add(.capture, capture) }
+        if let encode = shot.encodeTime { timings.timings.add(.encode, encode) }
     }
 
     private enum ApprovalGate {
@@ -579,19 +637,23 @@ public final class ComputerUseCoordinator {
     /// Approval and the blocklist apply to the resolved app before anything launches.
     private func openApp(_ command: ComputerUseCommand, context: CallContext) async -> AlasCLIResponse {
         let sessionID = context.sessionID
-        guard let identity = await system.resolveApp(command.name, command.bundleID) else {
+        guard let identity = await timed(.resolve, context, { await system.resolveApp(command.name, command.bundleID) }) else {
             let reason = command.name.map { "No app named \"\($0)\"." }
                 ?? "No app with bundle id \"\(command.bundleID ?? "")\"."
             return .error(Message.openFailed(reason))
         }
         if let overtaken = overtaken(sessionID, since: context.epoch) { return overtaken }
-        if identity.pid > 0, await system.credentialPrompt(identity.pid) { return .error(Message.credentialPrompt(identity)) }
-        switch await approval(for: identity, sessionID: sessionID, epoch: context.epoch, input: true) {
+        if identity.pid > 0, await timed(.credentialProbe, context, { await system.credentialPrompt(identity.pid) }) {
+            return .error(Message.credentialPrompt(identity))
+        }
+        switch await timed(.approvalWait, context, {
+            await approval(for: identity, sessionID: sessionID, epoch: context.epoch, input: true)
+        }) {
         case .refused(let response): return response
         case .allowed: break
         case .answered: if let refused = accessAfterAnswer(for: identity, sessionID: sessionID, input: true) { return refused }
         }
-        return await withDriverLock(sessionID: sessionID, app: identity, epoch: context.epoch) {
+        return await withDriverLock(sessionID: sessionID, app: identity, epoch: context.epoch, timings: context.timings) {
             let running = try await system.openApp(identity)
             // What launched may not be what was approved; a blocked app's windows stay private.
             if access.access(for: running, session: sessionID, input: true) == .blocked {
@@ -610,7 +672,7 @@ public final class ComputerUseCoordinator {
             }
             var payload: [String: Any] = ["version": 1, "app": Self.app(running)]
             // It may have been showing one before it was unhidden.
-            if await system.credentialPrompt(running.pid) {
+            if await timed(.credentialProbe, context, { await system.credentialPrompt(running.pid) }) {
                 payload["credential_prompt"] = true
                 windows = []
             }
@@ -929,20 +991,22 @@ public final class ComputerUseCoordinator {
 
     // MARK: - System calls and results
 
-    private func listApps(sessionID: String) async -> AlasCLIResponse {
-        let regular = await system.runningApps()
+    private func listApps(sessionID: String, timings: TimingsBox?) async -> AlasCLIResponse {
+        let regular = await timed(.resolve, timings, { await system.runningApps() })
         let listed = Set(regular.map(\.app.pid))
         // Menu-bar apps stay out, except blocked ones (a password manager): computer_open_app
         // refuses them, and the listing shows why.
-        let blockedAccessory = await system.accessoryApps().filter {
-            !listed.contains($0.pid) && access.access(for: $0, session: sessionID) == .blocked
-        }
+        let blockedAccessory = await timed(.resolve, timings, {
+            await system.accessoryApps().filter {
+                !listed.contains($0.pid) && access.access(for: $0, session: sessionID) == .blocked
+            }
+        })
         let apps = (regular + blockedAccessory.map { (app: $0, windows: [ComputerUseWindow]()) })
             .sorted { $0.app.name.localizedStandardCompare($1.app.name) == .orderedAscending }
         let accesses = apps.map { access.access(for: $0.app, session: sessionID) }
         // One read for the whole listing; a blocked app's windows aren't listed either way.
         let withWindows = zip(apps, accesses).filter { $1 != .blocked && !$0.windows.isEmpty }.map(\.0.app.pid)
-        let prompts = withWindows.isEmpty ? [:] : await system.credentialPrompts(withWindows)
+        let prompts = withWindows.isEmpty ? [:] : await timed(.credentialProbe, timings, { await system.credentialPrompts(withWindows) })
         // A sheet's backing window is untitled; its sheet shows in its parent's tree.
         let untitled = zip(apps, accesses).filter { $1 != .blocked && $0.windows.contains { $0.title == nil } }.map(\.0.app.pid)
         let sheets = untitled.isEmpty ? [:] : await system.sheetFrames(untitled)
@@ -975,6 +1039,7 @@ public final class ComputerUseCoordinator {
         // own may still be, so they don't count.
         let others = regular.filter { !access.isAlas($0.app) }
         if !others.isEmpty, others.allSatisfy({ $0.windows.isEmpty }) { payload["warning"] = Message.noVisibleWindows }
+        if let timings { payload["timing_ms"] = timings.payload() }
         return Self.serialize(payload)
     }
 
@@ -991,6 +1056,7 @@ public final class ComputerUseCoordinator {
             preconditionFailure("computer_apps, computer_cancel and computer_open_app return before window resolution")
         case .screenshot:
             let shot = try await system.screenshot(window)
+            recordTimings(of: shot, context: context)
             try record(screenshot: shot, of: window, context: context)
             var windowInfo: [String: Any] = ["frame": Self.frame(window.frame)]
             windowInfo["title"] = window.title
@@ -1000,14 +1066,16 @@ public final class ComputerUseCoordinator {
             payload["captured_at"] = ISO8601DateFormatter().string(from: Date())
             payload["image"] = Self.image(shot)
         case .inspect:
-            let read = try await readElements(
-                window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context)
+            let read = try await timed(.read, context) {
+                try await readElements(
+                    window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context)
+            }
             payload["truncated"] = read.truncated
             payload["truncated_by"] = read.truncatedBy
             payload["elements"] = read.elements.map(Self.element)
             Self.report(depthLimited: read.depthLimited, warning: nil, for: command, into: &payload)
         case .wait:
-            let read = try await waitFor(command, in: window, context: context)
+            let read = try await timed(.read, context) { try await waitFor(command, in: window, context: context) }
             payload["truncated"] = read.truncated
             payload["truncated_by"] = read.truncatedBy
             payload["elements"] = read.elements.map(Self.element)
@@ -1033,10 +1101,16 @@ public final class ComputerUseCoordinator {
             target = (snapshot.handles, element.handle)
             targetRef = element
         }
-        let before = await fingerprint(of: window, for: command, target: target, context: context)
+        let before = await timed(.beforeRead, context) {
+            await fingerprint(of: window, for: command, target: target, context: context)
+        }
         // A drop into another window may change only that one.
         var beforeEnd: ComputerUseWindowFingerprint?
-        if let toWindow { beforeEnd = await fingerprint(of: toWindow, for: command, target: nil, context: context) }
+        if let toWindow {
+            beforeEnd = await timed(.beforeRead, context) {
+                await fingerprint(of: toWindow, for: command, target: nil, context: context)
+            }
+        }
         // After the read: it is what asks an Electron app for its tree, which marks it as one
         // when its bundle doesn't already (`ComputerUseSystem.isChromium`).
         let direct = Self.deliversDirect(
@@ -1047,25 +1121,33 @@ public final class ComputerUseCoordinator {
         // The cursor moves before the takeover wait. Its pointer is window-local, so a remap after
         // the wait still lands under it.
         let cue = Self.cursorCue(for: input, element: targetRef, in: window)
-        try await moveCursor(cue, over: window, context: context)
-        if try await waitForUserIdle(in: window, direct: direct, context: context) {
+        try await timed(.cursor, context) { try await moveCursor(cue, over: window, context: context) }
+        if try await timed(.takeoverWait, context, { try await waitForUserIdle(in: window, direct: direct, context: context) }) {
             // The window may have moved or closed while the user had it: map points against where it is now.
             window = try await currentWindow(window)
             if let end = toWindow { toWindow = try await currentWindow(end) }
             input = try self.input(for: command, in: window, toWindow: toWindow, context: context)
         }
         try checkStillActive(context)
-        try await recheckRefs(of: command, in: window, toWindow: toWindow, context: context)
+        try await timed(.refRecheck, context) {
+            try await recheckRefs(of: command, in: window, toWindow: toWindow, context: context)
+        }
         // The re-check may have taken how the element reads now.
         if let ref = command.ref, let element = snapshot(of: window, context: context)?.refs[ref] { targetRef = element }
         // The prompt may have come up during the takeover wait.
-        if await system.credentialPrompt(window.app.pid) { throw Refusal(Message.credentialPrompt(window.app)) }
+        if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
+            throw Refusal(Message.credentialPrompt(window.app))
+        }
         try checkStillActive(context)
-        let delivered = try await deliver(input, of: command, to: window, toWindow: toWindow, direct: direct, context: context)
+        let delivered = try await timed(.deliver, context) {
+            try await deliver(input, of: command, to: window, toWindow: toWindow, direct: direct, context: context)
+        }
         // Parked where the drop landed, over the window it landed in. Cosmetic once the drop is
         // delivered: skipped when the call was stopped meanwhile, and the settle's check decides.
         if case .drag(_, .point(let drop), _, _) = input, (try? checkStillActive(context)) != nil {
-            try? await moveCursor(.jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context)
+            try? await timed(.cursor, context) {
+                try await moveCursor(.jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context)
+            }
         }
         if command.action == .drag { try await refuseIfDragMovedWindow(window) }
         let changeWarning = try await settle(
@@ -1073,7 +1155,7 @@ public final class ComputerUseCoordinator {
             end: toWindow.map { ($0, beforeEnd) }, context: context, payload: &payload).warning
         // The input may have brought the prompt up (an unlock button): it went through, but what
         // the window shows now is withheld, and nothing is pressed again.
-        if await system.credentialPrompt(window.app.pid) {
+        if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
             withholdElements(of: window, toWindow: toWindow, context: context, payload: &payload)
             return
         }
@@ -1087,10 +1169,15 @@ public final class ComputerUseCoordinator {
             // The first press was delivered: a retry that fails reports why next to its result.
             retried = true
             let first = (payload: payload, window: window)
+            // The retry's own phases count as the retry's.
+            var untimed = context
+            untimed.timings = nil
             do {
-                try await retryWithPointer(
-                    command, at: target, ref: targetRef, in: &window, before: before, firstWarning: changeWarning,
-                    context: context, payload: &payload)
+                try await timed(.retry, context) {
+                    try await retryWithPointer(
+                        command, at: target, ref: targetRef, in: &window, before: before, firstWarning: changeWarning,
+                        context: untimed, payload: &payload)
+                }
                 payload["retried"] = "pointer"
             } catch is CancellationError {
                 throw CancellationError()
@@ -1102,7 +1189,8 @@ public final class ComputerUseCoordinator {
         }
         // The retry's click may have brought the prompt up, and it may have come up since the
         // check above: neither the retry's read nor a screenshot shows it.
-        if retried || command.includeScreenshot, await system.credentialPrompt(window.app.pid) {
+        if retried || command.includeScreenshot,
+           await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
             withholdElements(of: window, toWindow: toWindow, context: context, payload: &payload)
             return
         }
@@ -1110,6 +1198,7 @@ public final class ComputerUseCoordinator {
         do {
             let current = await system.window(window.windowID).flatMap { $0.app.pid == window.app.pid ? $0 : nil } ?? window
             let shot = try await system.screenshot(current)
+            recordTimings(of: shot, context: context)
             try record(screenshot: shot, of: current, context: context)
             payload["scale"] = Double(shot.scale)
             payload["image"] = Self.image(shot)
@@ -1351,29 +1440,35 @@ public final class ComputerUseCoordinator {
         payload["menu_item"] = delivered.menuItem
         payload["button"] = delivered.button
 
-        await sleep(Self.settleDelay)
+        await timed(.settleWait, context) { await sleep(Self.settleDelay) }
         try checkStillActive(context)
         // The input landed; a failed re-read must not report it as failed.
         do {
             var read: ElementRead
             do {
                 // The action may have moved or resized the window; the read matches it by its frame.
-                window = try await currentWindow(window)
-                read = try await readElements(
-                    window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
-                    forChangeCheck: true)
+                read = try await timed(.afterRead, context) {
+                    window = try await currentWindow(window)
+                    return try await readElements(
+                        window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
+                        forChangeCheck: true)
+                }
             } catch ComputerUseSystemError.appNotResponding {
                 // An app still busy with what the input opened (a sheet sliding in) answers a moment later.
-                await sleep(Self.postReadRetryDelay)
+                await timed(.settleWait, context) { await sleep(Self.postReadRetryDelay) }
                 try checkStillActive(context)
-                window = try await currentWindow(window)
-                read = try await readElements(
-                    window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
-                    forChangeCheck: true)
+                read = try await timed(.afterRead, context) {
+                    window = try await currentWindow(window)
+                    return try await readElements(
+                        window, query: command.query, limit: command.limit, maxDepth: command.maxDepth, context: context,
+                        forChangeCheck: true)
+                }
             }
-            var verdict = try await check(
-                read, of: window, after: delivered, of: command, target: target, before: before, end: end,
-                context: context, payload: &payload)
+            var verdict = try await timed(.afterRead, context) {
+                try await check(
+                    read, of: window, after: delivered, of: command, target: target, before: before, end: end,
+                    context: context, payload: &payload)
+            }
             var titleNote: String?
             if command.action == .drag {
                 // Finder and others show a drop a moment later: a drag that seems to have changed
@@ -1409,15 +1504,17 @@ public final class ComputerUseCoordinator {
                     dropped: dropped, sessionActive: system.dragSessionActive(window.app.pid), foreground: foreground,
                     settled: settled(), webContentMissing: webContentMissing, waited: max(slept, clock.now - start),
                     deadline: Self.dragConfirmDeadline) {
-                    await sleep(Self.dragConfirmPoll)
+                    await timed(.settleWait, context) { await sleep(Self.dragConfirmPoll) }
                     slept += Self.dragConfirmPoll
                     try checkStillActive(context)
                     let polled: ElementRead
                     do {
-                        window = try await currentWindow(window)
-                        polled = try await readElements(
-                            window, query: command.query, limit: command.limit, maxDepth: command.maxDepth,
-                            context: context, forChangeCheck: true)
+                        polled = try await timed(.afterRead, context) {
+                            window = try await currentWindow(window)
+                            return try await readElements(
+                                window, query: command.query, limit: command.limit, maxDepth: command.maxDepth,
+                                context: context, forChangeCheck: true)
+                        }
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
@@ -1426,9 +1523,11 @@ public final class ComputerUseCoordinator {
                     }
                     read = polled
                     previous = verdict
-                    verdict = try await check(
-                        read, of: window, after: delivered, of: command, target: target, before: before, end: end,
-                        context: context, payload: &payload)
+                    verdict = try await timed(.afterRead, context) {
+                        try await check(
+                            read, of: window, after: delivered, of: command, target: target, before: before, end: end,
+                            context: context, payload: &payload)
+                    }
                     if verdict.warning == nil { dropped = true } else if dropped { verdict.warning = nil }
                     noteWebContent()
                 }

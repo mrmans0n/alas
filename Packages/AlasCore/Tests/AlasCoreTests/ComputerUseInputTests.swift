@@ -759,6 +759,14 @@ struct ComputerUseInputTests {
     func pastesOnlyOverAPlainTextClipboard(items: [[ComputerUsePastePolicy.SavedType]], pastes: Bool) {
         #expect(ComputerUsePastePolicy.canPaste(items) == pastes)
     }
+
+    @Test func phaseTimingsSumRepeatedPhases() {
+        var timings = ComputerUsePhaseTimings()
+        timings.add(.credentialProbe, .milliseconds(4))
+        timings.add(.credentialProbe, .milliseconds(6))
+        timings.add(.deliver, .microseconds(1_600))
+        #expect(timings.payload(total: .milliseconds(20)) == ["credential_probe": 10, "deliver": 2, "total": 20])
+    }
 }
 
 @Suite struct ComputerUseCursorMotionTests {
