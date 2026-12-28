@@ -142,7 +142,8 @@ final class ComputerUseAXEvents: @unchecked Sendable {
                 accepted = true
             }
             // With only the first ones added, a focus change would look like the whole reaction.
-            // Left unobserved, the app gets the fixed delay, and the next `observe` tries again.
+            // Left unobserved, the app gets the fixed delay. The coordinator asks once per session
+            // and turn, so it is tried again in the session's next turn, or by another session.
             guard ContinuousClock.now < deadline else { return }
         }
         guard accepted else { return }

@@ -966,10 +966,14 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
+    /// What makes a click's early read say nothing of the change: it reads the same as before, only
+    /// the focus moved, or the read before the click was cut short.
+    enum EarlyRead { case unchanged, focusMoved, incompleteBefore }
+
     /// Clicks Save in Notes, observed and having posted `posted`; read `changesAtRead` after the
     /// click (none when nil) and the ones after it show a sheet too. `reads` counts the ones after the click.
     private static func settledClick(
-        posting posted: [ComputerUseSettleEvent], changesAtRead: Int?
+        posting posted: [ComputerUseSettleEvent], changesAtRead: Int?, early: EarlyRead = .unchanged
     ) async throws -> (reply: [String: Any], sleeps: [Duration], reads: Int, elapsed: Duration) {
         let recorder = Recorder()
         let reads = Counter()
@@ -978,10 +982,12 @@ struct ComputerUseCoordinatorTests {
         system.settleEvents = { _, _ in posted }
         system.axTree = { _, _, _, _ in
             var tree = saveTree
-            if !recorder.inputs.isEmpty, let changesAtRead, reads.next() >= changesAtRead {
+            if recorder.inputs.isEmpty { return (tree, early == .incompleteBefore ? .timeLimit : nil, ComputerUseAXHandles()) }
+            recorder.recordEvent("read")
+            if early == .focusMoved { tree.children[0].isFocused = true }
+            if let changesAtRead, reads.next() >= changesAtRead {
                 tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2))
             }
-            if !recorder.inputs.isEmpty { recorder.recordEvent("read") }
             return (tree, nil, ComputerUseAXHandles())
         }
         let f = fixture(system: system, recorder: recorder, allowed: [notes])
@@ -1013,16 +1019,21 @@ struct ComputerUseCoordinatorTests {
         #expect(click.reads == 1)
     }
 
-    /// An early read that shows no change isn't the last word: the app may show it a moment later.
-    @Test(arguments: [true, false])
-    func nothingChangedAfterAnEarlyReadWaitsOutTheOldDelayAndReadsAgain(changesLater: Bool) async throws {
-        let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: changesLater ? 2 : nil)
+    /// An early read that shows no change, or only a moved focus, isn't the last word: the app may
+    /// show it a moment later. Without a complete read before the click no early read can show one,
+    /// so the only read waits for the old delay.
+    @Test(arguments: [(EarlyRead.unchanged, true), (.unchanged, false), (.focusMoved, true), (.incompleteBefore, false)])
+    func nothingChangedAfterAnEarlyReadWaitsOutTheOldDelayAndReadsAgain(early: EarlyRead, changesLater: Bool) async throws {
+        let click = try await Self.settledClick(
+            posting: [Self.reaction], changesAtRead: changesLater ? 2 : nil, early: early)
         #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
         // Only a runner that stalled past the old delay before the first read reads once.
-        #expect(click.reads == 2 || click.elapsed >= ComputerUseCoordinator.settleDelay)
+        let expectedReads = early == .incompleteBefore ? 1 : 2
+        #expect(click.reads == expectedReads || (click.reads == 1 && click.elapsed >= ComputerUseCoordinator.settleDelay))
         let showsChange = changesLater && click.reads == 2
         #expect((click.reply["elements"] as? [Any])?.count == (showsChange ? 3 : 2))
-        #expect(click.reply["warning"] as? String == (showsChange ? nil : Warnings.noChange))
+        // Only two complete reads that agree can say that nothing changed.
+        #expect(click.reply["warning"] as? String == (early == .unchanged && !showsChange ? Warnings.noChange : nil))
     }
 
     @Test func observingStopsWhenTheLastSessionUsingTheAppEnds() async throws {
@@ -1722,6 +1733,8 @@ struct ComputerUseCoordinatorTests {
             retryReads.recordEvent("read")
             var tree = saveTree
             let first = retryReads.events.count == 1
+            // As in a real app, whose listing marks the focused element.
+            if reacts, !retryReadTruncated { tree.children[0].isFocused = true }
             if !first { tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2)) }
             return (tree, first && retryReadTruncated ? .timeLimit : nil, ComputerUseAXHandles())
         }
