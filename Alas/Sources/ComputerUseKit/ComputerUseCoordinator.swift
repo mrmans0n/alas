@@ -1219,43 +1219,53 @@ public final class ComputerUseCoordinator {
         case .apps, .cancel, .openApp, .screenshot:
             break
         case .inspect, .wait, .drag:
-            noteBaseline(after: payload, of: window, context: context)
-            // A withheld drop window has no elements either.
-            if let toWindow {
-                noteBaseline(after: payload["to_window"] as? [String: Any] ?? [:], of: toWindow, context: context)
+            noteBaseline(after: Self.listing(of: payload), of: window, context: context)
+            // Not reported when the start window's read failed first: the agent's picture stands.
+            if let toWindow, let end = payload["to_window"] as? [String: Any] {
+                noteBaseline(after: Self.listing(of: end), of: toWindow, context: context)
             }
         case .click, .type, .key, .scroll, .steps:
-            noteBaseline(after: payload, of: window, context: context)
-            reportChanges(in: window, since: sentVersion, context: context, payload: &payload)
+            let listing = Self.listing(of: payload)
+            // A failed `find`'s candidates are elements the agent is sent too, with refs that work.
+            let candidates = (payload["steps"] as? [[String: Any]] ?? [])
+                .flatMap { $0["candidates"] as? [[String: Any]] ?? [] }
+            noteBaseline(after: listing, candidates: Self.listed(candidates), of: window, context: context)
+            if let listing { reportChanges(listing, in: window, since: sentVersion, context: context, payload: &payload) }
         }
         return payload
     }
 
-    /// Notes what the agent will have been sent about a window once `state`, its part of the reply,
-    /// goes out: nothing when it withholds the window or couldn't read it, which cleared the refs.
-    private func noteBaseline(after state: [String: Any], of window: ComputerUseWindow, context: CallContext) {
+    /// Notes what the agent will have been sent about a window once the reply goes out: nothing
+    /// without a `listing`, for the window was withheld or couldn't be read, which cleared its refs.
+    private func noteBaseline(
+        after listing: [ComputerUseReplyDiff.Listed]?, candidates: [ComputerUseReplyDiff.Listed] = [],
+        of window: ComputerUseWindow, context: CallContext
+    ) {
         var sent: [String: Int] = [:]
-        if state["credential_prompt"] == nil, state["post_state_error"] == nil,
-           let elements = state["elements"] as? [[String: Any]] {
+        if let listing {
             let snapshot = snapshot(of: window, context: context)
+            // The listing is the later read, so it has the last word on an element in both.
             sent = ComputerUseReplyDiff.baseline(
-                after: Self.listed(elements), sent: snapshot?.sent ?? [:], valid: Set((snapshot?.refs ?? [:]).keys))
+                after: candidates + listing, sent: snapshot?.sent ?? [:], valid: Set((snapshot?.refs ?? [:]).keys))
         }
         context.baselines.pending[window.windowID] = (window, sent)
     }
 
-    /// Replaces an action's `elements` with what changed since the agent last heard of the window.
-    /// The list stays when it is withheld or cut short, when another call's reply moved the agent's
-    /// picture since this one began (`sentVersion`), or when the changes would not be smaller.
+    /// Replaces an action's `elements`, hashed in `listing`, with what changed since the agent last
+    /// heard of the window. The list stays when it was cut short, when the changes would not be
+    /// smaller, or when an overlapping call got in between: its reply moved the agent's picture
+    /// since this call began (`sentVersion`), or its read dropped a ref listed here, which the
+    /// changes would pass over as an element that is as it was.
     private func reportChanges(
-        in window: ComputerUseWindow, since sentVersion: Int, context: CallContext, payload: inout [String: Any]
+        _ listing: [ComputerUseReplyDiff.Listed], in window: ComputerUseWindow, since sentVersion: Int,
+        context: CallContext, payload: inout [String: Any]
     ) {
-        guard payload["credential_prompt"] == nil, payload["post_state_error"] == nil,
-              [nil, "limit"].contains(payload["truncated_by"] as? String),
+        guard [nil, "limit"].contains(payload["truncated_by"] as? String),
               let elements = payload["elements"] as? [[String: Any]],
               let snapshot = snapshot(of: window, context: context), snapshot.sentVersion == sentVersion,
+              listing.allSatisfy({ snapshot.sent[$0.ref] == nil || snapshot.refs[$0.ref] != nil }),
               let changes = ComputerUseReplyDiff.changes(
-                listing: Self.listed(elements), sent: snapshot.sent, valid: Set(snapshot.refs.keys))
+                listing: listing, sent: snapshot.sent, valid: Set(snapshot.refs.keys))
         else { return }
         payload["elements"] = nil
         payload["changes"] = [
@@ -2801,6 +2811,13 @@ public final class ComputerUseCoordinator {
         object["description"] = element.description
         if !element.isVisible { object["visible"] = false }
         return object
+    }
+
+    /// What a reply, or a drag's `to_window`, lists of its window; nil when it withholds the window
+    /// or couldn't read it.
+    private static func listing(of state: [String: Any]) -> [ComputerUseReplyDiff.Listed]? {
+        guard state["credential_prompt"] == nil, state["post_state_error"] == nil else { return nil }
+        return (state["elements"] as? [[String: Any]]).map(listed)
     }
 
     /// The elements of a reply (`element`), each with a hash of all it says.

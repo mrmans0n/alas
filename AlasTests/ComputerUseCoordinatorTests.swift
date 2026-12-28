@@ -2364,23 +2364,69 @@ struct ComputerUseCoordinatorTests {
         #expect(reply["changes"] == nil)
     }
 
-    /// The read after an action stops at 12 levels: what it no longer names is reported gone.
-    @Test func aRefTheReadAfterAnActionDoesNotReachIsRemoved() async throws {
+    /// The read after an action stops at 12 levels: refs the agent was sent from deeper, by a
+    /// query or as a failed find's candidates (`fromFind`), are reported gone.
+    @Test(arguments: [false, true])
+    func refsTheReadAfterAnActionDoesNotReachAreRemoved(fromFind: Bool) async throws {
         let recorder = Recorder()
         // Handles on the groups too, so they keep their refs from read to read.
-        let deep = (0 ..< 14).reduce(Self.button("Save", handle: 1)) { inner, level in
+        let buttons = ComputerUseAXNode(
+            role: "AXGroup", children: [Self.button("Save A", handle: 1), Self.button("Save B", handle: 2)], handle: 200)
+        let deep = (0 ..< 14).reduce(buttons) { inner, level in
             ComputerUseAXNode(role: "AXGroup", children: [inner], handle: 100 + level)
         }
         let system = Self.reactingSystem(recorder) { _ in [deep] }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
-        let search = ComputerUseCommand(
-            action: .inspect, windowID: 1, query: "Save", maxDepth: ComputerUseCommand.maxDepthLimit)
-        let ref = try #require(try Self.refs(await f.coordinator.perform(search, sessionID: "s"))["Save"])
+        let search: ComputerUseCommand = fromFind
+            ? Self.batch([.init(action: .click, windowID: 1, find: "save")])
+            : .init(action: .inspect, windowID: 1, query: "save", maxDepth: ComputerUseCommand.maxDepthLimit)
+        let found = try Self.json(await f.coordinator.perform(search, sessionID: "s"))
+        let step = (found["steps"] as? [[String: Any]])?.first
+        let sent = try #require((fromFind ? step?["candidates"] : found["elements"]) as? [[String: Any]])
+        let refs = sent.compactMap { $0["ref"] as? String }
+        #expect(refs.count == 2)
         let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
-        #expect(try Self.changes(Self.json(await f.coordinator.perform(key, sessionID: "s"))).removed == [ref])
+        #expect(try Self.changes(Self.json(await f.coordinator.perform(key, sessionID: "s"))).removed == refs)
+        let ref = try #require(refs.first)
         #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
             == .error("computer_stale: The element ref \(ref) is no longer valid. Call computer_inspect on window 1 again."))
+    }
+
+    /// An action that has read the window waits while another call of its session runs: an inspect
+    /// whose reply moves the agent's picture, or an action whose read drops Save's ref and whose
+    /// reply is then cancelled. Neither leaves the first one able to say what changed.
+    @Test(arguments: [
+        ComputerUseCommand(action: .inspect, windowID: 1), .init(action: .key, windowID: 1, keys: "down"),
+    ])
+    func anActionAnOverlappingCallGotAheadOfListsTheWindow(_ overlapping: ComputerUseCommand) async throws {
+        let recorder = Recorder()
+        let gate = TreeGate()
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in
+            let children = recorder.inputs.count > 1 ? [] : [Self.button("Save", handle: 1)]
+            return (Self.noteTree(children), nil, ComputerUseAXHandles())
+        }
+        // The first probe after an input follows the read of the window.
+        system.credentialPrompts = { _ in
+            if recorder.inputs.count == 1, !recorder.events.contains("held") {
+                recorder.recordEvent("held")
+                await gate.enter(1)
+            } else if recorder.inputs.count == 2 {
+                Self.cancelCurrentTask()
+            }
+            return [:]
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        let held = Task { await f.coordinator.perform(key, sessionID: "s") }
+        try await eventually("the key's read is done") { gate.entered == [1] }
+        let other = await Task { await f.coordinator.perform(overlapping, sessionID: "s") }.value
+        #expect((other == .error(ComputerUseCoordinator.Message.cancelled)) == (overlapping.action == .key))
+        gate.open(1)
+        let reply = try Self.json(await held.value)
+        #expect((reply["elements"] as? [Any])?.count == 2 && reply["changes"] == nil)
     }
 
     /// The first key adds a button. The agent hears of it from that key's reply or a later inspect;
