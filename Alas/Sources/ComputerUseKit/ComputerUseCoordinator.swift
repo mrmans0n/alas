@@ -1230,7 +1230,10 @@ public final class ComputerUseCoordinator {
             let candidates = (payload["steps"] as? [[String: Any]] ?? [])
                 .flatMap { $0["candidates"] as? [[String: Any]] ?? [] }
             noteBaseline(after: listing, candidates: Self.listed(candidates), of: window, context: context)
-            if let listing { reportChanges(listing, in: window, since: sentVersion, context: context, payload: &payload) }
+            if let listing {
+                reportChanges(
+                    listing, in: window, for: command, since: sentVersion, context: context, payload: &payload)
+            }
         }
         return payload
     }
@@ -1255,10 +1258,11 @@ public final class ComputerUseCoordinator {
     /// heard of the window. The list stays when it was cut short, when the changes would not be
     /// smaller, or when an overlapping call got in between: its reply moved the agent's picture
     /// since this call began (`sentVersion`), or its read dropped a ref listed here, which the
-    /// changes would pass over as an element that is as it was.
+    /// changes would pass over as an element that is as it was. `partial` when the read left some of
+    /// the window out, where a change would not show.
     private func reportChanges(
-        _ listing: [ComputerUseReplyDiff.Listed], in window: ComputerUseWindow, since sentVersion: Int,
-        context: CallContext, payload: inout [String: Any]
+        _ listing: [ComputerUseReplyDiff.Listed], in window: ComputerUseWindow, for command: ComputerUseCommand,
+        since sentVersion: Int, context: CallContext, payload: inout [String: Any]
     ) {
         guard [nil, "limit"].contains(payload["truncated_by"] as? String),
               let elements = payload["elements"] as? [[String: Any]],
@@ -1267,12 +1271,17 @@ public final class ComputerUseCoordinator {
               let changes = ComputerUseReplyDiff.changes(
                 listing: listing, sent: snapshot.sent, valid: Set(snapshot.refs.keys))
         else { return }
-        payload["elements"] = nil
-        payload["changes"] = [
+        var reply: [String: Any] = [
             "added": changes.added.map { elements[$0] },
             "changed": changes.changed.map { elements[$0] },
             "removed": changes.removed,
-        ] as [String: Any]
+        ]
+        if payload["truncated"] as? Bool == true || payload["depth_limited"] as? Bool == true
+            || command.query?.isEmpty == false {
+            reply["partial"] = true
+        }
+        payload["elements"] = nil
+        payload["changes"] = reply
     }
 
     // MARK: - Batches

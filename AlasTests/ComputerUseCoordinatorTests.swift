@@ -2307,14 +2307,17 @@ struct ComputerUseCoordinatorTests {
         withUnsafeCurrentTask { $0?.cancel() }
     }
 
+    /// `partial`: the action's read leaves the sheet out, and the reply says it left something out.
     @Test(arguments: [
-        ComputerUseCommand(action: .click, windowID: 1, ref: "e2"),
-        .init(action: .key, windowID: 1, keys: "return"),
-        .init(action: .steps, windowID: 1, steps: [
+        (.init(action: .click, windowID: 1, ref: "e2"), false),
+        (.init(action: .key, windowID: 1, keys: "return"), false),
+        (.init(action: .steps, windowID: 1, steps: [
             .init(action: .click, windowID: 1, ref: "e2"), .init(action: .key, windowID: 1, keys: "down"),
-        ]),
-    ])
-    func anActionAnswersWithWhatChangedSinceTheInspect(_ action: ComputerUseCommand) async throws {
+        ]), false),
+        (.init(action: .key, windowID: 1, limit: 2, keys: "return"), true),
+        (.init(action: .key, windowID: 1, query: "button", keys: "return"), true),
+    ] as [(ComputerUseCommand, Bool)])
+    func anActionAnswersWithWhatChangedSinceTheInspect(_ action: ComputerUseCommand, partial: Bool) async throws {
         let recorder = Recorder()
         var system = Self.system(recorder: recorder)
         // The first input disables Save and opens a sheet.
@@ -2329,8 +2332,11 @@ struct ComputerUseCoordinatorTests {
         }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
-        let changes = try Self.changes(Self.json(await f.coordinator.perform(action, sessionID: "s")))
-        #expect(changes.added.map { $0["ref"] as? String } == ["e4"] && changes.added.first?["role"] as? String == "AXSheet")
+        let reply = try Self.json(await f.coordinator.perform(action, sessionID: "s"))
+        let changes = try Self.changes(reply)
+        #expect((reply["changes"] as? [String: Any])?["partial"] as? Bool == (partial ? true : nil))
+        #expect(changes.added.map { $0["ref"] as? String } == (partial ? [] : ["e4"]))
+        #expect(changes.added.allSatisfy { $0["role"] as? String == "AXSheet" })
         #expect(changes.changed.map { $0["ref"] as? String } == ["e2"] && changes.changed.first?["enabled"] as? Bool == false)
         #expect(changes.removed.isEmpty)
     }
