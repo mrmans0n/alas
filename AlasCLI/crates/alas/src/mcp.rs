@@ -3363,7 +3363,7 @@ fn computer_steps(args: &Value) -> Result<Vec<alas_client::ComputerStep>, String
         .iter()
         .enumerate()
         .map(|(index, step)| {
-            computer_step(step).map_err(|error| format!("steps[{}]: {error}", index + 1))
+            computer_step(step).map_err(|error| format!("step {}: {error}", index + 1))
         })
         .collect()
 }
@@ -3381,7 +3381,8 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
         "type" => &["action", "text", "ref", "find", "mode", "delivery"],
         "key" => &["action", "keys", "delivery"],
         "scroll" => &["action", "ref", "x", "y", "find", "dx", "dy", "delivery"],
-        _ => &["action", "query", "condition", "timeout_ms"],
+        "wait" => &["action", "query", "condition", "timeout_ms"],
+        _ => unreachable!("optional_enum returns only the listed actions"),
     };
     reject_arguments(step, &format!("a {action} step"), keys)?;
     Ok(match action {
@@ -3425,13 +3426,14 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
                 direct: computer_direct(step)?,
             }
         }
-        _ => ComputerStep::Wait {
+        "wait" => ComputerStep::Wait {
             query: optional_limited_string_raw(step, "query", 256)?
                 .ok_or_else(|| "query is required".to_string())?,
             disappear: optional_enum(step, "condition", &["appear", "disappear"])?
                 == Some("disappear"),
             timeout_ms: optional_bounded_u64(step, "timeout_ms", 100, 5000)?.unwrap_or(5000),
         },
+        _ => unreachable!("optional_enum returns only the listed actions"),
     })
 }
 
@@ -3446,7 +3448,9 @@ fn computer_step_target(step: &Value) -> Result<alas_client::ComputerStepTarget,
         }
         return Ok(ComputerStepTarget::Find(find));
     }
-    if !(given("ref") || given("x") || given("y")) {
+    let (element, x, y) = (given("ref"), given("x"), given("y"));
+    // A ref alone or a full point; `computer_target` then checks the values.
+    if !(element && !x && !y || !element && x && y) {
         return Err(ONE_TARGET.into());
     }
     Ok(match computer_target(step, "ref", "x", "y")? {
@@ -6977,6 +6981,26 @@ mod tests {
                 "computer_steps",
                 json!({ "window_id": 7, "steps": [{ "action": "wait", "query": "x", "timeout_ms": 5001 }] }),
             ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "type", "text": "a", "ref": "e1", "find": "Name" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "type", "text": "a", "mode": "replace" }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "find": "  " }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "steps": [{ "action": "click", "find": long_query }] }),
+            ),
+            (
+                "computer_steps",
+                json!({ "window_id": 7, "query": "x", "steps": [{ "action": "key", "keys": "a" }] }),
+            ),
             ("computer_apps", json!({ "vm": "ubuntu" })),
             ("computer_apps", json!({ "vm": "macOS" })),
         ] {
@@ -6992,7 +7016,7 @@ mod tests {
         for step in [json!("key"), json!({ "action": "key" })] {
             let args = json!({ "window_id": 7, "steps": [{ "action": "key", "keys": "a" }, step] });
             let error = command_for_tool("computer_steps", &args, "/wt").unwrap_err();
-            assert!(error.starts_with("steps[2]: "), "{error}");
+            assert!(error.starts_with("step 2: "), "{error}");
         }
     }
 
