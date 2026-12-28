@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Per-phase benchmark for the computer_* tools, driven through the alas CLI.
+
+Run it from an agent session's shell while the turn is open. See
+docs/computer-use/benchmark.md.
+"""
+import argparse
+import json
+import math
+import statistics
+import subprocess
+import sys
+import time
+
+NO_TIMING = (
+    "No timing_ms in replies. Run: defaults write <bundle id> computerUseTimings -bool YES "
+    "(io.nlopez.alas, or io.nlopez.alas.dev for Alas Dev), then start a new agent turn."
+)
+
+CALC_KEYS = [
+    ["7"], ["8"], ["+", "add", "Add"], ["9"], ["×", "*", "multiply", "Multiply"], ["3"],
+    ["−", "-", "subtract", "Subtract"], ["4"], ["=", "equals", "Equals"], ["5"], ["6"],
+    ["All Clear", "Clear", "AC", "C"],
+]
+
+
+class Skip(Exception):
+    pass
+
+
+class NoTiming(Exception):
+    pass
+
+
+# ---- pure parts -------------------------------------------------------------
+
+def percentile95(samples):
+    """p95 over fewer than 20 samples is the maximum."""
+    if not samples:
+        return 0
+    ordered = sorted(samples)
+    if len(ordered) < 20:
+        return ordered[-1]
+    return ordered[math.ceil(0.95 * len(ordered)) - 1]
+
+
+def summarize(samples):
+    return {"median": round(statistics.median(samples), 1), "p95": round(percentile95(samples), 1), "n": len(samples)}
+
+
+def find_element(reply, names=(), role=None):
+    """First element whose title, then description, equals one of names (exact).
+    With no names, the first element of the role."""
+    elements = reply.get("elements") or []
+    if not names:
+        return next((e for e in elements if e.get("role") == role), None)
+    for field in ("title", "description"):
+        for name in names:
+            for e in elements:
+                if e.get(field) == name and (role is None or e.get("role") == role):
+                    return e
+    return None
+
+
+def format_table(scenario, step, phases):
+    """phases: {phase: {"median","p95","n"}}; returns the text of one table."""
+    order = [p for p in phases if p not in ("total", "wall")] + [p for p in ("total", "wall") if p in phases]
+    n = max((phases[p]["n"] for p in order), default=0)
+    lines = [f"{scenario} / {step} (n={n})", f"{'phase':<18}{'median ms':>10}{'p95 ms':>10}"]
+    for p in order:
+        lines.append(f"{p:<18}{phases[p]['median']:>10.1f}{phases[p]['p95']:>10.1f}")
+    return "\n".join(lines)
+
+
+def aggregate(raw):
+    """raw: {step: {phase: [ms]}} -> {step: {phase: summary}}"""
+    return {step: {ph: summarize(v) for ph, v in phases.items() if v} for step, phases in raw.items()}
+
+
+# ---- CLI calls --------------------------------------------------------------
+
+class Driver:
+    def __init__(self, alas):
+        self.alas = alas
+        self.raw = {}
+
+    def call(self, tool, args, step=None):
+        started = time.monotonic()
+        try:
+            proc = subprocess.run([self.alas, "tool", "call", tool, json.dumps(args)],
+                                  capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Skip(f"{tool}: {e}")
+        wall = (time.monotonic() - started) * 1000
+        out = proc.stdout.strip()
+        first = out.splitlines()[0] if out else ""
+        if proc.returncode != 0:
+            raise Skip(f"{tool}: {out or proc.stderr.strip() or 'exit ' + str(proc.returncode)}")
+        try:
+            reply = json.loads(first)
+        except ValueError:
+            raise Skip(f"{tool}: {first or proc.stderr.strip() or 'empty reply'}")
+        if not isinstance(reply, dict):
+            raise Skip(f"{tool}: unexpected reply {first[:80]}")
+        if step is not None:
+            timing = reply.get("timing_ms")
+            if not isinstance(timing, dict):
+                raise NoTiming()
+            bucket = self.raw.setdefault(step, {})
+            for phase, ms in timing.items():
+                bucket.setdefault(phase, []).append(ms)
+            bucket.setdefault("wall", []).append(wall)
+        return reply
+
+    def window(self, bundle_id, title_contains=None):
+        apps = self.call("computer_apps", {}).get("apps", [])
+        for app in apps:
+            if app.get("bundle_id") != bundle_id:
+                continue
+            if app.get("approval") not in (None, "allowed"):
+                raise Skip(f"{app.get('name', bundle_id)} approval is {app.get('approval')}")
+            for w in app.get("windows") or []:
+                if title_contains is None or title_contains in (w.get("title") or ""):
+                    return w["window_id"]
+        raise Skip(f"no window for {bundle_id}" + (f" titled {title_contains!r}" if title_contains else ""))
+
+
+def need(reply, names, what, role=None):
+    e = find_element(reply, names, role)
+    if e is None:
+        raise Skip(f"element not found: {what}")
+    return e["ref"]
+
+
+# ---- scenarios --------------------------------------------------------------
+
+def run_calculator(d, wid):
+    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
+    d.call("computer_screenshot", {"window_id": wid}, "screenshot")
+    refs = [need(reply, names, names[0]) for names in CALC_KEYS]
+    for ref in refs:
+        d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
+
+
+def run_textedit(d, wid):
+    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
+    ref = need(reply, (), "text area", role="AXTextArea")
+    d.call("computer_type", {"window_id": wid, "ref": ref, "text": "The quick brown fox", "mode": "replace"}, "type")
+    d.call("computer_key", {"window_id": wid, "keys": "cmd+a"}, "key cmd+a")
+    d.call("computer_key", {"window_id": wid, "keys": "right"}, "key right")
+
+
+def run_finder(d, wid):
+    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
+    ref = need(reply, (), "first row", role="AXRow")
+    d.call("computer_click", {"window_id": wid, "ref": ref}, "click")
+    d.call("computer_scroll", {"window_id": wid, "ref": ref, "dy": 5}, "scroll down")
+    d.call("computer_scroll", {"window_id": wid, "ref": ref, "dy": -5}, "scroll up")
+
+
+def run_chrome(d, wid):
+    reply = d.call("computer_inspect", {"window_id": wid}, "inspect")
+    button = need(reply, ("Bench button",), "Bench button")
+    field = need(reply, ("Bench field",), "Bench field")
+    d.call("computer_click", {"window_id": wid, "ref": button}, "click")
+    d.call("computer_type", {"window_id": wid, "ref": field, "text": "benchmark"}, "type")
+    d.call("computer_screenshot", {"window_id": wid}, "screenshot")
+
+
+SCENARIOS = {
+    "calculator": ("com.apple.calculator", None, run_calculator),
+    "textedit": ("com.apple.TextEdit", None, run_textedit),
+    "finder": ("com.apple.finder", None, run_finder),
+    "chrome": ("com.google.Chrome", "Computer use bench", run_chrome),
+}
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Per-phase benchmark for the computer_* tools.")
+    ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--only", default="", help="comma list of: " + ",".join(SCENARIOS))
+    ap.add_argument("--json", metavar="PATH")
+    ap.add_argument("--alas", default="alas", metavar="PATH")
+    args = ap.parse_args()
+    names = [n for n in args.only.split(",") if n] or list(SCENARIOS)
+    unknown = [n for n in names if n not in SCENARIOS]
+    if unknown:
+        ap.error("unknown scenario: " + ",".join(unknown))
+
+    results = {}
+    for name in names:
+        bundle, title, fn = SCENARIOS[name]
+        d = Driver(args.alas)
+        try:
+            for _ in range(args.runs):
+                fn(d, d.window(bundle, title))
+        except Skip as e:
+            print(f"skipped {name}: {e}")
+            continue
+        except NoTiming:
+            print(NO_TIMING, file=sys.stderr)
+            return 2
+        results[name] = aggregate(d.raw)
+        for step, phases in results[name].items():
+            print(format_table(name, step, phases))
+            print()
+    if args.json:
+        with open(args.json, "w") as f:
+            json.dump(results, f, indent=2)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
