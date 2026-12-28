@@ -40,6 +40,10 @@ struct ComputerUseCoordinatorTests {
             elementMatches: { _, _, _, _ in true },
             // The fake trees give each element one handle across reads.
             sameElement: { _, old, _, new in old == new },
+            matchElements: { _, old, _, new in
+                let kept = Set(old)
+                return Dictionary(uniqueKeysWithValues: new.filter(kept.contains).map { ($0, $0) })
+            },
             secondsSinceUserInput: { 60 },
             isFrontmost: { _ in false },
             resolveApp: { _, _ in notes },
@@ -111,15 +115,13 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
-    /// Logs "present", "cue:<case>" and "dismiss" into the recorder's events, next to the fake
-    /// system's "perform:<input>"; a glide waits for `gate` window 1 when there is one.
-    private static func cursor(_ recorder: Recorder, holdingGlidesAt gate: TreeGate? = nil) -> ComputerUseCursor {
+    /// Logs "present", "cue:<case>" (awaited), "begin:<case>" and "dismiss" into the recorder's
+    /// events, next to the fake system's "perform:<input>".
+    private static func cursor(_ recorder: Recorder) -> ComputerUseCursor {
         ComputerUseCursor(
             present: { _ in recorder.recordEvent("present") },
-            perform: { cue in
-                recorder.recordEvent("cue:\(Self.name(of: cue))")
-                if case .glide = cue { await gate?.enter(1) }
-            },
+            perform: { recorder.recordEvent("cue:\(Self.name(of: $0))") },
+            begin: { recorder.recordEvent("begin:\(Self.name(of: $0))") },
             dismiss: { recorder.recordEvent("dismiss") }
         )
     }
@@ -137,6 +139,20 @@ struct ComputerUseCoordinatorTests {
     private static func text(_ response: AlasCLIResponse) -> String? {
         guard case .text(let lines) = response else { return nil }
         return lines.first
+    }
+
+    /// The listed elements' refs by title.
+    private static func refs(_ response: AlasCLIResponse) throws -> [String: String] {
+        let json = try #require(text(response))
+        let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let elements = try #require(payload["elements"] as? [[String: Any]])
+        return Dictionary(uniqueKeysWithValues: elements.compactMap { element in
+            (element["title"] as? String).map { ($0, element["ref"] as? String ?? "") }
+        })
+    }
+
+    nonisolated private static func noteTree(_ children: [ComputerUseAXNode]) -> ComputerUseAXNode {
+        ComputerUseAXNode(role: "AXWindow", title: "Note", children: children, handle: 0)
     }
 
     @Test func approvalResumesTheWaitingCalls() async throws {
@@ -848,6 +864,87 @@ struct ComputerUseCoordinatorTests {
         #expect(handle == 1)
     }
 
+    /// `filtered`: the reread doesn't list Save, and the node inserted before it is a lookalike
+    /// Save; e2 still names the one the agent saw.
+    @Test(arguments: [false, true])
+    func aNodeInsertedBeforeAnElementLeavesItsRefAlone(filtered: Bool) async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = Self.saveTree
+        let withNew = Self.noteTree([
+            ComputerUseAXNode(role: "AXButton", title: filtered ? "Save" : "New", handle: 5),
+            ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
+        ])
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in (reads.next() == 1 ? saveTree : withNew, nil, ComputerUseAXHandles()) }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        #expect(try Self.refs(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s"))["Save"] == "e2")
+        let reread = ComputerUseCommand(action: .inspect, windowID: 1, query: filtered ? "Note" : nil)
+        let second = try Self.refs(await f.coordinator.perform(reread, sessionID: "s"))
+        #expect(filtered ? second == ["Note": "e1"] : second["Save"] == "e2" && second["New"] == "e3")
+        _ = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+        guard case .click(.element(_, let handle), _, _) = try #require(recorder.inputs.first) else {
+            Issue.record("expected an element click")
+            return
+        }
+        #expect(handle == 1)
+    }
+
+    /// No element of the new read is one of the old read's: none keeps its ref.
+    @Test func aRebuiltTreeInvalidatesEarlierRefs() async throws {
+        let recorder = Recorder()
+        var system = Self.system(recorder: recorder)
+        system.matchElements = { _, _, _, _ in [:] }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"] == "e2")
+        let save = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["Save"])
+        #expect(save != "e2")
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
+        #expect(recorder.inputs.isEmpty)
+    }
+
+    /// A read that runs the ref numbers out starts them over from e1: a shown ref it doesn't list,
+    /// whose number now lands on a lookalike, is stale rather than the lookalike's.
+    @Test func aShownRefWhoseNumberARestartReusedIsStale() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        // The first read uses up every number: the window, Save as e2, and filler up to a last
+        // named node. Filler without a handle still takes a number, and costs the read little.
+        let filler = Array(repeating: ComputerUseAXNode(role: "AXGroup"), count: ComputerUseRefTable.maxNumber - 3)
+        let full = Self.noteTree(
+            [ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1)] + filler + [ComputerUseAXNode(role: "AXGroup", handle: 2)])
+        let lookalike = Self.noteTree([ComputerUseAXNode(role: "AXButton", title: "Save", handle: 7)])
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in (reads.next() == 1 ? full : lookalike, nil, ComputerUseAXHandles()) }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        #expect(try Self.refs(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s"))["Save"] == "e2")
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Note"), sessionID: "s")
+        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
+            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
+        #expect(recorder.inputs.isEmpty)
+    }
+
+    /// An app that reuses a row's element for other content: the ref follows the element and the
+    /// listing shows what it holds now.
+    @Test func aReusedRowKeepsItsRefAndShowsItsNewTitle() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        var system = Self.system(recorder: recorder)
+        system.axTree = { _, _, _, _ in
+            let title = reads.next() == 1 ? "a.txt" : "b.txt"
+            return (Self.noteTree([ComputerUseAXNode(role: "AXRow", title: title, handle: 1)]), nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        let inspect = ComputerUseCommand(action: .inspect, windowID: 1)
+        let ref = try #require(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["a.txt"])
+        #expect(try Self.refs(await f.coordinator.perform(inspect, sessionID: "s"))["b.txt"] == ref)
+        let click = await f.coordinator.perform(.init(action: .click, windowID: 1, ref: ref), sessionID: "s")
+        #expect(Self.text(click) != nil)
+        #expect(recorder.inputs.count == 1)
+    }
+
     enum WindowChange: CaseIterable {
         case none, elements, focus, target, truncatedBefore, truncatedAfter
         /// Elements past the call's `limit` changed: the listing is cut, the change check's read isn't.
@@ -1242,11 +1339,10 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.inputs.isEmpty)
     }
 
-    /// `filteredReadRetitledTheNode`: a read that doesn't list the shown element finds another
-    /// element in its place. `filteredReadShiftedALookalikeIn`: the tree shifted, and another
-    /// element with the same role and title now sits where the shown one was.
+    /// `filteredReadRetitledTheNode`: a read that doesn't list the shown element finds it
+    /// reading otherwise.
     enum RefExpiry: CaseIterable {
-        case turnEnd, reinspectWithoutTheNode, elementChanged, filteredReadRetitledTheNode, filteredReadShiftedALookalikeIn
+        case turnEnd, reinspectWithoutTheNode, elementChanged, filteredReadRetitledTheNode
     }
 
     @Test(arguments: RefExpiry.allCases)
@@ -1257,15 +1353,11 @@ struct ComputerUseCoordinatorTests {
         var system = Self.system(recorder: recorder)
         let retitled = ComputerUseAXNode(
             role: "AXWindow", title: "Note", children: [ComputerUseAXNode(role: "AXButton", title: "Delete", handle: 1)], handle: 0)
-        let shifted = ComputerUseAXNode(role: "AXWindow", title: "Note", children: [
-            ComputerUseAXNode(role: "AXButton", title: "Save", handle: 2), ComputerUseAXNode(role: "AXButton", title: "Save", handle: 1),
-        ], handle: 0)
         // Only the first read still has the Save button.
         system.axTree = { _, _, _, _ in
             guard reads.next() > 1 else { return (saveTree, nil, ComputerUseAXHandles()) }
             let later = switch expiry {
             case .filteredReadRetitledTheNode: retitled
-            case .filteredReadShiftedALookalikeIn: shifted
             case .turnEnd, .reinspectWithoutTheNode, .elementChanged: ComputerUseAXNode(role: "AXWindow", title: "Note", handle: 0)
             }
             return (later, nil, ComputerUseAXHandles())
@@ -1276,8 +1368,6 @@ struct ComputerUseCoordinatorTests {
             case .elementChanged: false
             // The live element is the retitled one, so only the ref's expected identity can catch it.
             case .filteredReadRetitledTheNode: handle == 1 && role == "AXButton" && title == "Delete"
-            // Both buttons read as Save, so only the element's identity can tell them apart.
-            case .filteredReadShiftedALookalikeIn: role == "AXButton" && title == "Save"
             case .turnEnd, .reinspectWithoutTheNode: handle == 1 && role == "AXButton" && title == "Save"
             }
         }
@@ -1286,7 +1376,7 @@ struct ComputerUseCoordinatorTests {
         switch expiry {
         case .turnEnd: f.coordinator.turnEnded(sessionID: "s")
         case .reinspectWithoutTheNode: _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Save"), sessionID: "s")
-        case .filteredReadRetitledTheNode, .filteredReadShiftedALookalikeIn:
+        case .filteredReadRetitledTheNode:
             _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Note"), sessionID: "s")
         case .elementChanged: break
         }
@@ -1850,7 +1940,10 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
-    @Test func turnEndDuringTheTakeoverWaitSendsNothing() async throws {
+    /// The click's glide has already begun by the wait: the interruption still sends nothing and
+    /// takes the cursor down.
+    @Test(arguments: Interruption.allCases)
+    func anInterruptionDuringTheTakeoverWaitSendsNothing(_ interruption: Interruption) async throws {
         let gate = TreeGate()
         let recorder = Recorder()
         let polls = Counter()
@@ -1858,12 +1951,20 @@ struct ComputerUseCoordinatorTests {
         system.isFrontmost = { $0 == 101 }
         // Busy for the first poll, idle after it.
         system.secondsSinceUserInput = { polls.next() == 1 ? 0.5 : 60 }
-        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes]) { _ in await gate.enter(1) }
-        let call = Task { await f.coordinator.perform(.init(action: .key, windowID: 1, keys: "cmd+s"), sessionID: "s") }
+        let f = Self.fixture(
+            system: system, recorder: recorder, allowed: [Self.notes], sleep: { _ in await gate.enter(1) },
+            cursor: Self.cursor(recorder))
+        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
+        let call = Task { await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s") }
         try await eventually("takeover wait") { gate.entered == [1] }
-        f.coordinator.turnEnded(sessionID: "s")
+        switch interruption {
+        case .stop: await f.coordinator.stop(sessionID: "s")
+        case .turnEnd: f.coordinator.turnEnded(sessionID: "s")
+        }
         gate.open(1)
-        #expect(await call.value == .error("computer_cancelled: The call was cancelled."))
+        let expected = interruption == .stop ? ComputerUseCoordinator.Message.stopped : ComputerUseCoordinator.Message.cancelled
+        #expect(await call.value == .error(expected))
+        #expect(recorder.events == ["present", "begin:glide", "dismiss"])
         #expect(recorder.inputs.isEmpty)
     }
 
@@ -1996,7 +2097,18 @@ struct ComputerUseCoordinatorTests {
         _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
         #expect(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s")) != nil)
         // The takeover poll, the input, then the post-action settle.
-        #expect(recorder.events == ["present", "cue:glide", "sleep", "perform:click", "sleep"])
+        #expect(recorder.events == ["present", "begin:glide", "sleep", "perform:click", "sleep"])
+    }
+
+    /// Like a click, a targeted scroll only starts its glide: the input lands where the cursor is heading.
+    @Test func aScrollIsDeliveredWithoutWaitingForTheGlide() async throws {
+        let recorder = Recorder()
+        let f = Self.fixture(
+            system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes], cursor: Self.cursor(recorder))
+        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
+        let scroll = ComputerUseCommand(action: .scroll, windowID: 1, x: 200, y: 100, dy: 3)
+        #expect(Self.text(await f.coordinator.perform(scroll, sessionID: "s")) != nil)
+        #expect(recorder.events.prefix(3) == ["present", "begin:glide", "perform:scroll"])
     }
 
     /// The element's frame is kept relative to its window, so the cue follows a window that moved
@@ -2018,28 +2130,14 @@ struct ComputerUseCoordinatorTests {
         // The inspect resolves the original frame; the window has moved by the click.
         system.window = { [moved] _ in lookups.next() <= 1 ? original : moved }
         system.axTree = { _, _, _, _ in (tree, nil, ComputerUseAXHandles()) }
-        let cursor = ComputerUseCursor(present: { _ in }, perform: { recorder.recordEvent("\($0)") }, dismiss: {})
+        let cursor = ComputerUseCursor(
+            present: { _ in }, perform: { _ in }, begin: { recorder.recordEvent("\($0)") }, dismiss: {})
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes], cursor: cursor)
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1, query: "Save"), sessionID: "s")
         #expect(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e3"), sessionID: "s")) != nil)
         let expected = ComputerUseCursorCue.glide(
             to: CGPoint(x: 335, y: 165), outline: CGRect(x: 310, y: 160, width: 50, height: 20), click: true)
         #expect(recorder.events.first == "\(expected)")
-    }
-
-    @Test func aStopDuringTheGlideDeliversNothing() async throws {
-        let recorder = Recorder()
-        let gate = TreeGate()
-        let f = Self.fixture(
-            system: Self.system(recorder: recorder), recorder: recorder, allowed: [Self.notes],
-            cursor: Self.cursor(recorder, holdingGlidesAt: gate))
-        _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
-        let call = Task { await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s") }
-        try await eventually("gliding") { gate.entered == [1] }
-        await f.coordinator.stop(sessionID: "s")
-        gate.open(1)
-        #expect(await call.value == .error(ComputerUseCoordinator.Message.stopped))
-        #expect(!recorder.events.contains { $0.hasPrefix("perform:") })
     }
 
     @Test(arguments: ["stop", "turnEnded", "sessionEnded"])

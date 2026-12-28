@@ -14,20 +14,25 @@ public struct ComputerUsePendingApproval: Identifiable, Equatable {
 /// The drawn agent cursor the coordinator moves before each pointer input; `.none` draws nothing.
 public struct ComputerUseCursor: Sendable {
     public var present: @MainActor @Sendable (ComputerUseWindow) -> Void
+    /// Plays a cue and returns when its motion has finished.
     public var perform: @MainActor @Sendable (ComputerUseCursorCue) async -> Void
+    /// Starts a cue and returns at once; a later cue or a dismiss ends it where it is.
+    public var begin: @MainActor @Sendable (ComputerUseCursorCue) -> Void
     public var dismiss: @MainActor @Sendable () -> Void
 
     public init(
         present: @escaping @MainActor @Sendable (ComputerUseWindow) -> Void,
         perform: @escaping @MainActor @Sendable (ComputerUseCursorCue) async -> Void,
+        begin: @escaping @MainActor @Sendable (ComputerUseCursorCue) -> Void,
         dismiss: @escaping @MainActor @Sendable () -> Void
     ) {
         self.present = present
         self.perform = perform
+        self.begin = begin
         self.dismiss = dismiss
     }
 
-    public static let none = ComputerUseCursor(present: { _ in }, perform: { _ in }, dismiss: {})
+    public static let none = ComputerUseCursor(present: { _ in }, perform: { _ in }, begin: { _ in }, dismiss: {})
 }
 
 /// Serves `computer_*` calls from ACP sessions: readiness, per-app approval,
@@ -146,6 +151,8 @@ public final class ComputerUseCoordinator {
         var pid: Int32
         var refs: [String: ElementRef] = [:]
         var handles = ComputerUseAXHandles()
+        /// Which ref each element of `handles` goes by, so a later read gives it the same one.
+        var refTable = ComputerUseRefTable()
         var lastScreenshot: (frame: CGRect, scale: CGFloat)?
         /// A read of the window showed web content, a recorded one or not (the read before an
         /// input counts): a later read without it lacks it (`ComputerUseWebContent.mayLackContent`).
@@ -855,12 +862,29 @@ public final class ComputerUseCoordinator {
         cursor.dismiss()
     }
 
-    /// Shows the cursor over `window` and plays `cue`; a stop or turn end during it delivers nothing.
-    private func moveCursor(_ cue: ComputerUseCursorCue, over window: ComputerUseWindow, context: CallContext) async throws {
+    /// Shows the cursor over `window` and plays `cue`; a stop or turn end by the time it returns
+    /// delivers nothing. Without `waits` the cue only starts: the input goes while the cursor is
+    /// still on its way, and the later checks catch a stop meanwhile.
+    private func moveCursor(
+        _ cue: ComputerUseCursorCue, over window: ComputerUseWindow, context: CallContext, waits: Bool
+    ) async throws {
         cursorSession = context.sessionID
         cursor.present(window)
-        await cursor.perform(cue)
+        if waits {
+            await cursor.perform(cue)
+        } else {
+            cursor.begin(cue)
+        }
         try checkStillActive(context)
+    }
+
+    /// A click or scroll lands where the glide is heading, so it needn't wait for it. A drag's
+    /// cue hides the cursor before the button goes down, and a type or key cue is instant.
+    private static func cursorWaits(for input: ComputerUseInput) -> Bool {
+        switch input {
+        case .click, .pointerClick, .scroll: false
+        case .type, .key, .drag: true
+        }
     }
 
     /// An element's cue goes to the part of it inside its clips in `window`.
@@ -1161,7 +1185,9 @@ public final class ComputerUseCoordinator {
         // The cursor moves before the takeover wait. Its pointer is window-local, so a remap after
         // the wait still lands under it.
         let cue = Self.cursorCue(for: input, element: targetRef, in: window)
-        try await timed(.cursor, context) { try await moveCursor(cue, over: window, context: context) }
+        try await timed(.cursor, context) {
+            try await moveCursor(cue, over: window, context: context, waits: Self.cursorWaits(for: input))
+        }
         if try await timed(.takeoverWait, context, { try await waitForUserIdle(in: window, direct: direct, context: context) }) {
             // The window may have moved or closed while the user had it: map points against where it is now.
             window = try await currentWindow(window)
@@ -1187,7 +1213,8 @@ public final class ComputerUseCoordinator {
         // delivered: skipped when the call was stopped meanwhile, and the settle's check decides.
         if case .drag(_, .point(let drop), _, _) = input, (try? checkStillActive(context)) != nil {
             try? await timed(.cursor, context) {
-                try await moveCursor(.jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context)
+                try await moveCursor(
+                    .jump(to: drop, outline: nil, click: false), over: toWindow ?? window, context: context, waits: true)
             }
         }
         if command.action == .drag { try await refuseIfDragMovedWindow(window) }
@@ -1278,7 +1305,7 @@ public final class ComputerUseCoordinator {
         try checkStillActive(context)
         let retry = ComputerUseInput.pointerClick(.element(target.0, target.1))
         let retryCue = Self.cursorCue(for: retry, element: ref, in: window)
-        try await moveCursor(retryCue, over: window, context: context)
+        try await moveCursor(retryCue, over: window, context: context, waits: Self.cursorWaits(for: retry))
         if try await waitForUserIdle(in: window, direct: false, context: context) { window = try await currentWindow(window) }
         try checkStillActive(context)
         guard await system.elementMatches(target.0, target.1, ref.role, ref.title) else {
@@ -1959,7 +1986,7 @@ public final class ComputerUseCoordinator {
         var window = window
         while true {
             // Only the read returned to the agent replaces its refs.
-            let read = try await readElements(
+            var read = try await readElements(
                 window, query: query, limit: command.limit, maxDepth: command.maxDepth, context: context, recordRefs: false)
             // A partial read can miss the element, so only a complete one confirms it is gone.
             let incomplete = read.truncated || read.depthLimited
@@ -1967,6 +1994,7 @@ public final class ComputerUseCoordinator {
             // A prompt that came up during the wait may be what appeared.
             if met, await system.credentialPrompt(window.app.pid) { throw Refusal(Message.credentialPrompt(window.app)) }
             if met {
+                assignStableRefs(&read, of: window, context: context)
                 record(refs: read, of: window, context: context)
                 return read
             }
@@ -2005,6 +2033,9 @@ public final class ComputerUseCoordinator {
         var refs: [String: Int]
         /// Role, title, frame and scroll area by handle, before the inspect output clips them.
         var identities: [Int: Identity]
+        /// The window's ref table after `assignStableRefs`; nil while `elements` and `refs` still
+        /// name walk positions.
+        var refTable: ComputerUseRefTable?
     }
 
     /// An element as read: `scrollArea` is the frame of the nearest scroll area among the
@@ -2067,7 +2098,7 @@ public final class ComputerUseCoordinator {
             for child in node.children { collect(child, above: next, depth: depth + 1, rowAbove: inRow) }
         }
         collect(tree.root, above: [], depth: 0, rowAbove: false)
-        let read = ElementRead(
+        var read = ElementRead(
             truncated: flat.truncated || cut != nil,
             truncatedBy: ComputerUseInspectTree.truncation(limitReached: flat.truncated, cut: cut),
             depthLimited: flat.depthLimited, elements: flat.elements,
@@ -2080,8 +2111,40 @@ public final class ComputerUseCoordinator {
                     tree.root, cut: cut, maxDepth: maxDepth, limit: Self.fingerprintNodeBudget + 1)
                 : nil,
             handles: tree.handles, refs: flat.refs, identities: identities)
-        if recordRefs { record(refs: read, of: window, context: context) }
+        if recordRefs {
+            assignStableRefs(&read, of: window, context: context)
+            record(refs: read, of: window, context: context)
+        }
         return read
+    }
+
+    /// Renames the read's walk refs to the window's stable ones, so an element keeps its ref when
+    /// others come or go before it. Only for a read about to be recorded, with no await in between:
+    /// it matches against the snapshot's handles, which `record(refs:)` then replaces.
+    /// `fingerprintElements` and `prefixHashes` keep walk refs: the change check must see shifts.
+    private func assignStableRefs(_ read: inout ElementRead, of window: ComputerUseWindow, context: CallContext) {
+        let before = snapshot(of: window, context: context)
+        var table = before?.refTable ?? ComputerUseRefTable()
+        // Every walk position up to the last ref the read named, so a first read keeps walk refs;
+        // a node without a handle gets a fresh ref each read.
+        let named = Array(read.refs.keys) + read.elements.map(\.ref)
+        let count = named.compactMap { Int($0.dropFirst()) }.max() ?? 0
+        let walk = (0 ..< count).map { (walkRef: "e\($0 + 1)", handle: read.refs["e\($0 + 1)"]) }
+        var matches: [Int: Int] = [:]
+        let oldHandles = table.handles.values
+        if let before, !oldHandles.isEmpty {
+            matches = system.matchElements(before.handles, Array(oldHandles), read.handles, Array(read.refs.values))
+        }
+        // `stable` names every walk position up to the last named ref, so every listed and named
+        // ref has a stable one. Were one missing, the element keeps its walk ref in the listing and
+        // drops out of `refs` (a stale ref, never a crash or a ref naming two elements).
+        let stable = table.assign(walk: walk, matches: matches)
+        for index in read.elements.indices {
+            read.elements[index].ref = stable[read.elements[index].ref] ?? read.elements[index].ref
+        }
+        read.refs = Dictionary(
+            read.refs.compactMap { walkRef, handle in stable[walkRef].map { ($0, handle) } }, uniquingKeysWith: { first, _ in first })
+        read.refTable = table
     }
 
     /// Whether a read of a Chromium or Electron window lacks the web content it showed before
@@ -2109,11 +2172,11 @@ public final class ComputerUseCoordinator {
 
     private func record(refs read: ElementRead, of window: ComputerUseWindow, context: CallContext) {
         // A query or limit only trims what the agent is shown: every element the read named stays
-        // usable. One the agent was shown before but this read doesn't list must still be the very
-        // element it saw (a same-role, same-title one may have shifted into its place); otherwise
-        // the ref now names something it never saw, and is dropped.
-        let before = snapshot(of: window, context: context)
-        let previous = before?.refs ?? [:]
+        // usable. One the agent was shown but this read doesn't list must have been carried over by
+        // the ref table (the very element it named before, not a number reused after a restart)
+        // and still read as the agent saw it; otherwise the ref now names something it never saw,
+        // and is dropped.
+        let previous = snapshot(of: window, context: context)?.refs ?? [:]
         let listed = Set(read.elements.map(\.ref))
         let origin = window.frame.origin
         func local(_ frame: CGRect) -> CGRect { frame.offsetBy(dx: -origin.x, dy: -origin.y) }
@@ -2126,8 +2189,7 @@ public final class ComputerUseCoordinator {
                     localScrollArea: identity.scrollArea.map(local), depth: identity.depth, inRow: identity.inRow,
                     shown: true)
             } else if let seen = previous[ref], seen.shown {
-                guard seen.role == identity.role, seen.title == identity.title, let before,
-                      system.sameElement(before.handles, seen.handle, read.handles, handle)
+                guard read.refTable?.carried.contains(ref) == true, seen.role == identity.role, seen.title == identity.title
                 else { continue }
                 refs[ref] = ElementRef(
                     handle: handle, role: seen.role, title: seen.title, localFrame: local(identity.frame),
@@ -2143,6 +2205,8 @@ public final class ComputerUseCoordinator {
         updateSnapshot(of: window, context: context) {
             $0.refs = refs
             $0.handles = read.handles
+            // The table indexes these handles; a read that skipped it starts the table over.
+            $0.refTable = read.refTable ?? ComputerUseRefTable()
         }
     }
 
