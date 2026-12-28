@@ -2326,25 +2326,39 @@ struct ComputerUseCoordinatorTests {
             .init(action: .click, windowID: 1, ref: "e2"),
             .init(action: .key, windowID: 1, keys: "cmd+s"),
             .init(action: .type, windowID: 1, ref: "e2", text: "x"),
+            .init(action: .wait, windowID: 1, query: "save"),
         ], includeScreenshot: true), sessionID: "s"))
         #expect(recorder.inputs.map(Self.name(of:)) == ["click", "key", "type"])
         let steps = try #require(reply["steps"] as? [[String: Any]])
-        #expect(steps.map { $0["action"] as? String } == ["click", "key", "type"])
-        #expect(steps.allSatisfy { $0["status"] as? String == "ok" && $0["delivery"] as? String == "ax" && $0["elements"] == nil })
+        #expect(steps.map { $0["action"] as? String } == ["click", "key", "type", "wait"])
+        #expect(steps.allSatisfy { $0["status"] as? String == "ok" && $0["elements"] == nil })
+        #expect(steps.map { $0["delivery"] as? String } == ["ax", "ax", "ax", nil])
         #expect(reply["action"] as? String == "steps" && reply["warning"] == nil && reply["image"] != nil)
+        // The whole window, not only what the wait looked for.
         let titles = try #require(reply["elements"] as? [[String: Any]]).compactMap { $0["title"] as? String }
         #expect(titles == ["Note", "Save", "3 inputs"])
     }
 
     enum BatchStop {
         case staleRef, unchangedClick, unchangedKey, deliveryWarning, credentialPrompt, windowCloses, waitTimesOut, noBudget
-        case appBlocked, promptBeforeStep2, promptDuringStateRead
+        case appBlocked, promptBeforeStep2, promptDuringStateRead, promptBeforeScreenshot
+        case elementLeaves, retried, userActive, readFails
     }
 
     @Test(arguments: [
         (.staleRef, ["ok", "failed", "not_run"], nil,
          "Step 2 of 3 failed: computer_stale: The element ref e2 is no longer valid. "
              + "Call computer_inspect on window 1 again. Step 3 was not run."),
+        (.elementLeaves, ["ok", "failed", "not_run"], nil,
+         "Step 2 of 3 failed: computer_stale: The element ref e2 is no longer valid. "
+             + "Call computer_inspect on window 1 again. Step 3 was not run."),
+        (.retried, ["ok", "not_run", "not_run"], "retried",
+         "Stopped after step 1 of 3 (retried). Steps 2-3 were not run."),
+        (.userActive, ["ok", "not_run", "not_run"], "user_active",
+         "Stopped after step 1 of 3 (user_active). Steps 2-3 were not run."),
+        (.readFails, ["ok", "not_run", "not_run"], "read_failed",
+         "Stopped after step 1 of 3 (read_failed). Steps 2-3 were not run."),
+        (.promptBeforeScreenshot, ["ok", "ok", "ok"], nil, nil),
         (.unchangedClick, ["ok", "not_run", "not_run"], "unchanged",
          "Stopped after step 1 of 3 (unchanged). Steps 2-3 were not run."),
         (.unchangedKey, ["ok", "ok", "ok"], nil, nil),
@@ -2373,14 +2387,16 @@ struct ComputerUseCoordinatorTests {
         let recorder = Recorder()
         let lookups = Counter()
         let probes = Counter()
+        let polls = Counter()
         let window = Self.windows[1]!
         // The same process, now going by a blocked app's identity.
         var blocked = window
         blocked.app = ComputerUseAppIdentity(name: "Keychain Access", bundleID: "com.apple.keychainaccess", pid: 101)
-        // A stale element is gone from the tree as well, so the re-check can't find it again.
-        var system = [.unchangedClick, .unchangedKey].contains(stop) ? Self.system(recorder: recorder)
+        // A stale element is gone from the tree as well, so the re-check can't find it again; one that
+        // left is gone only from the tree.
+        var system = [.unchangedClick, .unchangedKey, .retried].contains(stop) ? Self.system(recorder: recorder)
             : Self.reactingSystem(recorder) { inputs in
-                stop == .staleRef && inputs > 0 ? [] : [Self.button("Save", handle: 1)]
+                [.staleRef, .elementLeaves].contains(stop) && inputs > 0 ? [] : [Self.button("Save", handle: 1)]
             }
         switch stop {
         case .staleRef: system.elementMatches = { _, _, _, _ in recorder.inputs.isEmpty }
@@ -2395,9 +2411,34 @@ struct ComputerUseCoordinatorTests {
         case .appBlocked: system.window = { [blocked] _ in lookups.next() <= 3 ? window : blocked }
         // Probes 1 to 4 are the inspect, the batch and step 1's two; 5 is the one before step 2.
         case .promptBeforeStep2: system.credentialPrompts = { probes.next() <= 4 ? [:] : Self.showing($0) }
-        // 6 is the failed find's and 7 the one before the state read.
-        case .promptDuringStateRead: system.credentialPrompts = { probes.next() <= 7 ? [:] : Self.showing($0) }
-        case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget: break
+        // Comes up in the read after the find's, the only one that goes 32 levels deep.
+        case .promptDuringStateRead:
+            let tree = system.axTree
+            system.axTree = { window, depth, nodes, time in
+                if depth == ComputerUseCommand.maxDepthLimit {
+                    recorder.recordEvent("find")
+                } else if recorder.events.contains("find") {
+                    recorder.recordEvent("prompt")
+                }
+                return try await tree(window, depth, nodes, time)
+            }
+            system.credentialPrompts = { recorder.events.contains("prompt") ? Self.showing($0) : [:] }
+        // The first probe after the last input is that step's own.
+        case .promptBeforeScreenshot:
+            system.credentialPrompts = { recorder.inputs.count == 3 && probes.next() > 1 ? Self.showing($0) : [:] }
+        // An Electron press that changed nothing is pressed again with the pointer.
+        case .retried: system.usesManualAccessibility = { _ in true }
+        // Busy for the first poll, idle after it.
+        case .userActive:
+            system.isFrontmost = { $0 == 101 }
+            system.secondsSinceUserInput = { polls.next() == 1 ? 0.5 : 60 }
+        case .readFails:
+            let tree = system.axTree
+            system.axTree = { window, depth, nodes, time in
+                guard recorder.inputs.isEmpty else { throw ComputerUseSystemError.captureFailed("gone") }
+                return try await tree(window, depth, nodes, time)
+            }
+        case .unchangedClick, .unchangedKey, .waitTimesOut, .noBudget, .elementLeaves: break
         }
         var budget: (@MainActor (Duration) -> Duration)?
         if stop == .noBudget { budget = { _ in Duration.zero } }
@@ -2414,15 +2455,16 @@ struct ComputerUseCoordinatorTests {
         default: [click, click, key]
         }
         let reply = try Self.json(await f.coordinator.perform(
-            Self.batch(steps, includeScreenshot: stop == .credentialPrompt), sessionID: "s"))
+            Self.batch(steps, includeScreenshot: [.credentialPrompt, .promptBeforeScreenshot].contains(stop)), sessionID: "s"))
 
         let entries = try #require(reply["steps"] as? [[String: Any]])
         #expect(entries.map { $0["status"] as? String } == statuses)
         #expect(entries.compactMap { $0["stopped"] as? String }.first == stopped)
         #expect(reply["warning"] as? String == warning)
-        #expect(recorder.inputs.count == statuses.filter { $0 == "ok" }.count)
-        let prompted = [.credentialPrompt, .promptBeforeStep2, .promptDuringStateRead].contains(stop)
-        let unreadable = [.windowCloses, .appBlocked].contains(stop)
+        // The pointer retry is a second input of the same step.
+        #expect(recorder.inputs.count == statuses.filter { $0 == "ok" }.count + (stop == .retried ? 1 : 0))
+        let prompted = [.credentialPrompt, .promptBeforeStep2, .promptDuringStateRead, .promptBeforeScreenshot].contains(stop)
+        let unreadable = [.windowCloses, .appBlocked, .readFails].contains(stop)
         #expect((reply["elements"] as? [Any])?.isEmpty == (prompted || unreadable))
         #expect((reply["credential_prompt"] as? Bool == true) == prompted && reply["image"] == nil)
         #expect((reply["post_state_error"] != nil) == unreadable)

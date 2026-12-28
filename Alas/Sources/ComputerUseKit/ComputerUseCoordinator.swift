@@ -1214,7 +1214,7 @@ public final class ComputerUseCoordinator {
         let start = ContinuousClock.now
         let total = command.steps.count
         var entries: [[String: Any]] = []
-        // The window after the last step, when that one completed.
+        // The window after the last step, when that one completed; a wait lists only its matches.
         var state: [String: Any]?
         var candidates: [String] = []
         // Why the batch ended before its last step, or that the last one failed.
@@ -1259,7 +1259,7 @@ public final class ComputerUseCoordinator {
             }
             entry["status"] = "ok"
             entry.merge(result.filter { Self.stepKeys.contains($0.key) }) { $1 }
-            state = result.filter { Self.stateKeys.contains($0.key) }
+            state = step.action == .wait ? nil : result.filter { Self.stateKeys.contains($0.key) }
             let stop = ComputerUseSteps.stop(after: Self.stepKind(step.action), outcome: outcome)
             entry["stopped"] = stop?.rawValue
             entries.append(entry)
@@ -1284,13 +1284,19 @@ public final class ComputerUseCoordinator {
         } else {
             payload = try await readState(of: window, for: command, keeping: candidates, context: context)
         }
-        if command.includeScreenshot, payload["credential_prompt"] == nil {
-            if await timed(.credentialProbe, context, { await system.credentialPrompt(window.app.pid) }) {
-                withholdElements(of: window, toWindow: nil, context: context, payload: &payload)
-            } else if case .error(let refusal)? = accessAfterAnswer(for: window.app, sessionID: context.sessionID, input: true) {
-                payload["screenshot_error"] = refusal
-            } else {
-                try await attachScreenshot(of: window, context: context, payload: &payload)
+        if command.includeScreenshot, payload["credential_prompt"] == nil, payload["post_state_error"] == nil {
+            do {
+                let current = try await drivableWindow(window, context: context)
+                if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
+                    withholdElements(of: current, toWindow: nil, context: context, payload: &payload)
+                } else {
+                    try await attachScreenshot(of: current, context: context, payload: &payload)
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                try checkStillActive(context)
+                payload["screenshot_error"] = Self.message(for: error)
             }
         }
         payload["action"] = command.action.rawValue
@@ -1429,7 +1435,7 @@ public final class ComputerUseCoordinator {
                     snapshot.refs[ref]?.ownHandles = named.handles
                 }
             }
-            Self.report(read, for: command, into: &payload)
+            Self.report(read, for: command, hints: context.depthHints, into: &payload)
             try checkStillActive(context)
             // The prompt may have come up during the read, from an input delivered just before it.
             if await timed(.credentialProbe, context, { await system.credentialPrompt(current.app.pid) }) {
@@ -2188,6 +2194,8 @@ public final class ComputerUseCoordinator {
     /// One that reads otherwise now (a page turned a search field into a combo box for its
     /// suggestions) is looked for once in the window as it is: the very same element there is
     /// still the one the agent was shown, and the ref takes how it reads now. A lookalike never is.
+    /// So is one only a batch's pin still names: the reads since may not reach it, but it may also
+    /// have left the window while its app keeps it alive.
     private func recheckRefs(
         of command: ComputerUseCommand, in window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext
     ) async throws {
@@ -2195,7 +2203,11 @@ public final class ComputerUseCoordinator {
             guard let ref else { continue }
             guard let named = element(ref, of: window, context: context)
             else { throw Refusal(Message.stale(ref, windowID: window.windowID)) }
-            if await system.elementMatches(named.handles, named.element.handle, named.element.role, named.element.title) { continue }
+            let onlyPinned = context.pins?.elements[ref] != nil && snapshot(of: window, context: context)?.refs[ref] == nil
+            if !onlyPinned,
+               await system.elementMatches(named.handles, named.element.handle, named.element.role, named.element.title) {
+                continue
+            }
             let tree = try await system.axTree(
                 window, ComputerUseCommand.maxDepthLimit, Self.queryNodeBudget, ComputerUseAXReader.deadline)
             try checkStillActive(context)
