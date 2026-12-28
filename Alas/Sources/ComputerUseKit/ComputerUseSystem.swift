@@ -210,6 +210,25 @@ public struct ComputerUseSystem: Sendable {
         guard let before = old.element(oldHandle), let after = new.element(newHandle) else { return false }
         return CFEqual(before, after)
     }
+    /// The elements of one read that are elements of another: new handle -> old handle. Bucketed
+    /// by `CFHash` and confirmed with `CFEqual`, so it stays linear and sends no AX messages.
+    var matchElements: @Sendable (
+        _ old: ComputerUseAXHandles, _ oldHandles: [Int], _ new: ComputerUseAXHandles, _ newHandles: [Int]
+    ) -> [Int: Int] = { old, oldHandles, new, newHandles in
+        var buckets: [CFHashCode: [(handle: Int, element: AXUIElement)]] = [:]
+        for handle in oldHandles {
+            guard let element = old.element(handle) else { continue }
+            buckets[CFHash(element), default: []].append((handle, element))
+        }
+        var matches: [Int: Int] = [:]
+        for handle in newHandles {
+            guard let element = new.element(handle),
+                  let match = buckets[CFHash(element)]?.first(where: { CFEqual($0.element, element) })
+            else { continue }
+            matches[handle] = match.handle
+        }
+        return matches
+    }
     /// Seconds since the last hardware input; events Alas posts don't count.
     var secondsSinceUserInput: @Sendable () -> TimeInterval
     /// Whether the app is the user's front app, as WindowServer has it.
