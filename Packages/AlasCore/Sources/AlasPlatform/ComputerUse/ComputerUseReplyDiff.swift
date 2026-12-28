@@ -29,10 +29,11 @@ public enum ComputerUseReplyDiff {
     public static let removedPerElement = 8
 
     /// The changes to send, or nil to send the listing whole: when the agent was sent nothing
-    /// (`sent` is empty), or the changes are more than half the listing and save little.
+    /// (`sent` is empty), when nothing is listed (an empty list says so plainly and is no
+    /// longer), or when the changes are more than half the listing and save little.
     /// `sent`: ref -> hash of the element as last sent. `valid`: refs that still work.
     public static func changes(listing: [Listed], sent: [String: Int], valid: Set<String>) -> Changes? {
-        guard !sent.isEmpty else { return nil }
+        guard !sent.isEmpty, !listing.isEmpty else { return nil }
         var changes = Changes(added: [], changed: [], removed: [])
         for (index, element) in listing.enumerated() {
             guard let hash = sent[element.ref] else {

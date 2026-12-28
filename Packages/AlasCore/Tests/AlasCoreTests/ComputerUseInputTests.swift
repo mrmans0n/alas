@@ -1243,6 +1243,7 @@ struct ComputerUseInputTests {
         String, [(String, Int)], [String: Int], Set<String>, [Int]?, [Int], [String], [String: Int])
     private static let diffCases: [DiffCase] = [
         ("nothing sent", [("e1", 1)], [:], ["e1"], nil, [], [], ["e1": 1]),
+        ("nothing listed", [], ["e1": 1], ["e1"], nil, [], [], ["e1": 1]),
         ("nothing changed", [("e1", 1), ("e2", 2)], ["e1": 1, "e2": 2], ["e1", "e2"],
          [], [], [], ["e1": 1, "e2": 2]),
         ("half the listing changed or added, one removed",
