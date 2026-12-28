@@ -966,6 +966,89 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
+    /// Clicks Save in Notes, observed and having posted `posted`; read `changesAtRead` after the
+    /// click (none when nil) and the ones after it show a sheet too. `reads` counts the ones after the click.
+    private static func settledClick(
+        posting posted: [ComputerUseSettleEvent], changesAtRead: Int?
+    ) async throws -> (reply: [String: Any], sleeps: [Duration], reads: Int, elapsed: Duration) {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = saveTree
+        var system = system(recorder: recorder)
+        system.settleEvents = { _, _ in posted }
+        system.axTree = { _, _, _, _ in
+            var tree = saveTree
+            if !recorder.inputs.isEmpty, let changesAtRead, reads.next() >= changesAtRead {
+                tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2))
+            }
+            if !recorder.inputs.isEmpty { recorder.recordEvent("read") }
+            return (tree, nil, ComputerUseAXHandles())
+        }
+        let f = fixture(system: system, recorder: recorder, allowed: [notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let start = ContinuousClock.now
+        let json = try #require(text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
+        return (try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]),
+                recorder.sleeps, recorder.events.filter { $0 == "read" }.count, ContinuousClock.now - start)
+    }
+
+    /// Whether the sleeps add up to `total`. Real time counts as waited too, so on a stalled
+    /// runner they may add up to less, by no more than the call took.
+    private static func sleeps(_ sleeps: [Duration], addUpTo total: Duration, elapsed: Duration) -> Bool {
+        let sum = sleeps.reduce(.zero, +)
+        return sum <= total && sum + elapsed >= total
+    }
+
+    nonisolated private static let reaction = ComputerUseSettleEvent(offset: .milliseconds(20), source: 1)
+
+    @Test func anAppThatReactsIsReadAfterItGoesQuiet() async throws {
+        let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: 1)
+        #expect(Self.sleeps(click.sleeps, addUpTo: .milliseconds(80), elapsed: click.elapsed))
+        #expect(click.reads == 1 && (click.reply["elements"] as? [Any])?.count == 3)
+    }
+
+    @Test func anObservedAppThatPostsNothingWaitsTheOldDelay() async throws {
+        let click = try await Self.settledClick(posting: [], changesAtRead: nil)
+        #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
+        #expect(click.reads == 1)
+    }
+
+    /// An early read that shows no change isn't the last word: the app may show it a moment later.
+    @Test(arguments: [true, false])
+    func nothingChangedAfterAnEarlyReadWaitsOutTheOldDelayAndReadsAgain(changesLater: Bool) async throws {
+        let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: changesLater ? 2 : nil)
+        #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
+        #expect(click.reads == 2 && (click.reply["elements"] as? [Any])?.count == (changesLater ? 3 : 2))
+        #expect(click.reply["warning"] as? String == (changesLater ? nil : Warnings.noChange))
+    }
+
+    @Test func observingStopsWhenTheLastSessionUsingTheAppEnds() async throws {
+        let recorder = Recorder()
+        let reads = Counter()
+        let saveTree = Self.saveTree
+        var system = Self.system()
+        system.observeEvents = { recorder.recordEvent("observe \($0.pid)") }
+        system.stopObservingEvents = { recorder.recordEvent("stop \($0)") }
+        // The first session's read fails, which hands the driver lock on with its turn still going.
+        system.axTree = { _, _, _, _ in
+            if reads.next() == 1 { throw ComputerUseSystemError.appNotResponding("Notes") }
+            return (saveTree, nil, ComputerUseAXHandles())
+        }
+        let f = Self.fixture(system: system, allowed: [Self.notes])
+        f.access.record(.allowForSession, for: Self.notes, session: "t")
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        for _ in 1 ... 2 {
+            #expect(Self.text(await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "t")) != nil)
+        }
+        // Once per session, however often it reads.
+        #expect(recorder.events == ["observe 101", "observe 101"])
+        f.coordinator.turnEnded(sessionID: "s")
+        #expect(!recorder.events.contains("stop 101"))
+        f.coordinator.turnEnded(sessionID: "t")
+        f.coordinator.sessionEnded(sessionID: "t")
+        #expect(recorder.events.filter { $0 == "stop 101" }.count == 1)
+    }
+
     @Test func clickReportsPhaseTimingsWhenTheDefaultIsOn() async throws {
         let f = Self.fixture(allowed: [Self.notes], reportsTimings: { true })
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
@@ -1469,6 +1552,7 @@ struct ComputerUseCoordinatorTests {
         } else {
             system.focusState = { _ in recorder.inputs.isEmpty ? nil : .init(role: "AXRow", title: "move-me.txt") }
         }
+        system.settleEvents = { _, _ in [Self.reaction] }
         system.perform = { input, _, _, _ in
             recorder.record(input)
             return .activation
@@ -1484,6 +1568,8 @@ struct ComputerUseCoordinatorTests {
         if !intoOtherWindow { #expect((payload["elements"] as? [Any])?.count == 1) }
         // Moving: read 3 differs from read 2, read 4 agrees with read 3 at the settle.
         #expect(recorder.sleeps.filter { $0 == ComputerUseCoordinator.dragConfirmPoll }.count == 2)
+        // A drag's first read keeps the fixed delay, whatever the app posted.
+        #expect(recorder.sleeps.first == ComputerUseCoordinator.settleDelay && recorder.sleeps.count == 3)
     }
 
     /// A drag that grabbed the window itself moved it: that is a failure, not a drop.
