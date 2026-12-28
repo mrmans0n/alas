@@ -184,6 +184,21 @@ extension AppState {
                     return .error(ComputerUseCoordinator.stoppedMessage)
                 }
             }
+            // Refused before the hold: a batch the VM can't run never waits for a hand back.
+            if command.action == .steps {
+                do {
+                    let hello = try await client.hello()
+                    if let refusal = VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: hello.capabilities) {
+                        return .error(refusal)
+                    }
+                } catch {
+                    return .error((error as? VMGuestClient.Failure ?? .stopped).message(for: guest))
+                }
+                // The user may have stopped the session while it connected.
+                if vmStoppedSessions.contains(sessionID) || computerUse.isStopped(sessionID: sessionID) {
+                    return .error(ComputerUseCoordinator.stoppedMessage)
+                }
+            }
             // A cancel of a call still waiting for hand back ends the wait here: the guest never got it.
             if command.action == .cancel, let callID = command.callID {
                 vmHolds.cancel(token: Self.vmHoldToken(sessionID: sessionID, callID: callID))

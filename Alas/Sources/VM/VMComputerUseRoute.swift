@@ -44,6 +44,20 @@ enum VMComputerUseRoute: Equatable {
     static let linuxHelperOutdatedMessage =
         "computer_vm_helper_outdated: This Linux VM's helper can't do computer use yet. Click Update helper in its VM tab."
 
+    static let stepsUnsupportedMessage =
+        "computer_steps_unsupported: computer_steps isn't available in this VM; use single actions."
+
+    /// The error for a `computer_steps` batch to a VM that can't run one; nil when it goes to the guest.
+    static func stepsRefusal(guest: VMGuestOS, capabilities: [String]?) -> String? {
+        // A Linux guest's driver takes no batches, whatever its helper lists.
+        guard guest == .macOS else { return stepsUnsupportedMessage }
+        // An older helper would answer the unknown action as a malformed request.
+        guard capabilities?.contains(VMGuestHello.stepsCapability) == true else {
+            return stepsUnsupportedMessage + " Its helper is older than this Alas."
+        }
+        return nil
+    }
+
     /// Whether a Linux helper takes `computer_*` calls, from its hello's `capabilities`.
     enum LinuxComputerUseDecision: Equatable {
         case forward

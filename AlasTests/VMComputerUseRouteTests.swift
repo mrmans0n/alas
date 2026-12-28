@@ -162,6 +162,21 @@ struct VMComputerUseRouteTests {
         #expect(decision.refusal == refusal)
     }
 
+    private static let stepsRefused =
+        "computer_steps_unsupported: computer_steps isn't available in this VM; use single actions."
+
+    /// A batch goes only to a macOS helper that says it runs them.
+    @Test(arguments: [
+        (VMGuestOS.linux, nil, stepsRefused),
+        (.linux, ["run", "computer_use", "steps"], stepsRefused),
+        (.macOS, nil, stepsRefused + " Its helper is older than this Alas."),
+        (.macOS, ["run", "computer_use"], stepsRefused + " Its helper is older than this Alas."),
+        (.macOS, ["run", "computer_use", "steps"], nil),
+    ] as [(VMGuestOS, [String]?, String?)])
+    func stepsRefusal(guest: VMGuestOS, capabilities: [String]?, expected: String?) {
+        #expect(VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: capabilities) == expected)
+    }
+
     private static func linuxHello(_ capabilities: [String]?, revision: Int = VMGuestProtocol.revision) -> VMGuestHello {
         VMGuestHello(guestVersion: "0.1", accessibility: false, screenRecording: false, protocolRevision: revision,
                      guestKind: "linux", capabilities: capabilities)
