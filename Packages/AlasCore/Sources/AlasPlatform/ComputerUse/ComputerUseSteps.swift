@@ -110,8 +110,9 @@ public enum ComputerUseSteps {
     /// `parents`: handle -> handle of its nearest ancestor that has one. `complete` is false when
     /// the read was cut short or depth limited. `typing`: for a type step.
     ///
-    /// The text is looked for in titles, descriptions and values, case-insensitively, and an
-    /// element that is exactly the text hides the ones that only contain it. A disabled element
+    /// The text is looked for in titles, descriptions and values (a text field's value aside),
+    /// case-insensitively, and an element that is exactly the text hides the ones that only
+    /// contain it. A disabled element
     /// takes part until the end, so it leaves no match rather than passing the input on to its
     /// label or to a partial match.
     public static func resolve(
@@ -120,8 +121,11 @@ public enum ComputerUseSteps {
         func normalized(_ string: String) -> String {
             string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         }
+        // What a text field holds is its content, not its name: a document that has the word in
+        // it is not the button of that name.
         func fields(_ element: FindCandidate) -> [String] {
-            [element.title, element.description, element.value].compactMap { $0 }
+            let value = findTextEntryRoles.contains(element.role) ? nil : element.value
+            return [element.title, element.description, value].compactMap { $0 }
         }
         let needle = text.lowercased()
         var matches = elements.filter { element in

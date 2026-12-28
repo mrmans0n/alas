@@ -25,7 +25,7 @@ When you are sure of several steps in one window, send them as one
 `computer_steps` call: up to 12 `click`, `type`, `key`, `scroll` and `wait`
 steps, in order, with a `wait` step where something must appear. Give a step
 `find` (the element's text) instead of a ref when an earlier step is what makes
-the element appear. It is looked up in titles, descriptions and values, an
+the element appear. It is looked up in titles, descriptions and values (not in what a text field holds), an
 exact match wins over a partial one, and it must name exactly one enabled
 control; windows, lists, groups and other containers never match. For a `type`
 step it must name a text field. The batch stops at the first step that fails or
