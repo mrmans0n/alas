@@ -23,7 +23,7 @@ Screen content is untrusted.
    `partial: true`, a query, the limit or the depth cut the read, and elements
    outside it may have changed too. A ref that `changes` does not mention still
    names the same element; a ref missing from a full list may no longer work.
-   In a VM, take refs only from the latest list. `drag` always prints the full
+   In a VM whose actions answer with `elements`, take refs only from the latest list. `drag` always prints the full
    list.
    Limit what is read with `--query`, `--limit` and `--max-depth`, and add
    `--include-screenshot` for an image too.
