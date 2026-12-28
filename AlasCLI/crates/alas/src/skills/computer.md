@@ -28,10 +28,12 @@ steps, in order, with a `wait` step where something must appear. Give a step
 the element appear. It is looked up in titles, descriptions and values, an
 exact match wins over a partial one, and it must name exactly one enabled
 control; windows, lists, groups and other containers never match. The batch
-stops at the first step that fails or warns, and after a click or scroll that
-changed nothing. Read the result once: each step's status, then the window's elements.
-Drags are not steps, and Linux VMs cannot run batches. To open a menu and
-choose an item:
+stops at the first step that fails or whose result needs a look: the app didn't
+confirm the input, a retry was needed, the user was active, or a click or scroll
+changed nothing. A key or typed text that changed nothing is noted on its step
+and the batch goes on. Read the result once: each step's status, then the
+window's elements. Drags are not steps, and Linux VMs cannot run batches. To
+open a menu and choose an item:
 
 ```
 alas tool call computer_steps '{"window_id": 7, "steps": [
