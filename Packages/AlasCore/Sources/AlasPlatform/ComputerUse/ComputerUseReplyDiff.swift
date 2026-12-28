@@ -29,7 +29,7 @@ public enum ComputerUseReplyDiff {
     public static let removedPerElement = 8
 
     /// The changes to send, or nil to send the listing whole: when the agent was sent nothing
-    /// (`sent` is empty), or the changes would not be smaller than the listing.
+    /// (`sent` is empty), or the changes are more than half the listing and save little.
     /// `sent`: ref -> hash of the element as last sent. `valid`: refs that still work.
     public static func changes(listing: [Listed], sent: [String: Int], valid: Set<String>) -> Changes? {
         guard !sent.isEmpty else { return nil }
@@ -47,7 +47,7 @@ public enum ComputerUseReplyDiff {
             .filter { !valid.contains($0) && !listed.contains($0) }
             .sorted { (number(of: $0), $0) < (number(of: $1), $1) }
         let weight = changes.added.count + changes.changed.count + changes.removed.count / removedPerElement
-        return weight < listing.count ? changes : nil
+        return weight > listing.count / 2 ? nil : changes
     }
 
     /// The agent's picture after a reply about `listing`, whole or as changes: what it was sent

@@ -1083,6 +1083,7 @@ struct ComputerUseCoordinatorTests {
         system.settleEvents = { _, _ in posted }
         system.axTree = { _, _, _, _ in
             var tree = saveTree
+            tree.children.append(ComputerUseAXNode(role: "AXStaticText", title: "Draft", handle: 3))
             if recorder.inputs.isEmpty { return (tree, early == .incompleteBefore ? .timeLimit : nil, ComputerUseAXHandles()) }
             recorder.recordEvent("read")
             if early == .focusMoved { tree.children[0].isFocused = true }
@@ -2660,8 +2661,14 @@ struct ComputerUseCoordinatorTests {
         let prompted = [.credentialPrompt, .promptBeforeStep2, .promptDuringStateRead, .promptBeforeScreenshot].contains(stop)
         let unreadable = [.windowCloses, .appBlocked, .readFails].contains(stop)
         // The window is reported as changes, or as an empty list when it is withheld or unreadable.
-        #expect((reply["elements"] as? [Any])?.isEmpty == (prompted || unreadable ? true : nil))
-        #expect((reply["changes"] == nil) == (prompted || unreadable))
+        // A wait that timed out dropped the refs, so the window is listed whole.
+        let listed = (reply["elements"] as? [Any])?.count
+        if prompted || unreadable {
+            #expect(listed == 0)
+        } else {
+            #expect(listed == (stop == .waitTimesOut ? 3 : nil))
+        }
+        #expect((reply["changes"] == nil) == (listed != nil))
         #expect((reply["credential_prompt"] as? Bool == true) == prompted && reply["image"] == nil)
         #expect((reply["post_state_error"] != nil) == unreadable)
     }

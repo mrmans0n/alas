@@ -160,7 +160,9 @@ public final class ComputerUseCoordinator {
         /// input counts): a later read without it lacks it (`ComputerUseWebContent.mayLackContent`).
         var showedWebContent = false
         /// The agent's picture of the window: each ref it was sent, with a hash of the element as
-        /// last sent. Only a reply that reached the agent moves it (`withDriverLock`), never a read.
+        /// last sent. Only a reply that reached the agent adds to it (`withDriverLock`), never a
+        /// read. Dropping the window's refs empties it (`dropRefs`), which is always safe: the next
+        /// action then lists the window whole.
         var sent: [String: Int] = [:]
         /// Counts the writes of `sent`: a call it moved under can't answer with changes.
         var sentVersion = 0
@@ -1255,8 +1257,8 @@ public final class ComputerUseCoordinator {
     }
 
     /// Replaces an action's `elements`, hashed in `listing`, with what changed since the agent last
-    /// heard of the window. The list stays when it was cut short, when the changes would not be
-    /// smaller, or when an overlapping call got in between: its reply moved the agent's picture
+    /// heard of the window. The list stays when it was cut short, when more than half of it
+    /// changed, or when an overlapping call got in between: its reply moved the agent's picture
     /// since this call began (`sentVersion`), or its read dropped a ref listed here, which the
     /// changes would pass over as an element that is as it was. `partial` when the read left some of
     /// the window out, where a change would not show.
@@ -1546,7 +1548,7 @@ public final class ComputerUseCoordinator {
         } catch {
             try checkStillActive(context)
             // As after an action whose read failed: what the window shows now is unknown.
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             payload["elements"] = [[String: Any]]()
             payload["truncated"] = true
             payload["post_state_error"] = (error as? Refusal)?.message ?? error.localizedDescription
@@ -1718,7 +1720,7 @@ public final class ComputerUseCoordinator {
         of window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext, payload: inout [String: Any]
     ) {
         for shown in [window, toWindow].compactMap({ $0 }) {
-            updateSnapshot(of: shown, context: context) { $0.refs = [:] }
+            dropRefs(of: shown, context: context)
         }
         payload["elements"] = [[String: Any]]()
         payload["truncated"] = true
@@ -2155,7 +2157,7 @@ public final class ComputerUseCoordinator {
             throw refusal
         } catch {
             // The action changed the window, so the refs from before it are gone either way.
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             // An earlier attempt's verdict doesn't describe this read.
             Self.report(depthLimited: false, warning: delivered.warning, for: command, into: &payload)
             payload["truncated"] = true
@@ -2215,7 +2217,7 @@ public final class ComputerUseCoordinator {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             entry["truncated"] = true
             entry["elements"] = [[String: Any]]()
             entry["post_state_error"] = error.localizedDescription
@@ -2475,7 +2477,7 @@ public final class ComputerUseCoordinator {
             // Slow reads count too, so a stalled app can't stretch the wait.
             if slept >= timeout || clock.now - start >= timeout {
                 // The window changed while the agent waited; the refs it holds may point elsewhere now.
-                updateSnapshot(of: window, context: context) { $0.refs = [:] }
+                dropRefs(of: window, context: context)
                 if command.condition == .disappear, read.elements.isEmpty {
                     throw Refusal(Message.waitInconclusive(query, windowID: window.windowID, ms: command.timeoutMS))
                 }
@@ -2711,6 +2713,16 @@ public final class ComputerUseCoordinator {
             ?? Snapshot(generation: context.generation, pid: window.app.pid)
         change(&snapshot)
         snapshots[SnapshotKey(sessionID: context.sessionID, windowID: window.windowID)] = snapshot
+    }
+
+    /// Drops the window's refs, and what the agent was sent about it with them: a later read may
+    /// give those refs out again without checking that they read as the agent saw them.
+    private func dropRefs(of window: ComputerUseWindow, context: CallContext) {
+        updateSnapshot(of: window, context: context) {
+            $0.refs = [:]
+            $0.sent = [:]
+            $0.sentVersion += 1
+        }
     }
 
     /// A stop, session end or cancellation since the call started ends it before its next step.
