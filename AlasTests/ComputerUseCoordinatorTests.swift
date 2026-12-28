@@ -1018,8 +1018,11 @@ struct ComputerUseCoordinatorTests {
     func nothingChangedAfterAnEarlyReadWaitsOutTheOldDelayAndReadsAgain(changesLater: Bool) async throws {
         let click = try await Self.settledClick(posting: [Self.reaction], changesAtRead: changesLater ? 2 : nil)
         #expect(Self.sleeps(click.sleeps, addUpTo: ComputerUseCoordinator.settleDelay, elapsed: click.elapsed))
-        #expect(click.reads == 2 && (click.reply["elements"] as? [Any])?.count == (changesLater ? 3 : 2))
-        #expect(click.reply["warning"] as? String == (changesLater ? nil : Warnings.noChange))
+        // Only a runner that stalled past the old delay before the first read reads once.
+        #expect(click.reads == 2 || click.elapsed >= ComputerUseCoordinator.settleDelay)
+        let showsChange = changesLater && click.reads == 2
+        #expect((click.reply["elements"] as? [Any])?.count == (showsChange ? 3 : 2))
+        #expect(click.reply["warning"] as? String == (showsChange ? nil : Warnings.noChange))
     }
 
     @Test func observingStopsWhenTheLastSessionUsingTheAppEnds() async throws {
@@ -1701,18 +1704,27 @@ struct ComputerUseCoordinatorTests {
     }
 
     /// A pointer retry that left the window looking the same, or whose read can't tell, is no
-    /// success: the no-change warning stays next to `retried`.
-    @Test(arguments: [true, false])
-    func pointerRetryThatShowsNoChangeKeepsTheWarning(retryReadTruncated: Bool) async throws {
+    /// success: the no-change warning stays next to `retried`. Such a read made early, because the
+    /// app `reacts`, is made again after the old delay, and the change it shows then drops the warning.
+    @Test(arguments: [true, false], [false, true])
+    func pointerRetryThatShowsNoChangeKeepsTheWarning(retryReadTruncated: Bool, reacts: Bool) async throws {
         let recorder = Recorder()
-        let reads = Counter()
+        let retryReads = Recorder()
         var system = Self.system(recorder: recorder)
         system.usesManualAccessibility = { _ in true }
-        // Read 1 is the inspect, 2 the window before the press, 3 after it, 4 after the retry.
+        if reacts { system.settleEvents = { _, _ in [Self.reaction] } }
         var saveTree = Self.saveTree
         // Its web content is built already.
         saveTree.children.append(ComputerUseAXNode(role: "AXWebArea", children: [ComputerUseAXNode(role: "AXGroup")]))
-        system.axTree = { [saveTree] _, _, _, _ in (saveTree, retryReadTruncated && reads.next() >= 4 ? .timeLimit : nil, ComputerUseAXHandles()) }
+        // The first read after the retry is cut short; a second one shows a sheet.
+        system.axTree = { [saveTree] _, _, _, _ in
+            guard recorder.inputs.count > 1 else { return (saveTree, nil, ComputerUseAXHandles()) }
+            retryReads.recordEvent("read")
+            var tree = saveTree
+            let first = retryReads.events.count == 1
+            if !first { tree.children.append(ComputerUseAXNode(role: "AXSheet", handle: 2)) }
+            return (tree, first && retryReadTruncated ? .timeLimit : nil, ComputerUseAXHandles())
+        }
         // Otherwise only the focus moves with the pointer click.
         system.focusState = { _ in
             !retryReadTruncated && recorder.inputs.count > 1 ? .init(role: "AXButton", title: "Save") : nil
@@ -1724,10 +1736,15 @@ struct ComputerUseCoordinatorTests {
         }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
         _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let start = ContinuousClock.now
         let json = try #require(Self.text(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")))
         let payload = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         #expect(recorder.inputs.count == 2)
-        #expect(payload["retried"] as? String == "pointer" && payload["warning"] as? String == Warnings.noChange)
+        let readAgain = retryReads.events.count == 2
+        // Only a runner that stalled past the old delay before the retry's first read reads once.
+        #expect(readAgain == reacts || (reacts && ContinuousClock.now - start >= ComputerUseCoordinator.settleDelay))
+        #expect(payload["retried"] as? String == "pointer"
+            && payload["warning"] as? String == (readAgain ? nil : Warnings.noChange))
     }
 
     /// An app still opening what the input showed (a sheet) may not answer the first read back.

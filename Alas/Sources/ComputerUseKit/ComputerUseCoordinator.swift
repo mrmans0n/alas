@@ -1271,7 +1271,7 @@ public final class ComputerUseCoordinator {
         let deliveryStart = ContinuousClock.now
         let retried = try await deliver(retry, of: command, to: window, toWindow: nil, direct: false, context: context)
         let settled = try await settle(after: retried, since: deliveryStart, of: command, in: &window, target: target,
-                                       before: before, end: nil, context: context, payload: &payload)
+                                       before: before, end: nil, isRetry: true, context: context, payload: &payload)
         // A read that failed reports its error instead; one that can't tell is no success either.
         guard let after = settled.after, !ComputerUseChangeCheck.retryChanged(before: before, after: after) else { return }
         Self.report(
@@ -1340,15 +1340,16 @@ public final class ComputerUseCoordinator {
         after delivered: ComputerUseDelivered, since deliveryStart: ContinuousClock.Instant,
         of command: ComputerUseCommand, in window: inout ComputerUseWindow,
         target: (ComputerUseAXHandles, Int)?, before: ComputerUseWindowFingerprint,
-        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)?, context: CallContext,
-        payload: inout [String: Any]
+        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)?, isRetry: Bool = false,
+        context: CallContext, payload: inout [String: Any]
     ) async throws -> Settled {
         let keyedWindow = delivered.keyedInBackground ? window : nil
         if let keyedWindow { backgroundKeyed[context.sessionID, default: [:]][keyedWindow.windowID] = keyedWindow }
         let settled: Settled
         do {
             settled = try await settleAndRead(after: delivered, since: deliveryStart, of: command, in: &window,
-                                              target: target, before: before, end: end, context: context, payload: &payload)
+                                              target: target, before: before, end: end, isRetry: isRetry,
+                                              context: context, payload: &payload)
         } catch {
             if let keyedWindow { await releaseBackgroundFocus(of: keyedWindow, sessionID: context.sessionID) }
             throw error
@@ -1475,9 +1476,23 @@ public final class ComputerUseCoordinator {
         }
     }
 
-    /// Reads the window back after an input, once more a moment later when the app didn't answer.
+    /// Whether a read that began before `settleDelay` had passed can stand. Only one that shows the
+    /// change does: one that shows none may be too early, and so may one cut shorter than the read
+    /// before the input (an app rebuilding its tree), which can't tell. After a pointer retry a
+    /// moved focus isn't the change either (`ComputerUseChangeCheck.retryChanged`).
+    private static func earlyReadIsConclusive(
+        _ read: ElementRead, verdict: Settled, before: ComputerUseWindowFingerprint, isRetry: Bool
+    ) -> Bool {
+        let lostElements = before.elementsHash != nil && verdict.after?.elementsHash == nil
+            || read.truncatedBy == ComputerUseReadCut.webContentMissing.rawValue
+        return verdict.warning == nil && !lostElements
+            && (!isRetry || ComputerUseChangeCheck.retryChanged(before: before, after: verdict.after))
+    }
+
+    /// Reads the window back after an input, once more a moment later when the app didn't answer;
+    /// that wait is added to `slept`.
     private func readBack(
-        _ window: inout ComputerUseWindow, for command: ComputerUseCommand, context: CallContext
+        _ window: inout ComputerUseWindow, slept: inout Duration, for command: ComputerUseCommand, context: CallContext
     ) async throws -> ElementRead {
         do {
             // The action may have moved or resized the window; the read matches it by its frame.
@@ -1490,6 +1505,7 @@ public final class ComputerUseCoordinator {
         } catch ComputerUseSystemError.appNotResponding {
             // An app still busy with what the input opened (a sheet sliding in) answers a moment later.
             await timed(.settleWait, context) { await sleep(Self.postReadRetryDelay) }
+            slept += Self.postReadRetryDelay
             try checkStillActive(context)
             return try await timed(.afterRead, context) {
                 window = try await currentWindow(window)
@@ -1505,8 +1521,8 @@ public final class ComputerUseCoordinator {
         after delivered: ComputerUseDelivered, since deliveryStart: ContinuousClock.Instant,
         of command: ComputerUseCommand, in window: inout ComputerUseWindow,
         target: (ComputerUseAXHandles, Int)?, before: ComputerUseWindowFingerprint,
-        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)? = nil, context: CallContext,
-        payload: inout [String: Any]
+        end: (window: ComputerUseWindow, before: ComputerUseWindowFingerprint?)?, isRetry: Bool,
+        context: CallContext, payload: inout [String: Any]
     ) async throws -> Settled {
         // Stopped mid-sequence: the input finished its events, but nothing more happens.
         try checkStillActive(context)
@@ -1526,23 +1542,24 @@ public final class ComputerUseCoordinator {
             }
         }
         try checkStillActive(context)
-        let readEarly = max(slept, ContinuousClock.now - start) < Self.settleDelay
+        let readStart = ContinuousClock.now
         // The input landed; a failed re-read must not report it as failed.
         do {
-            var read = try await readBack(&window, for: command, context: context)
+            var read = try await readBack(&window, slept: &slept, for: command, context: context)
             var verdict = try await timed(.afterRead, context) {
                 try await check(
                     read, of: window, after: delivered, of: command, target: target, before: before, end: end,
                     context: context, payload: &payload)
             }
-            if readEarly, verdict.warning != nil {
-                // What the app posted wasn't yet what the input does: nothing changed only counts
-                // from the whole delay on, so the window is read again then and that read stands.
+            // `slept` has the wait before a second try, so a read that needed one isn't early.
+            if max(slept, readStart - start) < Self.settleDelay,
+               !Self.earlyReadIsConclusive(read, verdict: verdict, before: before, isRetry: isRetry) {
+                // The window is read again once the whole delay has passed, and that read stands.
                 try await timed(.settleWait, context) {
                     try await waitToRead(since: start, slept: &slept, deliveryStart: deliveryStart, context: context) { [] }
                 }
                 try checkStillActive(context)
-                read = try await readBack(&window, for: command, context: context)
+                read = try await readBack(&window, slept: &slept, for: command, context: context)
                 verdict = try await timed(.afterRead, context) {
                     try await check(
                         read, of: window, after: delivered, of: command, target: target, before: before, end: end,
