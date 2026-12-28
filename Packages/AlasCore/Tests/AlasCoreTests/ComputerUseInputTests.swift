@@ -767,6 +767,71 @@ struct ComputerUseInputTests {
         timings.add(.deliver, .microseconds(1_600))
         #expect(timings.payload(total: .milliseconds(20)) == ["credential_probe": 10, "deliver": 2, "total": 20])
     }
+
+    private typealias Steps = ComputerUseSteps
+
+    private static let stopCases: [(Steps.Kind, Steps.Outcome, Steps.StopReason?)] = [
+        (.click, .init(), nil),
+        (.click, .init(credentialPrompt: true), .credentialPrompt),
+        (.wait, .init(readFailed: true), .readFailed),
+        (.type, .init(deliveryWarning: true), .deliveryWarning),
+        (.key, .init(retried: true), .retried),
+        (.scroll, .init(waitedForUser: true), .userActive),
+        (.click, .init(unchanged: true), .unchanged),
+        (.scroll, .init(unchanged: true), .unchanged),
+        (.type, .init(unchanged: true), nil),
+        (.key, .init(unchanged: true), nil),
+        (.wait, .init(unchanged: true), nil),
+        // Two flags: the earlier reason is the one reported.
+        (.click, .init(credentialPrompt: true, readFailed: true), .credentialPrompt),
+        (.click, .init(deliveryWarning: true, readFailed: true), .readFailed),
+        (.click, .init(deliveryWarning: true, retried: true), .deliveryWarning),
+        (.click, .init(retried: true, waitedForUser: true), .retried),
+        (.click, .init(unchanged: true, waitedForUser: true), .userActive),
+    ]
+
+    @Test(arguments: stopCases)
+    func aBatchStopsForTheFirstReasonThatApplies(
+        kind: ComputerUseSteps.Kind, outcome: ComputerUseSteps.Outcome, reason: ComputerUseSteps.StopReason?
+    ) {
+        #expect(ComputerUseSteps.stop(after: kind, outcome: outcome) == reason)
+    }
+
+    @Test(arguments: [(0, 30), (20, 30), (30, 25), (50, 5), (60, 0)])
+    func theStepsGetWhatTheCallHasLeft(elapsed: Int, budget: Int) {
+        #expect(ComputerUseSteps.budget(elapsedBeforeSteps: .seconds(elapsed)) == .seconds(budget))
+    }
+
+    /// Columns: requested, remaining budget ms, timeout.
+    @Test(arguments: [(2000, 9000, 2000), (5000, 1200, 1200), (5000, 40, 100), (5000, -500, 100)])
+    func aWaitIsCutToTheRemainingBudget(requested: Int, remainingMs: Int, timeout: Int) {
+        #expect(
+            ComputerUseSteps.waitTimeoutMS(requested: requested, remaining: .milliseconds(remainingMs)) == timeout)
+    }
+
+    /// Name, matches as (handle, enabled), parents, read complete, expected.
+    private typealias FindCase = (String, [(Int, Bool)], [Int: Int], Bool, ComputerUseSteps.Found)
+    private static let findCases: [FindCase] = [
+        ("no match", [], [:], true, .none),
+        ("only a disabled match", [(1, false)], [:], true, .none),
+        ("no match, incomplete read", [], [:], false, .unsure([])),
+        ("button and its text child", [(1, true), (2, true)], [2: 1], true, .one(1)),
+        ("nested through an unmatched element", [(3, true), (1, true)], [3: 2, 2: 1], true, .one(1)),
+        ("two siblings", [(2, true), (3, true)], [2: 1, 3: 1], true, .several([2, 3])),
+        ("a disabled twin", [(2, false), (3, true)], [2: 1, 3: 1], true, .one(3)),
+        ("a nested pair and a sibling", [(1, true), (2, true), (3, true)], [2: 1], true, .several([1, 2, 3])),
+        ("one, incomplete read", [(1, true), (2, true)], [2: 1], false, .unsure([1, 2])),
+        ("several, incomplete read", [(1, true), (2, true)], [:], false, .several([1, 2])),
+    ]
+
+    @Test(arguments: findCases)
+    func findNamesOneElementOrSaysWhyNot(
+        name: String, matches: [(Int, Bool)], parents: [Int: Int], complete: Bool, expected: ComputerUseSteps.Found
+    ) {
+        let found = ComputerUseSteps.resolve(
+            matches: matches.map { (handle: $0.0, isEnabled: $0.1) }, parents: parents, complete: complete)
+        #expect(found == expected, "\(name)")
+    }
 }
 
 @Suite struct ComputerUseCursorMotionTests {
