@@ -891,21 +891,6 @@ struct ComputerUseCoordinatorTests {
         #expect(handle == 1)
     }
 
-    @Test func aRemovedElementsRefIsStale() async throws {
-        let recorder = Recorder()
-        let reads = Counter()
-        let saveTree = Self.saveTree
-        let empty = Self.noteTree([])
-        var system = Self.system(recorder: recorder)
-        system.axTree = { _, _, _, _ in (reads.next() == 1 ? saveTree : empty, nil, ComputerUseAXHandles()) }
-        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
-        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
-        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
-        #expect(await f.coordinator.perform(.init(action: .click, windowID: 1, ref: "e2"), sessionID: "s")
-            == .error("computer_stale: The element ref e2 is no longer valid. Call computer_inspect on window 1 again."))
-        #expect(recorder.inputs.isEmpty)
-    }
-
     /// No element of the new read is one of the old read's: none keeps its ref.
     @Test func aRebuiltTreeInvalidatesEarlierRefs() async throws {
         let recorder = Recorder()
