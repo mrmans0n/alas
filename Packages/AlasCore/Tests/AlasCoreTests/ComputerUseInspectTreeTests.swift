@@ -392,4 +392,49 @@ struct ComputerUseWebContentTests {
     func aTimeoutsTriesOutlastTheTurn(contact: ComputerUseWebContent.FirstContact, kept: Bool) {
         #expect(ComputerUseWebContent.keepsAfterRestore(contact) == kept)
     }
+
+    private func walk(_ handles: Int?...) -> [(walkRef: String, handle: Int?)] {
+        handles.enumerated().map { (walkRef: "e\($0.offset + 1)", handle: $0.element) }
+    }
+
+    @Test func firstReadKeepsWalkOrder() {
+        var table = ComputerUseRefTable()
+        #expect(table.assign(walk: walk(0, 1, 2), matches: [:]) == ["e1": "e1", "e2": "e2", "e3": "e3"])
+    }
+
+    @Test func insertedNodeGetsAFreshNumberAndOthersKeepTheirs() {
+        var table = ComputerUseRefTable()
+        _ = table.assign(walk: walk(0, 1, 2), matches: [:])
+        let refs = table.assign(walk: walk(0, 9, 1, 2), matches: [0: 0, 1: 1, 2: 2])
+        #expect(refs == ["e1": "e1", "e2": "e4", "e3": "e2", "e4": "e3"])
+    }
+
+    @Test func removedElementsRefIsNeverReused() {
+        var table = ComputerUseRefTable()
+        _ = table.assign(walk: walk(0, 1, 2), matches: [:])
+        _ = table.assign(walk: walk(0, 2), matches: [0: 0, 2: 2])
+        #expect(table.handles["e2"] == nil)
+        let refs = table.assign(walk: walk(0, 2, 7), matches: [0: 0, 2: 2])
+        #expect(refs["e3"] == "e4")
+    }
+
+    @Test func rebuiltTreeGetsAllNewRefs() {
+        var table = ComputerUseRefTable()
+        _ = table.assign(walk: walk(0, 1), matches: [:])
+        #expect(table.assign(walk: walk(0, 1), matches: [:]) == ["e1": "e3", "e2": "e4"])
+    }
+
+    @Test func nodesWithoutAHandleAreNeverMatched() {
+        var table = ComputerUseRefTable()
+        #expect(table.assign(walk: walk(0, nil), matches: [:])["e2"] == "e2")
+        #expect(table.assign(walk: walk(0, nil), matches: [0: 0])["e2"] == "e3")
+    }
+
+    @Test func exhaustedNumbersRestartTheTable() {
+        var table = ComputerUseRefTable()
+        _ = table.assign(walk: (0..<ComputerUseRefTable.maxNumber).map { (walkRef: "w\($0)", handle: $0) }, matches: [:])
+        let refs = table.assign(walk: walk(0, 1_000_000), matches: [0: 0])
+        #expect(refs == ["e1": "e1", "e2": "e2"])
+        #expect(table.handles == ["e1": 0, "e2": 1_000_000])
+    }
 }
