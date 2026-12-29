@@ -282,9 +282,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-cmake"
-version = "0.7.6"
+version = "0.7.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4af210143be775f7ceede9e5ff6340d348945b42a2bace67a93cb7808c0083f8"
+checksum = "abb5544bc545a997a59f0b0c9fa58ff2b78f8b113fc7ea2ba185761c2cb1376a"
 dependencies = [
  "cc",
  "tree-sitter-language",
