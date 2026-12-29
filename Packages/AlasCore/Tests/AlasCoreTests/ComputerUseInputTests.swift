@@ -1238,5 +1238,42 @@ struct ComputerUseInputTests {
             ownActivity: ownActivityMs.map { .milliseconds($0.lowerBound) ... .milliseconds($0.upperBound) })
         #expect(decision == expected, "\(name)")
     }
+
+    private typealias DiffCase = (
+        String, [(String, Int)], [String: Int], Set<String>, [Int]?, [Int], [String], [String: Int])
+    private static let diffCases: [DiffCase] = [
+        ("nothing sent", [("e1", 1)], [:], ["e1"], nil, [], [], ["e1": 1]),
+        ("nothing listed", [], ["e1": 1], ["e1"], nil, [], [], ["e1": 1]),
+        ("nothing changed", [("e1", 1), ("e2", 2)], ["e1": 1, "e2": 2], ["e1", "e2"],
+         [], [], [], ["e1": 1, "e2": 2]),
+        ("half the listing changed or added, one removed",
+         [("e1", 1), ("e2", 9), ("e4", 4), ("e5", 5)], ["e1": 1, "e2": 2, "e3": 3, "e5": 5], ["e1", "e2", "e4", "e5"],
+         [2], [1], ["e3"], ["e1": 1, "e2": 9, "e4": 4, "e5": 5]),
+        ("more than half the listing changed or added",
+         [("e1", 1), ("e2", 9), ("e4", 4), ("e5", 6)], ["e1": 1, "e2": 2, "e3": 3, "e5": 5], ["e1", "e2", "e4", "e5"],
+         nil, [], [], ["e1": 1, "e2": 9, "e4": 4, "e5": 6]),
+        ("a working ref that is not listed", [("e1", 1)], ["e1": 1, "e2": 2], ["e1", "e2"],
+         [], [], [], ["e1": 1, "e2": 2]),
+        ("a ref that no longer works", [("e1", 1)], ["e1": 1, "e2": 2], ["e1"], [], [], ["e2"], ["e1": 1]),
+        ("a listed ref that no longer works", [("e1", 1), ("e2", 9)], ["e1": 1, "e2": 2], ["e1"],
+         [], [1], [], ["e1": 1, "e2": 9]),
+        ("everything new", [("e3", 3), ("e4", 4)], ["e1": 1], ["e3", "e4"], nil, [], [], ["e3": 3, "e4": 4]),
+        ("removed refs outweigh a short listing", [("e1", 1)],
+         Dictionary(uniqueKeysWithValues: (1...9).map { ("e\($0)", $0) }), ["e1"], nil, [], [], ["e1": 1]),
+        ("removed refs are ordered by number", [("e1", 1)], ["e1": 1, "e100": 0, "e10": 0, "e2": 0], ["e1"],
+         [], [], ["e2", "e10", "e100"], ["e1": 1]),
+    ]
+
+    /// `added` is nil when the listing is to be sent whole.
+    @Test(arguments: diffCases)
+    func replyDiffSaysWhatChangedSinceTheAgentsLastLook(
+        name: String, listing: [(String, Int)], sent: [String: Int], valid: Set<String>,
+        added: [Int]?, changed: [Int], removed: [String], baseline: [String: Int]
+    ) {
+        let listed = listing.map { ComputerUseReplyDiff.Listed(ref: $0.0, hash: $0.1) }
+        let expected = added.map { ComputerUseReplyDiff.Changes(added: $0, changed: changed, removed: removed) }
+        #expect(ComputerUseReplyDiff.changes(listing: listed, sent: sent, valid: valid) == expected, "\(name)")
+        #expect(ComputerUseReplyDiff.baseline(after: listed, sent: sent, valid: valid) == baseline, "\(name)")
+    }
 }
 #endif

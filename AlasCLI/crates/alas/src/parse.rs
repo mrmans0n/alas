@@ -237,8 +237,9 @@ fn limited_raw(value: &str, max_bytes: usize) -> Result<String, String> {
 
 /// `click`, `type`, `key`, `scroll`, `drag` and `wait`: `rest` follows the window id.
 fn parse_computer_action(action: &str, window_id: u32, rest: &[&str]) -> Result<Command, String> {
-    // Every action but `wait` lists the window's elements afterwards, which
-    // `--query`, `--limit`, `--max-depth` and `--include-screenshot` shape.
+    // Every action but `wait` reads the window afterwards and prints its elements
+    // or what changed among them. `--query`, `--limit` and `--max-depth` shape
+    // that read, and `--include-screenshot` adds an image.
     let usage = match action {
         "click" => {
             "usage: alas computer click <window-id> (--ref <eN> | --x <px> --y <px>) [--button left|right] [--count 1|2] [--direct] [--query <text>] [--limit <1...3000>] [--max-depth <1...32>] [--include-screenshot]"

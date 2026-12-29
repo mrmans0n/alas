@@ -159,6 +159,13 @@ public final class ComputerUseCoordinator {
         /// A read of the window showed web content, a recorded one or not (the read before an
         /// input counts): a later read without it lacks it (`ComputerUseWebContent.mayLackContent`).
         var showedWebContent = false
+        /// The agent's picture of the window: each ref it was sent, with a hash of the element as
+        /// last sent. Only a reply that reached the agent adds to it (`withDriverLock`), never a
+        /// read. Dropping the window's refs empties it (`dropRefs`), which is always safe: the next
+        /// action then lists the window whole.
+        var sent: [String: Int] = [:]
+        /// Counts the writes of `sent`: a call it moved under can't answer with changes.
+        var sentVersion = 0
     }
 
     /// An element as read: an action re-checks it before using the handle, since an app may
@@ -202,6 +209,7 @@ public final class ComputerUseCoordinator {
         var generation: Int
         /// Where the call's time went, when `reportsTimings` is on; nil otherwise.
         var timings: TimingsBox?
+        var baselines: BaselineBox
         /// When the call began, on the host for a batch in a VM (`ComputerUseCommand.elapsedMS`).
         var began = ContinuousClock.now
         /// What the refs of a batch's steps named when it began; nil for every other call.
@@ -226,6 +234,13 @@ public final class ComputerUseCoordinator {
 
         /// The reply's `timing_ms`, with `total` measured from the call's start.
         func payload() -> [String: Int] { timings.payload(total: ContinuousClock.now - start) }
+    }
+
+    /// What the agent will have been sent about each window once the call's reply reaches it, by
+    /// window id, shared by the copies of the call's context.
+    @MainActor
+    private final class BaselineBox {
+        var pending: [UInt32: (window: ComputerUseWindow, sent: [String: Int])] = [:]
     }
 
     static let resultLimit = 12 * 1024 * 1024
@@ -500,7 +515,7 @@ public final class ComputerUseCoordinator {
         if command.action == .apps { return await listApps(sessionID: sessionID, timings: timings) }
         let context = CallContext(
             sessionID: sessionID, epoch: epochs[sessionID, default: 0], generation: generations[sessionID, default: 0],
-            timings: timings, began: ContinuousClock.now - .milliseconds(command.elapsedMS))
+            timings: timings, baselines: BaselineBox(), began: ContinuousClock.now - .milliseconds(command.elapsedMS))
         if command.action == .openApp { return await openApp(command, context: context) }
 
         guard let windowID = command.windowID else { return .error(Message.windowNotFound(0)) }
@@ -558,7 +573,7 @@ public final class ComputerUseCoordinator {
             }
         }
 
-        return await withDriverLock(sessionID: sessionID, app: window.app, epoch: epoch, timings: timings) { [toWindow] in
+        return await withDriverLock(app: window.app, context: context) { [toWindow] in
             (try await run(command, window: window, toWindow: toWindow, context: context), window.app)
         }
     }
@@ -566,9 +581,11 @@ public final class ComputerUseCoordinator {
     /// Runs `body` holding the driver lock, with the driver published before the system call.
     /// `body` returns the payload and the app the call ended up driving.
     private func withDriverLock(
-        sessionID: String, app: ComputerUseAppIdentity, epoch: Int, timings: TimingsBox?,
+        app: ComputerUseAppIdentity, context: CallContext,
         _ body: () async throws -> (payload: [String: Any], app: ComputerUseAppIdentity)
     ) async -> AlasCLIResponse {
+        let sessionID = context.sessionID
+        let epoch = context.epoch
         if case .failure(let failure) = takeDriverLock(for: sessionID) { return .error(failure.message) }
         let heldLock = lock
         lockedCalls[sessionID, default: 0] += 1
@@ -599,8 +616,21 @@ public final class ComputerUseCoordinator {
             confirmedApp = result.app
         }
         var payload = result.payload
-        if let timings { payload["timing_ms"] = timings.payload() }
-        return Self.serialize(payload)
+        if let timings = context.timings { payload["timing_ms"] = timings.payload() }
+        let response = Self.serialize(payload)
+        // Only here is the reply sure to go out: every other way out leaves the agent's picture as
+        // it was. No await since `run` compared it, so no other call can have moved it meanwhile.
+        if case .text = response { commitBaselines(of: context) }
+        return response
+    }
+
+    private func commitBaselines(of context: CallContext) {
+        for (window, sent) in context.baselines.pending.values where snapshot(of: window, context: context) != nil {
+            updateSnapshot(of: window, context: context) {
+                $0.sent = sent
+                $0.sentVersion += 1
+            }
+        }
     }
 
     /// Runs `body`, adding how long it took to `phase` when the call reports timings. A phase
@@ -704,7 +734,7 @@ public final class ComputerUseCoordinator {
         case .allowed: break
         case .answered: if let refused = accessAfterAnswer(for: identity, sessionID: sessionID, input: true) { return refused }
         }
-        return await withDriverLock(sessionID: sessionID, app: identity, epoch: context.epoch, timings: context.timings) {
+        return await withDriverLock(app: identity, context: context) {
             let running = try await system.openApp(identity)
             // What launched may not be what was approved; a blocked app's windows stay private.
             if access.access(for: running, session: sessionID, input: true) == .blocked {
@@ -1158,6 +1188,7 @@ public final class ComputerUseCoordinator {
             "window_id": Int(window.windowID),
             "app": Self.app(window.app),
         ]
+        let sentVersion = snapshot(of: window, context: context)?.sentVersion ?? 0
         switch command.action {
         case .apps, .cancel, .openApp:
             preconditionFailure("computer_apps, computer_cancel and computer_open_app return before window resolution")
@@ -1186,7 +1217,73 @@ public final class ComputerUseCoordinator {
         case .steps:
             payload.merge(try await runSteps(command, window: window, context: context)) { $1 }
         }
+        switch command.action {
+        case .apps, .cancel, .openApp, .screenshot:
+            break
+        case .inspect, .wait, .drag:
+            noteBaseline(after: Self.listing(of: payload), of: window, context: context)
+            // Not reported when the start window's read failed first: the agent's picture stands.
+            if let toWindow, let end = payload["to_window"] as? [String: Any] {
+                noteBaseline(after: Self.listing(of: end), of: toWindow, context: context)
+            }
+        case .click, .type, .key, .scroll, .steps:
+            let listing = Self.listing(of: payload)
+            // A failed `find`'s candidates are elements the agent is sent too, with refs that work.
+            let candidates = (payload["steps"] as? [[String: Any]] ?? [])
+                .flatMap { $0["candidates"] as? [[String: Any]] ?? [] }
+            noteBaseline(after: listing, candidates: Self.listed(candidates), of: window, context: context)
+            if let listing {
+                reportChanges(
+                    listing, in: window, for: command, since: sentVersion, context: context, payload: &payload)
+            }
+        }
         return payload
+    }
+
+    /// Notes what the agent will have been sent about a window once the reply goes out: nothing
+    /// without a `listing`, for the window was withheld or couldn't be read, which cleared its refs.
+    private func noteBaseline(
+        after listing: [ComputerUseReplyDiff.Listed]?, candidates: [ComputerUseReplyDiff.Listed] = [],
+        of window: ComputerUseWindow, context: CallContext
+    ) {
+        var sent: [String: Int] = [:]
+        if let listing {
+            let snapshot = snapshot(of: window, context: context)
+            // The listing is the later read, so it has the last word on an element in both.
+            sent = ComputerUseReplyDiff.baseline(
+                after: candidates + listing, sent: snapshot?.sent ?? [:], valid: Set((snapshot?.refs ?? [:]).keys))
+        }
+        context.baselines.pending[window.windowID] = (window, sent)
+    }
+
+    /// Replaces an action's `elements`, hashed in `listing`, with what changed since the agent last
+    /// heard of the window. The list stays when it was cut short, when more than half of it
+    /// changed, or when an overlapping call got in between: its reply moved the agent's picture
+    /// since this call began (`sentVersion`), or its read dropped a ref listed here, which the
+    /// changes would pass over as an element that is as it was. `partial` when the read left some of
+    /// the window out, where a change would not show.
+    private func reportChanges(
+        _ listing: [ComputerUseReplyDiff.Listed], in window: ComputerUseWindow, for command: ComputerUseCommand,
+        since sentVersion: Int, context: CallContext, payload: inout [String: Any]
+    ) {
+        guard [nil, "limit"].contains(payload["truncated_by"] as? String),
+              let elements = payload["elements"] as? [[String: Any]],
+              let snapshot = snapshot(of: window, context: context), snapshot.sentVersion == sentVersion,
+              listing.allSatisfy({ snapshot.sent[$0.ref] == nil || snapshot.refs[$0.ref] != nil }),
+              let changes = ComputerUseReplyDiff.changes(
+                listing: listing, sent: snapshot.sent, valid: Set(snapshot.refs.keys))
+        else { return }
+        var reply: [String: Any] = [
+            "added": changes.added.map { elements[$0] },
+            "changed": changes.changed.map { elements[$0] },
+            "removed": changes.removed,
+        ]
+        if payload["truncated"] as? Bool == true || payload["depth_limited"] as? Bool == true
+            || command.query?.isEmpty == false {
+            reply["partial"] = true
+        }
+        payload["elements"] = nil
+        payload["changes"] = reply
     }
 
     // MARK: - Batches
@@ -1455,7 +1552,7 @@ public final class ComputerUseCoordinator {
         } catch {
             try checkStillActive(context)
             // As after an action whose read failed: what the window shows now is unknown.
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             payload["elements"] = [[String: Any]]()
             payload["truncated"] = true
             payload["post_state_error"] = (error as? Refusal)?.message ?? error.localizedDescription
@@ -1627,7 +1724,7 @@ public final class ComputerUseCoordinator {
         of window: ComputerUseWindow, toWindow: ComputerUseWindow?, context: CallContext, payload: inout [String: Any]
     ) {
         for shown in [window, toWindow].compactMap({ $0 }) {
-            updateSnapshot(of: shown, context: context) { $0.refs = [:] }
+            dropRefs(of: shown, context: context)
         }
         payload["elements"] = [[String: Any]]()
         payload["truncated"] = true
@@ -2064,7 +2161,7 @@ public final class ComputerUseCoordinator {
             throw refusal
         } catch {
             // The action changed the window, so the refs from before it are gone either way.
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             // An earlier attempt's verdict doesn't describe this read.
             Self.report(depthLimited: false, warning: delivered.warning, for: command, into: &payload)
             payload["truncated"] = true
@@ -2124,7 +2221,7 @@ public final class ComputerUseCoordinator {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            updateSnapshot(of: window, context: context) { $0.refs = [:] }
+            dropRefs(of: window, context: context)
             entry["truncated"] = true
             entry["elements"] = [[String: Any]]()
             entry["post_state_error"] = error.localizedDescription
@@ -2384,7 +2481,7 @@ public final class ComputerUseCoordinator {
             // Slow reads count too, so a stalled app can't stretch the wait.
             if slept >= timeout || clock.now - start >= timeout {
                 // The window changed while the agent waited; the refs it holds may point elsewhere now.
-                updateSnapshot(of: window, context: context) { $0.refs = [:] }
+                dropRefs(of: window, context: context)
                 if command.condition == .disappear, read.elements.isEmpty {
                     throw Refusal(Message.waitInconclusive(query, windowID: window.windowID, ms: command.timeoutMS))
                 }
@@ -2625,6 +2722,16 @@ public final class ComputerUseCoordinator {
         snapshots[SnapshotKey(sessionID: context.sessionID, windowID: window.windowID)] = snapshot
     }
 
+    /// Drops the window's refs, and what the agent was sent about it with them: a later read may
+    /// give those refs out again without checking that they read as the agent saw them.
+    private func dropRefs(of window: ComputerUseWindow, context: CallContext) {
+        updateSnapshot(of: window, context: context) {
+            $0.refs = [:]
+            $0.sent = [:]
+            $0.sentVersion += 1
+        }
+    }
+
     /// A stop, session end or cancellation since the call started ends it before its next step.
     private func checkStillActive(_ context: CallContext) throws {
         try Task.checkCancellation()
@@ -2704,7 +2811,7 @@ public final class ComputerUseCoordinator {
     }
 
     private static func image(_ shot: ComputerUseScreenshot) -> [String: String] {
-        ["mime_type": "image/png", "data": shot.png.base64EncodedString()]
+        ["mime_type": "image/jpeg", "data": shot.jpeg.base64EncodedString()]
     }
 
     /// An app may report a NaN or infinite position or size; it reads as 0.
@@ -2732,6 +2839,32 @@ public final class ComputerUseCoordinator {
         object["description"] = element.description
         if !element.isVisible { object["visible"] = false }
         return object
+    }
+
+    /// What a reply, or a drag's `to_window`, lists of its window; nil when it withholds the window
+    /// or couldn't read it.
+    private static func listing(of state: [String: Any]) -> [ComputerUseReplyDiff.Listed]? {
+        guard state["credential_prompt"] == nil, state["post_state_error"] == nil else { return nil }
+        return (state["elements"] as? [[String: Any]]).map(listed)
+    }
+
+    /// The elements of a reply (`element`), each with a hash of all it says.
+    private static func listed(_ elements: [[String: Any]]) -> [ComputerUseReplyDiff.Listed] {
+        elements.map { ComputerUseReplyDiff.Listed(ref: $0["ref"] as? String ?? "", hash: contentHash($0)) }
+    }
+
+    /// Equal for equal objects within one run of the app, whatever order their keys come in.
+    private static func contentHash(_ object: [String: Any]) -> Int {
+        var hasher = Hasher()
+        for (key, value) in object.sorted(by: { $0.key < $1.key }) {
+            hasher.combine(key)
+            if let nested = value as? [String: Any] {
+                hasher.combine(contentHash(nested))
+            } else {
+                hasher.combine(String(describing: value))
+            }
+        }
+        return hasher.finalize()
     }
 }
 

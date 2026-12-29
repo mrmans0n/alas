@@ -14,7 +14,7 @@ Each scenario resolves its window from `computer_apps` by bundle id, inspects on
 | `finder` | Finder | `inspect`, `click` first row, `scroll` down and up |
 | `chrome` | Chrome | `inspect`, `click`, `type`, `screenshot` on the bench page |
 
-Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `calculator-steps`, `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`; steps that act on the window also have a `settle_by` key next to the phases, with the count of each value.
+Output is one table per scenario step: median and p95 in milliseconds per phase, plus `total` and `wall`. Tables print as each scenario finishes, and `--json` is rewritten after each one, so a run that is cut short keeps what it measured. Scenarios that have no screenshot step: `calculator-steps`, `textedit` and `finder`. With fewer than 20 samples p95 is the maximum. `--json PATH` writes `{scenario: {step: {phase: {"median", "p95", "n"}}}}`, plus the size keys described under Phases; steps that act on the window also have a `settle_by` key next to the phases, with the count of each value.
 
 ## Phases
 
@@ -33,6 +33,8 @@ Output is one table per scenario step: median and p95 in milliseconds per phase,
 - `capture`, `encode`: taking a screenshot and encoding it.
 - `total`: the whole call inside Alas, excluding encoding the reply (that part shows up only in `wall`).
 - `wall`: the script's own clock around the CLI call. On screenshot steps it also includes the CLI decoding the image and writing it to a temporary file (the script deletes that file afterwards).
+
+Two columns give sizes in bytes, each the median over the step's samples and printed once, on the `wall` row. `reply_bytes` is the length of the reply line the CLI printed, which is what the agent reads: it shows how much a `changes` reply saves over a full `elements` list. `image_bytes` is the size of the screenshot file the reply names in `image_path`, and is blank for a step whose replies name none. In the JSON they are two numbers next to the phases, under the same names.
 
 A batch's `timing_ms` sums each phase over its steps, and its `total` is the whole call, so compare the `total` of `steps12` with twelve times the `click` total of `calculator`. A batch reports `settle_by` on each step, which the script does not count.
 
