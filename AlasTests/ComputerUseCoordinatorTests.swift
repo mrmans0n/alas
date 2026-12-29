@@ -2388,7 +2388,7 @@ struct ComputerUseCoordinatorTests {
             return ComputerUseDelivered(
                 delivery: .ax, menuItem: "Format > Font > Body", menuPath: ["Format", "Font > Body"],
                 menuEntries: [ComputerUseMenuEntry(title: "Bold", shortcut: "cmd+b", isChecked: true)],
-                keyedInBackground: true)
+                menuTruncated: true, warning: "may read as disabled", keyedInBackground: true)
         }
         system.releaseBackgroundFocus = { recorder.recordEvent("release \($0.windowID)") }
         let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
@@ -2399,6 +2399,8 @@ struct ComputerUseCoordinatorTests {
         #expect(recorder.events == ["read", "read", "perform", "release 1"])
         #expect(reply["menu"] as? [[String: AnyHashable]] == [["title": "Bold", "shortcut": "cmd+b", "checked": true]])
         #expect(reply["path"] as? [String] == ["Format", "Font > Body"])
+        #expect(reply["delivery"] as? String == "ax" && reply["warning"] as? String == "may read as disabled")
+        #expect(reply["truncated"] as? Bool == true)
         #expect(reply["elements"] == nil && reply["changes"] == nil)
 
         let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")

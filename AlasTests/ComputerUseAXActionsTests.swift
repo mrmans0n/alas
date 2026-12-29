@@ -66,49 +66,169 @@ struct ComputerUseAXActionsTests {
         #expect(field.chunks.isEmpty)
     }
 
-    /// File > Save, File > Export > Save (disabled), and an Edit menu. Whatever read of them fails,
-    /// a title names nothing: the item left unread may be the one it is, or a second one with it.
-    /// A value that isn't there says something about the item instead.
+    private static let notes = ComputerUseAppIdentity(name: "Notes", bundleID: "com.apple.Notes", pid: 101)
+
+    /// A menu element told apart by the pid it is made with; nothing is sent to it.
+    private static func menuElement(_ id: pid_t) -> AXUIElement { AXUIElementCreateApplication(900_000 + id) }
+
+    private enum MenuRead {
+        /// Nil is an attribute without a value.
+        case success(CFTypeRef?)
+        case failure(AXError)
+    }
+
+    /// A reader of `menuElement`s, answered by `answer` instead of an app.
+    private static func menuReader(
+        _ answer: @escaping (pid_t, String) -> MenuRead
+    ) -> ComputerUseAXActions.MenuReader {
+        ComputerUseAXActions.MenuReader(app: notes) { element, attribute in
+            var pid: pid_t = 0
+            AXUIElementGetPid(element, &pid)
+            switch answer(pid - 900_000, attribute) {
+            case .success(let value): return (value == nil ? .noValue : .success, value)
+            case .failure(let error): return (error, nil)
+            }
+        }
+    }
+
+    /// File > Save, File > Export > Save (disabled), and an Edit menu, next to an Apple menu with a
+    /// Save of its own that is never read. Whatever read of them fails, a title names nothing: the
+    /// item left unread may be the one it is, or a second one with it. A value that isn't there says
+    /// something about the item instead.
     @Test(arguments: [
         (["Save"], 2, kAXChildrenAttribute), (["Save"], 4, kAXChildrenAttribute), (["Save"], 5, kAXRoleAttribute),
         (["Save"], 6, kAXTitleAttribute), (["Save"], 6, kAXEnabledAttribute), (["Save"], 7, kAXTitleAttribute),
         (["File", "Save"], 4, kAXTitleAttribute), (["File", "Save"], 7, kAXTitleAttribute),
     ] as [([String], pid_t, String)])
     func aMenuItemIsNamedOnlyWhenEveryOtherWasRead(path: [String], element: pid_t, attribute: String) throws {
-        let app = ComputerUseAppIdentity(name: "Notes", bundleID: "com.apple.Notes", pid: 101)
-        // Stand-ins told apart by pid; nothing is sent to them.
-        func stub(_ id: pid_t) -> AXUIElement { AXUIElementCreateApplication(900_000 + id) }
         let menus: [pid_t: (role: String, title: String?, children: [pid_t])] = [
-            0: (kAXMenuBarRole, nil, [1, 2, 7]), 1: (kAXMenuBarItemRole, "Apple", []),
+            0: (kAXMenuBarRole, nil, [1, 2, 7]), 1: (kAXMenuBarItemRole, "Apple", [9]),
             2: (kAXMenuBarItemRole, "File", [3]), 3: (kAXMenuRole, nil, [8, 4]),
             4: (kAXMenuItemRole, "Export", [5]), 5: (kAXMenuRole, nil, [6]), 6: (kAXMenuItemRole, "Save", []),
             7: (kAXMenuBarItemRole, "Edit", []), 8: (kAXMenuItemRole, "Save", []),
+            9: (kAXMenuRole, nil, [10]), 10: (kAXMenuItemRole, "Save", []),
         ]
-        func resolve(failingWith error: AXError) throws -> [String] {
-            let reader = ComputerUseAXActions.MenuReader(app: app) { read, name in
-                var pid: pid_t = 0
-                AXUIElementGetPid(read, &pid)
-                let id = pid - 900_000
-                if id == element, name == attribute { return (error, nil) }
+        func resolve(_ read: MenuRead, enabledIsReliable: Bool = true) throws -> [String] {
+            let reader = Self.menuReader { id, name in
+                if id == element, name == attribute { return read }
                 let node = menus[id]!
                 switch name {
-                case kAXRoleAttribute: return (.success, node.role as CFString)
-                case kAXTitleAttribute: return node.title.map { (.success, $0 as CFString) } ?? (.noValue, nil)
-                case kAXChildrenAttribute: return (.success, node.children.map(stub) as CFArray)
-                case kAXEnabledAttribute: return (.success, id == 6 ? kCFBooleanFalse : kCFBooleanTrue)
-                default: return (.attributeUnsupported, nil)
+                case kAXRoleAttribute: return .success(node.role as CFString)
+                case kAXTitleAttribute: return .success(node.title as CFString?)
+                case kAXChildrenAttribute: return .success(node.children.map(Self.menuElement) as CFArray)
+                case kAXEnabledAttribute: return .success(id == 6 ? kCFBooleanFalse : kCFBooleanTrue)
+                default: return .success(nil)
                 }
             }
             var walk = ComputerUseAXActions.MenuWalk(reader: reader, interrupt: { nil })
-            return try ComputerUseAXActions.menuItem(path, in: stub(0), walk: &walk).path
+            return try ComputerUseAXActions.menuItem(
+                path, in: Self.menuElement(0), enabledIsReliable: enabledIsReliable, walk: &walk).path
         }
-        #expect { try resolve(failingWith: .cannotComplete) } throws: { error in
+        #expect { try resolve(.failure(.cannotComplete)) } throws: { error in
             guard case ComputerUseSystemError.actionFailed(let message) = error else { return false }
             return message.hasPrefix("Notes's menu couldn't be read whole")
         }
         if (path, element) != (["Save"], 2) {
-            #expect(try resolve(failingWith: .noValue) == ["File", "Save"])
+            #expect(try resolve(.success(nil)) == ["File", "Save"])
         }
+        // The disabled Save may be the one meant when the flags can't be trusted.
+        if (path, attribute) == (["Save"], kAXEnabledAttribute) {
+            #expect(throws: ComputerUseMenuPath.Failure.ambiguous(
+                title: "Save", paths: [["File", "Save"], ["File", "Export", "Save"]])) {
+                try resolve(.success(nil), enabledIsReliable: false)
+            }
+        }
+    }
+
+    enum MenuItemState: CaseIterable {
+        case asFound, goneElement, retitled, ellipsisAdded, quitShortcut, unreadableShortcut, quitTitle, submenu, disabled
+    }
+
+    /// The checks right before a press read the item again, since the app may have changed its menus
+    /// since it was found.
+    @Test(arguments: MenuItemState.allCases)
+    func aMenuItemIsPressedOnlyAsItWasFound(_ state: MenuItemState) {
+        let reader = Self.menuReader { id, name in
+            switch name {
+            case kAXTitleAttribute:
+                switch state {
+                case .goneElement: return .failure(.invalidUIElement)
+                case .retitled: return .success("Delete" as CFString)
+                case .ellipsisAdded: return .success("Save…" as CFString)
+                case .quitTitle: return .success("Quit Notes" as CFString)
+                default: return .success("Save" as CFString)
+                }
+            case kAXMenuItemCmdCharAttribute:
+                switch state {
+                case .quitShortcut: return .success("Q" as CFString)
+                case .unreadableShortcut: return .failure(.cannotComplete)
+                case .quitTitle: return .success(nil)
+                default: return .success("S" as CFString)
+                }
+            case kAXMenuItemCmdModifiersAttribute: return .success(0 as CFNumber)
+            case kAXRoleAttribute: return .success((id == 1 ? kAXMenuItemRole : kAXMenuRole) as CFString)
+            case kAXChildrenAttribute:
+                return .success((state == .submenu && id == 1 ? [Self.menuElement(2)] : []) as CFArray)
+            case kAXEnabledAttribute: return .success(state == .disabled ? kCFBooleanFalse : kCFBooleanTrue)
+            default: return .success(nil)
+            }
+        }
+        let path = ["File", state == .quitTitle ? "Quit Notes" : "Save"]
+        let item = ComputerUseAXActions.MenuItem(element: Self.menuElement(1), path: path)
+        var refusal: String?
+        do {
+            try ComputerUseAXActions.checkPressable(item, reader)
+        } catch {
+            refusal = (error as? ComputerUseMenuPath.Failure)?.message ?? error.localizedDescription
+        }
+        let expected: String? = switch state {
+        case .asFound: nil
+        case .goneElement: "The element is no longer valid"
+        case .retitled, .ellipsisAdded, .unreadableShortcut:
+            "Notes's menu couldn't be read whole: it is too large, or the app is too slow to answer. Nothing was pressed."
+        case .quitShortcut, .quitTitle: ComputerUseCoordinator.Message.noQuitting
+        case .submenu: ComputerUseMenuPath.Failure.isMenu(path: path).message
+        case .disabled: ComputerUseMenuPath.Failure.disabled(path: path).message
+        }
+        #expect(refusal == expected)
+    }
+
+    /// A menu nested below the walk's limit: a shortcut's walk passes it over, a title search can't
+    /// say the title is nowhere else. A list of a long menu is cut and says so.
+    @Test func menusBeyondTheLimitsAreNotTakenAsWhole() throws {
+        // File holds one item in each of 7 nested menus; its bar item is 1, menu n is 2n, item n 2n + 1.
+        let nested = Self.menuReader { id, name in
+            switch name {
+            case kAXRoleAttribute:
+                return .success((id < 2 ? kAXMenuBarItemRole : id % 2 == 0 ? kAXMenuRole : kAXMenuItemRole) as CFString)
+            case kAXTitleAttribute: return .success((id == 3 ? "Save" : "Item \(id)") as CFString)
+            case kAXChildrenAttribute:
+                let children: [pid_t] = id == 0 ? [100, 1] : id < 15 ? [id + 1] : []
+                return .success(children.map(Self.menuElement) as CFArray)
+            case kAXEnabledAttribute: return .success(kCFBooleanTrue)
+            default: return .success(nil)
+            }
+        }
+        var search = ComputerUseAXActions.MenuWalk(reader: nested, interrupt: { nil })
+        #expect(throws: ComputerUseMenuPath.Failure.tooLarge) {
+            try ComputerUseAXActions.menuItem(["Save"], in: Self.menuElement(0), enabledIsReliable: true, walk: &search)
+        }
+        var shortcut = ComputerUseAXActions.MenuWalk(reader: nested, interrupt: { nil })
+        #expect(try shortcut.first(under: Self.menuElement(0), where: { _, _ in false }) == nil)
+        #expect(!shortcut.isCutShort)
+
+        let long = Self.menuReader { id, name in
+            switch name {
+            case kAXRoleAttribute: return .success(kAXMenuBarItemRole as CFString)
+            case kAXTitleAttribute: return .success("Item \(id)" as CFString)
+            case kAXChildrenAttribute: return .success((id == 0 ? (1...302).map(Self.menuElement) : []) as CFArray)
+            default: return .success(nil)
+            }
+        }
+        var list = ComputerUseAXActions.MenuWalk(reader: long, interrupt: { nil })
+        let menu = try ComputerUseAXActions.listedMenu([], in: Self.menuElement(0), walk: &list)
+        #expect(menu.entries.count == 300 && menu.isTruncated)
+        #expect(menu.entries.first?.title == "Item 2")
     }
 }
 

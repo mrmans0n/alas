@@ -115,9 +115,12 @@ struct ComputerUseDelivered: Sendable, Equatable {
     var menuPath: [String]?
     /// The listed menu's items; nil for anything but a list.
     var menuEntries: [ComputerUseMenuEntry]?
+    /// The listed menu holds more items than `menuEntries`.
+    var menuTruncated = false
     /// The title of the sheet or dialog button an Escape or Return pressed.
     var button: String?
-    /// Said next to the result: the app didn't confirm an AX press in time.
+    /// Said next to the result: the app didn't confirm an AX press in time, or a listed menu's
+    /// items may only read as disabled.
     var warning: String?
     /// The input made the window key in an app that isn't the user's front app; the app keeps
     /// treating it as its active key window until `releaseBackgroundFocus` hands it back.
@@ -747,6 +750,9 @@ extension LiveComputerUseSystem {
         if case .key(let chord) = input {
             try await ComputerUseAXActions.refuseSecureFocus(chord, in: window, isCancelled: isCancelled)
         }
+        if case .menu(.choose) = input {
+            try await ComputerUseAXActions.refuseSecureFocusForMenu(in: window, isCancelled: isCancelled)
+        }
         if case .type(_, _, let replace) = input, let refusal = ComputerUseTextCheck.terminalReplaceRefusal(window.app, replace: replace) {
             throw ComputerUseSystemError.actionFailed(refusal)
         }
@@ -974,7 +980,13 @@ extension LiveComputerUseSystem {
                 let item = try await ComputerUseAXActions.pressMenuShortcut(chord, app: app, interrupt: interrupt)
                 return (true, item.map { ComputerUseDelivered(delivery: .ax, menuItem: $0) })
             case .menu(let request):
-                return (true, try await viaMenuBar(request, app: app, interrupt: interrupt))
+                do {
+                    // The window was found focused, not made key: the app may well be inactive.
+                    return (true, try await viaMenuBar(request, app: app, enabledIsReliable: false, interrupt: interrupt))
+                } catch let failure as ComputerUseMenuPath.Failure {
+                    guard case .disabled = failure else { throw failure }
+                    throw ComputerUseSystemError.actionFailed(failure.message + offScreenDisabledNote)
+                }
             case .type(let text, .element(let handles, let handle), let replace):
                 do {
                     // A document's text gets a warning: the app may not see it as edited.
@@ -1024,6 +1036,9 @@ extension LiveComputerUseSystem {
         "\(app.name)'s window is off screen (it may be on another Space or workspace) and isn't the app's active window, "
             + "so its menus would act on another one. Use element refs, or ask the user to bring the window on screen."
     }
+
+    static let offScreenDisabledNote =
+        " The window is off screen, so the item may only read as disabled: ask the user to bring the window on screen to be sure."
 
     static func offScreenKeyRefusal(_ app: ComputerUseAppIdentity) -> String {
         "\(app.name)'s window is off screen (it may be on another Space or workspace), so a key only reaches it as a "
@@ -1097,7 +1112,9 @@ extension LiveComputerUseSystem {
         }
         if route == .background {
             // A key window validates the app's menus, so a chord's menu item is enabled now.
-            if let delivered = try await viaKeyWindow(input, app: app, interrupt: interrupt) { return delivered }
+            if let delivered = try await viaKeyWindow(input, app: app, enabledIsReliable: true, interrupt: interrupt) {
+                return delivered
+            }
             // Making the window key took a few round trips; the user may have come back since.
             if interrupt() == .userActive { throw ComputerUseSystemError.userActive }
             try await postEvents(input, in: window, paste: false, background: true, ignoring: ignoring, interrupt: interrupt)
@@ -1108,7 +1125,9 @@ extension LiveComputerUseSystem {
         if actsOnKeyWindow(input) {
             do {
                 try await ComputerUseAXActions.makeActiveWindow(window, raise: false, isCancelled: isCancelled)
-                if let delivered = try await viaKeyWindow(input, app: app, interrupt: interrupt) { return delivered }
+                if let delivered = try await viaKeyWindow(input, app: app, enabledIsReliable: false, interrupt: interrupt) {
+                    return delivered
+                }
                 // The focus the keys would get is already this window's: a refusal leaves the app where it is.
                 if case .type(_, nil, _) = input {
                     try await ComputerUseAXActions.refuseUntypableFocus(app: app, isCancelled: isCancelled)
@@ -1135,9 +1154,10 @@ extension LiveComputerUseSystem {
 
     /// The AX ways that act on the key window: typing into its focused element, pressing the
     /// enabled menu item with a chord's shortcut, or a menu request. Nil when the input has none,
-    /// which a menu request always has: it is delivered or throws.
+    /// which a menu request always has: it is delivered or throws. `enabledIsReliable`: the window
+    /// is confirmed key, not only the app's focused one, so a menu item that reads disabled is.
     private static func viaKeyWindow(
-        _ input: ComputerUseInput, app: ComputerUseAppIdentity,
+        _ input: ComputerUseInput, app: ComputerUseAppIdentity, enabledIsReliable: Bool,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
     ) async throws -> ComputerUseDelivered? {
         switch input {
@@ -1154,28 +1174,42 @@ extension LiveComputerUseSystem {
             return try await ComputerUseAXActions.pressMenuShortcut(chord, app: app, interrupt: interrupt)
                 .map { ComputerUseDelivered(delivery: .ax, menuItem: $0) }
         case .menu(let request):
-            return try await viaMenuBar(request, app: app, interrupt: interrupt)
+            return try await viaMenuBar(request, app: app, enabledIsReliable: enabledIsReliable, interrupt: interrupt)
         default:
             return nil
         }
     }
 
     /// A menu request, where every route it takes ends. Throws `ComputerUseMenuPath.Failure`, which
-    /// `perform` turns into the tool's error.
+    /// `perform` turns into the tool's error. Only a window confirmed key, in the background or with
+    /// its app activated, makes `enabledIsReliable`: AppKit validates items against the key window.
     private static func viaMenuBar(
-        _ request: ComputerUseMenuRequest, app: ComputerUseAppIdentity,
+        _ request: ComputerUseMenuRequest, app: ComputerUseAppIdentity, enabledIsReliable: Bool,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
     ) async throws -> ComputerUseDelivered {
         switch request {
         case .choose(let path):
             // The press refuses while a secure field has focus: any menu item may paste into it.
-            let item = try await ComputerUseAXActions.pressMenuItem(path: path, app: app, interrupt: interrupt)
+            let item = try await ComputerUseAXActions.pressMenuItem(
+                path: path, app: app, enabledIsReliable: enabledIsReliable, interrupt: interrupt)
             return ComputerUseDelivered(delivery: .ax, menuItem: item)
         case .list(let path):
             let menu = try await ComputerUseAXActions.listMenu(path: path, app: app, interrupt: interrupt)
             return ComputerUseDelivered(
-                delivery: .ax, menuItem: menu.path.joined(separator: " > "), menuPath: menu.path, menuEntries: menu.entries)
+                delivery: .ax, menuItem: menu.path.joined(separator: " > "), menuPath: menu.path, menuEntries: menu.entries,
+                menuTruncated: menu.isTruncated, warning: enabledIsReliable ? nil : unreliableListWarning(app))
         }
+    }
+
+    static func unreliableListWarning(_ app: ComputerUseAppIdentity) -> String {
+        "\(app.name) is in the background and its window couldn't be made key, so items may read as disabled that a press would still manage."
+    }
+
+    /// `ComputerUseAXActions.makeActiveWindow`'s refusal without its advice of `delivery: "direct"`,
+    /// which a menu request doesn't take.
+    static func menuNotActiveRefusal(_ window: ComputerUseWindow) -> String {
+        "Window \(window.windowID) isn't \(window.app.name)'s active window, so its menus would act on another one. "
+            + "Click in it first. Nothing was pressed."
     }
 
     /// One input at a time per app from making its window key to handing key status back.
@@ -1488,9 +1522,13 @@ extension LiveComputerUseSystem {
             try checkCancelled()
             try ComputerUseInputPoster.key(chord, pid: app.pid)
         case .menu(let request):
-            try await requireActiveWindow()
             do {
-                return try await viaMenuBar(request, app: app, interrupt: interrupt)
+                try await requireActiveWindow()
+            } catch ComputerUseSystemError.notActiveWindow {
+                throw ComputerUseSystemError.notActiveWindow(menuNotActiveRefusal(window))
+            }
+            do {
+                return try await viaMenuBar(request, app: app, enabledIsReliable: true, interrupt: interrupt)
             } catch let unconfirmed as ComputerUseAXActions.Unconfirmed {
                 // Caught here, so the result still says the app was activated for it.
                 return ComputerUseDelivered(

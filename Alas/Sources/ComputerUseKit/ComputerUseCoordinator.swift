@@ -1644,8 +1644,11 @@ public final class ComputerUseCoordinator {
             if delivered.keyedInBackground { await system.releaseBackgroundFocus(window) }
             recordInputActivity(on: window.app.pid, since: deliveryStart, context: context)
             try checkStillActive(context)
+            payload["delivery"] = delivered.delivery.rawValue
+            payload["warning"] = delivered.warning
             payload["path"] = delivered.menuPath ?? []
             payload["menu"] = (delivered.menuEntries ?? []).map(\.object)
+            if delivered.menuTruncated { payload["truncated"] = true }
             return ComputerUseSteps.Outcome()
         }
         // Parked where the drop landed, over the window it landed in. Cosmetic once the drop is
