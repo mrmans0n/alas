@@ -97,7 +97,7 @@ struct VMGuestServiceTests {
         #expect(reply == .helloReply(
             guestVersion: "1.2.3", protocolRevision: VMGuestProtocol.revision,
             accessibility: accessibility, screenRecording: screenRecording,
-            capabilities: ["run", "computer_use", "steps"]))
+            capabilities: ["run", "computer_use", "steps", "menu"]))
     }
 
     @Test(arguments: [

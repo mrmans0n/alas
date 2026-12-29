@@ -59,6 +59,21 @@ enum VMComputerUseRoute: Equatable {
         return nil
     }
 
+    static let menuUnsupportedMessage = "computer_menu_unsupported: computer_menu isn't available in this VM."
+
+    /// The error for a `computer_menu` call, or a batch with a `menu` step, to a VM that can't run
+    /// one; nil when it goes to the guest.
+    static func menuRefusal(guest: VMGuestOS, capabilities: [String]?) -> String? {
+        // A Linux guest has no menu bar to drive, whatever its helper lists.
+        guard guest == .macOS else { return menuUnsupportedMessage }
+        // An older helper would answer the unknown action as a malformed request. Its VM tab offers
+        // Update helper (`WorktreeVMManager.helperNeedsUpdate`).
+        guard capabilities?.contains(VMGuestHello.menuCapability) == true else {
+            return menuUnsupportedMessage + " Its helper is older than this Alas: click Update helper in its VM tab."
+        }
+        return nil
+    }
+
     /// Whether a Linux helper takes `computer_*` calls, from its hello's `capabilities`.
     enum LinuxComputerUseDecision: Equatable {
         case forward
