@@ -186,11 +186,12 @@ extension AppState {
                     return .error(ComputerUseCoordinator.stoppedMessage)
                 }
             }
-            // Refused before the hold: a batch the VM can't run never waits for a hand back.
-            if command.action == .steps {
+            // Refused before the hold: a batch or menu request the VM can't run never waits for a hand back.
+            if command.action == .steps || command.action == .menu {
                 do {
                     let hello = try await client.hello()
-                    if let refusal = VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: hello.capabilities) {
+                    if let refusal = VMComputerUseRoute.refusal(
+                        for: command, guest: guest, capabilities: hello.capabilities) {
                         return .error(refusal)
                     }
                 } catch {

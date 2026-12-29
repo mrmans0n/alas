@@ -1052,7 +1052,7 @@ fn computer_tools_without_vm() -> Vec<Value> {
         }),
         json!({
             "name": "computer_steps",
-            "description": "Run up to 12 actions on one window in a single call, when you are sure of each one: `click`, `type`, `key`, `scroll` and `wait` steps, in order. Target a step with `ref`, with `x` and `y`, or with `find`: the text of an element that has no ref yet because an earlier step makes it appear (a menu item, a sheet button). It is looked up in titles, descriptions and values (not in what a text field holds), an exact match wins over a partial one, and it must name exactly one enabled control; windows, lists, groups and other containers never match. For a `type` step it must name a text field. Put a `wait` step where something must appear before the next step. The batch stops at the first step that fails or whose result needs a look (the app didn't confirm the input, a retry was needed, the user was active, a click or scroll changed nothing); later steps answer `not_run`. A key or typed text that changed nothing is noted on its step and the batch goes on. Returns each step's status, then, once, what changed among the elements it lists (`changes`) or the full element list (see computer_inspect), as it is after the last step that ran. Drags and opening apps are not steps. Not available in Linux VMs. The first use of each app asks the user for approval.",
+            "description": "Run up to 12 actions on one window in a single call, when you are sure of each one: `click`, `type`, `key`, `scroll`, `wait` and `menu` steps, in order. Target a step with `ref`, with `x` and `y`, or with `find`: the text of an element that has no ref yet because an earlier step makes it appear (a menu item, a sheet button). It is looked up in titles, descriptions and values (not in what a text field holds), an exact match wins over a partial one, and it must name exactly one enabled control; windows, lists, groups and other containers never match. For a `type` step it must name a text field. Put a `wait` step where something must appear before the next step. The batch stops at the first step that fails or whose result needs a look (the app didn't confirm the input, a retry was needed, the user was active, a click or scroll changed nothing); later steps answer `not_run`. A key or typed text that changed nothing is noted on its step and the batch goes on. Returns each step's status, then, once, what changed among the elements it lists (`changes`) or the full element list (see computer_inspect), as it is after the last step that ran. A `menu` step (`{\"action\": \"menu\", \"path\": [...]}`) chooses a menu bar item as computer_menu does. Drags and opening apps are not steps. Not available in Linux VMs. The first use of each app asks the user for approval.",
             "annotations": { "readOnlyHint": false, "destructiveHint": true },
             "inputSchema": {
                 "type": "object",
@@ -1069,6 +1069,18 @@ fn computer_tools_without_vm() -> Vec<Value> {
                 },
                 "required": ["window_id", "steps"]
             }
+        }),
+        json!({
+            "name": "computer_menu",
+            "description": "Choose an item of the app's menu bar by its titles, without opening the menu on screen. `path` is the titles from the menu bar down to the item, like [\"File\", \"Export as PDF…\"]; case and a trailing ellipsis don't matter, but each title must otherwise be whole. One title alone names an item anywhere in the menus when only one enabled item has it; when several have it, give the full path. To see what a menu holds, pass `list` instead of `path`: the titles down to a menu ([] for the menu bar itself). It returns that menu's items (`title`, `shortcut`, `disabled`, `checked`, `submenu`) and presses nothing; a longer menu is cut at 300 items and has `truncated: true`, and a `warning` says when items may only read as `disabled` because the app's window couldn't be made key. A title that isn't found comes back with the items that contain it. A press returns `menu_item` and what changed, like computer_key. The Apple menu and quitting are not available. Context menus are not here: right-click, then click with `find`. Not available in Linux VMs. The first use of each app asks the user for approval.",
+            "annotations": { "readOnlyHint": false, "destructiveHint": true },
+            "inputSchema": computer_action_schema(
+                json!({
+                    "path": computer_menu_titles_property(1, "The item to press. Give this or list, not both."),
+                    "list": computer_menu_titles_property(0, "The menu to list. Give this or path, not both; it takes no query, limit, max_depth or include_screenshot.")
+                }),
+                &[]
+            )
         }),
     ]
 }
@@ -1581,12 +1593,26 @@ fn computer_action_schema(extra: Value, required: &[&str]) -> Value {
 /// The most steps one `computer_steps` call may hold.
 const COMPUTER_MAX_STEPS: usize = 12;
 
+/// The most titles a menu `path` or `list` may hold, and the bytes of each.
+const COMPUTER_MENU_MAX_TITLES: usize = 7;
+const COMPUTER_MENU_TITLE_MAX_BYTES: usize = 256;
+
+fn computer_menu_titles_property(min_items: usize, description: &str) -> Value {
+    json!({
+        "type": "array",
+        "items": { "type": "string", "minLength": 1, "maxLength": COMPUTER_MENU_TITLE_MAX_BYTES },
+        "minItems": min_items,
+        "maxItems": COMPUTER_MENU_MAX_TITLES,
+        "description": description
+    })
+}
+
 /// One `computer_steps` step: `action` and the union of the actions' keys.
 fn computer_step_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": { "type": "string", "enum": ["click", "type", "key", "scroll", "wait"] },
+            "action": { "type": "string", "enum": ["click", "type", "key", "scroll", "wait", "menu"] },
             "ref": computer_ref_property("click, type, scroll: the element to act on."),
             "x": computer_pixel_property("click, scroll: pixels from the left edge of the latest screenshot. Use with y."),
             "y": computer_pixel_property("click, scroll: pixels from the top edge of the latest screenshot. Use with x."),
@@ -1601,7 +1627,8 @@ fn computer_step_schema() -> Value {
             "delivery": computer_delivery_property(),
             "query": { "type": "string", "minLength": 1, "maxLength": 256, "description": "wait: text to look for in element role, title and value." },
             "condition": { "type": "string", "enum": ["appear", "disappear"], "description": "wait. Default: appear." },
-            "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 5000, "description": "wait. Default: 5000." }
+            "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 5000, "description": "wait. Default: 5000." },
+            "path": computer_menu_titles_property(1, "menu: titles from the menu bar down to the item, or the item's title alone.")
         },
         "required": ["action"]
     })
@@ -2405,6 +2432,44 @@ pub fn command_for_tool(name: &str, args: &Value, worktree_dir: &str) -> Result<
                     steps: computer_steps(args)?,
                     include_screenshot: optional_bool(args, "include_screenshot")?
                         .unwrap_or(false),
+                    call_id: None,
+                },
+                optional_vm(args)?,
+            ))
+        }
+        "computer_menu" => {
+            const PRESS_ONLY: [&str; 4] = ["limit", "query", "max_depth", "include_screenshot"];
+            reject_arguments(
+                args,
+                name,
+                &[
+                    "window_id",
+                    "path",
+                    "list",
+                    "query",
+                    "limit",
+                    "max_depth",
+                    "include_screenshot",
+                    "vm",
+                ],
+            )?;
+            let path = optional_computer_menu_titles(args, "path", 1)?;
+            let list = optional_computer_menu_titles(args, "list", 0)?;
+            if path.is_some() == list.is_some() {
+                return Err("computer_menu needs exactly one of path or list".into());
+            }
+            if list.is_some() {
+                let given = |key: &&str| !matches!(args.get(*key), None | Some(Value::Null));
+                if let Some(key) = PRESS_ONLY.iter().find(|key| given(key)) {
+                    return Err(format!("computer_menu does not accept '{key}' with list"));
+                }
+            }
+            Ok(Command::Computer(
+                alas_client::ComputerCommand::Menu {
+                    window_id: required_window_id(args)?,
+                    path,
+                    list,
+                    post: computer_post(args)?,
                     call_id: None,
                 },
                 optional_vm(args)?,
@@ -3373,7 +3438,7 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
     if !step.is_object() {
         return Err("a step must be an object".into());
     }
-    let actions = ["click", "type", "key", "scroll", "wait"];
+    let actions = ["click", "type", "key", "scroll", "wait", "menu"];
     let action = optional_enum(step, "action", &actions)?
         .ok_or_else(|| format!("action must be one of {}", actions.join(", ")))?;
     let keys: &[&str] = match action {
@@ -3382,6 +3447,7 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
         "key" => &["action", "keys", "delivery"],
         "scroll" => &["action", "ref", "x", "y", "find", "dx", "dy", "delivery"],
         "wait" => &["action", "query", "condition", "timeout_ms"],
+        "menu" => &["action", "path"],
         _ => unreachable!("optional_enum returns only the listed actions"),
     };
     reject_arguments(step, &format!("a {action} step"), keys)?;
@@ -3433,8 +3499,43 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
                 == Some("disappear"),
             timeout_ms: optional_bounded_u64(step, "timeout_ms", 100, 5000)?.unwrap_or(5000),
         },
+        "menu" => ComputerStep::Menu {
+            path: optional_computer_menu_titles(step, "path", 1)?
+                .ok_or_else(|| "path is required".to_string())?,
+        },
         _ => unreachable!("optional_enum returns only the listed actions"),
     })
+}
+
+/// Menu titles from `min` to `COMPUTER_MENU_MAX_TITLES`. The app compares them without a trailing
+/// ellipsis, so one that is nothing else names no item.
+fn optional_computer_menu_titles(
+    args: &Value,
+    key: &str,
+    min: usize,
+) -> Result<Option<Vec<String>>, String> {
+    let error = || {
+        format!(
+            "{key} must list {min} to {COMPUTER_MENU_MAX_TITLES} titles, each a string of at most {COMPUTER_MENU_TITLE_MAX_BYTES} bytes that is not blank or only an ellipsis"
+        )
+    };
+    let title = |value: &Value| {
+        value
+            .as_str()
+            .filter(|title| {
+                !matches!(title.trim(), "" | "\u{2026}" | "...")
+                    && title.len() <= COMPUTER_MENU_TITLE_MAX_BYTES
+            })
+            .map(str::to_string)
+            .ok_or_else(error)
+    };
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(titles)) if (min..=COMPUTER_MENU_MAX_TITLES).contains(&titles.len()) => {
+            titles.iter().map(title).collect::<Result<_, _>>().map(Some)
+        }
+        Some(_) => Err(error()),
+    }
 }
 
 /// Exactly one of a ref, an x+y pair or a find.
@@ -5270,6 +5371,7 @@ mod tests {
                 "computer_open_app",
                 "computer_wait",
                 "computer_steps",
+                "computer_menu",
                 "vm_run",
                 "vm_status",
                 "device_list",
@@ -6484,7 +6586,7 @@ mod tests {
             .into_iter()
             .chain(super::vm_tool_definitions())
             .collect();
-        assert_eq!(tools.len(), 13);
+        assert_eq!(tools.len(), 14);
         for tool in &tools {
             let name = tool["name"].as_str().unwrap();
             let schema = &tool["inputSchema"];
@@ -6529,6 +6631,7 @@ mod tests {
                 "computer_steps",
                 json!({ "window_id": 7, "steps": [{ "action": "key", "keys": "a" }] }),
             ),
+            ("computer_menu", json!({ "window_id": 7, "list": [] })),
         ] {
             let mut named = args.clone();
             named["vm"] = json!("linux");
@@ -6680,7 +6783,7 @@ mod tests {
                     to: element("e2"),
                     modifiers: vec!["option".into(), "shift".into()],
                     direct: true,
-                    post,
+                    post: post.clone(),
                     call_id: None,
                 },
             ),
@@ -6714,7 +6817,8 @@ mod tests {
                     { "action": "type", "text": "b" },
                     { "action": "key", "keys": "return" },
                     { "action": "scroll", "find": "List", "dy": 3 },
-                    { "action": "wait", "query": "Done", "condition": "disappear", "timeout_ms": 100 }
+                    { "action": "wait", "query": "Done", "condition": "disappear", "timeout_ms": 100 },
+                    { "action": "menu", "path": ["File", "Save"] }
                 ] }),
                 ComputerCommand::Steps {
                     window_id: 7,
@@ -6758,8 +6862,38 @@ mod tests {
                             disappear: true,
                             timeout_ms: 100,
                         },
+                        ComputerStep::Menu {
+                            path: vec!["File".into(), "Save".into()],
+                        },
                     ],
                     include_screenshot: true,
+                    call_id: None,
+                },
+            ),
+            (
+                "computer_menu",
+                json!({ "window_id": 7, "path": ["File", "Save"], "limit": 5, "query": "ok", "max_depth": 20, "include_screenshot": true }),
+                ComputerCommand::Menu {
+                    window_id: 7,
+                    path: Some(vec!["File".into(), "Save".into()]),
+                    list: None,
+                    post: alas_client::ComputerPost {
+                        limit: 5,
+                        query: Some("ok".into()),
+                        max_depth: Some(20),
+                        include_screenshot: true,
+                    },
+                    call_id: None,
+                },
+            ),
+            (
+                "computer_menu",
+                json!({ "window_id": 7, "list": [] }),
+                ComputerCommand::Menu {
+                    window_id: 7,
+                    path: None,
+                    list: Some(vec![]),
+                    post: post.clone(),
                     call_id: None,
                 },
             ),
@@ -7012,8 +7146,39 @@ mod tests {
     }
 
     #[test]
+    fn computer_menu_errors_name_the_field() {
+        for (args, field) in [
+            (json!({ "path": ["File"], "list": [] }), "path or list"),
+            (json!({}), "path or list"),
+            (json!({ "list": [], "limit": 100 }), "'limit'"),
+            (
+                json!({ "list": [], "include_screenshot": false }),
+                "'include_screenshot'",
+            ),
+            (json!({ "path": [] }), "path must"),
+            (
+                json!({ "path": ["a", "b", "c", "d", "e", "f", "g", "h"] }),
+                "path must",
+            ),
+            (json!({ "list": ["File", "  "] }), "list must"),
+            (json!({ "path": [" ..."] }), "path must"),
+            (json!({ "path": ["x".repeat(257)] }), "path must"),
+            (json!({ "path": "File" }), "path must"),
+        ] {
+            let mut args = args;
+            args["window_id"] = json!(7);
+            let error = command_for_tool("computer_menu", &args, "/wt").unwrap_err();
+            assert!(error.contains(field), "{args}: {error}");
+        }
+    }
+
+    #[test]
     fn computer_steps_errors_name_the_step() {
-        for step in [json!("key"), json!({ "action": "key" })] {
+        for step in [
+            json!("key"),
+            json!({ "action": "key" }),
+            json!({ "action": "menu", "list": [] }),
+        ] {
             let args = json!({ "window_id": 7, "steps": [{ "action": "key", "keys": "a" }, step] });
             let error = command_for_tool("computer_steps", &args, "/wt").unwrap_err();
             assert!(error.starts_with("step 2: "), "{error}");
@@ -7111,6 +7276,7 @@ mod tests {
             "computer_open_app",
             "computer_wait",
             "computer_steps",
+            "computer_menu",
         ] {
             assert_eq!(annotation(name, "readOnlyHint"), json!(false), "{name}");
             assert_eq!(annotation(name, "destructiveHint"), json!(true), "{name}");

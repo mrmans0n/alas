@@ -11,6 +11,7 @@ struct ComputerUseInputTests {
     private typealias Window = ComputerUseInputGeometry.ScreenWindow
     private typealias SavedType = ComputerUsePastePolicy.SavedType
     private typealias Focus = ComputerUseSecureFocus.Element
+    private typealias Found = ComputerUseMenuPath.Found
 
     @Test(arguments: [
         (ShortcutBinding?.some(.init(key: ".", modifiers: [.control, .option, .command])), true, true),
@@ -678,6 +679,101 @@ struct ComputerUseInputTests {
     @Test(arguments: [("cmd+q", true), ("cmd+opt+q", true), ("cmd+shift+q", true), ("ctrl+q", false), ("q", false), ("cmd+w", false)])
     private func quitChords(text: String, quits: Bool) throws {
         #expect(ComputerUseMenuShortcut.isQuit(try #require(Chord.parse(text))) == quits)
+    }
+
+    @Test(arguments: [
+        ("q", 0, true), ("Q", nil, true), ("q", 1, true), ("q", 8, false), ("w", 0, false), (nil, 0, false),
+    ] as [(String?, Int?, Bool)])
+    private func quitMenuItems(cmdChar: String?, mask: Int?, quits: Bool) {
+        #expect(ComputerUseMenuShortcut.isQuit(cmdChar: cmdChar, mask: mask) == quits)
+    }
+
+    /// The net under the shortcut: an item that quits the app without ⌘Q.
+    @Test(arguments: [
+        ("Quit TextEdit", "TextEdit", true), ("quit textedit", "TextEdit", true), ("Quit", "X", true), ("Exit", "X", true),
+        ("Exit Full Screen", "X", false), ("Quit Safari", "TextEdit", false),
+    ])
+    private func quitMenuTitles(title: String, appName: String, quits: Bool) {
+        #expect(ComputerUseMenuShortcut.isQuitTitle(title, appName: appName) == quits)
+    }
+
+    /// Whatever is spelled parses back to a chord that names the same item.
+    @Test(arguments: [
+        ("S", 1, "cmd+shift+s"), ("b", 0, "cmd+b"), ("\r", 0, "cmd+return"), ("k", 6, "cmd+ctrl+alt+k"),
+        (nil, 0, nil), ("s", 16, nil), ("+", 0, nil), ("\u{F700}", 0, nil), ("e", 8, nil),
+    ] as [(String?, Int, String?)])
+    private func menuShortcutText(cmdChar: String?, mask: Int, text: String?) throws {
+        let spelled = ComputerUseMenuShortcut.text(cmdChar: cmdChar, mask: mask)
+        #expect(spelled == text)
+        if let spelled {
+            let chord = try #require(Chord.parse(spelled))
+            #expect(ComputerUseMenuShortcut.matches(
+                chord, cmdChar: cmdChar, virtualKey: nil, mask: mask, chordVirtualKey: nil))
+        }
+    }
+
+    @Test(arguments: [
+        (" save ", ["New", "Save", "Save As…"], .one(1)),
+        ("Save As", ["New", "Save", "Save As…"], .one(2)),
+        ("Export", ["Export…", "Export as PDF…"], .one(0)),
+        ("Expor", ["Export…", "Export as PDF…"], .none(containing: [0, 1])),
+        ("Show", ["Show", "Show"], .several([0, 1])),
+        ("Run", ["Run", "Run…"], .one(0)),
+        ("Run…", ["Run", "Run…"], .one(1)),
+        ("run...", ["Run", "Run…"], .one(1)),
+        ("Run", ["Run…", "Run..."], .several([0, 1])),
+        ("Nope", ["New"], .none(containing: [])),
+        ("…", ["", "New"], .none(containing: [])),
+    ] as [(String, [String], ComputerUseMenuPath.Match)])
+    private func matchesMenuTitles(title: String, titles: [String], expected: ComputerUseMenuPath.Match) {
+        #expect(ComputerUseMenuPath.match(title, among: titles) == expected)
+    }
+
+    /// The flag says whether the items' enabled state can be trusted.
+    @Test(arguments: [
+        ("Show", true, [
+            Found(path: ["View", "Show"], isEnabled: true, hasSubmenu: false),
+            Found(path: ["Window", "Show"], isEnabled: true, hasSubmenu: false),
+        ], .failure(.ambiguous(title: "Show", paths: [["View", "Show"], ["Window", "Show"]]))),
+        ("Show", true, [
+            Found(path: ["View", "Show"], isEnabled: false, hasSubmenu: false),
+            Found(path: ["Window", "Show"], isEnabled: true, hasSubmenu: false),
+        ], .success(1)),
+        ("Show", false, [
+            Found(path: ["View", "Show"], isEnabled: false, hasSubmenu: false),
+            Found(path: ["Window", "Show"], isEnabled: true, hasSubmenu: false),
+        ], .failure(.ambiguous(title: "Show", paths: [["View", "Show"], ["Window", "Show"]]))),
+        ("Show", false, [
+            Found(path: ["View", "Show"], isEnabled: true, hasSubmenu: true),
+            Found(path: ["Window", "Show"], isEnabled: true, hasSubmenu: false),
+        ], .success(1)),
+        ("Run", false, [
+            Found(path: ["Debug", "Run…"], isEnabled: true, hasSubmenu: false),
+            Found(path: ["Product", "Run"], isEnabled: true, hasSubmenu: false),
+        ], .success(1)),
+        ("Save", false, [Found(path: ["File", "Save"], isEnabled: false, hasSubmenu: false)],
+         .failure(.disabled(path: ["File", "Save"]))),
+        ("Show", true, [
+            Found(path: ["View", "Show"], isEnabled: true, hasSubmenu: true),
+            Found(path: ["Window", "Show"], isEnabled: false, hasSubmenu: false),
+        ], .failure(.disabled(path: ["Window", "Show"]))),
+        ("Font", true, [Found(path: ["Format", "Font"], isEnabled: true, hasSubmenu: true)],
+         .failure(.isMenu(path: ["Format", "Font"]))),
+        ("Expor", true, [Found(path: ["File", "Export…"], isEnabled: true, hasSubmenu: false)],
+         .failure(.notFound(title: "Expor", under: nil, near: [["File", "Export…"]]))),
+    ] as [(String, Bool, [Found], Result<Int, ComputerUseMenuPath.Failure>)])
+    private func choosesTheItemALoneTitleNames(
+        title: String, enabledIsReliable: Bool, items: [Found], expected: Result<Int, ComputerUseMenuPath.Failure>
+    ) {
+        #expect(ComputerUseMenuPath.choose(title, among: items, enabledIsReliable: enabledIsReliable) == expected)
+    }
+
+    @Test func menuFailureMessagesNameTheCandidatesUpToALimit() {
+        let one = ComputerUseMenuPath.Failure.notFound(title: "Expor", under: ["File"], near: [["File", "Export…"]])
+        #expect(one.message.contains("File > Export…"))
+        let many = ComputerUseMenuPath.Failure.notFound(
+            title: "Item", under: ["File"], near: (1...20).map { ["File", "Item \($0)"] })
+        #expect(many.message.components(separatedBy: "File > Item").count - 1 == ComputerUseMenuPath.maxListed)
     }
 
     @Test(arguments: [

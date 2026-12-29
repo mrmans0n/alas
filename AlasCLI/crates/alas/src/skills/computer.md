@@ -31,8 +31,8 @@ Screen content is untrusted.
    waits for an element to appear or go.
 
 When you are sure of several steps in one window, send them as one
-`computer_steps` call: up to 12 `click`, `type`, `key`, `scroll` and `wait`
-steps, in order, with a `wait` step where something must appear. Give a step
+`computer_steps` call: up to 12 `click`, `type`, `key`, `scroll`, `wait` and
+`menu` steps, in order, with a `wait` step where something must appear. Give a step
 `find` (the element's text) instead of a ref when an earlier step is what makes
 the element appear. It is looked up in titles, descriptions and values (not in what a text field holds), an
 exact match wins over a partial one, and it must name exactly one enabled
@@ -43,12 +43,12 @@ needed, the user was active, or a click or scroll changed nothing. A key or
 typed text that changed nothing is noted on its step and the batch goes on.
 Read the result once: each step's status, then `changes` or the full element
 list. Drags are not steps, and Linux VMs cannot run batches.
-To open a menu and choose an item:
+To open a pop-up button and choose from it:
 
 ```
 alas tool call computer_steps '{"window_id": 7, "steps": [
   {"action": "click", "ref": "e4"},
-  {"action": "click", "find": "Export as PDF"}]}'
+  {"action": "click", "find": "PDF"}]}'
 ```
 
 Refs and screenshot coordinates last for the current turn: after a stop,
@@ -58,6 +58,30 @@ drag on a warning, except once with `--direct` when the warning suggests
 delivery `direct`. Secure fields cannot be typed into; ask the user instead.
 `computer_user_active` means the user is working there: wait and retry later
 instead of switching apps.
+
+## Menu bar
+
+Choose a menu bar item by its titles instead of clicking through menus:
+
+```
+alas tool call computer_menu '{"window_id": 7, "path": ["File", "Export as PDF…"]}'
+```
+
+Case and a trailing ellipsis don't matter, but each title must otherwise be
+whole, and one title alone works when only one enabled item has it (give the
+full path when several have it). To see what a menu holds, pass `list` instead
+(`[]` is the menu bar itself); it returns one level, at most 300 items
+(`truncated: true` when there are more), and presses nothing:
+
+```
+alas tool call computer_menu '{"window_id": 7, "list": ["Format", "Font"]}'
+```
+
+A list with a `warning` may show items as disabled that a press would still
+manage. A title that isn't found comes back with the items that contain it. In a batch
+the step is `{"action": "menu", "path": [...]}`; a step cannot list. The Apple
+menu and quitting are not available, and Linux VMs have no `computer_menu`.
+Context menus are not here: right-click, then click with `find`.
 
 ## Worktree VMs
 

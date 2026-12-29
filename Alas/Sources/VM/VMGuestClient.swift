@@ -28,6 +28,8 @@ struct VMGuestHello: Equatable, Sendable {
     static let computerUseCapability = "computer_use"
     /// The capability a macOS helper lists once it runs `computer_steps` batches.
     static let stepsCapability = "steps"
+    /// The capability a macOS helper lists once it answers `computer_menu`, alone or as a step.
+    static let menuCapability = "menu"
 }
 
 /// Talks to the Alas VM Guest helper over one connection at a time, multiplexing requests by id.

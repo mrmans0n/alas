@@ -459,6 +459,18 @@ pub enum ComputerCommand {
         include_screenshot: bool,
         call_id: Option<String>,
     },
+    /// Presses a menu bar item or lists one level of a menu; exactly one of
+    /// `path` and `list` is set.
+    Menu {
+        window_id: u32,
+        /// Titles from the menu bar down to the item.
+        path: Option<Vec<String>>,
+        /// Titles down to a menu; empty is the menu bar itself.
+        list: Option<Vec<String>>,
+        /// Only a press takes these.
+        post: ComputerPost,
+        call_id: Option<String>,
+    },
     Cancel {
         call_id: String,
     },
@@ -497,6 +509,9 @@ pub enum ComputerStep {
         query: String,
         disappear: bool,
         timeout_ms: u64,
+    },
+    Menu {
+        path: Vec<String>,
     },
 }
 
@@ -784,7 +799,8 @@ impl ComputerCommand {
             | ComputerCommand::Drag { call_id, .. }
             | ComputerCommand::OpenApp { call_id, .. }
             | ComputerCommand::Wait { call_id, .. }
-            | ComputerCommand::Steps { call_id, .. } => call_id.as_deref(),
+            | ComputerCommand::Steps { call_id, .. }
+            | ComputerCommand::Menu { call_id, .. } => call_id.as_deref(),
             ComputerCommand::Cancel { .. } => None,
         }
     }
@@ -801,7 +817,8 @@ impl ComputerCommand {
             | ComputerCommand::Drag { call_id, .. }
             | ComputerCommand::OpenApp { call_id, .. }
             | ComputerCommand::Wait { call_id, .. }
-            | ComputerCommand::Steps { call_id, .. } => *call_id = Some(id),
+            | ComputerCommand::Steps { call_id, .. }
+            | ComputerCommand::Menu { call_id, .. } => *call_id = Some(id),
             ComputerCommand::Cancel { .. } => {}
         }
     }
@@ -814,7 +831,8 @@ impl ComputerCommand {
             | ComputerCommand::Type { post, .. }
             | ComputerCommand::Key { post, .. }
             | ComputerCommand::Scroll { post, .. }
-            | ComputerCommand::Drag { post, .. } => post.include_screenshot,
+            | ComputerCommand::Drag { post, .. }
+            | ComputerCommand::Menu { post, .. } => post.include_screenshot,
             ComputerCommand::Steps {
                 include_screenshot, ..
             } => *include_screenshot,
@@ -1806,6 +1824,24 @@ fn computer_request(command: &ComputerCommand) -> Request {
             }
             "computer_steps"
         }
+        ComputerCommand::Menu {
+            window_id,
+            path,
+            list,
+            post,
+            ..
+        } => {
+            params.insert("window_id".into(), serde_json::Value::from(*window_id));
+            if let Some(path) = path {
+                params.insert("path".into(), serde_json::Value::from(path.clone()));
+                insert_post(&mut params, post);
+            }
+            // An empty list names the menu bar, so it is sent.
+            if let Some(list) = list {
+                params.insert("list".into(), serde_json::Value::from(list.clone()));
+            }
+            "computer_menu"
+        }
         ComputerCommand::Cancel { call_id } => {
             params.insert("call_id".into(), serde_json::Value::String(call_id.clone()));
             "computer_cancel"
@@ -1892,6 +1928,10 @@ fn computer_step_params(step: &ComputerStep) -> serde_json::Value {
                 params.insert("timeout_ms".into(), serde_json::Value::from(*timeout_ms));
             }
             "wait"
+        }
+        ComputerStep::Menu { path } => {
+            params.insert("path".into(), serde_json::Value::from(path.clone()));
+            "menu"
         }
     };
     params.insert("action".into(), serde_json::Value::String(action.into()));
@@ -3625,6 +3665,9 @@ mod tests {
                     disappear: false,
                     timeout_ms: 5000,
                 },
+                ComputerStep::Menu {
+                    path: vec!["File".into(), "Save".into()],
+                },
             ],
             include_screenshot,
             call_id: Some("42-3".into()),
@@ -3643,9 +3686,50 @@ mod tests {
                     { "action": "type", "text": "a", "find": "Name", "mode": "replace" },
                     { "action": "key", "keys": "return" },
                     { "action": "scroll", "find": "List", "dy": 3 },
-                    { "action": "wait", "query": "Done" }
+                    { "action": "wait", "query": "Done" },
+                    { "action": "menu", "path": ["File", "Save"] }
                 ]
             }))
+        );
+
+        let press = ComputerCommand::Menu {
+            window_id: 7,
+            path: Some(vec!["File".into(), "Export as PDF\u{2026}".into()]),
+            list: None,
+            post: ComputerPost {
+                include_screenshot: true,
+                ..ComputerPost::default()
+            },
+            call_id: Some("42-4".into()),
+        };
+        assert!(press.includes_screenshot());
+        let press = build_request(&Command::Computer(press, None), None, None);
+        assert_eq!(press.command, "computer_menu");
+        assert_eq!(
+            press.params,
+            Some(serde_json::json!({
+                "window_id": 7, "path": ["File", "Export as PDF\u{2026}"],
+                "include_screenshot": true, "call_id": "42-4"
+            }))
+        );
+
+        let list = build_request(
+            &Command::Computer(
+                ComputerCommand::Menu {
+                    window_id: 7,
+                    path: None,
+                    list: Some(vec![]),
+                    post: ComputerPost::default(),
+                    call_id: None,
+                },
+                None,
+            ),
+            None,
+            None,
+        );
+        assert_eq!(
+            list.params,
+            Some(serde_json::json!({ "window_id": 7, "list": [] }))
         );
 
         let cancel = build_request(

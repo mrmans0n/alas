@@ -126,6 +126,20 @@ enum ComputerUseAXActions {
         _ chord: ComputerUseKeyChord, in window: ComputerUseWindow, isCancelled: @escaping IsCancelled
     ) async throws {
         guard chord.mayEditText else { return }
+        let focused = try await focusedElements(in: window, isCancelled: isCancelled)
+        if ComputerUseSecureFocus.refuses(chord, focused: focused) { throw secureRefusal }
+    }
+
+    /// The same check for a menu item: any of them may paste into the field, so there is no chord to ask.
+    static func refuseSecureFocusForMenu(in window: ComputerUseWindow, isCancelled: @escaping IsCancelled) async throws {
+        let focused = try await focusedElements(in: window, isCancelled: isCancelled)
+        if focused.contains(where: ComputerUseSecureFocus.isSecure) { throw secureRefusal }
+    }
+
+    /// The app's focused element and every element inside the window that reads as focused.
+    private static func focusedElements(
+        in window: ComputerUseWindow, isCancelled: @escaping IsCancelled
+    ) async throws -> [ComputerUseSecureFocus.Element] {
         let app = window.app
         var focused = try await onQueue(isCancelled) { () -> [ComputerUseSecureFocus.Element] in
             guard let element = focusedElement(of: app) else { return [] }
@@ -142,7 +156,7 @@ enum ComputerUseAXActions {
         }
         try Task.checkCancellation()
         if isCancelled() { throw CancellationError() }
-        if ComputerUseSecureFocus.refuses(chord, focused: focused) { throw secureRefusal }
+        return focused
     }
 
     static let webAreaAncestorLevels = 32
@@ -672,6 +686,8 @@ extension ComputerUseAXActions {
     /// Menu levels walked for a shortcut: a top-level menu is level 1 (Format > Font > Bold is 2).
     static let menuMaxDepth = 6
     static let menuMaxItems = 2000
+    /// Items of a menu a list returns; the rest is left out and the reply says so.
+    static let menuMaxListed = 300
     /// Ancestors searched for the scroll area around an element.
     static let scrollAncestorLevels = 8
     static let maxScrollSteps = 100
@@ -714,46 +730,362 @@ extension ComputerUseAXActions {
             }
             let application = try ComputerUseAXReader.target(app.pid)
             guard let menuBar = elementAttribute(application, kAXMenuBarAttribute) else { return nil }
-            let deadline = ContinuousClock.now + ComputerUseAXReader.deadline
-            var items = 0
-            func title(_ element: AXUIElement) -> String { string(of: element, kAXTitleAttribute) ?? "?" }
-            func find(in menu: AXUIElement, level: Int, path: [String]) -> (AXUIElement, [String])? {
-                for item in children(of: menu) {
-                    guard items < menuMaxItems, ContinuousClock.now < deadline, interrupt() != .cancelled else { return nil }
-                    items += 1
-                    guard string(of: item, kAXRoleAttribute) == kAXMenuItemRole else { continue }
-                    if matches(item) { return (item, path + [title(item)]) }
-                    guard level < menuMaxDepth else { continue }
-                    for submenu in children(of: item) where string(of: submenu, kAXRoleAttribute) == kAXMenuRole {
-                        if let found = find(in: submenu, level: level + 1, path: path + [title(item)]) { return found }
-                    }
-                }
-                return nil
-            }
-            var target: (item: AXUIElement, path: [String])?
-            search: for barItem in children(of: menuBar).dropFirst() {
-                for menu in children(of: barItem) where string(of: menu, kAXRoleAttribute) == kAXMenuRole {
-                    target = find(in: menu, level: 1, path: [title(barItem)])
-                    if target != nil { break search }
-                }
-            }
-            guard let target else { return nil }
-            // The walk can take seconds: the user may have taken over, or a secure field focus, since it started.
-            switch interrupt() {
-            case .cancelled: throw CancellationError()
-            case .userActive: throw ComputerUseSystemError.userActive
-            case nil: break
-            }
-            if let focused = focusedElement(of: app), isSecure(focused) { throw secureRefusal }
-            let path = target.path.joined(separator: " > ")
-            do {
-                try press(target.item, app: app)
-            } catch var unconfirmed as Unconfirmed {
-                unconfirmed.menuItem = path
-                throw unconfirmed
-            }
-            return path
+            // The first match is pressed, so an item that can't be read is passed over.
+            var walk = MenuWalk(reader: MenuReader(app: app, failsOnUnreadable: false), interrupt: interrupt)
+            guard let target = try walk.first(under: menuBar, where: { item, _ in matches(item) }) else { return nil }
+            return try press(target, app: app, interrupt: interrupt)
         }
+    }
+
+    /// Presses the item `path` names and returns its path as the app titles it, joined with " > ".
+    /// A path of one title that names no menu bar title is looked for in every menu. Throws
+    /// `ComputerUseMenuPath.Failure` when the path names no single item that can be pressed, and
+    /// refuses as `pressMenuShortcut` does, plus an item that quits the app, told by its shortcut
+    /// or title. `enabledIsReliable`: the app's window is key, so its items' enabled state is real.
+    static func pressMenuItem(
+        path: [String], app: ComputerUseAppIdentity, enabledIsReliable: Bool,
+        interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
+    ) async throws -> String {
+        try await onQueue({ interrupt() == .cancelled }) {
+            let reader = MenuReader(app: app)
+            let menuBar = try readMenuBar(reader)
+            var walk = MenuWalk(reader: reader, interrupt: interrupt)
+            let found = Result {
+                try menuItem(path, in: menuBar, enabledIsReliable: enabledIsReliable, walk: &walk)
+            }
+            // Before the result: a stop cuts the walk short, which reads as an item not found.
+            try checkInterrupt(interrupt)
+            let target = try found.get()
+            return try press(target, app: app, interrupt: interrupt) { try checkPressable(target, reader) }
+        }
+    }
+
+    /// What must hold of a menu item named by its titles right before it is pressed, read again from
+    /// the element: the walk that found it can take seconds, and an app may rebuild its menus meanwhile.
+    static func checkPressable(_ target: MenuItem, _ reader: MenuReader) throws {
+        // The element may be another item by now. "Run" and "Run…" are different ones here.
+        guard let title = try reader.string(of: target.element, kAXTitleAttribute),
+              ComputerUseMenuPath.normalized(title) == ComputerUseMenuPath.normalized(target.title)
+        else { throw menuUnreadable(reader.app) }
+        // By its own shortcut in any language, else by its title.
+        let shortcut = try reader.shortcut(of: target.element)
+        if ComputerUseMenuShortcut.isQuit(cmdChar: shortcut.cmdChar, mask: shortcut.mask)
+            || ComputerUseMenuShortcut.isQuitTitle(title, appName: reader.app.name) {
+            throw ComputerUseSystemError.actionFailed(ComputerUseCoordinator.Message.noQuitting)
+        }
+        guard try reader.menus(of: target.element).isEmpty else { throw ComputerUseMenuPath.Failure.isMenu(path: target.path) }
+        guard try reader.isEnabled(target.element) else { throw ComputerUseMenuPath.Failure.disabled(path: target.path) }
+    }
+
+    /// One level of the menus, as a list returns it.
+    struct ListedMenu: Sendable {
+        /// As titled.
+        var path: [String]
+        var entries: [ComputerUseMenuEntry]
+        /// The menu holds more than `entries`.
+        var isTruncated: Bool
+    }
+
+    /// The menu `path` names ([] is the menu bar, without the Apple menu). Opens and presses nothing.
+    static func listMenu(
+        path: [String], app: ComputerUseAppIdentity,
+        interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
+    ) async throws -> ListedMenu {
+        try await onQueue({ interrupt() == .cancelled }) {
+            let reader = MenuReader(app: app)
+            let menuBar = try readMenuBar(reader)
+            var walk = MenuWalk(reader: reader, interrupt: interrupt)
+            let listed = Result { try listedMenu(path, in: menuBar, walk: &walk) }
+            try checkInterrupt(interrupt)
+            return try listed.get()
+        }
+    }
+
+    /// The read of `listMenu`, cut at `menuMaxListed` items.
+    static func listedMenu(_ path: [String], in menuBar: AXUIElement, walk: inout MenuWalk) throws -> ListedMenu {
+        let reader = walk.reader
+        let level = try menuLevel(path, in: menuBar, walk: &walk)
+        // Only the item limits may shorten a list: one cut by the clock would pass for the whole menu.
+        if walk.isCutShort, walk.itemsRead < menuMaxItems { throw menuUnreadable(reader.app) }
+        var entries: [ComputerUseMenuEntry] = []
+        for item in level.items.prefix(menuMaxListed) {
+            guard walk.hasTime else { throw menuUnreadable(reader.app) }
+            let shortcut = try reader.shortcut(of: item.element)
+            entries.append(ComputerUseMenuEntry(
+                title: item.title,
+                shortcut: ComputerUseMenuShortcut.text(cmdChar: shortcut.cmdChar, mask: shortcut.mask),
+                isEnabled: try reader.isEnabled(item.element),
+                isChecked: try reader.string(of: item.element, kAXMenuItemMarkCharAttribute) != nil,
+                hasSubmenu: try !reader.menus(of: item.element).isEmpty))
+        }
+        return ListedMenu(
+            path: level.path, entries: entries, isTruncated: walk.isCutShort || level.items.count > menuMaxListed)
+    }
+
+    /// An item of the menus and its titles from the menu bar down.
+    struct MenuItem {
+        var element: AXUIElement
+        var path: [String]
+        var title: String { path.last ?? "" }
+    }
+
+    /// Reads the elements of an app's menus. An item chosen by its titles is only the right one when
+    /// every other was read, so a read that fails throws, unlike one that finds nothing to read (a
+    /// separator's title). With `failsOnUnreadable` off both are nil.
+    struct MenuReader {
+        let app: ComputerUseAppIdentity
+        var failsOnUnreadable = true
+        var copyValue: (AXUIElement, String) -> (error: AXError, value: CFTypeRef?) = { element, attribute in
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
+            return (result, value)
+        }
+
+        func value(_ element: AXUIElement, _ attribute: String) throws -> CFTypeRef? {
+            let (error, value) = copyValue(element, attribute)
+            switch error {
+            case .success: return value
+            case .noValue, .attributeUnsupported: return nil
+            default:
+                guard failsOnUnreadable else { return nil }
+                switch error {
+                case .invalidUIElement, .apiDisabled: throw mapped(error, app: app) ?? menuUnreadable(app)
+                default: throw menuUnreadable(app)
+                }
+            }
+        }
+
+        /// Nil when empty too.
+        func string(of element: AXUIElement, _ attribute: String) throws -> String? {
+            guard let string = try value(element, attribute) as? String, !string.isEmpty else { return nil }
+            return string
+        }
+
+        func isEnabled(_ element: AXUIElement) throws -> Bool {
+            try value(element, kAXEnabledAttribute) as? Bool == true
+        }
+
+        func shortcut(of item: AXUIElement) throws -> (cmdChar: String?, mask: Int?) {
+            (try string(of: item, kAXMenuItemCmdCharAttribute), try value(item, kAXMenuItemCmdModifiersAttribute) as? Int)
+        }
+
+        func children(of element: AXUIElement) throws -> [AXUIElement] {
+            guard let children = try value(element, kAXChildrenAttribute) as? [AXUIElement] else { return [] }
+            for child in children {
+                AXUIElementSetMessagingTimeout(child, ComputerUseAXReader.messagingTimeout)
+            }
+            return children
+        }
+
+        /// The menu bar's items but the first, the Apple menu: its items (log out, force quit) belong to the system.
+        func menuBarItems(of menuBar: AXUIElement) throws -> [AXUIElement] {
+            Array(try children(of: menuBar).dropFirst())
+        }
+
+        /// The menu a menu bar item or submenu holder opens; empty for an item that opens none.
+        func menus(of item: AXUIElement) throws -> [AXUIElement] {
+            try children(of: item).filter { try string(of: $0, kAXRoleAttribute) == kAXMenuRole }
+        }
+    }
+
+    /// A read of an app's menus: at most `menuMaxItems` items, within the reader's deadline and
+    /// until the call is cancelled, whether it walks every menu or only the levels a path names.
+    struct MenuWalk {
+        let reader: MenuReader
+        let interrupt: Interrupt
+        let deadline = ContinuousClock.now + ComputerUseAXReader.deadline
+        var itemsRead = 0
+        /// Items were left unread: a match may have been missed.
+        var isCutShort = false
+        /// Menus below `menuMaxDepth` cut the walk short too, at the cost of a look for them.
+        var noticesDepthLimit = false
+
+        init(reader: MenuReader, interrupt: @escaping Interrupt) {
+            self.reader = reader
+            self.interrupt = interrupt
+        }
+
+        var hasTime: Bool { ContinuousClock.now < deadline && interrupt() != .cancelled }
+
+        /// Counts one more item, or marks the walk cut short when it may read no more.
+        private mutating func mayRead() -> Bool {
+            guard itemsRead < menuMaxItems, hasTime else {
+                isCutShort = true
+                return false
+            }
+            itemsRead += 1
+            return true
+        }
+
+        /// The first item `matches` takes in any menu, depth first; nil when none does or the walk
+        /// is cut short. `matches` is given the titles of the menus the item is in.
+        mutating func first(
+            under menuBar: AXUIElement, where matches: (AXUIElement, [String]) throws -> Bool
+        ) throws -> MenuItem? {
+            for barItem in try reader.menuBarItems(of: menuBar) {
+                for menu in try reader.menus(of: barItem) {
+                    if let found = try first(in: menu, level: 1, path: [title(of: barItem)], where: matches) { return found }
+                }
+            }
+            return nil
+        }
+
+        private mutating func first(
+            in menu: AXUIElement, level: Int, path: [String], where matches: (AXUIElement, [String]) throws -> Bool
+        ) throws -> MenuItem? {
+            for item in try reader.children(of: menu) {
+                guard mayRead() else { return nil }
+                guard try reader.string(of: item, kAXRoleAttribute) == kAXMenuItemRole else { continue }
+                if try matches(item, path) { return MenuItem(element: item, path: path + [try title(of: item)]) }
+                guard level < menuMaxDepth else {
+                    if noticesDepthLimit, try !reader.menus(of: item).isEmpty { isCutShort = true }
+                    continue
+                }
+                for submenu in try reader.menus(of: item) {
+                    let titles = path + [try title(of: item)]
+                    if let found = try first(in: submenu, level: level + 1, path: titles, where: matches) { return found }
+                }
+            }
+            return nil
+        }
+
+        /// The items of one level under `path`, without separators and others that have no title.
+        mutating func titled(_ elements: [AXUIElement], role: String, under path: [String]) throws -> [MenuItem] {
+            var items: [MenuItem] = []
+            for element in elements {
+                guard mayRead() else { break }
+                guard try reader.string(of: element, kAXRoleAttribute) == role,
+                      let title = try reader.string(of: element, kAXTitleAttribute)
+                else { continue }
+                items.append(MenuItem(element: element, path: path + [title]))
+            }
+            return items
+        }
+
+        private func title(of element: AXUIElement) throws -> String {
+            try reader.string(of: element, kAXTitleAttribute) ?? "?"
+        }
+    }
+
+    /// The app's menu bar, for a call that can't go without it.
+    private static func readMenuBar(_ reader: MenuReader) throws -> AXUIElement {
+        let application = try ComputerUseAXReader.target(reader.app.pid)
+        guard let value = try reader.value(application, kAXMenuBarAttribute), CFGetTypeID(value) == AXUIElementGetTypeID() else {
+            throw ComputerUseSystemError.actionFailed("\(reader.app.name) has no menu bar.")
+        }
+        let menuBar = value as! AXUIElement
+        AXUIElementSetMessagingTimeout(menuBar, ComputerUseAXReader.messagingTimeout)
+        return menuBar
+    }
+
+    private static func menuUnreadable(_ app: ComputerUseAppIdentity) -> ComputerUseSystemError {
+        .actionFailed("\(app.name)'s menu couldn't be read whole: it is too large, or the app is too slow to answer. Nothing was pressed.")
+    }
+
+    /// The items of the menu `path` names, or of the menu bar for an empty one, and `path` as titled.
+    /// Reads only the levels on the path.
+    private static func menuLevel(
+        _ path: [String], in menuBar: AXUIElement, walk: inout MenuWalk
+    ) throws -> (path: [String], items: [MenuItem]) {
+        var titledPath: [String] = []
+        var items = try walk.titled(walk.reader.menuBarItems(of: menuBar), role: kAXMenuBarItemRole, under: [])
+        for title in path {
+            let holder = try menuItem(title, among: items, under: titledPath, walk: walk)
+            titledPath = holder.path
+            let opened = try walk.reader.menus(of: holder.element)
+            guard !opened.isEmpty else { throw ComputerUseMenuPath.Failure.notMenu(path: titledPath) }
+            let children = try opened.flatMap { try walk.reader.children(of: $0) }
+            items = try walk.titled(children, role: kAXMenuItemRole, under: titledPath)
+        }
+        return (titledPath, items)
+    }
+
+    /// The one item of a level `title` names; a level that wasn't read whole names none, since the
+    /// rest of it may hold another with that title.
+    private static func menuItem(
+        _ title: String, among items: [MenuItem], under path: [String], walk: MenuWalk
+    ) throws -> MenuItem {
+        if walk.isCutShort { throw menuUnreadable(walk.reader.app) }
+        switch ComputerUseMenuPath.match(title, among: items.map(\.title)) {
+        case .one(let index):
+            return items[index]
+        case .several(let indices):
+            throw ComputerUseMenuPath.Failure.ambiguous(title: title, paths: indices.map { items[$0].path })
+        case .none(let containing):
+            throw ComputerUseMenuPath.Failure.notFound(title: title, under: path, near: containing.map { items[$0].path })
+        }
+    }
+
+    /// The item `path` names: level by level, or for one title that is none of the menu bar's, the
+    /// one item so titled in any menu.
+    static func menuItem(
+        _ path: [String], in menuBar: AXUIElement, enabledIsReliable: Bool, walk: inout MenuWalk
+    ) throws -> MenuItem {
+        guard let title = path.last else { throw ComputerUseMenuPath.Failure.isMenu(path: []) }
+        let level = try menuLevel(Array(path.dropLast()), in: menuBar, walk: &walk)
+        guard path.count == 1 else {
+            return try menuItem(title, among: level.items, under: level.path, walk: walk)
+        }
+        if walk.isCutShort { throw menuUnreadable(walk.reader.app) }
+        if case .none = ComputerUseMenuPath.match(title, among: level.items.map(\.title)) {
+            return try searchMenus(for: title, in: menuBar, enabledIsReliable: enabledIsReliable, walk: &walk)
+        }
+        // A menu bar title is a menu's, never an item to press.
+        let menu = try menuItem(title, among: level.items, under: level.path, walk: walk)
+        throw ComputerUseMenuPath.Failure.isMenu(path: menu.path)
+    }
+
+    /// The one-title search of every menu (`ComputerUseMenuPath.choose`).
+    private static func searchMenus(
+        for title: String, in menuBar: AXUIElement, enabledIsReliable: Bool, walk: inout MenuWalk
+    ) throws -> MenuItem {
+        let reader = walk.reader
+        walk.noticesDepthLimit = true
+        let wanted = ComputerUseMenuPath.folded(title)
+        var elements: [AXUIElement] = []
+        var found: [ComputerUseMenuPath.Found] = []
+        // Takes none, so the walk covers every menu: another item may have the same title.
+        _ = try walk.first(under: menuBar) { item, path in
+            if let itemTitle = try reader.string(of: item, kAXTitleAttribute),
+               ComputerUseMenuPath.folded(itemTitle).contains(wanted) {
+                elements.append(item)
+                found.append(.init(
+                    path: path + [itemTitle], isEnabled: try reader.isEnabled(item),
+                    hasSubmenu: try !reader.menus(of: item).isEmpty))
+            }
+            return false
+        }
+        if walk.isCutShort { throw ComputerUseMenuPath.Failure.tooLarge }
+        let index = try ComputerUseMenuPath.choose(title, among: found, enabledIsReliable: enabledIsReliable).get()
+        return MenuItem(element: elements[index], path: found[index].path)
+    }
+
+    /// A walk can take seconds: the user may have taken over, or the call been stopped, since it started.
+    private static func checkInterrupt(_ interrupt: Interrupt) throws {
+        switch interrupt() {
+        case .cancelled: throw CancellationError()
+        case .userActive: throw ComputerUseSystemError.userActive
+        case nil: break
+        }
+    }
+
+    /// The last checks before a menu item is pressed, `check` among them, then the press. Returns
+    /// the item's path, which an unconfirmed press carries too.
+    private static func press(
+        _ target: MenuItem, app: ComputerUseAppIdentity, interrupt: Interrupt, check: () throws -> Void = {}
+    ) throws -> String {
+        try checkInterrupt(interrupt)
+        // A secure field may have taken focus since the walk started, and a menu item can paste into it.
+        if let focused = focusedElement(of: app), isSecure(focused) { throw secureRefusal }
+        try check()
+        let path = target.path.joined(separator: " > ")
+        do {
+            try press(target.element, app: app)
+        } catch var unconfirmed as Unconfirmed {
+            unconfirmed.menuItem = path
+            throw unconfirmed
+        }
+        return path
     }
 
     /// Escape and Return on a window with a sheet or dialog up: presses its cancel or default button

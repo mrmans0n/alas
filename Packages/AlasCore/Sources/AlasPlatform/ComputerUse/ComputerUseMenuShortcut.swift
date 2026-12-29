@@ -22,6 +22,42 @@ public enum ComputerUseMenuShortcut {
         chord.modifiers.contains(.command) && chord.key == .character("q")
     }
 
+    /// An item's shortcut as `AX` reports it is command+Q, whatever else is held.
+    public static func isQuit(cmdChar: String?, mask: Int?) -> Bool {
+        modifiers(mask: mask ?? 0).contains(.command)
+            && cmdChar?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "q"
+    }
+
+    /// The item is titled as one that quits the app: "Quit" or "Exit", alone or with the app's
+    /// name. Catches an item without the shortcut, in English only.
+    public static func isQuitTitle(_ title: String, appName: String) -> Bool {
+        let title = ComputerUseMenuPath.folded(title)
+        return ["quit", "exit"].contains { title == $0 || title == "\($0) \(ComputerUseMenuPath.folded(appName))" }
+    }
+
+    /// The shortcut in `computer_key`'s syntax ("cmd+shift+s"), nil when the item has none, needs
+    /// fn, or its key can't be spelled (a placeholder character with no named key).
+    public static func text(cmdChar: String?, mask: Int?) -> String? {
+        guard let cmdChar else { return nil }
+        let key: String
+        if let named = namedKeyCharacters.first(where: { $0.value.contains(cmdChar) })?.key {
+            key = named.rawValue
+        } else {
+            key = cmdChar.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !isKeyPlaceholder(key) else { return nil }
+        }
+        let held = modifiers(mask: mask ?? 0)
+        let spelled: [(ComputerUseKeyChord.Modifier, String)] = [
+            (.command, "cmd"), (.control, "ctrl"), (.option, "alt"), (.shift, "shift"),
+        ]
+        let text = (spelled.filter { held.contains($0.0) }.map(\.1) + [key]).joined(separator: "+")
+        // Only what `computer_key` would take back as this item's shortcut.
+        guard let chord = ComputerUseKeyChord.parse(text),
+              matches(chord, cmdChar: cmdChar, virtualKey: nil, mask: mask, chordVirtualKey: nil)
+        else { return nil }
+        return text
+    }
+
     /// Characters AppKit reports as the shortcut of an item bound to a named key.
     private static let namedKeyCharacters: [ComputerUseKeyChord.NamedKey: Set<String>] = [
         .return: ["\r", "\n"], .tab: ["\t"], .space: [" "], .escape: ["\u{1B}"], .delete: ["\u{8}", "\u{7F}"],
