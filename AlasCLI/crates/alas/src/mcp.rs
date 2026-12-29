@@ -1072,7 +1072,7 @@ fn computer_tools_without_vm() -> Vec<Value> {
         }),
         json!({
             "name": "computer_menu",
-            "description": "Choose an item of the app's menu bar by its titles, without opening the menu on screen. `path` is the titles from the menu bar down to the item, like [\"File\", \"Export as PDF…\"]; case and a trailing ellipsis don't matter, but each title must otherwise be whole. One title alone names an item anywhere in the menus when only one enabled item has it. To see what a menu holds, pass `list` instead of `path`: the titles down to a menu ([] for the menu bar itself). It returns that menu's items (`title`, `shortcut`, `disabled`, `checked`, `submenu`) and presses nothing. A title that isn't found comes back with the items that contain it. A press returns `menu_item` and what changed, like computer_key. The Apple menu and quitting are not available. Context menus are not here: right-click, then click with `find`.",
+            "description": "Choose an item of the app's menu bar by its titles, without opening the menu on screen. `path` is the titles from the menu bar down to the item, like [\"File\", \"Export as PDF…\"]; case and a trailing ellipsis don't matter, but each title must otherwise be whole. One title alone names an item anywhere in the menus when only one enabled item has it; when several have it, give the full path. To see what a menu holds, pass `list` instead of `path`: the titles down to a menu ([] for the menu bar itself). It returns that menu's items (`title`, `shortcut`, `disabled`, `checked`, `submenu`) and presses nothing; a longer menu is cut at 300 items and has `truncated: true`, and a `warning` says when items may only read as `disabled` because the app's window couldn't be made key. A title that isn't found comes back with the items that contain it. A press returns `menu_item` and what changed, like computer_key. The Apple menu and quitting are not available. Context menus are not here: right-click, then click with `find`. Not available in Linux VMs. The first use of each app asks the user for approval.",
             "annotations": { "readOnlyHint": false, "destructiveHint": true },
             "inputSchema": computer_action_schema(
                 json!({
@@ -3507,7 +3507,8 @@ fn computer_step(step: &Value) -> Result<alas_client::ComputerStep, String> {
     })
 }
 
-/// Menu titles from `min` to `COMPUTER_MENU_MAX_TITLES`, each non-blank.
+/// Menu titles from `min` to `COMPUTER_MENU_MAX_TITLES`. The app compares them without a trailing
+/// ellipsis, so one that is nothing else names no item.
 fn optional_computer_menu_titles(
     args: &Value,
     key: &str,
@@ -3515,14 +3516,15 @@ fn optional_computer_menu_titles(
 ) -> Result<Option<Vec<String>>, String> {
     let error = || {
         format!(
-            "{key} must list {min} to {COMPUTER_MENU_MAX_TITLES} titles, each a non-blank string of at most {COMPUTER_MENU_TITLE_MAX_BYTES} bytes"
+            "{key} must list {min} to {COMPUTER_MENU_MAX_TITLES} titles, each a string of at most {COMPUTER_MENU_TITLE_MAX_BYTES} bytes that is not blank or only an ellipsis"
         )
     };
     let title = |value: &Value| {
         value
             .as_str()
             .filter(|title| {
-                !title.trim().is_empty() && title.len() <= COMPUTER_MENU_TITLE_MAX_BYTES
+                !matches!(title.trim(), "" | "\u{2026}" | "...")
+                    && title.len() <= COMPUTER_MENU_TITLE_MAX_BYTES
             })
             .map(str::to_string)
             .ok_or_else(error)
@@ -7159,6 +7161,7 @@ mod tests {
                 "path must",
             ),
             (json!({ "list": ["File", "  "] }), "list must"),
+            (json!({ "path": [" ..."] }), "path must"),
             (json!({ "path": ["x".repeat(257)] }), "path must"),
             (json!({ "path": "File" }), "path must"),
         ] {

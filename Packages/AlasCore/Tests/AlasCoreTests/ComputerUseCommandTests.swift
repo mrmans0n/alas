@@ -168,6 +168,7 @@ struct ComputerUseCommandTests {
         ("computer_menu", #"{"window_id":1,"path":["1","2","3","4","5","6","7","8"]}"#),
         ("computer_menu", #"{"window_id":1,"list":["1","2","3","4","5","6","7","8"]}"#),
         ("computer_menu", #"{"window_id":1,"path":["File","  "]}"#),
+        ("computer_menu", #"{"window_id":1,"path":["File"," ..."]}"#),
         ("computer_menu", "{\"window_id\":1,\"list\":[\"\(String(repeating: "x", count: 257))\"]}"),
         ("computer_menu", #"{"window_id":1,"list":[],"limit":100}"#),
         ("computer_menu", #"{"window_id":1,"path":["File"],"keys":"a"}"#),

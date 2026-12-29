@@ -464,7 +464,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
             if let path { try require(!path.isEmpty) }
             let titles = path ?? list ?? []
             try require(titles.count <= ComputerUseMenuPath.maxTitles)
-            try require(titles.allSatisfy { !isBlank($0) && $0.utf8.count <= 256 })
+            // A lone ellipsis names nothing either.
+            try require(titles.allSatisfy { !ComputerUseMenuPath.folded($0).isEmpty && $0.utf8.count <= 256 })
         }
     }
 }

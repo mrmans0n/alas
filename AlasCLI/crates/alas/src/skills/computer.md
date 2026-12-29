@@ -68,15 +68,17 @@ alas tool call computer_menu '{"window_id": 7, "path": ["File", "Export as PDFâ€
 ```
 
 Case and a trailing ellipsis don't matter, but each title must otherwise be
-whole, and one title alone works when only one enabled item has it. To see what
-a menu holds, pass `list` instead (`[]` is the menu bar itself); it returns one
-level and presses nothing:
+whole, and one title alone works when only one enabled item has it (give the
+full path when several have it). To see what a menu holds, pass `list` instead
+(`[]` is the menu bar itself); it returns one level, at most 300 items
+(`truncated: true` when there are more), and presses nothing:
 
 ```
 alas tool call computer_menu '{"window_id": 7, "list": ["Format", "Font"]}'
 ```
 
-A title that isn't found comes back with the items that contain it. In a batch
+A list with a `warning` may show items as disabled that a press would still
+manage. A title that isn't found comes back with the items that contain it. In a batch
 the step is `{"action": "menu", "path": [...]}`; a step cannot list. The Apple
 menu and quitting are not available, and Linux VMs have no `computer_menu`.
 Context menus are not here: right-click, then click with `find`.
