@@ -114,6 +114,7 @@ struct ComputerUseCoordinatorTests {
         case .scroll: "scroll"
         case .drag: "drag"
         case .pointerClick: "pointerClick"
+        case .menu: "menu"
         }
     }
 
@@ -1262,6 +1263,7 @@ struct ComputerUseCoordinatorTests {
     @Test(arguments: [
         ComputerUseCommand(action: .screenshot, windowID: 1), .init(action: .inspect, windowID: 1),
         .init(action: .key, windowID: 1, keys: "return"), .init(action: .type, windowID: 1, text: "hunter2"),
+        .init(action: .menu, windowID: 1, path: ["File", "Save"]), .init(action: .menu, windowID: 1, list: []),
     ])
     func aCredentialPromptBlocksTheWholeApp(_ command: ComputerUseCommand) async throws {
         let recorder = Recorder()
@@ -1953,10 +1955,15 @@ struct ComputerUseCoordinatorTests {
         }
     }
 
-    /// The click's glide has already begun by the wait: the interruption still sends nothing and
+    /// The cue has already played or begun by the wait: the interruption still sends nothing and
     /// takes the cursor down.
-    @Test(arguments: Interruption.allCases)
-    func anInterruptionDuringTheTakeoverWaitSendsNothing(_ interruption: Interruption) async throws {
+    @Test(arguments: Interruption.allCases, [
+        (.init(action: .click, windowID: 1, x: 200, y: 100), "begin:glide"),
+        (.init(action: .menu, windowID: 1, path: ["File", "Save"]), "cue:none"),
+    ] as [(command: ComputerUseCommand, cue: String)])
+    func anInterruptionDuringTheTakeoverWaitSendsNothing(
+        _ interruption: Interruption, action: (command: ComputerUseCommand, cue: String)
+    ) async throws {
         let gate = TreeGate()
         let recorder = Recorder()
         let polls = Counter()
@@ -1968,7 +1975,8 @@ struct ComputerUseCoordinatorTests {
             system: system, recorder: recorder, allowed: [Self.notes], sleep: { _ in await gate.enter(1) },
             cursor: Self.cursor(recorder))
         _ = await f.coordinator.perform(.init(action: .screenshot, windowID: 1), sessionID: "s")
-        let call = Task { await f.coordinator.perform(.init(action: .click, windowID: 1, x: 200, y: 100), sessionID: "s") }
+        let command = action.command
+        let call = Task { await f.coordinator.perform(command, sessionID: "s") }
         try await eventually("takeover wait") { gate.entered == [1] }
         switch interruption {
         case .stop: await f.coordinator.stop(sessionID: "s")
@@ -1977,7 +1985,7 @@ struct ComputerUseCoordinatorTests {
         gate.open(1)
         let expected = interruption == .stop ? ComputerUseCoordinator.Message.stopped : ComputerUseCoordinator.Message.cancelled
         #expect(await call.value == .error(expected))
-        #expect(recorder.events == ["present", "begin:glide", "dismiss"])
+        #expect(recorder.events == ["present", action.cue, "dismiss"])
         #expect(recorder.inputs.isEmpty)
     }
 
@@ -2342,6 +2350,62 @@ struct ComputerUseCoordinatorTests {
         #expect(changes.removed.isEmpty)
     }
 
+    @Test func menuPressIsDeliveredAsAMenuInputAndRepliesLikeAKey() async throws {
+        let recorder = Recorder()
+        var system = Self.reactingSystem(recorder) { _ in [] }
+        system.perform = { input, _, _, _ in
+            recorder.record(input)
+            return ComputerUseDelivered(delivery: .ax, menuItem: "File > Save")
+        }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let press = ComputerUseCommand(action: .menu, windowID: 1, path: ["File", "Save"])
+        let reply = try Self.json(await f.coordinator.perform(press, sessionID: "s"))
+        #expect(recorder.inputs.count == 1)
+        guard case .menu(let request)? = recorder.inputs.first else {
+            Issue.record("not a menu input")
+            return
+        }
+        #expect(request == .choose(["File", "Save"]))
+        #expect(reply["menu_item"] as? String == "File > Save")
+        #expect(try Self.changes(reply).changed.map { $0["title"] as? String } == ["1 inputs"])
+    }
+
+    /// Nothing settles after a list, so it hands the key window back itself; the agent's picture of
+    /// the window stays the inspect's, which the next action's changes are measured from.
+    @Test func menuListRepliesWithTheMenuAndReadsNothing() async throws {
+        let recorder = Recorder()
+        var system = Self.reactingSystem(recorder) { _ in [] }
+        let tree = system.axTree
+        system.axTree = { window, depth, nodes, time in
+            recorder.recordEvent("read")
+            return try await tree(window, depth, nodes, time)
+        }
+        system.perform = { input, _, _, _ in
+            recorder.record(input)
+            recorder.recordEvent("perform")
+            guard case .menu(let request) = input, request == .list(["format", "font > body"]) else { return .ax }
+            return ComputerUseDelivered(
+                delivery: .ax, menuItem: "Format > Font > Body", menuPath: ["Format", "Font > Body"],
+                menuEntries: [ComputerUseMenuEntry(title: "Bold", shortcut: "cmd+b", isChecked: true)],
+                keyedInBackground: true)
+        }
+        system.releaseBackgroundFocus = { recorder.recordEvent("release \($0.windowID)") }
+        let f = Self.fixture(system: system, recorder: recorder, allowed: [Self.notes])
+        _ = await f.coordinator.perform(.init(action: .inspect, windowID: 1), sessionID: "s")
+        let list = ComputerUseCommand(action: .menu, windowID: 1, list: ["format", "font > body"])
+        let reply = try Self.json(await f.coordinator.perform(list, sessionID: "s"))
+        // The inspect's read and the one before the input; none after it.
+        #expect(recorder.events == ["read", "read", "perform", "release 1"])
+        #expect(reply["menu"] as? [[String: AnyHashable]] == [["title": "Bold", "shortcut": "cmd+b", "checked": true]])
+        #expect(reply["path"] as? [String] == ["Format", "Font > Body"])
+        #expect(reply["elements"] == nil && reply["changes"] == nil)
+
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
+        let next = try Self.json(await f.coordinator.perform(key, sessionID: "s"))
+        #expect(try Self.changes(next).changed.map { $0["title"] as? String } == ["2 inputs"])
+    }
+
     enum WholeList: CaseIterable { case noInspect, cutShort, allNew, drag, wait }
 
     @Test(arguments: WholeList.allCases)
@@ -2517,18 +2581,19 @@ struct ComputerUseCoordinatorTests {
         let reply = try Self.json(await f.coordinator.perform(Self.batch([
             .init(action: .click, windowID: 1, ref: "e2"),
             .init(action: .key, windowID: 1, keys: "cmd+s"),
+            .init(action: .menu, windowID: 1, path: ["Edit", "Copy"]),
             .init(action: .type, windowID: 1, ref: "e2", text: "x"),
             .init(action: .wait, windowID: 1, query: "save"),
         ], includeScreenshot: true), sessionID: "s"))
-        #expect(recorder.inputs.map(Self.name(of:)) == ["click", "key", "type"])
+        #expect(recorder.inputs.map(Self.name(of:)) == ["click", "key", "menu", "type"])
         let steps = try #require(reply["steps"] as? [[String: Any]])
-        #expect(steps.map { $0["action"] as? String } == ["click", "key", "type", "wait"])
+        #expect(steps.map { $0["action"] as? String } == ["click", "key", "menu", "type", "wait"])
         #expect(steps.allSatisfy { $0["status"] as? String == "ok" && $0["elements"] == nil })
-        #expect(steps.map { $0["delivery"] as? String } == ["ax", "ax", "ax", nil])
+        #expect(steps.map { $0["delivery"] as? String } == ["ax", "ax", "ax", "ax", nil])
         #expect(reply["action"] as? String == "steps" && reply["warning"] == nil && reply["image"] != nil)
         // The whole window, not only what the wait looked for.
         let changes = try Self.changes(reply)
-        #expect(changes.changed.map { $0["title"] as? String } == ["3 inputs"])
+        #expect(changes.changed.map { $0["title"] as? String } == ["4 inputs"])
         #expect(changes.added.isEmpty && changes.removed.isEmpty)
     }
 
@@ -2641,7 +2706,7 @@ struct ComputerUseCoordinatorTests {
         let click = ComputerUseCommand(action: .click, windowID: 1, ref: "e2")
         let key = ComputerUseCommand(action: .key, windowID: 1, keys: "down")
         let steps: [ComputerUseCommand] = switch stop {
-        case .unchangedKey: [key, key, key]
+        case .unchangedKey: [key, .init(action: .menu, windowID: 1, path: ["Edit", "Copy"]), key]
         // A wait probes only when it is met, so the prompt before step 2 is not its own to find.
         case .waitTimesOut, .promptBeforeStep2:
             [click, .init(action: .wait, windowID: 1, query: "done", timeoutMS: 1000), key]

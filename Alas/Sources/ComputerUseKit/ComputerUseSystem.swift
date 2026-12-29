@@ -48,6 +48,14 @@ enum ComputerUseInputTarget: Sendable {
     case point(CGPoint)
 }
 
+/// What a menu call asks of an app's menu bar, by the titles from the bar down.
+enum ComputerUseMenuRequest: Equatable, Sendable {
+    /// Press this item; one title alone may be any menu's.
+    case choose([String])
+    /// Read this menu's items; empty is the menu bar.
+    case list([String])
+}
+
 enum ComputerUseInput: Sendable {
     case click(ComputerUseInputTarget, button: ComputerUseCommand.Button, count: Int)
     case type(String, target: ComputerUseInputTarget?, replace: Bool)
@@ -61,6 +69,8 @@ enum ComputerUseInput: Sendable {
     /// A left click as pointer events at the target, skipping the AX ways: the retry of an AX press
     /// that changed nothing in an app whose AX press only focuses (Electron).
     case pointerClick(ComputerUseInputTarget)
+    /// An item of the app's menu bar pressed, or a menu of it read. Always through AX, never as events.
+    case menu(ComputerUseMenuRequest)
 
     /// The element a click by ref targets, which must show for the click to go ahead. Typing by
     /// ref may target a field out of view, and scrolling is how one gets there.
@@ -71,6 +81,11 @@ enum ComputerUseInput: Sendable {
 
     var isDrag: Bool {
         if case .drag = self { return true }
+        return false
+    }
+
+    var isMenu: Bool {
+        if case .menu = self { return true }
         return false
     }
 }
@@ -91,11 +106,15 @@ enum ComputerUseDelivery: String, Sendable {
     case ax, event, activation, background
 }
 
-/// A delivered input: how it got there and, for a chord pressed as a menu item, which one.
+/// A delivered input: how it got there and, for one pressed as a menu item, which one.
 struct ComputerUseDelivered: Sendable, Equatable {
     var delivery: ComputerUseDelivery
-    /// "Menu > Item" in the app's own menu titles.
+    /// "Menu > Item" in the app's own menu titles; for a listed menu, that menu's own path.
     var menuItem: String?
+    /// The listed menu's path title by title, since a title may hold " > " itself.
+    var menuPath: [String]?
+    /// The listed menu's items; nil for anything but a list.
+    var menuEntries: [ComputerUseMenuEntry]?
     /// The title of the sheet or dialog button an Escape or Return pressed.
     var button: String?
     /// Said next to the result: the app didn't confirm an AX press in time.
@@ -709,6 +728,8 @@ extension LiveComputerUseSystem {
             return ComputerUseDelivered(
                 delivery: .ax, menuItem: unconfirmed.menuItem, button: unconfirmed.button,
                 warning: ComputerUseAXActions.unconfirmedWarning)
+        } catch let failure as ComputerUseMenuPath.Failure {
+            throw ComputerUseSystemError.actionFailed(failure.message)
         }
     }
 
@@ -748,7 +769,8 @@ extension LiveComputerUseSystem {
         // A drag goes inside the app in the background, and with the app in front when it can't
         // or when it started a drag and drop session; the coordinator applies the direct takeover
         // rule to the drags it sees go in front.
-        if direct || input.isDrag {
+        // A menu request takes no direct delivery: it needs the front only when nothing else worked.
+        if (direct && !input.isMenu) || input.isDrag {
             // Raising the window moves the app's key window too; not while another input holds it.
             return try await keyLocks.run(window.app.pid) {
                 guard case .drag(let from, let to, let toWindow, let modifiers) = input else {
@@ -918,16 +940,16 @@ extension LiveComputerUseSystem {
         var offScreen = false
     }
 
-    /// A key or typed text for an off-screen window, through AX (`ComputerUseInputGeometry.offScreenInput`):
-    /// the menu item with the key's shortcut, or the text into the element (by ref) or the focused
-    /// one, which must be in this window. Refuses what AX can't take; nil for any other input, or a
-    /// window on screen.
+    /// A key, a menu request or typed text for an off-screen window, through AX
+    /// (`ComputerUseInputGeometry.offScreenInput`): the menu item with the key's shortcut, the menu
+    /// request, or the text into the element (by ref) or the focused one, which must be in this
+    /// window. Refuses what AX can't take; nil for any other input, or a window on screen.
     private static func offScreenViaAX(
         _ input: ComputerUseInput, in window: ComputerUseWindow,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
     ) async throws -> ComputerUseDelivered? {
         switch input {
-        case .key, .type: break
+        case .key, .type, .menu: break
         default: return nil
         }
         let displays = displayFrames()
@@ -951,6 +973,8 @@ extension LiveComputerUseSystem {
             case .key(let chord):
                 let item = try await ComputerUseAXActions.pressMenuShortcut(chord, app: app, interrupt: interrupt)
                 return (true, item.map { ComputerUseDelivered(delivery: .ax, menuItem: $0) })
+            case .menu(let request):
+                return (true, try await viaMenuBar(request, app: app, interrupt: interrupt))
             case .type(let text, .element(let handles, let handle), let replace):
                 do {
                     // A document's text gets a warning: the app may not see it as edited.
@@ -991,8 +1015,14 @@ extension LiveComputerUseSystem {
                 }
                 throw ComputerUseSystemError.actionFailed(ComputerUseAXActions.offScreenTypeRefusal(app, reason))
             }
-            throw ComputerUseSystemError.actionFailed(offScreenKeyRefusal(app))
+            // A menu request ends here only when the window couldn't be made the active one.
+            throw ComputerUseSystemError.actionFailed(input.isMenu ? offScreenMenuRefusal(app) : offScreenKeyRefusal(app))
         }
+    }
+
+    static func offScreenMenuRefusal(_ app: ComputerUseAppIdentity) -> String {
+        "\(app.name)'s window is off screen (it may be on another Space or workspace) and isn't the app's active window, "
+            + "so its menus would act on another one. Use element refs, or ask the user to bring the window on screen."
     }
 
     static func offScreenKeyRefusal(_ app: ComputerUseAppIdentity) -> String {
@@ -1085,6 +1115,9 @@ extension LiveComputerUseSystem {
                 }
             } catch ComputerUseSystemError.notActiveWindow {
                 // Activation makes it the active window.
+            } catch ComputerUseMenuPath.Failure.disabled {
+                // An app that isn't active reads its items as disabled: only with it in front does the
+                // item tell, so where it can't come to the front the user being active is the answer.
             }
         }
         guard route == .activation else { throw ComputerUseSystemError.userActive }
@@ -1095,12 +1128,14 @@ extension LiveComputerUseSystem {
         switch input {
         case .type(_, nil, _): true
         case .key(let chord): ComputerUseMenuShortcut.applies(to: chord)
+        case .menu: true
         default: false
         }
     }
 
-    /// The AX ways that act on the key window: typing into its focused element, or pressing the
-    /// enabled menu item with a chord's shortcut. Nil when the input has none.
+    /// The AX ways that act on the key window: typing into its focused element, pressing the
+    /// enabled menu item with a chord's shortcut, or a menu request. Nil when the input has none,
+    /// which a menu request always has: it is delivered or throws.
     private static func viaKeyWindow(
         _ input: ComputerUseInput, app: ComputerUseAppIdentity,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
@@ -1118,8 +1153,28 @@ extension LiveComputerUseSystem {
             // The press refuses while a secure field has focus: any menu item may paste into it.
             return try await ComputerUseAXActions.pressMenuShortcut(chord, app: app, interrupt: interrupt)
                 .map { ComputerUseDelivered(delivery: .ax, menuItem: $0) }
+        case .menu(let request):
+            return try await viaMenuBar(request, app: app, interrupt: interrupt)
         default:
             return nil
+        }
+    }
+
+    /// A menu request, where every route it takes ends. Throws `ComputerUseMenuPath.Failure`, which
+    /// `perform` turns into the tool's error.
+    private static func viaMenuBar(
+        _ request: ComputerUseMenuRequest, app: ComputerUseAppIdentity,
+        interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
+    ) async throws -> ComputerUseDelivered {
+        switch request {
+        case .choose(let path):
+            // The press refuses while a secure field has focus: any menu item may paste into it.
+            let item = try await ComputerUseAXActions.pressMenuItem(path: path, app: app, interrupt: interrupt)
+            return ComputerUseDelivered(delivery: .ax, menuItem: item)
+        case .list(let path):
+            let menu = try await ComputerUseAXActions.listMenu(path: path, app: app, interrupt: interrupt)
+            return ComputerUseDelivered(
+                delivery: .ax, menuItem: menu.path.joined(separator: " > "), menuPath: menu.path, menuEntries: menu.entries)
         }
     }
 
@@ -1309,13 +1364,13 @@ extension LiveComputerUseSystem {
         }
     }
 
-    /// Activates the app around the events; one direct action at a time.
+    /// Activates the app around the events, or a menu request's AX call; one direct action at a time.
     private static func activated(
         _ input: ComputerUseInput, in window: ComputerUseWindow, ignoring: @escaping @Sendable () -> Set<UInt32>,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
     ) async throws -> ComputerUseDelivered {
         let isCancelled: @Sendable () -> Bool = { interrupt() == .cancelled }
-        try await directLock.run {
+        return try await directLock.run {
             // A Stop while waiting for another direct action performs nothing.
             if isCancelled() { throw CancellationError() }
             // The takeover rule once more, right before the app comes to the front: the wait for an
@@ -1326,21 +1381,24 @@ extension LiveComputerUseSystem {
                 if await ComputerUseInputPoster.stopFollows(interrupt) { throw CancellationError() }
                 throw ComputerUseSystemError.userActive
             }
-            try await withActivation(of: window.app, isCancelled: isCancelled) {
+            var delivered: ComputerUseDelivered = try await withActivation(of: window.app, isCancelled: isCancelled) {
                 try await postEvents(input, in: window, paste: true, background: false, ignoring: ignoring, interrupt: interrupt)
-            }
+            } ?? .activation
+            delivered.delivery = .activation
+            return delivered
         }
-        return .activation
     }
 
     /// Resolves every point first, then checks for cancellation once more
     /// before the first event. `background`: the window was made key without activating its app,
     /// so the focused-window checks only confirm it is still key and never raise it.
+    /// A menu request posts nothing: its result is returned, nil for the inputs that went as events.
+    @discardableResult
     private static func postEvents(
         _ input: ComputerUseInput, in window: ComputerUseWindow, paste: Bool, background: Bool,
         ignoring: @escaping @Sendable () -> Set<UInt32>,
         interrupt: @escaping @Sendable () -> ComputerUseInputInterrupt?
-    ) async throws {
+    ) async throws -> ComputerUseDelivered? {
         let isCancelled: @Sendable () -> Bool = { interrupt() == .cancelled }
         let app = window.app
         let target = ComputerUseInputPoster.Target(pid: app.pid, windowID: window.windowID, windowOrigin: window.frame.origin)
@@ -1429,6 +1487,18 @@ extension LiveComputerUseSystem {
             }
             try checkCancelled()
             try ComputerUseInputPoster.key(chord, pid: app.pid)
+        case .menu(let request):
+            try await requireActiveWindow()
+            do {
+                return try await viaMenuBar(request, app: app, interrupt: interrupt)
+            } catch let unconfirmed as ComputerUseAXActions.Unconfirmed {
+                // Caught here, so the result still says the app was activated for it.
+                return ComputerUseDelivered(
+                    delivery: .ax, menuItem: unconfirmed.menuItem, warning: ComputerUseAXActions.unconfirmedWarning)
+            } catch let failure as ComputerUseMenuPath.Failure {
+                // As the tool's error, which takes the note that the app was brought to the front.
+                throw ComputerUseSystemError.actionFailed(failure.message)
+            }
         case .scroll(let at, let dx, let dy):
             let location = try await point(at)
             try checkCancelled()
@@ -1544,6 +1614,7 @@ extension LiveComputerUseSystem {
                 return front ? interrupt() : .userActive
             })
         }
+        return nil
     }
 
     /// Whether the element behind `handle` has the app's focus within `focusWait`.
@@ -1563,13 +1634,10 @@ extension LiveComputerUseSystem {
     /// frontmost app to the front, also when `body` throws, unless `app`
     /// no longer is (the user switched apps meanwhile). Throws without
     /// running `body` when the app does not come to the front in time.
-    private static func withActivation(
-        of app: ComputerUseAppIdentity, isCancelled: @Sendable () -> Bool, _ body: () async throws -> Void
-    ) async throws {
-        guard await !isFrontmost(app.pid) else {
-            try await body()
-            return
-        }
+    private static func withActivation<T: Sendable>(
+        of app: ComputerUseAppIdentity, isCancelled: @Sendable () -> Bool, _ body: () async throws -> T
+    ) async throws -> T {
+        guard await !isFrontmost(app.pid) else { return try await body() }
         // Only to hand the front back afterwards. WindowServer's front process first:
         // `frontmostApplication` follows it only once its notification reached the main run loop.
         var previousPID = ComputerUseSkyLight.frontProcessPID()
@@ -1609,8 +1677,9 @@ extension LiveComputerUseSystem {
             case .notFrontmost: throw ComputerUseSystemError.actionFailed("\(app.name) could not be brought to the front.")
             }
         }
+        let result: T
         do {
-            try await body()
+            result = try await body()
         } catch {
             let putBack = await restoreActivation(previousPID, from: app.pid)
             // Any failure after the app came forward says so: the user saw it come and go. A Stop
@@ -1620,6 +1689,7 @@ extension LiveComputerUseSystem {
         }
         try? await Task.sleep(for: activationSettle)
         await restoreActivation(previousPID, from: app.pid)
+        return result
     }
 
     /// Appended to a refusal that came after the app was activated for it.

@@ -667,7 +667,7 @@ public final class ComputerUseCoordinator {
     /// Calls that drive the app rather than look at it; other Alas builds refuse them.
     private static func isInput(_ action: ComputerUseCommand.Action) -> Bool {
         switch action {
-        case .click, .type, .key, .scroll, .drag, .openApp, .steps: true
+        case .click, .type, .key, .scroll, .drag, .openApp, .steps, .menu: true
         case .apps, .screenshot, .inspect, .wait, .cancel: false
         }
     }
@@ -949,7 +949,7 @@ public final class ComputerUseCoordinator {
     private static func cursorWaits(for input: ComputerUseInput) -> Bool {
         switch input {
         case .click, .pointerClick, .scroll: false
-        case .type, .key, .drag: true
+        case .type, .key, .drag, .menu: true
         }
     }
 
@@ -963,7 +963,7 @@ public final class ComputerUseCoordinator {
         case .click(let at, _, _), .pointerClick(let at): (kind, target) = (.click, at)
         case .scroll(let at, _, _): (kind, target) = (.scroll, at)
         case .type(_, let at, _): (kind, target) = (.type, at)
-        case .key: (kind, target) = (.key, nil)
+        case .key, .menu: (kind, target) = (.key, nil)
         case .drag(let from, _, _, _): (kind, target) = (.drag, from)
         }
         var point: CGPoint?
@@ -1212,7 +1212,7 @@ public final class ComputerUseCoordinator {
         case .wait:
             let read = try await timed(.read, context) { try await waitFor(command, in: window, context: context) }
             Self.report(read, for: command, into: &payload)
-        case .click, .type, .key, .scroll, .drag:
+        case .click, .type, .key, .scroll, .drag, .menu:
             try await act(command, in: window, toWindow: toWindow, context: context, payload: &payload)
         case .steps:
             payload.merge(try await runSteps(command, window: window, context: context)) { $1 }
@@ -1220,13 +1220,16 @@ public final class ComputerUseCoordinator {
         switch command.action {
         case .apps, .cancel, .openApp, .screenshot:
             break
+        case .menu where command.list != nil:
+            // Nothing of the window was read or sent: the agent's picture of it stands.
+            break
         case .inspect, .wait, .drag:
             noteBaseline(after: Self.listing(of: payload), of: window, context: context)
             // Not reported when the start window's read failed first: the agent's picture stands.
             if let toWindow, let end = payload["to_window"] as? [String: Any] {
                 noteBaseline(after: Self.listing(of: end), of: toWindow, context: context)
             }
-        case .click, .type, .key, .scroll, .steps:
+        case .click, .type, .key, .scroll, .steps, .menu:
             let listing = Self.listing(of: payload)
             // A failed `find`'s candidates are elements the agent is sent too, with refs that work.
             let candidates = (payload["steps"] as? [[String: Any]] ?? [])
@@ -1563,7 +1566,7 @@ public final class ComputerUseCoordinator {
     private static func stepKind(_ action: ComputerUseCommand.Action) -> ComputerUseSteps.Kind {
         switch action {
         case .type: .type
-        case .key: .key
+        case .key, .menu: .key
         case .scroll: .scroll
         case .wait: .wait
         default: .click
@@ -1634,6 +1637,16 @@ public final class ComputerUseCoordinator {
         let deliveryStart = ContinuousClock.now
         let delivered = try await timed(.deliver, context) {
             try await deliver(input, of: command, to: window, toWindow: toWindow, direct: direct, context: context)
+        }
+        // A list changed nothing, so nothing settles or is read back; what settling ends with, handing
+        // the key window back, happens here.
+        if case .menu(.list) = input {
+            if delivered.keyedInBackground { await system.releaseBackgroundFocus(window) }
+            recordInputActivity(on: window.app.pid, since: deliveryStart, context: context)
+            try checkStillActive(context)
+            payload["path"] = delivered.menuPath ?? []
+            payload["menu"] = (delivered.menuEntries ?? []).map(\.object)
+            return ComputerUseSteps.Outcome()
         }
         // Parked where the drop landed, over the window it landed in. Cosmetic once the drop is
         // delivered: skipped when the call was stopped meanwhile, and the settle's check decides.
@@ -2232,7 +2245,7 @@ public final class ComputerUseCoordinator {
     private static func changeKind(_ action: ComputerUseCommand.Action) -> ComputerUseChangeCheck.Kind {
         switch action {
         case .type: .type
-        case .key: .key
+        case .key, .menu: .key
         case .scroll: .scroll
         case .drag: .drag
         default: .click
@@ -2369,6 +2382,9 @@ public final class ComputerUseCoordinator {
             return .type(command.text ?? "", target: element, replace: command.mode == .replace)
         case .key:
             return .key(try Self.chord(of: command))
+        case .menu:
+            if let list = command.list { return .menu(.list(list)) }
+            return .menu(.choose(command.path ?? []))
         case .scroll:
             return try .scroll(target(command.ref, command.x, command.y), dx: command.dx, dy: command.dy)
         case .drag:
