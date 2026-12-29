@@ -53,12 +53,17 @@ struct ComputerUseCommandTests {
         #expect(wait.command == .computer(.init(
             action: .wait, windowID: 3, query: "Done", limit: 100, maxDepth: 32, condition: .appear, timeoutMS: 5000
         )))
+        let menu = try decode("computer_menu", #"{"window_id":3,"path":["File","Save"]}"#)
+        #expect(menu.command == .computer(.init(action: .menu, windowID: 3, limit: 100, path: ["File", "Save"])))
+        // An empty list is the menu bar, not an absent list.
+        let bar = try decode("computer_menu", #"{"window_id":3,"list":[]}"#)
+        #expect(bar.command == .computer(.init(action: .menu, windowID: 3, list: [])))
     }
 
     @Test func decodesABatchOfStepsWithDefaults() throws {
         let batch = try decode(
             "computer_steps",
-            #"{"window_id":3,"steps":[{"action":"click","find":"Save"},{"action":"type","text":"hi"},{"action":"key","keys":"tab"},{"action":"scroll","x":1,"y":2,"dy":3},{"action":"wait","query":"Done"}]}"#
+            #"{"window_id":3,"steps":[{"action":"click","find":"Save"},{"action":"type","text":"hi"},{"action":"key","keys":"tab"},{"action":"scroll","x":1,"y":2,"dy":3},{"action":"wait","query":"Done"},{"action":"menu","path":["Edit","Copy"]}]}"#
         )
         #expect(batch.command == .computer(.init(action: .steps, windowID: 3, steps: [
             .init(action: .click, windowID: 3, find: "Save"),
@@ -66,6 +71,7 @@ struct ComputerUseCommandTests {
             .init(action: .key, windowID: 3, keys: "tab"),
             .init(action: .scroll, windowID: 3, x: 1, y: 2, dy: 3),
             .init(action: .wait, windowID: 3, query: "Done", maxDepth: 32),
+            .init(action: .menu, windowID: 3, path: ["Edit", "Copy"]),
         ])))
     }
 
@@ -155,6 +161,18 @@ struct ComputerUseCommandTests {
         ("computer_steps", #"{"window_id":1,"steps":[{"action":"click","find":"  "}]}"#),
         ("computer_steps", #"{"window_id":1,"steps":[{"action":"wait","query":"Done","timeout_ms":5001}]}"#),
         ("computer_click", #"{"window_id":1,"find":"Save"}"#),
+        ("computer_menu", #"{"window_id":1,"path":["File"],"list":[]}"#),
+        ("computer_menu", #"{"window_id":1}"#),
+        ("computer_menu", #"{"path":["File"]}"#),
+        ("computer_menu", #"{"window_id":1,"path":[]}"#),
+        ("computer_menu", #"{"window_id":1,"path":["1","2","3","4","5","6","7","8"]}"#),
+        ("computer_menu", #"{"window_id":1,"list":["1","2","3","4","5","6","7","8"]}"#),
+        ("computer_menu", #"{"window_id":1,"path":["File","  "]}"#),
+        ("computer_menu", "{\"window_id\":1,\"list\":[\"\(String(repeating: "x", count: 257))\"]}"),
+        ("computer_menu", #"{"window_id":1,"list":[],"limit":100}"#),
+        ("computer_menu", #"{"window_id":1,"path":["File"],"keys":"a"}"#),
+        ("computer_key", #"{"window_id":1,"keys":"a","path":["File"]}"#),
+        ("computer_steps", #"{"window_id":1,"steps":[{"action":"menu","list":[]}]}"#),
     ])
     func rejectsInvalidRequests(command: String, params: String) {
         #expect(throws: AlasCLIRequestError.self) { try decode(command, params) }
@@ -207,6 +225,9 @@ struct ComputerUseCommandTests {
         ComputerUseCommand(action: .openApp, bundleID: "com.apple.Notes"),
         ComputerUseCommand(action: .wait, windowID: 3, query: "Done", maxDepth: 32, condition: .disappear, timeoutMS: 9000),
         ComputerUseCommand(action: .apps),
+        ComputerUseCommand(action: .menu, windowID: 3, query: "ok", includeScreenshot: true, path: ["File", "Export as PDF…"]),
+        ComputerUseCommand(action: .menu, windowID: 3, callID: "42-1", list: []),
+        ComputerUseCommand(action: .menu, windowID: 3, list: ["Format", "Font"]),
         ComputerUseCommand(action: .cancel, callID: "42-1"),
         ComputerUseCommand(action: .steps, windowID: 3, callID: "42-1", includeScreenshot: true, steps: [
             .init(action: .click, windowID: 3, button: .right, count: 2, delivery: .direct, find: "Save"),

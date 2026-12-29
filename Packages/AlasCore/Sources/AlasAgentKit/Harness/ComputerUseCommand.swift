@@ -13,11 +13,13 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case wait
         /// A batch of click, type, key, scroll and wait steps on one window.
         case steps
+        /// Presses a menu bar item by its titles, or lists one level of a menu.
+        case menu
 
         /// Actions that operate a window and return a fresh read of it.
         var isInput: Bool {
             switch self {
-            case .click, .type, .key, .scroll, .drag: true
+            case .click, .type, .key, .scroll, .drag, .menu: true
             case .apps, .screenshot, .inspect, .cancel, .openApp, .wait, .steps: false
             }
         }
@@ -25,7 +27,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         var defaultLimit: Int {
             switch self {
             case .apps, .screenshot, .inspect, .cancel: 300
-            case .click, .type, .key, .scroll, .drag, .openApp, .wait, .steps: 100
+            case .click, .type, .key, .scroll, .drag, .openApp, .wait, .steps, .menu: 100
             }
         }
     }
@@ -86,6 +88,10 @@ public struct ComputerUseCommand: Equatable, Sendable {
     public var vm: VMGuestOS?
     /// A step's target by name, instead of a ref or a point. Only a step may carry it.
     public var find: String?
+    /// The titles of the menu item a `.menu` presses, from the menu bar down, or one title alone.
+    public var path: [String]?
+    /// The menu a `.menu` lists instead; empty is the menu bar.
+    public var list: [String]?
     /// The steps of a `.steps` batch, each on the batch's window.
     public var steps: [ComputerUseCommand]
     /// How long a batch's call had already run before it reached this process: the host sets it for
@@ -100,7 +106,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         keys: String? = nil, dx: Int = 0, dy: Int = 0, delivery: Delivery = .background,
         name: String? = nil, bundleID: String? = nil, condition: WaitCondition = .appear,
         timeoutMS: Int = 5000, includeScreenshot: Bool = false, vm: VMGuestOS? = nil,
-        find: String? = nil, steps: [ComputerUseCommand] = [], elapsedMS: Int = 0
+        find: String? = nil, path: [String]? = nil, list: [String]? = nil,
+        steps: [ComputerUseCommand] = [], elapsedMS: Int = 0
     ) {
         self.action = action
         self.windowID = windowID
@@ -131,6 +138,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         self.includeScreenshot = includeScreenshot
         self.vm = vm
         self.find = find
+        self.path = path
+        self.list = list
         self.steps = steps
         self.elapsedMS = elapsedMS
     }
@@ -165,6 +174,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         var vm: String?
         var action: String?
         var find: String?
+        var path: [String]?
+        var list: [String]?
         var steps: [Params]?
         var elapsed_ms: Int?
 
@@ -201,6 +212,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
             note("vm", vm)
             note("action", action)
             note("find", find)
+            note("path", path)
+            note("list", list)
             note("steps", steps)
             note("elapsed_ms", elapsed_ms)
             return keys
@@ -223,6 +236,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case .openApp: ["name", "bundle_id", "call_id"]
         case .wait: ["window_id", "query", "condition", "timeout_ms", "limit", "call_id"]
         case .steps: ["window_id", "steps", "include_screenshot", "call_id", "elapsed_ms"]
+        case .menu: postAction.union(["path", "list"])
         }
     }
 
@@ -234,6 +248,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
         case .key: ["keys", "delivery"]
         case .scroll: pointTarget.union(["find", "dx", "dy", "delivery"])
         case .wait: ["query", "condition", "timeout_ms"]
+        case .menu: ["path"]
         case .apps, .screenshot, .inspect, .cancel, .drag, .openApp, .steps: nil
         }
         return keys?.union(["action"])
@@ -243,6 +258,12 @@ public struct ComputerUseCommand: Equatable, Sendable {
         let params = try AlasCLIRequest.decodeParamsIfPresent(Params.self, from: data)
         // Every action may name the VM it targets.
         if let params, !params.present.isSubset(of: allowedParams(for: action).union(["vm"])) {
+            throw AlasCLIRequestError.malformed
+        }
+        // A list reads no window, so it takes none of what shapes a press's read. Checked here:
+        // `limit` has a default, so the command alone can't tell.
+        if let present = params?.present, present.contains("list"),
+           !present.isSubset(of: ["window_id", "call_id", "list", "vm"]) {
             throw AlasCLIRequestError.malformed
         }
         let command = try make(action: action, params: params)
@@ -278,6 +299,7 @@ public struct ComputerUseCommand: Equatable, Sendable {
             includeScreenshot: params?.include_screenshot ?? false,
             vm: try AlasCLIRequest.targetVM(params?.vm),
             find: params?.find,
+            path: params?.path, list: params?.list,
             steps: (params?.steps ?? []).map { try decodeStep($0, windowID: params?.window_id) },
             elapsedMS: params?.elapsed_ms ?? 0
         )
@@ -324,6 +346,8 @@ public struct ComputerUseCommand: Equatable, Sendable {
         if timeoutMS != 5000 { put("timeout_ms", timeoutMS) }
         if includeScreenshot { put("include_screenshot", true) }
         put("find", find)
+        put("path", path)
+        put("list", list)
         if elapsedMS != 0 { put("elapsed_ms", elapsedMS) }
         if !steps.isEmpty {
             put("steps", steps.map { step in
@@ -435,6 +459,12 @@ public struct ComputerUseCommand: Equatable, Sendable {
                 try require(step.windowID == windowID)
                 try step.validate(asStep: true)
             }
+        case .menu:
+            try require((path == nil) != (list == nil) && (!asStep || list == nil))
+            if let path { try require(!path.isEmpty) }
+            let titles = path ?? list ?? []
+            try require(titles.count <= ComputerUseMenuPath.maxTitles)
+            try require(titles.allSatisfy { !isBlank($0) && $0.utf8.count <= 256 })
         }
     }
 }
