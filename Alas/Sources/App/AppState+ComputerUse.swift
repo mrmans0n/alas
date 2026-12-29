@@ -190,12 +190,8 @@ extension AppState {
             if command.action == .steps || command.action == .menu {
                 do {
                     let hello = try await client.hello()
-                    if command.action == .steps,
-                       let refusal = VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: hello.capabilities) {
-                        return .error(refusal)
-                    }
-                    if command.action == .menu || command.steps.contains(where: { $0.action == .menu }),
-                       let refusal = VMComputerUseRoute.menuRefusal(guest: guest, capabilities: hello.capabilities) {
+                    if let refusal = VMComputerUseRoute.refusal(
+                        for: command, guest: guest, capabilities: hello.capabilities) {
                         return .error(refusal)
                     }
                 } catch {

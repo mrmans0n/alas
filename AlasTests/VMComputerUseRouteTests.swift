@@ -168,7 +168,8 @@ struct VMComputerUseRouteTests {
     private static let olderHelper = " Its helper is older than this Alas: click Update helper in its VM tab."
 
     /// A batch and a menu request each go only to a macOS helper that says it runs them. A batch
-    /// with a `menu` step needs both, so a helper with `steps` only still refuses it.
+    /// with a `menu` step needs both, so a helper with `steps` only still refuses it. The rest is
+    /// not asked about here.
     @Test(arguments: [
         (VMGuestOS.linux, nil, stepsRefused, menuRefused),
         (.linux, ["run", "computer_use", "steps", "menu"], stepsRefused, menuRefused),
@@ -178,8 +179,15 @@ struct VMComputerUseRouteTests {
         (.macOS, ["run", "computer_use", "steps", "menu"], nil, nil),
     ] as [(VMGuestOS, [String]?, String?, String?)])
     func batchAndMenuRefusals(guest: VMGuestOS, capabilities: [String]?, steps: String?, menu: String?) {
-        #expect(VMComputerUseRoute.stepsRefusal(guest: guest, capabilities: capabilities) == steps)
-        #expect(VMComputerUseRoute.menuRefusal(guest: guest, capabilities: capabilities) == menu)
+        func refusal(_ command: ComputerUseCommand) -> String? {
+            VMComputerUseRoute.refusal(for: command, guest: guest, capabilities: capabilities)
+        }
+        let key = ComputerUseCommand(action: .key, windowID: 1, keys: "return")
+        let press = ComputerUseCommand(action: .menu, windowID: 1, path: ["File", "Save"])
+        #expect(refusal(.init(action: .steps, windowID: 1, steps: [key])) == steps)
+        #expect(refusal(.init(action: .steps, windowID: 1, steps: [key, press])) == steps ?? menu)
+        #expect(refusal(press) == menu)
+        #expect(refusal(key) == nil)
     }
 
     private static func linuxHello(_ capabilities: [String]?, revision: Int = VMGuestProtocol.revision) -> VMGuestHello {

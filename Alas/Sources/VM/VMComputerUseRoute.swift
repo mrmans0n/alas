@@ -74,6 +74,16 @@ enum VMComputerUseRoute: Equatable {
         return nil
     }
 
+    /// The error for a command that needs a newer or macOS guest: a batch, a menu request, or a batch
+    /// with a `menu` step, which needs both. The batch's own refusal comes first. Nil for any other.
+    static func refusal(for command: ComputerUseCommand, guest: VMGuestOS, capabilities: [String]?) -> String? {
+        if command.action == .steps, let refusal = stepsRefusal(guest: guest, capabilities: capabilities) {
+            return refusal
+        }
+        guard command.action == .menu || command.steps.contains(where: { $0.action == .menu }) else { return nil }
+        return menuRefusal(guest: guest, capabilities: capabilities)
+    }
+
     /// Whether a Linux helper takes `computer_*` calls, from its hello's `capabilities`.
     enum LinuxComputerUseDecision: Equatable {
         case forward

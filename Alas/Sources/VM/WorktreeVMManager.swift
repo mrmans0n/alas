@@ -1729,7 +1729,7 @@ final class WorktreeVMManager {
 
     /// Records what the guest helper of a VM running here answered: missing
     /// or unresponsive, of another protocol revision, or from before
-    /// `computer_steps`, offers an update.
+    /// `computer_steps` or `computer_menu`, offers an update.
     /// `linuxHelperDiffers` is nil from a check that didn't compare the
     /// installed Linux helper, which keeps the last comparison.
     func noteHelperCheck(
