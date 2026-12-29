@@ -1,0 +1,10 @@
+{
+  "version": "0.24.26",
+  "headline": {
+    "title": "Computer Use, Streamlined",
+    "body": "Agents can now chain several steps in one call, choose menu bar items by name and get replies that say what changed, while clicks no longer wait for the cursor. Computer use is off by default; turn it on in Settings → Computer Use.",
+    "media": "media/0.24.26-computer-use-streamlined.png",
+    "action": "openComputerUseSettings",
+    "actionLabel": "Open Computer Use"
+  }
+}
