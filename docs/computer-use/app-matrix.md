@@ -62,7 +62,7 @@ Notes on the last row:
 - Items whose title changes with state ("Undo Typing") must be named as they currently read.
 - Alternate items shown only while a modifier is held may not be reachable.
 - Electron apps and Chrome are expected to work, since their menu bar is native.
-- A list read while the app is in the background and its window could not be made key (always so for a window off screen) can show items as disabled that a press would still manage; its reply has a `warning` that says so. One title alone that several items have is refused there, whichever of them read as enabled.
+- A list read while the window is not confirmed as its app's key window (always so for a window off screen) can show items as disabled that a press would still manage; its reply has a `warning` that says so. One title alone that several items have is refused there, whichever of them read as enabled.
 - A list returns at most 300 items, with `truncated: true` when the menu holds more.
 - A menu read the app does not answer in time is refused rather than guessed.
 - Quitting is refused by the item's command+Q shortcut, or by a title of "Quit" or "Exit", alone or with the app's name. A quit item without that shortcut and titled in another language, or with another name for the app, is not caught.

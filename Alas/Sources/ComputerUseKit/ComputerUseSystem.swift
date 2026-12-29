@@ -1202,7 +1202,7 @@ extension LiveComputerUseSystem {
     }
 
     static func unreliableListWarning(_ app: ComputerUseAppIdentity) -> String {
-        "\(app.name) is in the background and its window couldn't be made key, so items may read as disabled that a press would still manage."
+        "\(app.name)'s window isn't confirmed as its key window, so items may read as disabled that a press would still manage."
     }
 
     /// `ComputerUseAXActions.makeActiveWindow`'s refusal without its advice of `delivery: "direct"`,
