@@ -6,15 +6,17 @@ public enum ComputerUseMenuPath {
     /// Candidates and paths an error message names at most.
     public static let maxListed = 12
 
-    /// Lowercased, whitespace-trimmed, one trailing "…" or "..." dropped (then trimmed again).
+    /// Lowercased, whitespace-trimmed, a trailing "..." written "…". Titles equal so are the same
+    /// title; "Run" and "Run…" are not.
+    public static func normalized(_ title: String) -> String {
+        let title = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.hasSuffix("...") ? title.dropLast(3) + "…" : title
+    }
+
+    /// `normalized` with one trailing "…" dropped (then trimmed again).
     public static func folded(_ title: String) -> String {
-        var folded = title.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        if folded.hasSuffix("…") {
-            folded.removeLast()
-        } else if folded.hasSuffix("...") {
-            folded.removeLast(3)
-        }
-        return folded.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = normalized(title)
+        return title.hasSuffix("…") ? title.dropLast().trimmingCharacters(in: .whitespacesAndNewlines) : title
     }
 
     public enum Match: Equatable, Sendable {
@@ -24,12 +26,16 @@ public enum ComputerUseMenuPath {
         case none(containing: [Int])
     }
 
+    /// Titles equal but for case and whitespace win; only without one does the ellipsis not count,
+    /// so "Run" and "Run…" side by side are each named by their own title.
     public static func match(_ title: String, among titles: [String]) -> Match {
         let wanted = folded(title)
         // A bare ellipsis folds to nothing, which would equal every separator.
         guard !wanted.isEmpty else { return .none(containing: []) }
+        let exact = normalized(title)
         let candidates = titles.map(folded)
-        let equal = candidates.indices.filter { candidates[$0] == wanted }
+        var equal = titles.indices.filter { normalized(titles[$0]) == exact }
+        if equal.isEmpty { equal = candidates.indices.filter { candidates[$0] == wanted } }
         switch equal.count {
         case 0: return .none(containing: candidates.indices.filter { candidates[$0].contains(wanted) })
         case 1: return .one(equal[0])
@@ -51,10 +57,13 @@ public enum ComputerUseMenuPath {
     }
 
     /// The index of the item a lone title names, among every item whose folded title equals it or
-    /// contains it. Submenu holders never win. Exactly one enabled equal item: that one.
-    /// With none to press, equal items that are all disabled are reported as disabled, and an
-    /// enabled submenu holder among them as a menu.
-    public static func choose(_ title: String, among items: [Found]) -> Result<Int, Failure> {
+    /// contains it (`match`). Submenu holders never win: they are reported as a menu only when
+    /// every equal item is one. Among the rest the title names the only enabled one. An app whose
+    /// window isn't key may read items as disabled that aren't: without `enabledIsReliable` two or
+    /// more are ambiguous whatever their flags say, since the one meant may be one that reads disabled.
+    public static func choose(
+        _ title: String, among items: [Found], enabledIsReliable: Bool
+    ) -> Result<Int, Failure> {
         let found = match(title, among: items.map { $0.path.last ?? "" })
         let equal: [Int]
         switch found {
@@ -63,15 +72,15 @@ public enum ComputerUseMenuPath {
         case .none(let containing):
             return .failure(.notFound(title: title, under: nil, near: containing.map { items[$0].path }))
         }
-        let pressable = equal.filter { items[$0].isEnabled && !items[$0].hasSubmenu }
-        if pressable.count == 1 { return .success(pressable[0]) }
-        if pressable.count > 1 {
-            return .failure(.ambiguous(title: title, paths: pressable.map { items[$0].path }))
+        let plain = equal.filter { !items[$0].hasSubmenu }
+        guard let first = plain.first else { return .failure(.isMenu(path: items[equal[0]].path)) }
+        let enabled = plain.filter { items[$0].isEnabled }
+        let candidates = enabledIsReliable ? enabled : plain
+        if candidates.count > 1 {
+            return .failure(.ambiguous(title: title, paths: candidates.map { items[$0].path }))
         }
-        if let menu = equal.first(where: { items[$0].isEnabled }) {
-            return .failure(.isMenu(path: items[menu].path))
-        }
-        return .failure(.disabled(path: items[equal[0]].path))
+        guard let only = enabled.first else { return .failure(.disabled(path: items[first].path)) }
+        return .success(only)
     }
 
     public enum Failure: Error, Equatable, Sendable {

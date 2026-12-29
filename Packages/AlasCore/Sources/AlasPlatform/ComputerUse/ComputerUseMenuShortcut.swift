@@ -28,6 +28,13 @@ public enum ComputerUseMenuShortcut {
             && cmdChar?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "q"
     }
 
+    /// The item is titled as one that quits the app: "Quit" or "Exit", alone or with the app's
+    /// name. Catches an item without the shortcut, in English only.
+    public static func isQuitTitle(_ title: String, appName: String) -> Bool {
+        let title = ComputerUseMenuPath.folded(title)
+        return ["quit", "exit"].contains { title == $0 || title == "\($0) \(ComputerUseMenuPath.folded(appName))" }
+    }
+
     /// The shortcut in `computer_key`'s syntax ("cmd+shift+s"), nil when the item has none, needs
     /// fn, or its key can't be spelled (a placeholder character with no named key).
     public static func text(cmdChar: String?, mask: Int?) -> String? {
