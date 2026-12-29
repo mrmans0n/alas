@@ -65,6 +65,51 @@ struct ComputerUseAXActionsTests {
         }
         #expect(field.chunks.isEmpty)
     }
+
+    /// File > Save, File > Export > Save (disabled), and an Edit menu. Whatever read of them fails,
+    /// a title names nothing: the item left unread may be the one it is, or a second one with it.
+    /// A value that isn't there says something about the item instead.
+    @Test(arguments: [
+        (["Save"], 2, kAXChildrenAttribute), (["Save"], 4, kAXChildrenAttribute), (["Save"], 5, kAXRoleAttribute),
+        (["Save"], 6, kAXTitleAttribute), (["Save"], 6, kAXEnabledAttribute), (["Save"], 7, kAXTitleAttribute),
+        (["File", "Save"], 4, kAXTitleAttribute), (["File", "Save"], 7, kAXTitleAttribute),
+    ] as [([String], pid_t, String)])
+    func aMenuItemIsNamedOnlyWhenEveryOtherWasRead(path: [String], element: pid_t, attribute: String) throws {
+        let app = ComputerUseAppIdentity(name: "Notes", bundleID: "com.apple.Notes", pid: 101)
+        // Stand-ins told apart by pid; nothing is sent to them.
+        func stub(_ id: pid_t) -> AXUIElement { AXUIElementCreateApplication(900_000 + id) }
+        let menus: [pid_t: (role: String, title: String?, children: [pid_t])] = [
+            0: (kAXMenuBarRole, nil, [1, 2, 7]), 1: (kAXMenuBarItemRole, "Apple", []),
+            2: (kAXMenuBarItemRole, "File", [3]), 3: (kAXMenuRole, nil, [8, 4]),
+            4: (kAXMenuItemRole, "Export", [5]), 5: (kAXMenuRole, nil, [6]), 6: (kAXMenuItemRole, "Save", []),
+            7: (kAXMenuBarItemRole, "Edit", []), 8: (kAXMenuItemRole, "Save", []),
+        ]
+        func resolve(failingWith error: AXError) throws -> [String] {
+            let reader = ComputerUseAXActions.MenuReader(app: app) { read, name in
+                var pid: pid_t = 0
+                AXUIElementGetPid(read, &pid)
+                let id = pid - 900_000
+                if id == element, name == attribute { return (error, nil) }
+                let node = menus[id]!
+                switch name {
+                case kAXRoleAttribute: return (.success, node.role as CFString)
+                case kAXTitleAttribute: return node.title.map { (.success, $0 as CFString) } ?? (.noValue, nil)
+                case kAXChildrenAttribute: return (.success, node.children.map(stub) as CFArray)
+                case kAXEnabledAttribute: return (.success, id == 6 ? kCFBooleanFalse : kCFBooleanTrue)
+                default: return (.attributeUnsupported, nil)
+                }
+            }
+            var walk = ComputerUseAXActions.MenuWalk(reader: reader, interrupt: { nil })
+            return try ComputerUseAXActions.menuItem(path, in: stub(0), walk: &walk).path
+        }
+        #expect { try resolve(failingWith: .cannotComplete) } throws: { error in
+            guard case ComputerUseSystemError.actionFailed(let message) = error else { return false }
+            return message.hasPrefix("Notes's menu couldn't be read whole")
+        }
+        if (path, element) != (["Save"], 2) {
+            #expect(try resolve(failingWith: .noValue) == ["File", "Save"])
+        }
+    }
 }
 
 /// A text field whose app moves the caret once the first chunk went in.
