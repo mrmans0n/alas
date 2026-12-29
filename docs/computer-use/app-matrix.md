@@ -1,6 +1,6 @@
 # Computer use: app matrix
 
-Results of the manual app-by-app pass over the Computer use tools (`computer_apps`, `computer_screenshot`, `computer_inspect`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`, `computer_open_app`, `computer_wait`). `computer_steps` came later and is not part of this pass. Each cell is the final state after all fixes from the pass. Use it as a regression checklist when touching input, clipboard, approval or window-enumeration code.
+Results of the manual app-by-app pass over the Computer use tools (`computer_apps`, `computer_screenshot`, `computer_inspect`, `computer_click`, `computer_type`, `computer_key`, `computer_scroll`, `computer_drag`, `computer_open_app`, `computer_wait`). `computer_steps` and `computer_menu` came later and are not part of this pass. Each cell is the final state after all fixes from the pass. Use it as a regression checklist when touching input, clipboard, approval or window-enumeration code.
 
 ## When and how it was checked
 
@@ -53,6 +53,19 @@ Notes on the last row:
 - A press that opens a modal panel can block, so the result carries a "didn't answer in time" warning even though the panel opened.
 - 1Password and similar blocked apps cannot be opened or inspected by design.
 - The cursor overlay cannot draw above layer-8 modal panels.
+
+## Menu bar
+
+`computer_menu` and the `menu` step of `computer_steps`. None of this has been verified hands-on yet.
+
+- Menus an app fills only when opened (Open Recent, Window, Services, a browser's History) may read as empty.
+- Items whose title changes with state ("Undo Typing") must be named as they currently read.
+- Alternate items shown only while a modifier is held may not be reachable.
+- Electron apps and Chrome are expected to work, since their menu bar is native.
+- A list read while the app is in the background and its window could not be made key can show items as disabled that a press would still manage.
+- A menu read the app does not answer in time is refused rather than guessed.
+- Quitting is refused by the item's command+Q shortcut, so a Quit item without a shortcut is not caught.
+- The Apple menu, context menus, status bar items and Dock menus are not available, and neither are Linux VM guests.
 
 ## Still to verify manually
 
