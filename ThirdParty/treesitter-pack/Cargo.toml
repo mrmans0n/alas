@@ -82,7 +82,7 @@ tree-sitter-yaml = "0.7.2"
 tree-sitter-zig = "1.1.2"
 
 # crates.io only has 1.1.0; Alas ships the v1.2.0 grammar.
-tree-sitter-hcl = { git = "https://github.com/tree-sitter-grammars/tree-sitter-hcl", tag = "v1.2.0" }
+tree-sitter-hcl = { git = "https://github.com/tree-sitter-grammars/tree-sitter-hcl", tag = "v2.0.0" }
 
 # Not the crates.io `tree-sitter-groovy` (amaanq's, 0.1.2): that grammar has no
 # highlight query published anywhere, and the only maintained Groovy query —
