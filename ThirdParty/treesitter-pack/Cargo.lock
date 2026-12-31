@@ -391,8 +391,8 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-hcl"
-version = "1.2.0"
-source = "git+https://github.com/tree-sitter-grammars/tree-sitter-hcl?tag=v1.2.0#fad991865fee927dd1de5e172fb3f08ac674d914"
+version = "2.0.0"
+source = "git+https://github.com/tree-sitter-grammars/tree-sitter-hcl?tag=v2.0.0#ab500d33245a48ddd76a95e75877c26711d31120"
 dependencies = [
  "cc",
  "tree-sitter-language",
