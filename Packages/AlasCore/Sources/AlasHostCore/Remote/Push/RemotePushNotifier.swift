@@ -27,7 +27,7 @@ final class RemotePushNotifier {
     private var subscription: HostSubscription?
     /// How long an inbox item stays open before it pages: a host that reconnects
     /// or conflicts an agent resolves are gone by then.
-    private static let inboxHold: Duration = .seconds(60)
+    private static let inboxHold: Duration = .seconds(30)
     /// The inbox items that page, by event id; nil while stopped.
     private var inbox: RemoteInboxPushPlanner?
     /// The latest post per phone and alert. Each waits for the one before, so an alert and
