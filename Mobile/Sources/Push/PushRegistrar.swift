@@ -128,12 +128,26 @@ final class PushRegistrar {
         let stale = await center.deliveredNotifications().compactMap { note -> String? in
             let id = note.request.identifier
             // A finished turn's alert is news, not a wait: it stays until the user clears it. An inbox
-            // alert names an inbox item, not a session; the Mac's clear ping removes it.
-            // ponytail: a clear missed while offline leaves it; reconcile against the inbox list if that bites.
+            // alert names an inbox item, not a session: `removeResolvedInboxAlerts` handles those.
             let status = (note.request.content.userInfo["alas"] as? [String: Any])?["status"] as? String
             guard status != "finished", status != "inbox" else { return nil }
             let origin = (note.request.content.userInfo["alas"] as? [String: Any])?["serverId"] as? String
             return (listed.contains(id) || origin.map(origins.contains) == true) && !waiting.contains(id) ? id : nil
+        }
+        if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
+    }
+
+    /// Removes the delivered alerts of a Mac's inbox items that its list, asked for at `listedAt`,
+    /// no longer has. Catches clear pings iOS never delivered.
+    static func removeResolvedInboxAlerts(serverId: String, open: Set<UUID>, listedAt: Date) async {
+        let center = UNUserNotificationCenter.current()
+        let stale = await center.deliveredNotifications().compactMap { note -> String? in
+            let alas = note.request.content.userInfo["alas"] as? [String: Any]
+            guard alas?["status"] as? String == "inbox", alas?["serverId"] as? String == serverId,
+                  let id = (alas?["sessionId"] as? String).flatMap(UUID.init(uuidString:)),
+                  // An alert newer than the list may be about an item the list predates.
+                  !open.contains(id), note.date < listedAt else { return nil }
+            return note.request.identifier
         }
         if !stale.isEmpty { center.removeDeliveredNotifications(withIdentifiers: stale) }
     }

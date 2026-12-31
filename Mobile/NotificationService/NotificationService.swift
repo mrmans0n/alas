@@ -42,6 +42,10 @@ private final class Job {
     /// For an inbox ping, the item's event id, which travels as `sessionId`.
     private let eventID: UUID?
     private var item: RemoteAttentionItem?
+    /// The Mac an inbox ping came from, by this phone's name for it.
+    private var hostName: String?
+    /// The Mac answered with its inbox, whether or not the item was still in it.
+    private var inboxListed = false
     private var connections: [UUID: PhoneConnection] = [:]
     private var pending: PhoneServerMessage?
     private var title: String?
@@ -91,7 +95,9 @@ private final class Job {
 
     /// Only the Mac itself holds its inbox.
     private func startInbox(_ eventID: UUID, serverId: String, hosts: [PairedHost], store: HostStore) {
-        guard let host = hosts.first(where: { $0.serverId == serverId }), let token = store.token(for: host.id) else { return finish() }
+        guard let host = hosts.first(where: { $0.serverId == serverId }) else { return finish() }
+        hostName = host.name
+        guard let token = store.token(for: host.id) else { return finish() }
         let request = 1
         let connection = PhoneConnection(
             origins: host.origins, lastOrigin: host.lastOrigin, token: token,
@@ -104,6 +110,7 @@ private final class Job {
             case .message(.host(let reply)):
                 guard let items = RemoteAttentionRequest.items(replying: request, in: reply) else { return }
                 item = items.first { $0.id == eventID }
+                inboxListed = true
                 finish()
             default:
                 break
@@ -164,6 +171,13 @@ private final class Job {
         if let item, let updated = original.mutableCopy() as? UNMutableNotificationContent {
             updated.title = item.title
             updated.body = item.body.flatMap { $0.split(separator: "\n").first.map(String.init) } ?? "\(item.project) · \(item.branch)"
+            return updated
+        }
+        if let hostName, let updated = original.mutableCopy() as? UNMutableNotificationContent {
+            // The Inbox will not show this item, so say which Mac it was on and why.
+            updated.title = hostName
+            updated.body = inboxListed ? "Already resolved." : "Something needs you, but this Mac can't be reached right now."
+            if inboxListed { updated.interruptionLevel = .passive }
             return updated
         }
         guard let pending, let alert = RemotePushAlert.content(for: pending, sessionTitle: title),

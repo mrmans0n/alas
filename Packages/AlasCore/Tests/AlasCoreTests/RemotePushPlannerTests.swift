@@ -1,4 +1,5 @@
 import AlasCore
+import Foundation
 import Testing
 
 private let k = RemotePushPlanner.Key(originServerId: "srv-a", sessionId: "s1")
@@ -50,5 +51,30 @@ struct RemotePushPlannerTests {
         #expect(a.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
         #expect(a == RemotePushID.collapseId(originServerId: "srv-a", sessionId: "s1"))
         #expect(a != RemotePushID.collapseId(originServerId: "srv-b", sessionId: "s1"))
+    }
+}
+
+struct RemoteInboxPushPlannerTests {
+    private let old = UUID()
+    private let new = UUID()
+
+    @Test func anItemPagesOnceItHasStayedOpenAndClearsWhenItCloses() {
+        var planner = RemoteInboxPushPlanner(open: [old])
+        let change = planner.update([old, new])
+        #expect(change.held == [new])
+        #expect(change.cleared.isEmpty)
+        let pages = planner.release(new)
+        #expect(pages)
+        let closed = planner.update([])
+        #expect(closed.cleared == [old, new])
+    }
+
+    @Test func anItemClosedWhileHeldNeitherPagesNorClears() {
+        var planner = RemoteInboxPushPlanner(open: [])
+        _ = planner.update([new])
+        let closed = planner.update([])
+        #expect(closed.cleared.isEmpty)
+        let pages = planner.release(new)
+        #expect(!pages)
     }
 }

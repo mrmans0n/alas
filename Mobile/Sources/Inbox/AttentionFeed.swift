@@ -20,7 +20,7 @@ final class AttentionFeed {
     private let hub: HostHub
     private var items: [UUID: [RemoteAttentionItem]] = [:]
     /// The latest list request per host; an older answer is dropped.
-    @ObservationIgnored private var requests: [UUID: Int] = [:]
+    @ObservationIgnored private var requests: [UUID: (id: Int, sentAt: Date)] = [:]
     @ObservationIgnored private var listeners: [UUID: ListenerToken] = [:]
 
     init(hub: HostHub) {
@@ -51,7 +51,7 @@ final class AttentionFeed {
                 listeners[hostID] = hub.addListener(hostID) { [weak self] in self?.receive($0, from: hostID) }
             }
             let id = hub.nextHostRequestId()
-            requests[host.id] = id
+            requests[host.id] = (id, .now)
             hub.send(.host(RemoteAttentionRequest.list(id: id)), to: host.id)
         }
     }
@@ -66,8 +66,10 @@ final class AttentionFeed {
     }
 
     private func receive(_ message: PhoneServerMessage, from hostID: UUID) {
-        guard case .host(let reply) = message, let id = requests[hostID],
-              let found = RemoteAttentionRequest.items(replying: id, in: reply) else { return }
+        guard case .host(let reply) = message, let request = requests[hostID],
+              let found = RemoteAttentionRequest.items(replying: request.id, in: reply) else { return }
         items[hostID] = found
+        guard let serverId = hub.hosts.first(where: { $0.id == hostID })?.serverId else { return }
+        Task { await PushRegistrar.removeResolvedInboxAlerts(serverId: serverId, open: Set(found.map(\.id)), listedAt: request.sentAt) }
     }
 }
