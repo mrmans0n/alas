@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.24.27] - 2027-01-01
+
+### 🐛 Fixes
+
+- **Fewer inbox alerts about items that are already gone.** A paired Mac or headless host now alerts the phone app about a new Inbox item only once the item has stayed open for 30 seconds, so one that resolves by itself within that time no longer leaves an alert behind; permission and question alerts are not delayed. Items for an SSH host that can't be reached no longer send an alert at all, though they still show in the Inbox. When the phone app receives a Mac's Inbox list, which it asks for while it is open, it removes the delivered alerts for items no longer on that list, so an alert whose clear never arrived goes away, and an alert it can't fill in now names the Mac and says the item is already resolved, or that the Mac can't be reached, instead of showing generic text ([#3069](https://github.com/mrmans0n/alas/pull/3069)).
+
+### 🏗️ Internal
+
+- Updated the tree-sitter grammars that colour code on the Mac and in the phone app: Zig to 2.0.0, with which builtins such as `@intCast` and `@as` take the keyword colour instead of the function colour ([#3067](https://github.com/mrmans0n/alas/pull/3067)), HCL to 2.0.0 ([#3065](https://github.com/mrmans0n/alas/pull/3065)), YAML to 0.8.0 ([#3064](https://github.com/mrmans0n/alas/pull/3064)), GraphQL to 0.3.1 ([#3071](https://github.com/mrmans0n/alas/pull/3071)), C# to 0.25.2 ([#3070](https://github.com/mrmans0n/alas/pull/3070)) and Swift to 0.7.8 ([#3068](https://github.com/mrmans0n/alas/pull/3068)).
+- Updated Electron to v45.8.3 in Alas Lite ([#3063](https://github.com/mrmans0n/alas/pull/3063)), serde_json to 1.0.158 in the Alas helper and the `alas` CLI ([#3066](https://github.com/mrmans0n/alas/pull/3066)), and fastlane to 2.243.1 for the phone app's TestFlight uploads ([#3062](https://github.com/mrmans0n/alas/pull/3062)).
+
 ## [0.24.26] - 2026-12-29
 
 ### ✨ Features
