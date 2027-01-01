@@ -79,7 +79,7 @@ tree-sitter-toml-ng = "0.7.0"
 tree-sitter-typescript = "0.23.2"
 tree-sitter-xml = "0.7.0"
 tree-sitter-yaml = "0.8.0"
-tree-sitter-zig = "1.1.2"
+tree-sitter-zig = "2.0.0"
 
 # crates.io only has 1.1.0; Alas ships the v1.2.0 grammar.
 tree-sitter-hcl = { git = "https://github.com/tree-sitter-grammars/tree-sitter-hcl", tag = "v2.0.0" }
